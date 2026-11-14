@@ -15,7 +15,7 @@ tags: [sdd, specification, mobile-test-automation, mvp, capability-rehearsal, lo
 
 # Light spec: LDATm MVP capability rehearsal
 
-**Status:** SPEC GATE OPEN — awaiting human sign-off. No task below runs before sign-off; no harness code exists yet.
+**Status:** SIGNED 2026-11-14 — human approved AC-0 through AC-R and the task list, including the 2026-11-14 execution model. CQ1–CQ5 are answered individually under §8. `sdd-implement` may start at R01.
 **Mode:** light spec under the **throwaway carve-out** confirmed at the Stage-1 gate (GQ4, [brainstorm §6](../../research/mobile-test-automation-mvp-locator-vision-brainstorm.md)): one spec + task list, no separate plan document, constitution and `check_gate` stay on.
 **Honesty header:** every number this rehearsal produces is **indicative — never ADR 0018 gate-2 evidence**. It measures capability-class analogs of the assumption register's H3, H6, H11 and H13–H20 on open-source subjects; it measures nothing about APP-1 **[gated-on-data: APP-1 export + builds, post gate 1]**.
 **Binding:** `.sdd/binding.toml` — constitution `.cursor/rules/architecture-principles.mdc`; `check_gate = python3 tooling/skill-sync/skill_sync.py check` (green on 2026-11-14, exit 0); `test_gate = <none>`.
@@ -46,7 +46,7 @@ The deliverable is **evidence in the results document**, not a product. Nothing 
 |---|---|
 | Harness code, authored test scripts, tree dumps, screenshots, crops, templates, thresholds, app builds, containers, credentials | `~/Documents/LDATm-subjects/` only (no Git remote) |
 | This spec, the task list, the results document | This repository |
-| Authoring skill prose (no app data) | Decision §5 — this repository, dual-projected (pending CQ1) |
+| Authoring skill prose (no app data) | Decision §5 — this repository, dual-projected (CQ1 signed 2026-11-14) |
 
 M1 sends OSS app screens, trees and prose to a coding agent — admissible because the subjects are public and Q4's five data classes are scoped to APP-1 (HV4). M2 and M3 make **zero model calls**; M3 additionally has **zero egress**.
 
@@ -107,7 +107,7 @@ M1 sends OSS app screens, trees and prose to a coding agent — admissible becau
 
 ## 5. Skill-prose placement (the one new-artifact decision)
 
-**Decision (pending CQ1):** the authoring skill prose lives **in this repository**, dual-projected by the existing machinery — a member-less `skill-sync` family with source `tooling/ldatm-authoring-skill/` and projections `.claude/skills/ldatm-authoring/` + `.cursor/skills/ldatm-authoring/` (same shape as the `diagrams` family in `tooling/skill-sync/manifest.toml`).
+**Decision (CQ1 signed 2026-11-14):** the authoring skill prose lives **in this repository**, dual-projected by the existing machinery — a member-less `skill-sync` family with source `tooling/ldatm-authoring-skill/` and projections `.claude/skills/ldatm-authoring/` + `.cursor/skills/ldatm-authoring/` (same shape as the `diagrams` family in `tooling/skill-sync/manifest.toml`).
 
 - **What it buys:** (1) version provenance — AC-1.4 requires the results to name the skill version per authored test, which a git commit gives and a loose file cannot; (2) Claude/Cursor parity by the workspace's existing sync + drift gate, instead of hand-copied duplicates; (3) nothing in it is app data, so G3 is untouched.
 - **The simpler thing rejected:** a prose file kept in `LDATm-subjects/` and pasted into each agent by hand — rejected because hand copies drift silently between the two agents and leave the per-test provenance column unfillable.
@@ -131,4 +131,10 @@ Grounding: every path, pin and protocol above was verified against this reposito
 
 **Approve:** this spec (AC-0 … AC-R), the CQ1–CQ5 answers (or the recommendations stand), and the task list — then `sdd-implement` may start at R01. **A bare "yes" is not multi-option consent:** CQ answers are recorded individually below this line at sign-off.
 
-*Sign-off record: (pending).*
+*Sign-off record: 2026-11-14.*
+
+- **CQ1 — skill-prose placement.** This repository, member-less `skill-sync` family, source `tooling/ldatm-authoring-skill/`, projections `.claude/skills/ldatm-authoring/` and `.cursor/skills/ldatm-authoring/` (repo dual-projection per §5).
+- **CQ2 — Bitwarden census screen set.** Self-hosted server setup, login (masked field + reveal toggle), PIN setup, PIN/biometric unlock, vault list, item detail (masked password + copy), item edit, TOTP view (countdown ring), generator, settings/autofill.
+- **CQ3 — funnel pass line.** At least ⌈2n/3⌉ of the n authored tests reach three consecutive green replays.
+- **CQ4 — per-test stop-loss.** 60 human-minutes or 25 US dollars per test, both [estimate], from ADR 0018 §1.
+- **CQ5 — census minimum sample.** At least 50 touched controls per app [estimate].
