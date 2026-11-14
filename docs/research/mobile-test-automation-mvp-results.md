@@ -41,20 +41,20 @@ Dated 2026-11-14. Written before any labelling or authoring. No M-section below 
 
 | Component | Pin (spec AC-0.1) | Installed | Tag |
 |---|---|---|---|
-| Node.js | 22.14.0 (on host) | — | — |
-| Appium server | 3.9.0 | — | — |
-| XCUITest driver | 12.12.4 | — | — |
-| Appium-Python-Client | 6.1.6 | — | — |
+| Node.js | 22.14.0 (on host) | 22.14.0 | [probed 2026-11-14] |
+| Appium server | 3.9.0 | 3.9.0 (`LDATm-subjects/toolchains/appium`) | [probed 2026-11-14] |
+| XCUITest driver | 12.12.4 | 12.12.4 (`APPIUM_HOME` under that prefix; `appium driver list`) | [probed 2026-11-14] |
+| Appium-Python-Client | 6.1.6 | 6.1.6 (`LDATm-subjects/toolchains/appium-venv`, Python 3.14.7) | [probed 2026-11-14] |
 | UiAutomator2 driver | 8.7.3 — **not installed; Android arm backlogged** | n/a | [verified] |
-| rapidocr (recognition-only) | 3.10.0 | — | — |
-| onnxruntime (threads 1/1 asserted) | 1.32.0 (conservative 1.31.1) | — | — |
-| numpy / Pillow | 2.5.4 / 13.0.0 | — | — |
-| opencv-python-headless | 4.14.0.94 (<5.x) | — | — |
+| rapidocr (recognition-only) | 3.10.0 | 3.10.0 (`LDATm-subjects/toolchains/vision-venv`, Python 3.14.7). Recognition-only smoke read of a Pillow-drawn glyph `A` (`vision-venv-checks/glyph-a.png`); not an M3 calibration | [probed 2026-11-14] |
+| onnxruntime (threads 1/1 asserted) | 1.32.0 (conservative 1.31.1) | 1.32.0. Startup assertion: effective intra-op and inter-op threads 1/1. A mis-pinned stub (`cv2` 5.0.0.93) exited 1 and was removed | [probed 2026-11-14] |
+| numpy / Pillow | 2.5.4 / 13.0.0 | 2.5.4 / 13.0.0 | [probed 2026-11-14] |
+| opencv-python-headless | 4.14.0.94 (<5.x) | 4.14.0.94 (`cv2.__version__` reports 4.14.0, major 4) | [probed 2026-11-14] |
 
-- Session start, first / warm (H20 analog): — / —
-- WebDriverAgent prebuilt before replay batches (AC-0.6): —
-- Docker `linux/amd64` container assertion (R04): — *(x86_64 userland; CPU emulated on Apple silicon; not bare-metal CI)*
-- Bitwarden subject build + vaultwarden backend (R05, half-day timebox): — *(on failure: recorded scope shrink to WordPress)*
+- Session start, first / warm (H20 analog): 223.478 s / 13.875 s. iPhone 16 simulator, iOS 18.0 runtime `com.apple.CoreSimulator.SimRuntime.iOS-18-0` (18.0 - 22A3351), UDID `55642314-E93F-45CA-AD8C-0690A988F927`. App `binaries/ios/WordPress.app` (`org.wordpress`). Sessions `10303008-6078-4131-9271-08718f3dd764` and `a53ed786-079e-4727-b093-4acb5f1923af`, both quit. [probed 2026-11-14]
+- WebDriverAgent prebuilt before replay batches (AC-0.6): prebuilt once (`xcodebuild build-for-testing`, destination id of that iPhone 16, derived data `toolchains/appium/wda-derived`). Product `WebDriverAgentRunner-Runner.app` (appium-webdriveragent 16.12.8) codesign-valid. `appium driver run xcuitest build-wda --name "iPhone 16"` selects iPhone 16 Pro first, so the prebuild used the iPhone 16 destination id. The first codesign failed on `com.apple.provenance`; the successful build passed `OTHER_CODE_SIGN_FLAGS=--strip-disallowed-xattrs`. Sessions used `usePrebuiltWDA` and that derived-data path. [probed 2026-11-14]
+- Docker `linux/amd64` container assertion (R04): image `ldatm-vision-amd64:r04` is linux/amd64. Container `ldatm-vision-amd64` printed `uname -m` = `x86_64` and the same startup assertion exited 0. x86_64 userland, CPU emulated on Apple silicon, not bare-metal. [probed 2026-11-14]
+- Bitwarden subject build + vaultwarden backend (R05, half-day timebox): build and backend are working. Recorded scope shrink — M2/M3 proceed on WordPress alone, because the vault list was not reached on the replanned attempt (session `f834f5aa-2d83-4c85-8918-96bc6c00a782`, `TimeoutException`, visible control names: none, elements=0). This is the stopped UI step, not the AC-0.3 half-day build-or-backend failure. `bitwarden/ios` main requires Xcode 27.2; this host is Xcode 16.0, so the simulator build used commit `59f98219ad9299b63cbe4493e065710eb4235b29` (`.xcode-version` 16.2). Zero-secret `Scripts/update_test_local_config.sh` wrote only `BITWARDEN_FLAGS = $(inherited)`. `Bitwarden.app` (`com.8bit.bitwarden`, 2024.6.0, iphonesimulator arm64) built after omitting the embedded watch app (no watchOS simulator runtime) and clearing `SDKROOT` for the Mint host tools. Container `ldatm-vaultwarden` is `vaultwarden/server` 1.37.5 (source `dani-garcia/vaultwarden` `81ec096`) on `https://127.0.0.1:8222`. A synthetic account exists at `LDATm-subjects/secrets/bitwarden.env` (mode 600). The iPhone 16 / iOS 18.0 session opened the Self-hosted settings screen. Earlier attempts had not reached the vault list. The third died in `r05-reach-vault.py` with `AttributeError: WebElement has no attribute set_value` while Save and the keyboard were visible. This replanned attempt typed with `click`, `clear`, and `send_keys` and still did not reach the vault list. The file-swap of `db.sqlite3` restored the user count from 2 to 1, the file matched the snapshot, and the original account login returned HTTP 200. [probed 2026-11-14]
 
 ## §2 M2 — blind-spot census (E3 dry run; H3 analog)
 
