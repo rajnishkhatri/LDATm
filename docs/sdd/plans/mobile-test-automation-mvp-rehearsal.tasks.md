@@ -1,6 +1,6 @@
 # mobile-test-automation-mvp-rehearsal — Tasks
 
-**Status: SIGNED 2026-11-14 — Wave A (R01) is the only task allowed to run** of [`mobile-test-automation-mvp-rehearsal.spec.md`](../specs/mobile-test-automation-mvp-rehearsal.spec.md) (light spec, throwaway carve-out; no separate plan document). Task IDs are `R01…R17`; the held boards (`T01–T43`, `A01–A45`) stay untouched and nothing here starts them.
+**Status: SIGNED 2026-11-14 — R01 is on main. Wave B (R02–R05) is the next slice** of [`mobile-test-automation-mvp-rehearsal.spec.md`](../specs/mobile-test-automation-mvp-rehearsal.spec.md) (light spec, throwaway carve-out; no separate plan document). Task IDs are `R01…R17`; the held boards (`T01–T43`, `A01–A45`) stay untouched and nothing here starts them.
 
 **Order:** R01 (pre-registration, strictly first after sign-off) → R02–R05 (toolchain) → {R06–R08 (M2 census) ∥ R09–R12 (M3 vision)} → R13–R16 (M1 funnel) → R17 (results close). M3's corpus task R09 consumes R06/R07 captures as they land; M1 needs only R02 (and R13) — it is independent of M2/M3 *results*. The Order line outranks a Depends cell that lists fewer prerequisites: R06 lists only R02, and R13 lists only sign-off, and neither cell authorizes an earlier start. Data independence of M1 from M2/M3 results is a measurement fact, and the sequence above is the schedule.
 
