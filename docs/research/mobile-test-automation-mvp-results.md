@@ -3,12 +3,12 @@ type: analysis
 title: 'LDATm MVP capability rehearsal — results (skeleton, no measurements yet)'
 description: >-
   Results document for the pre–gate-1 LDATm capability rehearsal (wave-1 bundle
-  M2+M3+M1 on WordPress iOS + Bitwarden iOS). Skeleton only: created at the
-  spec gate, before sign-off and before any task has run. Every number that
+  M2+M3+M1 on WordPress iOS + Bitwarden iOS). §0 was pre-registered on
+  2026-11-14. M-sections are still unmeasured. Every number that
   lands here is indicative, never ADR 0018 gate-2 evidence.
 tags: [mobile-test-automation, mvp, capability-rehearsal, results, locator-vision]
 date: 2026-11-14
-status: skeleton — spec gate open, nothing measured
+status: §0 pre-registered 2026-11-14; M-sections unmeasured
 ---
 
 # LDATm MVP capability rehearsal — results
@@ -23,11 +23,19 @@ status: skeleton — spec gate open, nothing measured
 
 ## §0 Pre-registered lists (R01 — written before any labelling or authoring)
 
-*(empty — filled at R01, dated; no M-section below may be filled before its list is recorded here)*
+Dated 2026-11-14. Written before any labelling or authoring. No M-section below is filled by this record.
 
-- **0.a WordPress test selection (3–5, corpus order) + screens touched:** —
-- **0.b Bitwarden census screen list (CQ2 as signed off):** —
-- **0.c Frozen decision rules (CQ3–CQ5 as signed off):** funnel pass line —; per-test stop-loss —; census floor per app —
+- **0.a WordPress test selection (3–5, corpus order) + screens touched:** the first five AgentTests in lexicographic path order (`git ls-files 'Tests/AgentTests/**/*.md'` [probed 2026-11-14]), excluding `app-instructions.md` (login and REST boundary prose, not a test). Source: `/Users/rajnishkhatri/Documents/LDATm-subjects/corpora/wordpress-ios-agent-tests/Tests/AgentTests/` [verified]. Titles and the surfaces below are the words in those files [verified]. The sibling `TC###` corpus at `/Users/rajnishkhatri/Documents/LDATm-subjects/corpora/wordpress-mobile-test-cases/` was not used for this prefix: AgentTests is the first corpus named in the subjects study, and its path order is a single order.
+
+  1. `post-editor/custom-post-preserve-publish-statuses.md` — Preserve User-Selected Status When Publishing a Custom Post. Surfaces the steps name: My Site; More; a custom post type entry (the file's example is Books); the new custom post (title); the pre-publish sheet; Post Settings (Visibility set to Private); More Options (Pending Review); the Date row; the confirmation screen.
+  2. `ui-tests/create-blank-page.md` — Create and Publish a Blank Page. Surfaces the steps name: the My Site tab; the create-content bottom sheet (Page); the page template picker (Blank page), when it appears; the page title; Publish; the pre-publish confirmation, when it appears; the confirmation screen.
+  3. `ui-tests/create-scheduled-post.md` — Create a Scheduled Post. Surfaces the steps name: the My Site tab; the create-content bottom sheet (Post), when it appears; the post title; Publish; the pre-publish sheet; the publish date; Schedule; the confirmation screen.
+  4. `ui-tests/featured-image-add-remove.md` — Add and Remove Featured Image. Surfaces the steps name: the My Site tab; the create-content bottom sheet (Post), when it appears; the post title and paragraph block; Post Settings; Set Featured Image (or the featured-image placeholder); the device photo library; Remove or Remove Featured Image.
+  5. `ui-tests/gallery-block.md` — Add a Gallery Block. Surfaces the steps name: the My Site tab; the create-content bottom sheet (Post), when it appears; the post title and paragraph block; the block inserter; the Gallery block; Add Media (or the media picker); the device photo library; the editor (named in the file's verification).
+
+- **0.b Bitwarden census screen list (CQ2 as signed off):** the ten screens signed on 2026-11-14, in that order: self-hosted server setup; login (masked field + reveal toggle); PIN setup; PIN/biometric unlock; vault list; item detail (masked password + copy); item edit; TOTP view (countdown ring); generator; settings/autofill.
+
+- **0.c Frozen decision rules (CQ3–CQ5 as signed off):** funnel pass line: at least ⌈2n/3⌉ of the n authored tests reach three consecutive green replays [estimate]. This registered selection sets n = 5, so the line is at least ⌈10/3⌉ = 4 of those 5 [estimate]. That arithmetic is the signed rule applied to the registered n, not a replay result, and it is indicative only. Per-test stop-loss: 60 human-minutes or 25 US dollars per test, both [estimate], from ADR 0018 §1. Census floor per app: at least 50 touched controls per app [estimate].
 
 ## §1 Toolchain record (R02–R05)
 
