@@ -15,7 +15,7 @@ tags: [sdd, specification, mobile-test-automation, mvp, capability-rehearsal, lo
 
 # Light spec: LDATm MVP capability rehearsal
 
-**Status:** SIGNED 2026-11-14 — human approved AC-0 through AC-R and the task list, including the 2026-11-14 execution model. CQ1–CQ5 are answered individually under §8. R01 is on main. Wave B (R02–R05) may start.
+**Status:** SIGNED 2026-11-14 — human approved AC-0 through AC-R and the task list, including the 2026-11-14 execution model. CQ1–CQ5 are answered individually under §8. R01 and the Wave B toolchain record are on main. M2/M3 proceed on WordPress after the Bitwarden vault-list stop.
 **Mode:** light spec under the **throwaway carve-out** confirmed at the Stage-1 gate (GQ4, [brainstorm §6](../../research/mobile-test-automation-mvp-locator-vision-brainstorm.md)): one spec + task list, no separate plan document, constitution and `check_gate` stay on.
 **Honesty header:** every number this rehearsal produces is **indicative — never ADR 0018 gate-2 evidence**. It measures capability-class analogs of the assumption register's H3, H6, H11 and H13–H20 on open-source subjects; it measures nothing about APP-1 **[gated-on-data: APP-1 export + builds, post gate 1]**.
 **Binding:** `.sdd/binding.toml` — constitution `.cursor/rules/architecture-principles.mdc`; `check_gate = python3 tooling/skill-sync/skill_sync.py check` (green on 2026-11-14, exit 0); `test_gate = <none>`.
