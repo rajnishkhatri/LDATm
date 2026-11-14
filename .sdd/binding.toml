@@ -1,0 +1,23 @@
+# SDD workspace-binding — LDATm
+# Design workspace for mobile-test-automation.
+# test_gate is <none>; check_gate is the skill-sync drift guard.
+# Run check_gate from the repo root.
+
+[binding]
+constitution       = ".cursor/rules/architecture-principles.mdc"
+check_gate         = "python3 tooling/skill-sync/skill_sync.py check"
+test_gate          = "<none>"
+spec_home          = "docs/sdd/specs/"
+plan_home          = "docs/sdd/plans/"
+adr_home           = "docs/architecture/adrs/application/mobile-test-automation/"
+adr_home_sdd_roles = "<none>"
+adr_template       = ".cursor/skills/arch-decide/references/adr-template.md"
+decision_log       = "docs/architecture/log.md"
+adr_waiver_token   = "<none>"
+test_waiver_token  = "<none>"
+breadth_read_tool  = "explore subagent"
+methodology_source = "<none>"
+gate_catalog       = "<none>"
+
+[roots]
+mobile-test-automation = "docs/architecture/"

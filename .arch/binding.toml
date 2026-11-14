@@ -1,0 +1,16 @@
+# ARCH workspace-binding — LDATm
+# Architect-workflow skill family (arch-*).
+# mobile-test-automation publishes under docs/architecture/.
+
+[binding]
+methodology_source = "<none>"
+constitution       = ".cursor/rules/architecture-principles.mdc"
+worksheet_home     = ".arch/worksheets/"
+component_home     = ".arch/components/"
+adr_home           = ".arch/adrs/"
+risk_home          = ".arch/risk/"
+diagram_notation   = "mermaid"
+breadth_read_tool  = "explore subagent"
+
+[roots]
+mobile-test-automation = "docs/architecture/"

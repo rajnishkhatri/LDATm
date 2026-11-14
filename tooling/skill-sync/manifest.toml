@@ -1,0 +1,43 @@
+# skill-sync manifest — source of truth per family; projections are generated.
+# Two entry shapes: families WITH `members` pair <source>/<m>/ <-> <proj>/<m>/
+# per member; member-less families pair <source>/ <-> <proj>/ directly.
+# LDATm workflow bucket only. Pipeline skills are not in this manifest.
+
+[[family]]
+id = "sdd"
+source = "tooling/sdd-skills-bundle"
+members = ["sdd-lifecycle", "sdd-brainstorm", "sdd-spec", "sdd-replan", "sdd-implement", "sdd-converge"]
+projections = [".claude/skills", ".cursor/skills"]
+
+[[family]]
+id = "arch"
+source = ".cursor/skills"
+members = ["arch-lifecycle", "arch-characteristics", "arch-components", "arch-style", "arch-decide", "arch-risk", "arch-validate"]
+projections = [".claude/skills"]
+
+[[family]]
+id = "sdp"
+source = ".cursor/skills"
+members = ["sdp-lifecycle", "sdp-resilience"]
+projections = [".claude/skills"]
+
+[[family]]
+id = "okf"
+source = ".cursor/skills"
+members = ["okf-curator"]
+projections = [".claude/skills"]
+
+[[family]]
+id = "diagrams"
+source = "docs/skills/generating-architecture-diagrams"
+projections = [".cursor/skills/generating-architecture-diagrams", ".claude/skills/generating-architecture-diagrams"]
+
+[[family]]
+id = "role-agents"
+source = "tooling/sdd-roles/kernel/corpus/catalog-projections/claude-code/agents"
+projections = [".claude/agents"]
+
+[[family]]
+id = "kernel-card"
+source = "tooling/sdd-roles/kernel/corpus/catalog-projections/claude-code/skills/sdd-roles"
+projections = [".claude/skills/sdd-roles"]
