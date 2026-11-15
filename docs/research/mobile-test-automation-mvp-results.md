@@ -1,14 +1,14 @@
 ---
 type: analysis
-title: 'LDATm MVP capability rehearsal — results (skeleton, no measurements yet)'
+title: 'LDATm MVP capability rehearsal — results (in progress)'
 description: >-
   Results document for the pre–gate-1 LDATm capability rehearsal (wave-1 bundle
   M2+M3+M1 on WordPress iOS + Bitwarden iOS). §0 was pre-registered on
-  2026-11-14. M-sections are still unmeasured. Every number that
+  2026-11-14. §1, §2 and §3 are recorded; §4–§6 are still open. Every number that
   lands here is indicative, never ADR 0018 gate-2 evidence.
 tags: [mobile-test-automation, mvp, capability-rehearsal, results, locator-vision]
 date: 2026-11-14
-status: §0 pre-registered 2026-11-14; M-sections unmeasured
+status: §0 pre-registered 2026-11-14; §2 and §3 measured 2026-11-15; §4–§6 open
 ---
 
 # LDATm MVP capability rehearsal — results
@@ -58,29 +58,52 @@ Dated 2026-11-14. Written before any labelling or authoring. No M-section below 
 
 ## §2 M2 — blind-spot census (E3 dry run; H3 analog)
 
-*(blocked on §0.a/§0.b)*
+Filled 2026-11-15 by the wave-C writer (R08), after `R06-COMPLETE.json` closed the capture set. §0.a existed before any labelling; §0.b's screens were never captured (shrink below).
 
-- Dump tool, driver version, settings (AC-2.3): —
+- **Dump tool, driver version, settings (AC-2.3):** Appium 3.9.0, XCUITest driver 12.12.4, `Appium-Python-Client` 6.1.6; `screenshotQuality` 0 (lossless WebDriver PNG); iPhone 16 / iOS 18.0 simulator, UDID `55642314-E93F-45CA-AD8C-0690A988F927`; `usePrebuiltWDA` against derived data `toolchains/appium/wda-derived`; subject `WordPress.app` 25.4.2 (`org.wordpress`). Recorded identically in `R06-COMPLETE.json` and every per-screen `meta.json`. **[verified]**
+
+- **Capture inventory (R06 closure, 2026-11-15):** 39 registered screens across the five §0.a flows — **kept 27, recorded-absent 1, prerequisite-not-met 8, stopped-path 3** (`LDATm-subjects/captures/r06-wordpress/R06-COMPLETE.json`; each kept screen holds `page-source.xml` + lossless `screenshot.png` + `meta.json`). **[probed 2026-11-15]** Per flow: flow 1 — 1 kept, 8 prerequisite-not-met (More onward); flow 2 — 5 kept, 1 recorded-absent (the template picker "did not appear before the editor"), 1 stopped-path (confirmation); flow 3 — 7 kept, 1 stopped-path (confirmation after Schedule); flow 4 — 6 kept, 1 stopped-path (remove-featured-image); flow 5 — 8 kept. **[probed 2026-11-15]** *Amended-vocabulary note:* the pre-registered three-state closure vocabulary (kept / recorded-absent / prerequisite-not-met) had no state for a screen stopped under the three-failure rule; the human-approved replan of 2026-11-15 added **stopped-path** as a fourth legal state, and `R06-COMPLETE.json` uses all four. **[verified]** Two byte-identical capture pairs — two registered surfaces over one physical screen — are counted once in the census: `04-featured-image-add-remove/04-post-settings` == `05-set-featured-image`, and `05-gallery-block/05-gallery-block` == `06-add-media`. **[probed 2026-11-15]**
+
+- **R07 scope shrink (Bitwarden):** `R07-SCOPE-SHRINK.md` in the capture tree records, in substance: R05 closed with the vault list unmet — session `f834f5aa-2d83-4c85-8918-96bc6c00a782` ended with `TimeoutException` and an empty UI hierarchy; M2/M3 stay on WordPress; R05 was not retried. No Bitwarden screen was captured and no Bitwarden control was labelled. **[verified]**
+
+- **Stopped paths (recorded, not silent):**
+  1. *The app's final server-write taps error reproducibly over a live tunnel.* Flow 2/07: the single sanctioned attempt reached the final publish tap and the dialog "An error occured / Something went wrong" reappeared (session `c02ef102-154c-4bdd-ba90-71ddc2dddcd3`; no retry). Flow 3/08: the approved re-drive stopped after three failures — the same dialog was visible after each Schedule tap (session `a7945403-c7b3-4234-ae27-74a1912b3c3c`). Flow 4/07: the featured-image upload (also a server write) did not complete within 60 s on a fresh tunnel and the hung sheet was fully reset. Everything client-side up to those taps captured cleanly. **[probed 2026-11-15]**
+  2. *Books on More is prerequisite-not-met, not a census miss.* The local site has public REST post type `book` (label Books, rest base `books`) registered, but WordPress iOS 25.4.2 builds the More list from fixed rows (`postsRow`/`pagesRow`/`mediaRow`/`commentsRow`) in `BlogDetailsViewController` and does not read `blog.postTypes`; no site setting adds the row. Flow 1 from More onward is recorded prerequisite-not-met (8 meta-only records), and the custom-post-type entry appears in no kept tree. **[verified]**
+
+- **Census method (AC-2.1/AC-2.4):** unit = one touched-control interaction (tap, type, or in-app verification locate) that a §0.a flow performs on a kept, visible capture state; each unit hand-labelled against that capture's `page-source.xml` by the committed ladder (accessibility id → text/label → structural → offset+under-tap). Flow 1 contributes no unit (its touched controls lie on the prerequisite-not-met path). The same physical control touched by several flows counts once per flow; the unique-control dedup is reported alongside. Full per-control label table: `LDATm-subjects/captures/r08-census/labels.json` (+ `.csv`) — kept out of this repository per AC-0.4. **[probed 2026-11-15]**
+
 - Shares per app — reachable / offset-only / blind, with binomial interval on blind (AC-2.4):
 
-| App | Controls touched | Reachable | Offset-only | Blind | Blind interval |
+| App | Controls touched | Reachable | Offset-only | Blind | Blind interval (Wilson 95%) |
 |---|---|---|---|---|---|
-| WordPress iOS | — | — | — | — | — |
-| Bitwarden iOS | — | — | — | — | — |
+| WordPress iOS | 34 **[probed 2026-11-15]** | 34 (100%) | 0 (0%) | 0 (0%) | 0–10.2% |
+| Bitwarden iOS | **unmet** — 0 captured (R05 vault-list stop + R07 shrink); nothing labelled, no shares, no interval | — | — | — | — |
 
-- Per-blind-control records (text/icon, glyph px, smaller located parent): —
-- **≤5%-on-both-apps check (AC-2.2):** — *(if yes: "locator-first suffices; the vision tiers are a narrow fallback", and §3 is calibration evidence only)*
+  - Resolving-rung distribution over the 34 units: accessibility id 25, text/label 5, structural 4, offset+under-tap 0. Every kept screen is 100% reachable (per-screen table in `labels.json`). **[probed 2026-11-15]**
+  - **Census floor (CQ5, ≥50 touched controls per app): unmet — shortfall recorded.** The closed kept set yields 34 touch units for WordPress (the stops, the recorded-absent picker and flow 1's prerequisite removed the rest); deduplicated across flows that is ~24 unique physical controls, whose blind interval is 0–13.8% (Wilson 95%). Bitwarden's floor is unmet at zero. **[probed 2026-11-15]**
+
+- **Per-blind-control records (text/icon, glyph px, smaller located parent): none — no touched control in the kept set was blind.** The one pixels-only demand found is verification-side, not locate-side: in flow 5's final editor, *which* image a gallery sub-block renders is not in the tree (the in-block image button is `name=''`/`label=''`), while the gallery block, its three `Image Block. Row N` sub-blocks and the upload `spinner` are all tree-locatable — an expected-pixels assertion (M3-class), not a locate failure. **[probed 2026-11-15]**
+
+- Notable labelling judgements (judgement tagged **[estimate]**, tree facts **[probed 2026-11-15]**):
+  - *Date picker Next Month:* exposed as id `DatePicker.NextMonth` with `accessible=false`; the earlier three-failure stop assumed accessibility id "Next Month" (test-class cause). The corrected re-drive used the real id — flow 3's kept `07-schedule` shows Dec 1, 2026.
+  - *Pre-publish primary button:* id stays `publish` while its visible label flips Publish → Schedule; a text-rung locator must track the label, the id rung must tolerate the mismatch.
+  - *Photo-library cells:* the three newest cells carry the byte-identical name "Photo, November 14, 11:44 AM"; selecting three distinct photos (flow 5) resolves only structurally (index), and the thumbnail pixels are not in the tree.
+  - *Gutenberg paragraph text:* the `XCUIElementTypeTextView` itself is nameless; it is reached via the stable "Paragraph Block. Row N" prefix of its content-dependent ancestor label (text-predicate / structural rung) — labelled reachable, the fragile-label caveat is judgement **[estimate]**.
+  - *Capture-state fidelity:* in the kept editor states the typed title text sits in "Paragraph Block. Row 1" and the `post-title` element reads "Empty"; `post-title` is nonetheless present and id-locatable in every editor tree, and is what the census labels.
+  - *Day cell for the picked date:* the December grid was not captured; "Tuesday, December 1" is labelled from the November grid's identical control template (names computable from the date) **[estimate]**.
+
+- **≤5%-on-both-apps check (AC-2.2): cannot be claimed — Bitwarden is unmeasured** (R05 vault-list stop, R07 shrink), so the pre-registered both-apps condition fails on coverage, not on a measured share. What WordPress alone shows, plainly: 0 of 34 touched controls were blind (point estimate 0%), but the sample is below the 50-control floor and the Wilson 95% upper bound is 10.2% — consistent with "locator-first suffices; the vision tiers are a narrow fallback" on this app class, and too small to assert ≤5% even for WordPress alone. The headline sentence is therefore **not** entered into the record. **[probed 2026-11-15]**
 
 ## §3 M3 — vision-tier determinism calibration (E6 dry run; H6/H13/H14/H17/H18 analogs)
 
 *(zero model calls, zero egress)*
 
-- Template corpus provenance (real WordPress + Bitwarden crops from §2 captures; counts): —
-- Per-template calibrated thresholds + guard bands, text vs icon separated (AC-3.3): —
-- Cross-host evaluation, held-out targets in the `linux/amd64` container — per-target results, look-alikes, disabled states, dark mode (AC-3.1/AC-3.4): —
-- Exact-read stratum (recognition-only, tight crops) with glyph heights; misread rate above/below the 20 px floor (AC-3.5): —
-- Settle probe on the pinned capture path, or the explicit line "pixel settle: unmeasured" (AC-3.2): —
-- Small-sample statement (counts + intervals): —
+- Template corpus provenance (real app crops from §2 captures; counts): **241 crops, WordPress only** (Bitwarden: none — R07 shrink) — icon 45, text 58, disabled 18, look-alike 5, dark-mode 115, per `LDATm-subjects/corpora/r09-wordpress-vision/provenance.json` (final corpus; all 39 registered screens consumed, 10 dark screens). Every crop records its source screen capture under `captures/r06-wordpress/` (light) or `captures/r06-wordpress-darkmode/` (dark); the final audit-repair pass traced all 241/241 crops as recorded; zero synthetic images. The corpus is written solely by the vision worktree's agent (single-writer rule extended after the 2026-11-14 overwrite incident, which that agent detected and rebuilt). **[probed 2026-11-15]**
+- Per-template calibrated thresholds + guard bands, text vs icon separated (AC-3.3): **recorded (R10)**, `r10-thresholds.json` + `r10-calibration-split.json`. 15 calibration targets (6 icon, 9 text) drawn by a results-blind deterministic rule recorded **before any evaluation** (`recorded_before_any_evaluation: true`); the other 88 eligible targets held out entirely. Each template stores its own pass line and guard band — no shared threshold. Methods separated: **icon** = greyscale `TM_CCOEFF_NORMED` at native resolution (pass line one quarter down from self-match toward the best remaining score, fail line one quarter up; the gap is the guard band; icon pass lines 0.862–0.973); **text** = recognition-only confidence on the tight crop where the normalised read must equal the expected accessibility-label string (text pass lines ≈ 0.735–0.750). Two targets failed at calibration itself (thresholds zeroed): `c0048` "Sheet Grabber" (a visual pill, no glyph text) and `c0057` (expected string carries a zero-width space); 13 of 15 clear a measured 0.01 gap. **[probed 2026-11-15]**
+- Cross-host evaluation, held-out targets in the `linux/amd64` container — per-target results, look-alikes, disabled states, dark mode (AC-3.1/AC-3.4): **measured (R11)**, `r11-results.json` + `toolchains/r11-container.log`. Container `ldatm-vision-amd64:r04`: `uname -m` = `x86_64`, startup assertion PASS (`cv2` 4.14.0, intra-op/inter-op threads 1/1), recognition-model hash verified, network **none** — x86_64 userland, CPU emulated on Apple silicon, **not bare-metal**. AC-3.1 failure rule applied, counted per target: **6 PASS / 7 FAIL / 2 NOT-TESTED** of 15 (the two NOT-TESTED, `c0025`/`c0057`, had no visible held-out instance — split presence came from hidden tree elements). **Look-alikes: 421 tests across the 15 templates (30 each for 13 templates, 20 and 11 for two), zero matches at any calibrated threshold; zero off-target false accepts in full-screen scans** (best off-target score 0.66 vs icon pass lines ≥ 0.862). Every FAIL but the Sheet Grabber is a light-template-vs-dark-pixels miss: all 6 dark icon variants missed by wide margins (NCC 0.08–0.53 against pass lines ≥ 0.862), both available fresh-light icon instances hit at NCC ≈ 1.0, and every dark variant of a glyph-text target hit (8/8 across 6 targets). Read plainly: separate per-template thresholds held against every look-alike and off-target surface, and light-calibrated templates find their targets in fresh light captures — but **light icon templates do not transfer to dark mode; dark mode needs its own templates and calibration; text recognition transfers to dark.** All indicative. **[probed 2026-11-15]**
+- Exact-read stratum (recognition-only, tight crops) with glyph heights; misread rate above/below the 20 px floor (AC-3.5): **measured (R11), 284 reads.** Every crop's ink height is ≥ 27 px at this 3× Retina scale, so the sub-20 px stratum is empty — **no data below the floor** (no rate is invented for it). Misread rate at ≥ 20 px: **44/284 = 15.5%**, concentrated in expected strings carrying a zero-width space (14), the Sheet Grabber pill (7), and small caption labels ("Show year picker" 7, "Image caption. Empty" 6, "Learn More…" 4, "Search your library…" 4), plus the two tunnel hostnames; per-row glyph heights are in `r11-results.json`. Note: most of these expected strings are accessibility labels that are not literally painted on screen, so an exact read-back of them cannot succeed — a corpus-construction lesson, not an OCR floor result **[estimate]**. **[probed 2026-11-15]**
+- Settle probe on the pinned capture path, or the explicit line "pixel settle: unmeasured" (AC-3.2): **measured (R12).** Two-frame pixel diff on the pinned path — lossless WebDriver frame (1178×2556 px), both system-chrome bands excluded (status-bar rows 0–177, home-indicator rows 2454–2556) — over 15 runs: two-frame total median 0.136 s, p95 0.140 s, min 0.129 s, max 0.154 s; components per frame-pair: capture median 0.095 s, decode+crop median 0.021 s, diff median 0.020 s; all 15 diffs showed 0 changed pixels on the settled screen. Evidence: `LDATm-subjects/captures/r12-settle-probe/r12-settle-probe.json` (session `c59ef27c-c86b-4788-aae5-acc756f39326`, same AC-2.3 pins). **[probed 2026-11-15]**
+- Small-sample statement (counts + intervals): every per-target rate in `r11-results.json` carries its raw counts and a Wilson 95% interval — e.g. 3 of 3 held-out hits → [0.44, 1.00]; a single-instance stratum at 1 of 1 → [0.21, 1.00]; a dark-icon miss at 0 of 1 → [0.00, 0.79]. Held-out instance counts per target run 1–3, so no per-target rate is treated as more than indicative; the only large-n statements are the look-alike/off-target zero-false-accept counts (421 and the full-screen scans) and the 284-read exact-read stratum. **[probed 2026-11-15]**
 
 ## §4 M1 — authoring + locator-ladder funnel (E4 Appium-arm dry run; H11/H15/H16/H19/H20 analogs)
 
