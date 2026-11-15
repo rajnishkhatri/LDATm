@@ -7,6 +7,12 @@ title: Architecture artifacts — LDATm — bundle log
 
 Chronological history, newest first (ISO-8601). This log is the mobile-test-automation decision record.
 
+- 2026-11-14 — **LDATm MVP capability rehearsal: partial R06 recorded, empty worktrees not merged.** `rehearsal/r06-device-captures` and `rehearsal/r09-vision-corpus` had no repository diff, so they were not merged. Kept captures and the partial vision corpus stay in `LDATm-subjects/`. Results §2–§6 stay empty. The fresh-session handoff is `docs/sdd/plans/mobile-test-automation-mvp-rehearsal.handoff.md`.
+
+- 2026-11-14 — **LDATm MVP capability rehearsal: Books stays off the More menu.** The local site has a public REST post type `book` / Books. WordPress iOS 25.4.2 builds the More rows in `BlogDetailsViewController` and does not list `blog.postTypes` there, so no site setting puts Books on that screen. The one pull-to-refresh still showed only Posts, Pages, Media, Comments, and Site Settings. The Books look was not repeated.
+
+- 2026-11-14 — **LDATm MVP capability rehearsal: R06 remainder replanned.** The blank-page create sheet failed three times on an in-app error dialog, and the local site had no REST custom post type. The human chose to add a Books custom post type on that site, then capture flow 1 from that entry through confirmation, the blank-page confirmation, and flows 3–5. The registered screen list is unchanged. No results section is merged for the partial captures.
+
 - 2026-11-14 — **LDATm MVP capability rehearsal: Wave B toolchain record is on main.** Appium 3.9.0, XCUITest 12.12.4, and Appium-Python-Client 6.1.6 match the pins. WordPress session start on the iPhone 16 / iOS 18.0 simulator was 223.478 s first and 13.875 s warm. The vision venv and the linux/amd64 container passed their startup assertions (`uname -m` = x86_64, emulated on Apple silicon). Bitwarden.app built and vaultwarden answered, and the file-swap checked out, but the vault list was not reached. M2/M3 proceed on WordPress. That stop is the UI step, not the half-day build-or-backend failure in AC-0.3.
 
 - 2026-11-14 — **LDATm MVP capability rehearsal: R01 pre-registration merged to main.** Results §0 lists the first five tracked WordPress AgentTests in path order, the ten signed Bitwarden screens, and the CQ3–CQ5 rules. M-sections stay empty. Wave B (R02–R05) is the next slice. No later wave has started.
