@@ -1,14 +1,15 @@
 ---
 type: analysis
-title: 'LDATm MVP capability rehearsal — results (in progress)'
+title: 'LDATm MVP capability rehearsal — results (closed 2026-11-15)'
 description: >-
   Results document for the pre–gate-1 LDATm capability rehearsal (wave-1 bundle
   M2+M3+M1 on WordPress iOS + Bitwarden iOS). §0 was pre-registered on
-  2026-11-14. §1, §2 and §3 are recorded; §4 is recorded and §5–§6 stay open. Every number that
-  lands here is indicative, never ADR 0018 gate-2 evidence.
+  2026-11-14. §1–§4 are recorded. §5 and §6 were recorded on 2026-11-15, and
+  the document is closed. Every number here is indicative, never ADR 0018
+  gate-2 evidence.
 tags: [mobile-test-automation, mvp, capability-rehearsal, results, locator-vision]
 date: 2026-11-14
-status: §0 pre-registered 2026-11-14; §2 and §3 measured 2026-11-15; §4 recorded 2026-11-15; §5–§6 open
+status: §0 pre-registered 2026-11-14; §2 and §3 measured 2026-11-15; §4 recorded 2026-11-15; §5 and §6 recorded 2026-11-15; document closed
 ---
 
 # LDATm MVP capability rehearsal — results
@@ -154,25 +155,33 @@ Pins checked before measurement matched the machine list: Node v22.14.0, Xcode 1
 
 | Row | What the rehearsal can say | Value / "not measured, because …" | Tag |
 |---|---|---|---|
-| HV1 provisioned subjects | confirmed in use? | — | — |
-| HV2 toolchain in ~half a day | actual install effort | — | — |
-| HV3 corpora usable for authoring | — | — | — |
-| HV4 no bank data touched | hygiene sweep result | — | — |
-| HV5 neither spike nor held work | — | — | — |
-| HV6 proves the capability class (not APP-1) | — | — | — |
-| HV7 "fast" ≈ 1–2 engineering weeks | actual elapsed | — | — |
-| H3 analog — blind band on two app classes | §2 | — | — |
-| H6 analog — same decision, no false match | §3 | — | — |
-| H11 analog — authoring funnel yield | §4 | — | — |
-| H13 analog — settle probe | §3 | — | — |
-| H14 analog — cross-host agreement (x86_64 userland) | §3 | — | — |
-| H15 analog — screenshot cost | §4 | — | — |
-| H16 analog — WebDriverAgent stalls | §4 | — | — |
-| H17 analog — exact-read on tight crops | §3 | — | — |
-| H18 analog — glyph floor | §3 | — | — |
-| H19 analog — one capture source | §4 | — | — |
-| H20 analog — session-start cost | §1/§4 | — | — |
+| HV1 provisioned subjects | confirmed in use? | WordPress iOS was confirmed in use: §1 booted a session on it, §2 labelled its touched controls, and §4 ran the authoring funnel on it. Bitwarden was not confirmed in use as a measured subject: the vault list was not reached, and M2/M3 shrunk to WordPress. | [probed 2026-11-14] for the session and the vault-list stop; [probed 2026-11-15] for the census and the funnel |
+| HV2 toolchain in ~half a day | actual install effort | The install-hour total is not measured, because §1 records the installed pins and does not record hours. The pins were probed on 2026-11-14, the same calendar day as pre-registration. | [verified]; [probed 2026-11-14] |
+| HV3 corpora usable for authoring | pre-registered AgentTests were authored | Four of the five pre-registered AgentTests were authored from the local prose. Test 1 was attempted-and-failed with no script, because WordPress iOS 25.4.2 has no custom-post-type row, and it was not swapped. The sibling TC### corpus was not used. | [probed 2026-11-15]; sibling corpus [verified] |
+| HV4 no bank data touched | hygiene sweep result | No bank data was touched. This close adds no credential, no captured frame, and no UI tree. | [verified] |
+| HV5 neither spike nor held work | spike and held boards left unstarted | This close records the capability rehearsal. The ADR 0018 bank-app spike stays unstarted. Held boards T01-T43 and A01-A45 stay unmarked. | [verified] |
+| HV6 proves the capability class (not APP-1) | capability class on public subjects | These measurements prove the capability class on public subjects and measure nothing about APP-1. They are indicative, never ADR 0018 gate-2 evidence. | [gated-on-data: APP-1 export + builds, post gate 1]; indicative boundary [verified] |
+| HV7 "fast" ≈ 1–2 engineering weeks | actual elapsed | The calendar span this document shows is 2026-11-14 (§0 pre-registration and §1) through 2026-11-15 (§2, §3, and §4). The hour total is not measured, because the results do not contain one. §4 records an R18 elapsed of 39 minutes and per-test human minutes of 4, 25, 15, 40, and 20; those figures are not an engineering-hour total, and this row does not sum them. The brainstorm figure of about 1 to 2 engineering weeks remains an estimate. | calendar span [verified]; hour total [verified]; 39 minutes [probed 2026-11-15]; human minutes [estimate]; brainstorm weeks [estimate] |
+| H3 analog — blind band on two app classes | §2 | Recorded scope shrink: the Bitwarden vault list was not reached, M2 and M3 shrunk to WordPress, and no Bitwarden control was labelled. WordPress: 34 touched controls, reachable 34, offset-only 0, blind 0, Wilson 95% on the blind share 0% to 10.2%. The census floor of at least 50 touched controls per app is unmet, Bitwarden at 0. The ≤5%-on-both-apps headline was not entered. | shrink [verified]; counts [probed 2026-11-15]; floor of at least 50 [estimate] |
+| H6 analog — same decision, no false match | §3 | 6 PASS / 7 FAIL / 2 NOT-TESTED of 15. The 2 NOT-TESTED had no visible held-out instance. Six of the seven fails are light icon templates on dark screens: light icon templates do not transfer to dark mode. The remaining fail is the non-glyph pill. Text recognition on the tested dark variants did transfer (8/8 across 6 targets). 421 look-alike tests, zero matches at any calibrated threshold, and zero off-target false accepts. Bitwarden crops: none (same shrink as H3). | [probed 2026-11-15] |
+| H11 analog — authoring funnel yield | §4 | The pre-registered line is at least 4 of 5. The result is 1 of 5. Gallery-block: 20 consecutive passes. Blank page and scheduled post: 20 of 20 fail, class app; the phone logged remoteAPIUnavailable, and the write never left the device. Featured image: 20 of 20 fail, class environment. Test 1 was attempted-and-failed, with no script, and was not swapped. R18 was FAIL, and the human chose to run D2 anyway. Demand-side share: 0 of 38 authored steps at offset+under-tap. | line [estimate]; counts [probed 2026-11-15]; human decision [verified] |
+| H13 analog — settle probe | §3 | Measured: median 0.136 s, p95 0.140 s, min 0.129 s, max 0.154 s, 15 runs, with 0 changed pixels on the settled screen. Whether the diff adds value over the driver's own waits is not measured, because §3 does not compare the two. | timing [probed 2026-11-15]; comparison with driver waits [verified] |
+| H14 analog — cross-host agreement (x86_64 userland) | §3 | Held-out evaluation ran in the linux/amd64 container (uname -m = x86_64, CPU emulated on Apple silicon, not bare-metal): 6 PASS / 7 FAIL / 2 NOT-TESTED of 15. A paired same-decision count between the macOS host and that container is not measured, because §3 records the container evaluation against host-calibrated thresholds and does not record a second decision on the same crops. | container evaluation [probed 2026-11-15]; paired count [verified] |
+| H15 analog — screenshot cost | §4 | Screenshot medians over the 20 replays: blank page 0.081 s, scheduled post 0.085 s, featured image 0.086 s, gallery 0.085 s. Test 1 had no replay. | [probed 2026-11-15] |
+| H16 analog — WebDriverAgent stalls | §4 | Stall counts, one findElements command at or above 15 s: blank page 0, scheduled post 0, featured image 22, gallery 44. Gallery-block passed 20 of 20 with 44 stalls. §4 classifies no fail as a WebDriverAgent stall. | 15 s line [estimate]; counts [probed 2026-11-15]; cause classes [verified] |
+| H17 analog — exact-read on tight crops | §3 | 284 exact reads, misread 44/284 = 15.5% at or above 20 px. §3 judges that many of those expected strings are accessibility labels that are not painted on screen, a corpus-construction lesson rather than a separate rate. | rate [probed 2026-11-15]; label lesson [estimate] |
+| H18 analog — glyph floor | §3 | The misread rate below 20 px is not measured, because every crop's ink height is at least 27 px and the sub-20 px stratum is empty. No rate is invented for that stratum. The misread rate at or above 20 px is the H17 figure, 44/284 = 15.5%. | [probed 2026-11-15] |
+| H19 analog — one capture source | §4 | One lossless WebDriver source was used: screenshotQuality 0, frames 1178 by 2556, chrome bands excluded (rows 0 to 177 and rows 2454 to 2556). A two-path frame comparison is not measured, because §4 required no pixel comparison for the pass/fail rule. | capture rule [probed 2026-11-15]; two-path comparison [verified] |
+| H20 analog — session-start cost | §1/§4 | §1 first session 223.478 s, warm session 13.875 s. §4 replay session-start medians: blank page 6.825 s (5.754 to 16.411), scheduled post 7.370 s (6.037 to 30.928), featured image 6.866 s (5.837 to 10.392), gallery 7.053 s (6.575 to 10.834). Test 1 had no replay. | §1 [probed 2026-11-14]; §4 [probed 2026-11-15] |
 
 ## §6 Headline findings
 
-*(empty until R17; written last, from the tables above, never ahead of them)*
+Written 2026-11-15 from the §5 table. All numbers below are indicative, never ADR 0018 gate-2 evidence [verified].
+
+The authoring funnel missed its pre-registered line of at least 4 of 5 [estimate]. The result is 1 of 5. Gallery-block had 20 consecutive passes. Blank page and scheduled post failed 20 of 20 in class app: the phone logged remoteAPIUnavailable, and the write never left the device. Featured image failed 20 of 20 in class environment. Test 1 was attempted-and-failed, with no script, and was not swapped. R18 was FAIL, and the human chose to run D2 anyway. The demand-side share was 0 of 38 authored steps at offset+under-tap. Counts [probed 2026-11-15]. The choice to run D2 is the recorded human decision [verified].
+
+The blind-spot census shrunk to WordPress. The Bitwarden vault list was not reached, so M2 and M3 measured WordPress only. WordPress had 34 touched controls and 0 blind, Wilson 95% from 0% to 10.2%. The census floor was unmet. Counts [probed 2026-11-15].
+
+Vision calibration on the WordPress crops returned 6 PASS, 7 FAIL, and 2 NOT-TESTED of 15 targets. Six of the seven fails are light icon templates on dark screens: light icon templates do not transfer to dark mode. Text recognition on the tested dark variants did transfer. Look-alike tests numbered 421, with zero false accepts. Exact-read on 284 tight crops misread 15.5%; many of those expected strings are accessibility labels that are not painted on screen [estimate]. The settle probe measured a median of 0.136 s and a p95 of 0.140 s over 15 runs. Counts [probed 2026-11-15].
+
+These results prove the capability class on public subjects and measure nothing about APP-1 [gated-on-data: APP-1 export + builds, post gate 1].

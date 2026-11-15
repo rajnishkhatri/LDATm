@@ -1,6 +1,6 @@
 # mobile-test-automation-mvp-rehearsal — Tasks
 
-**Status: SIGNED 2026-11-14 — Waves A–C are merged on main: results §0–§3 are recorded, and R06 closed 2026-11-15 (kept 27 / recorded-absent 1 / prerequisite-not-met 8 / stopped-path 3). Remaining: D1 (R13 ∥ R18) → D2 (R14–R16) → E (R17)** of [`mobile-test-automation-mvp-rehearsal.spec.md`](../specs/mobile-test-automation-mvp-rehearsal.spec.md) (light spec, throwaway carve-out; no separate plan document). Task IDs are `R01…R17`; the held boards (`T01–T43`, `A01–A45`) stay untouched and nothing here starts them.
+**Status: DONE 2026-11-15 — the capability-rehearsal board is closed.** This is the board of [`mobile-test-automation-mvp-rehearsal.spec.md`](../specs/mobile-test-automation-mvp-rehearsal.spec.md) (light spec, throwaway carve-out; no separate plan document). Task IDs are `R01…R17`; the held boards (`T01–T43`, `A01–A45`) stay untouched and nothing here starts them.
 
 **Fresh-session handoff (waves D1–E, after the wave-C merge):** [`mobile-test-automation-mvp-rehearsal.handoff.md`](mobile-test-automation-mvp-rehearsal.handoff.md) — rewritten in place 2026-11-15; the 2026-11-14 remainder handoff it replaces is in git history (`f361a68`). R01–R12 are done or closed (R05 vault list unmet, recorded shrink; R06 closed with three stopped-path screens). D2 starts only after R18's outcome is recorded.
 
