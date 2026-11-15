@@ -41,3 +41,8 @@ projections = [".claude/agents"]
 id = "kernel-card"
 source = "tooling/sdd-roles/kernel/corpus/catalog-projections/claude-code/skills/sdd-roles"
 projections = [".claude/skills/sdd-roles"]
+
+[[family]]
+id = "ldatm-authoring"
+source = "tooling/ldatm-authoring-skill"
+projections = [".claude/skills/ldatm-authoring", ".cursor/skills/ldatm-authoring"]
