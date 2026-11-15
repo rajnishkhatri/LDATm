@@ -4,11 +4,11 @@ title: 'LDATm MVP capability rehearsal — results (in progress)'
 description: >-
   Results document for the pre–gate-1 LDATm capability rehearsal (wave-1 bundle
   M2+M3+M1 on WordPress iOS + Bitwarden iOS). §0 was pre-registered on
-  2026-11-14. §1, §2 and §3 are recorded; §4–§6 are still open. Every number that
+  2026-11-14. §1, §2 and §3 are recorded; §4 is recorded and §5–§6 stay open. Every number that
   lands here is indicative, never ADR 0018 gate-2 evidence.
 tags: [mobile-test-automation, mvp, capability-rehearsal, results, locator-vision]
 date: 2026-11-14
-status: §0 pre-registered 2026-11-14; §2 and §3 measured 2026-11-15; §4–§6 open
+status: §0 pre-registered 2026-11-14; §2 and §3 measured 2026-11-15; §4 recorded 2026-11-15; §5–§6 open
 ---
 
 # LDATm MVP capability rehearsal — results
@@ -107,20 +107,48 @@ Filled 2026-11-15 by the wave-C writer (R08), after `R06-COMPLETE.json` closed t
 
 ## §4 M1 — authoring + locator-ladder funnel (E4 Appium-arm dry run; H11/H15/H16/H19/H20 analogs)
 
-*(blocked on §0.a/§0.c)*
+Recorded 2026-11-15. Indicative only. Never ADR 0018 gate-2 evidence.
+
+**R18 outcome, opened as recorded.** FAIL. The publish write is classified **never arrives**. After the canonical URL followed the fresh tunnel host, login worked, two scripted publish taps still showed the error dialog, the phone logged `post-coordinator-post-publish-failed: remoteAPIUnavailable`, Apache saw no app write after login, `debug.log` stayed empty, and `wp_posts` gained no post. Featured-image upload was not run. Elapsed 39 minutes on 2026-11-15. The tunnel was stopped. This is indicative, never ADR 0018 gate-2 evidence. When a replay shows that same phone line and no write leaves the device, the cause class is **app**. A replay that shows a different fact is classified from its own log.
+
+**Human decision, 2026-11-15: run D2 anyway.** Author and replay all five §0.a tests. Tests 2–4 die at their final server-write step and are recorded by cause class. The funnel line fails honestly. Upload limits and `wp-config` were not changed. The Host-following `WP_HOME` / `WP_SITEURL` fix already in the local site was left as it was. A new quick tunnel to `http://127.0.0.1:8888` returned HTTP 200, and `url` / `home` followed that host, before any tap **[probed 2026-11-15]**. The tunnel was stopped after the replay matrix.
+
+Pins checked before measurement matched the machine list: Node v22.14.0, Xcode 16.0 (16A242d), WordPress.app 25.4.2, iPhone 16 / iOS 18.0 UDID `55642314-E93F-45CA-AD8C-0690A988F927`, Appium 3.9.0, XCUITest 12.12.4, Appium-Python-Client 6.1.6, prebuilt WebDriverAgent, `screenshotQuality` 0. No pin deviation **[probed 2026-11-15]**.
 
 **Per-test provenance and funnel (AC-1.4):**
 
 | Test (corpus id) | Agent | Model | Skill commit | Human min | Model spend | Authored? | 3-consec-green? |
 |---|---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — | — |
+| `post-editor/custom-post-preserve-publish-statuses.md` | Cursor coding agent | Grok 4.7 | `9d3409ac3bf0ac34c02625fd726036274234368c` | 4 **[estimate]** | not exposed | no | no |
+| `ui-tests/create-blank-page.md` | Cursor coding agent | Grok 4.7 | `9d3409ac3bf0ac34c02625fd726036274234368c` | 25 **[estimate]** | not exposed | yes | no |
+| `ui-tests/create-scheduled-post.md` | Cursor coding agent | Grok 4.7 | `9d3409ac3bf0ac34c02625fd726036274234368c` | 15 **[estimate]** | not exposed | yes | no |
+| `ui-tests/featured-image-add-remove.md` | Cursor coding agent | Grok 4.7 | `9d3409ac3bf0ac34c02625fd726036274234368c` | 40 **[estimate]** | not exposed | yes | no |
+| `ui-tests/gallery-block.md` | Cursor coding agent | Grok 4.7 | `9d3409ac3bf0ac34c02625fd726036274234368c` | 20 **[estimate]** | not exposed | yes | yes |
 
-- Stop-loss events (AC-1.1, attempted-and-failed, never swapped): —
-- Replay matrix (20× per test from fresh install + ~1 s SQL reset): pass / **amber** / fail per run, cause class per failure (runner/test/data/environment/app) (AC-1.2/AC-1.3/AC-1.5): —
-- Per-step latency, page-source cost, screenshot cost, session starts, WebDriverAgent stalls (AC-1.6): —
-- Capture-rule compliance — one lossless WebDriver source, chrome bands excluded (AC-1.7): —
-- **Funnel yield vs pre-registered pass line (AC-1.8):** —
-- **Demand-side share — steps needing more than structural locators, with raw counts:** —
+- Stop-loss events (AC-1.1, attempted-and-failed, never swapped): no test hit the 60-minute or 25-dollar line. Model spend was not exposed by this session, so no dollar figure is stated. Test 1 was recorded attempted-and-failed without using the clock: a live session (id `7c4e48a3-1619-4f02-9339-f7096d72cfb2`) opened My Site straight onto `Blog Details Table`, whose rows are the fixed set (Posts, Media, Pages, Comments, and the other fixed rows) and do not include Books. The site still serves REST type `book` (HTTP 200, name Books) **[probed 2026-11-15]**. WordPress iOS 25.4.2 builds More from fixed rows and does not list `blog.postTypes`. No script was emitted, so test 1 was not replayed. It was not swapped.
+- Replay matrix (20× per authored test from fresh install + `reset-state.sh`): cause class is recorded on every non-pass run before the yield below is stated (AC-1.2/AC-1.3/AC-1.5). Each replay uninstalled and reinstalled `WordPress.app`, ran `reset-state.sh`, and started a session with `usePrebuiltWDA` and `screenshotQuality` 0. Run-level counts:
+
+  | Test | Pass | Amber runs | Fail | Cause class |
+  |---|---|---|---|---|
+  | create-blank-page | 0 | 0 | 20 | app |
+  | create-scheduled-post | 0 | 0 | 20 | app |
+  | featured-image-add-remove | 0 | 0 | 20 | environment |
+  | gallery-block | 20 | 0 | 0 | — |
+
+  Tests 2 and 3: every confirm tap showed the dialog "Something went wrong" / "An error occured", the phone logged `post-coordinator-post-publish-failed: remoteAPIUnavailable`, and the post-tap Apache window contained no write. Class **app** **[probed 2026-11-15]**. The first attempt at scheduled replay 15 died in the runner on a stale element before a result row was written; the lookup now skips a stale node and retries, and logged runs 15–20 are the completed replays. Test 4: the photo cell was tapped, `CurrentFeaturedImage` did not appear within the 45 s wait **[estimate]**, Apache recorded no request in that window, and the phone log did not contain `post-coordinator-post-publish-failed`. That is not the R18 publish refusal. Class **environment** **[probed 2026-11-15]**. On featured run 6 the photo step resolved `offset+under-tap` (under-tap name `Tags`) instead of the authored structural rung. That step is amber. The run stayed **fail**, because the upload still did not complete; amber is not a separate run in the table. Test 5: 20 passes, including 20 consecutive green replays. The editor showed the paragraph and three gallery images. No test step on a passing run resolved below its authored rung.
+- Per-step latency, page-source cost, screenshot cost, session starts, WebDriverAgent stalls (AC-1.6), medians over the 20 replays **[probed 2026-11-15]**. Latency is the step action. Page-source and screenshot costs are timed separately and the frames are discarded except one representative per test. A stall is one `findElements` command at or above 15 s **[estimate]**; every recorded stall was that command.
+
+  | Test | Session start med (min–max) s | Install med s | SQL reset med s | Page source med / p95 s | Screenshot med s | Stalls |
+  |---|---|---|---|---|---|---|
+  | create-blank-page | 6.825 (5.754–16.411) | 3.952 | 0.532 | 2.007 / 2.691 | 0.081 | 0 |
+  | create-scheduled-post | 7.370 (6.037–30.928) | 4.335 | 0.538 | 2.474 / 5.811 | 0.085 | 0 |
+  | featured-image-add-remove | 6.866 (5.837–10.392) | 3.653 | 0.569 | 2.501 / 3.897 | 0.086 | 22 |
+  | gallery-block | 7.053 (6.575–10.834) | 3.882 | 0.567 | 2.654 / 4.349 | 0.085 | 44 |
+
+  Slow steps, median latency: title entry about 39 s (blank, scheduled) and about 59 s (featured, gallery); scheduled day-cell about 32 s; featured photo wait about 77 s; gallery photo selection about 69 s. The 45 s upload wait inside the featured photo step is an **[estimate]**.
+- Capture-rule compliance — one lossless WebDriver source, chrome bands excluded (AC-1.7): `screenshotQuality` was 0. Each kept frame is a PNG of 1178×2556, the same size as the R12 frame, so the excluded bands stay status-bar rows 0–177 and home-indicator rows 2454–2556. One representative lossless frame per test was kept under the subjects capture tree. Intermediate PNGs were not kept. No pixel comparison was required for the pass/fail rule; the gallery check was the tree label `Image Block. Row 1` after three structural photo taps, and the kept frame shows three images. **[probed 2026-11-15]**
+- **Funnel yield vs pre-registered pass line (AC-1.8):** the line is at least 4 of 5 tests with three consecutive green replays **[estimate]**, from §0.c. The count is **1 of 5**. Gallery-block has 20 consecutive passes. The other four do not: test 1 has no replays, and tests 2–4 have zero passes. The line is not met.
+- **Demand-side share — steps whose authored rung is below structural (offset+under-tap), with raw counts:** 0 of 38 authored steps. By rung: id 29, text 7, structural 2, offset+under-tap 0. The two structural steps are the featured photo cell and the gallery's three-photo selection. Two optional controls did not appear and have no authored rung (the blank-page template picker, and "Add Media" on the gallery sheet). Login setup, which is outside those 38, resolved on the id rung. **[probed 2026-11-15]**
 
 ## §5 Hypothesis closure (AC-R.3 — no row stays silent)
 
