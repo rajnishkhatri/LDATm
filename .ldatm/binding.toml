@@ -1,0 +1,16 @@
+# LDATm pipeline skills — workspace binding for LDATm
+# Mirrors the .sdd/binding.toml contract. Resolved by ldatm-* skills.
+
+[binding]
+subjects_root       = "/Users/rajnishkhatri/Documents/LDATm-subjects"
+runs_dir            = "/Users/rajnishkhatri/Documents/LDATm-subjects/runs"
+helpers_dir         = "tooling/ldatm-skills-bundle/_ldatm"
+python_cmd          = "python3 -B"
+appium_python       = "/Users/rajnishkhatri/Documents/LDATm-subjects/toolchains/appium-venv/bin/python -B"
+vision_python       = "/Users/rajnishkhatri/Documents/LDATm-subjects/toolchains/vision-venv/bin/python -B"
+appium_url          = "http://127.0.0.1:4723"
+wda_derived_data    = "/Users/rajnishkhatri/Documents/LDATm-subjects/toolchains/appium/wda-derived"
+default_platform    = "ios"
+default_run_profile = "single"
+constitution        = ".cursor/rules/architecture-principles.mdc"
+check_gate          = "python3 -B tooling/skill-sync/skill_sync.py check"

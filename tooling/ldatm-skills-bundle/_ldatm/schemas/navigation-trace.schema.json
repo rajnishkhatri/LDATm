@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ldatm://schemas/navigation-trace.schema.json",
+  "title": "LDATm Interactive Resolve Trace",
+  "type": "object",
+  "required": ["schema_version", "run_id", "started_at", "finished_at", "duration_s", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": { "type": "string", "minLength": 3 },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "duration_s": { "type": "number", "minimum": 0 },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "index",
+          "action",
+          "tap_xy",
+          "intent_note",
+          "resolved_rung",
+          "locator",
+          "crop_path",
+          "page_source_path",
+          "screenshot_path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "minimum": 1 },
+          "action": { "enum": ["tap", "type", "scroll", "snapshot"] },
+          "tap_xy": {
+            "type": ["array", "null"],
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "text_input_redacted": { "type": ["string", "null"] },
+          "intent_note": { "type": "string" },
+          "resolved_rung": {
+            "enum": ["id", "text", "structural", "offset+under-tap", "vision_crop", "snapshot_only"]
+          },
+          "locator": { "type": "object" },
+          "crop_path": { "type": ["string", "null"] },
+          "page_source_path": { "type": "string", "minLength": 1 },
+          "screenshot_path": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ Provisioned for Cursor (`.cursor/skills/`) and Claude (`.claude/skills/`, `.clau
 | sdp-* | Resilience-pattern clinic |
 | sdd-roles | Claude role cards (nine agents) plus the kernel card |
 | generating-architecture-diagrams | C4 diagrams (IR → D2 → lint) |
+| ldatm-* | Phase-1 mobile test-automation pipeline (OSS subjects, internal-browser Glance HITL) |
 
 Regenerate projections from sources:
 

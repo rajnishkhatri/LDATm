@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ldatm://schemas/intake.schema.json",
+  "title": "LDATm Intake Manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "started_at",
+    "finished_at",
+    "duration_s",
+    "test_source",
+    "target",
+    "credentials",
+    "run_profile",
+    "policies",
+    "approval",
+    "provision"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": { "type": "string", "minLength": 3 },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "duration_s": { "type": "number", "minimum": 0 },
+    "test_source": {
+      "type": "object",
+      "required": ["kind", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["prose"] },
+        "path": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["platform", "app_path", "device_name", "udid", "platform_version", "appium_url"],
+      "additionalProperties": false,
+      "properties": {
+        "platform": { "enum": ["ios", "android"] },
+        "app_path": { "type": "string", "minLength": 1 },
+        "device_name": { "type": "string", "minLength": 1 },
+        "udid": { "type": "string" },
+        "platform_version": { "type": "string", "minLength": 1 },
+        "appium_url": { "type": "string", "minLength": 1 },
+        "reset_script": { "type": ["string", "null"] }
+      }
+    },
+    "credentials": {
+      "type": "object",
+      "required": ["env_path", "keys_present"],
+      "additionalProperties": false,
+      "properties": {
+        "env_path": { "type": "string" },
+        "keys_present": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "run_profile": { "enum": ["single", "rehearsal"] },
+    "want_resolve_walkthrough": { "type": "boolean" },
+    "policies": {
+      "type": "object",
+      "required": [
+        "on_subject_unreachable",
+        "on_unlocated_step",
+        "on_weaker_rung",
+        "stop_loss_minutes",
+        "stop_loss_usd"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "on_subject_unreachable": { "enum": ["stop", "ask"] },
+        "on_unlocated_step": { "enum": ["resolve_studio", "abort"] },
+        "on_weaker_rung": { "enum": ["amber_continue", "stop"] },
+        "stop_loss_minutes": { "type": "number", "minimum": 1 },
+        "stop_loss_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "required": ["approved_by", "approved_at", "channel"],
+      "additionalProperties": false,
+      "properties": {
+        "approved_by": { "const": "hitl" },
+        "approved_at": { "type": "string", "format": "date-time" },
+        "channel": { "enum": ["http_post", "chat_json_paste", "resume"] }
+      }
+    },
+    "provision": {
+      "type": "object",
+      "required": ["status", "pins_verified", "pin_deviations", "session_boot_s"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["pending", "ready", "deferred_android", "failed"] },
+        "pins_verified": { "type": "boolean" },
+        "pin_deviations": { "type": "array", "items": { "type": "string" } },
+        "session_boot_s": { "type": ["number", "null"] },
+        "session_id": { "type": ["string", "null"] },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

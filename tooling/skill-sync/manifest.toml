@@ -46,3 +46,9 @@ projections = [".claude/skills/sdd-roles"]
 id = "ldatm-authoring"
 source = "tooling/ldatm-authoring-skill"
 projections = [".claude/skills/ldatm-authoring", ".cursor/skills/ldatm-authoring"]
+
+[[family]]
+id = "ldatm"
+source = "tooling/ldatm-skills-bundle"
+members = ["ldatm-lifecycle", "ldatm-intake", "ldatm-resolve", "ldatm-author", "ldatm-replay", "ldatm-report"]
+projections = [".claude/skills", ".cursor/skills"]

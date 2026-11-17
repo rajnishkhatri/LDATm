@@ -1,0 +1,27 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ldatm-hitl",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-B", "tooling/ldatm-skills-bundle/_ldatm/intake_form.py", "serve"],
+      "port": 54710,
+      "autoPort": true,
+      "autoVerify": false,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    },
+    {
+      "name": "ldatm-resolve",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-B", "tooling/ldatm-skills-bundle/_ldatm/resolve_studio.py", "serve"],
+      "port": 54711,
+      "autoPort": true,
+      "autoVerify": false,
+      "env": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  ]
+}

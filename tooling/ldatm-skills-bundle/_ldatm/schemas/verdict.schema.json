@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ldatm://schemas/verdict.schema.json",
+  "title": "LDATm Pipeline Verdict Report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "test_id",
+    "run_profile",
+    "started_at",
+    "finished_at",
+    "duration_s",
+    "verdict",
+    "runs_executed",
+    "pass_count",
+    "amber_count",
+    "fail_count",
+    "pass_rate_pct",
+    "fail_rate_pct",
+    "three_consecutive_green",
+    "cause_breakdown",
+    "rung_breakdown",
+    "stage_durations_s",
+    "provenance"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "run_id": { "type": "string", "minLength": 3 },
+    "test_id": { "type": "string", "minLength": 1 },
+    "run_profile": { "enum": ["single", "rehearsal"] },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "duration_s": { "type": "number", "minimum": 0 },
+    "verdict": { "enum": ["PASS", "AMBER", "FAIL"] },
+    "runs_executed": { "type": "integer", "minimum": 0 },
+    "pass_count": { "type": "integer", "minimum": 0 },
+    "amber_count": { "type": "integer", "minimum": 0 },
+    "fail_count": { "type": "integer", "minimum": 0 },
+    "pass_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+    "fail_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+    "three_consecutive_green": { "type": "boolean" },
+    "cause_breakdown": {
+      "type": "object",
+      "required": ["runner", "test", "data", "environment", "app"],
+      "additionalProperties": false,
+      "properties": {
+        "runner": { "type": "integer", "minimum": 0 },
+        "test": { "type": "integer", "minimum": 0 },
+        "data": { "type": "integer", "minimum": 0 },
+        "environment": { "type": "integer", "minimum": 0 },
+        "app": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "rung_breakdown": {
+      "type": "object",
+      "required": ["id", "text", "structural", "offset+under-tap", "vision_crop"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "text": { "type": "integer", "minimum": 0 },
+        "structural": { "type": "integer", "minimum": 0 },
+        "offset+under-tap": { "type": "integer", "minimum": 0 },
+        "vision_crop": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "stage_durations_s": {
+      "type": "object",
+      "required": [
+        "intake",
+        "resolve",
+        "author",
+        "replay_total",
+        "replay_avg_per_run",
+        "report",
+        "pipeline_total"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "intake": { "type": ["number", "null"] },
+        "resolve": { "type": ["number", "null"] },
+        "author": { "type": ["number", "null"] },
+        "replay_total": { "type": ["number", "null"] },
+        "replay_avg_per_run": { "type": ["number", "null"] },
+        "report": { "type": ["number", "null"] },
+        "pipeline_total": { "type": "number", "minimum": 0 }
+      }
+    },
+    "latency_medians_s": { "type": "object" },
+    "provenance": {
+      "type": "object",
+      "required": ["agent", "model", "skill_commit"],
+      "additionalProperties": false,
+      "properties": {
+        "agent": { "type": "string" },
+        "model": { "type": "string" },
+        "skill_commit": { "type": "string" }
+      }
+    }
+  }
+}

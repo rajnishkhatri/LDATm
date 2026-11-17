@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""schema_check — stdlib validator for LDATm stage artifacts (P01).
+
+Usage:
+  python3 -B tooling/ldatm-skills-bundle/_ldatm/schema_check.py check <kind> <json-path>
+  python3 -B tooling/ldatm-skills-bundle/_ldatm/schema_check.py selftest
+
+Kinds: intake | navigation-trace | verdict
+Stdlib only; zero third-party packages.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+from pathlib import Path
+
+from datetime import datetime
+
+SCHEMAS_DIR = Path(__file__).resolve().parent / "schemas"
+
+
+def _matches_type(val: object, t: str) -> bool:
+    if t == "null":
+        return val is None
+    if t == "boolean":
+        return isinstance(val, bool)
+    if t == "integer":
+        return isinstance(val, int) and not isinstance(val, bool)
+    if t == "number":
+        return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if t == "string":
+        return isinstance(val, str)
+    if t == "array":
+        return isinstance(val, list)
+    if t == "object":
+        return isinstance(val, dict)
+    return True
+
+
+def _check_schema(schema: dict, val: object, path: str, errs: list[str]) -> None:
+    if "const" in schema and val != schema["const"]:
+        errs.append(f"{path}: expected const {schema['const']!r}, got {val!r}")
+        return
+    if "enum" in schema and val not in schema["enum"]:
+        errs.append(f"{path}: {val!r} not in {schema['enum']!r}")
+        return
+    if "type" in schema:
+        types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(_matches_type(val, t) for t in types):
+            errs.append(f"{path}: expected type {types}, got {type(val).__name__}")
+            return
+    if isinstance(val, str):
+        if "minLength" in schema and len(val) < schema["minLength"]:
+            errs.append(f"{path}: string length < {schema['minLength']}")
+        if schema.get("format") == "date-time":
+            try:
+                datetime.fromisoformat(val.replace("Z", "+00:00"))
+            except ValueError:
+                errs.append(f"{path}: invalid ISO-8601 date-time {val!r}")
+    elif isinstance(val, (int, float)) and not isinstance(val, bool):
+        if "minimum" in schema and val < schema["minimum"]:
+            errs.append(f"{path}: {val} < minimum {schema['minimum']}")
+        if "maximum" in schema and val > schema["maximum"]:
+            errs.append(f"{path}: {val} > maximum {schema['maximum']}")
+    elif isinstance(val, list):
+        if "minItems" in schema and len(val) < schema["minItems"]:
+            errs.append(f"{path}: array length {len(val)} < minItems {schema['minItems']}")
+        if "maxItems" in schema and len(val) > schema["maxItems"]:
+            errs.append(f"{path}: array length {len(val)} > maxItems {schema['maxItems']}")
+        if "items" in schema:
+            for idx, item in enumerate(val):
+                _check_schema(schema["items"], item, f"{path}[{idx}]", errs)
+    elif isinstance(val, dict):
+        for req in schema.get("required", []):
+            if req not in val:
+                errs.append(f"{path}: missing required key {req!r}")
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and props:
+            for k in val:
+                if k not in props:
+                    errs.append(f"{path}: unexpected property {k!r}")
+        for k, sub in props.items():
+            if k in val:
+                _check_schema(sub, val[k], f"{path}.{k}", errs)
+
+
+def validate_payload(kind: str, data: object) -> list[str]:
+    schema_path = SCHEMAS_DIR / f"{kind}.schema.json"
+    if not schema_path.is_file():
+        return [f"unknown schema kind: {kind!r}"]
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    errs: list[str] = []
+    _check_schema(schema, data, "$", errs)
+    if errs or not isinstance(data, dict):
+        return errs
+
+    # Domain invariants beyond structural JSON Schema:
+    if kind == "verdict":
+        total = data["pass_count"] + data["amber_count"] + data["fail_count"]
+        if total != data["runs_executed"]:
+            errs.append(
+                f"$.runs_executed ({data['runs_executed']}) != pass+amber+fail ({total})"
+            )
+        if data["run_profile"] == "single" and data["verdict"] == "PASS":
+            if data["pass_count"] < 1 or data["amber_count"] > 0 or data["fail_count"] > 0:
+                errs.append("AC-4.1/4.3: single profile PASS requires 1 pass and 0 amber/fail")
+        if data["run_profile"] == "rehearsal" and data["verdict"] == "PASS":
+            if not data["three_consecutive_green"]:
+                errs.append("AC-4.1/4.3: rehearsal profile PASS requires three_consecutive_green=true")
+        if data["pass_count"] == 0 and data["verdict"] == "PASS":
+            errs.append("AC-4.1: verdict cannot be PASS when pass_count == 0")
+    return errs
+
+
+def sample_intake() -> dict:
+    return {
+        "schema_version": "1.0",
+        "run_id": "run-20261117-001",
+        "started_at": "2026-11-17T18:00:00Z",
+        "finished_at": "2026-11-17T18:00:12Z",
+        "duration_s": 12.0,
+        "test_source": {"kind": "prose", "path": "/tmp/gallery-block.md", "title": "Add a Gallery Block"},
+        "target": {
+            "platform": "ios",
+            "app_path": "/tmp/WordPress.app",
+            "device_name": "iPhone 16",
+            "udid": "55642314-E93F-45CA-AD8C-0690A988F927",
+            "platform_version": "18.0",
+            "appium_url": "http://127.0.0.1:4723",
+            "reset_script": "/tmp/reset-state.sh",
+        },
+        "credentials": {
+            "env_path": "/tmp/.env",
+            "keys_present": ["WP_ADMIN_USER", "WP_ADMIN_PASS"],
+        },
+        "run_profile": "single",
+        "want_resolve_walkthrough": False,
+        "policies": {
+            "on_subject_unreachable": "stop",
+            "on_unlocated_step": "resolve_studio",
+            "on_weaker_rung": "amber_continue",
+            "stop_loss_minutes": 60,
+            "stop_loss_usd": 25,
+        },
+        "approval": {
+            "approved_by": "hitl",
+            "approved_at": "2026-11-17T18:00:05Z",
+            "channel": "http_post",
+        },
+        "provision": {
+            "status": "ready",
+            "pins_verified": True,
+            "pin_deviations": [],
+            "session_boot_s": 6.8,
+            "session_id": "sess-1",
+            "notes": "",
+        },
+    }
+
+
+def sample_trace() -> dict:
+    return {
+        "schema_version": "1.0",
+        "run_id": "run-20261117-001",
+        "started_at": "2026-11-17T18:01:00Z",
+        "finished_at": "2026-11-17T18:01:25Z",
+        "duration_s": 25.0,
+        "steps": [
+            {
+                "index": 1,
+                "action": "tap",
+                "tap_xy": [349.0, 774.0],
+                "text_input_redacted": None,
+                "intent_note": "open create sheet",
+                "resolved_rung": "id",
+                "locator": {"id": "floatingCreateButton"},
+                "crop_path": None,
+                "page_source_path": "/tmp/step-01.xml",
+                "screenshot_path": "/tmp/step-01.png",
+            }
+        ],
+    }
+
+
+def sample_verdict() -> dict:
+    return {
+        "schema_version": "1.0",
+        "run_id": "run-20261117-001",
+        "test_id": "ui-tests/gallery-block.md",
+        "run_profile": "single",
+        "started_at": "2026-11-17T18:05:00Z",
+        "finished_at": "2026-11-17T18:05:01Z",
+        "duration_s": 1.0,
+        "verdict": "PASS",
+        "runs_executed": 1,
+        "pass_count": 1,
+        "amber_count": 0,
+        "fail_count": 0,
+        "pass_rate_pct": 100.0,
+        "fail_rate_pct": 0.0,
+        "three_consecutive_green": False,
+        "cause_breakdown": {"runner": 0, "test": 0, "data": 0, "environment": 0, "app": 0},
+        "rung_breakdown": {"id": 8, "text": 2, "structural": 1, "offset+under-tap": 0, "vision_crop": 0},
+        "stage_durations_s": {
+            "intake": 12.0,
+            "resolve": None,
+            "author": 45.2,
+            "replay_total": 82.4,
+            "replay_avg_per_run": 82.4,
+            "report": 1.0,
+            "pipeline_total": 140.6,
+        },
+        "latency_medians_s": {"session_start_s": 6.9, "screenshot_s": 0.085},
+        "provenance": {"agent": "cursor", "model": "gemini-4-carbon", "skill_commit": "abc1234"},
+    }
+
+
+def run_selftest() -> int:
+    failures: list[str] = []
+
+    def expect(cond: bool, msg: str) -> None:
+        if not cond:
+            failures.append(msg)
+
+    for name in ("intake", "navigation-trace", "verdict"):
+        sp = SCHEMAS_DIR / f"{name}.schema.json"
+        expect(sp.is_file(), f"missing schema file {sp.name}")
+
+    expect(validate_payload("intake", sample_intake()) == [], "valid intake rejected")
+    expect(validate_payload("navigation-trace", sample_trace()) == [], "valid trace rejected")
+    expect(validate_payload("verdict", sample_verdict()) == [], "valid verdict rejected")
+
+    bad_approver = copy.deepcopy(sample_intake())
+    bad_approver["approval"]["approved_by"] = "agent"
+    expect(bool(validate_payload("intake", bad_approver)), "agent self-approval was not rejected (AC-0.3)")
+
+    secret_leak = copy.deepcopy(sample_intake())
+    secret_leak["credentials"]["values"] = {"WP_ADMIN_PASS": "hunter2"}
+    expect(bool(validate_payload("intake", secret_leak)), "raw secret dict in credentials was not rejected (AC-1.5)")
+
+    missing_ts = copy.deepcopy(sample_trace())
+    del missing_ts["started_at"]
+    expect(bool(validate_payload("navigation-trace", missing_ts)), "missing started_at was not rejected (AC-5.2)")
+
+    amber_pass = copy.deepcopy(sample_verdict())
+    amber_pass["amber_count"] = 1
+    amber_pass["pass_count"] = 0
+    amber_pass["verdict"] = "PASS"
+    expect(bool(validate_payload("verdict", amber_pass)), "amber run marked PASS was not rejected (AC-4.1)")
+
+    if failures:
+        for f in failures:
+            print(f"[FAIL] {f}")
+        print(f"selftest: FAIL ({len(failures)} failures)")
+        return 2
+    print("selftest: PASS (all schema & invariant checks green)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("kind", choices=["intake", "navigation-trace", "verdict"])
+    c.add_argument("path")
+    sub.add_parser("selftest")
+    args = ap.parse_args(argv)
+    if args.cmd == "selftest":
+        return run_selftest()
+    data = json.loads(Path(args.path).read_text(encoding="utf-8"))
+    errs = validate_payload(args.kind, data)
+    if errs:
+        for e in errs:
+            sys.stderr.write(f"INVALID {args.kind}: {e}\n")
+        return 2
+    print(f"OK {args.kind}: {args.path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

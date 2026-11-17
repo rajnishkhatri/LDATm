@@ -1,0 +1,19 @@
+# LDATm pipeline skills — workspace-binding TEMPLATE
+#
+# Copy to `.ldatm/binding.toml` at your workspace root and replace every `<fill>`
+# with real values (or `<none>` where unavailable). See `binding.schema.md` and
+# `FIRST_RUN.md`.
+
+[binding]
+subjects_root       = "<fill>"   # external gitless dir holding binaries, .env, runs
+runs_dir            = "<fill>"   # e.g. <subjects_root>/runs
+helpers_dir         = "tooling/ldatm-skills-bundle/_ldatm"
+python_cmd          = "python3 -B"
+appium_python       = "<fill>"   # venv python with Appium-Python-Client, or <none>
+vision_python       = "<fill>"   # venv python with rapidocr/cv2/onnxruntime, or <none>
+appium_url          = "http://127.0.0.1:4723"
+wda_derived_data    = "<fill>"   # prebuilt WDA derivedData path, or <none>
+default_platform    = "ios"      # ios | android
+default_run_profile = "single"   # single (1x) | rehearsal (20x)
+constitution        = "<fill>"   # e.g. AGENTS.md or .cursor/rules/architecture-principles.mdc
+check_gate          = "<fill>"   # e.g. python3 -B tooling/skill-sync/skill_sync.py check
