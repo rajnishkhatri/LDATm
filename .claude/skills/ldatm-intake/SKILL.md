@@ -77,6 +77,9 @@ Immediately run one blocking shell wait:
   ```bash
   {{python_cmd}} {{helpers_dir}}/intake_form.py apply-json --run-dir "<run_dir>" --json '<pasted-json>'
   ```
+  The pasted JSON must still carry the form's `csrf_token`. `apply-json` rejects a
+  payload that does not match the token minted when the Glance form was served.
+  Do not invent that token.
 
 ### Step 4 — Provision (verify pins & warm Appium session)
 
@@ -92,5 +95,9 @@ Only after `intake.json` exists and validates:
   to `ldatm-resolve` (if `want_resolve_walkthrough == true`) or `ldatm-author` (when
   running under `ldatm-lifecycle`).
 - If `provision.status == "deferred_android"`: report the clean Phase-1 deferral and stop.
+  Phase 1 records that status for every Android intake, including when
+  `appium-uiautomator2-driver` is installed and when `--skip-boot` is passed. It does
+  not run the iOS pin check or an XCUITest boot.
 - If `provision.status == "failed"`: report the recorded failure note without swapping
-  the target app (AC-1.3).
+  the target app (AC-1.3). When `policies.on_subject_unreachable` is `ask`, a one-click
+  page offers **Retry boot once** or **Stop**; do not click it for the human.

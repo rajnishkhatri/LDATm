@@ -44,6 +44,7 @@ PIN_EXPECTATIONS = {
     "xcuitest": "12.12.4",
     "Appium-Python-Client": "6.1.6",
 }
+GLANCE_TOKEN_NAME = "glance-csrf.token"
 
 
 def utc_now() -> str:
@@ -70,7 +71,11 @@ def parse_env_file(env_path: Path) -> dict[str, str]:
 
 
 def write_env_mode600(env_path: Path, updates: dict[str, str]) -> list[str]:
-    """Merge non-empty updates into env_path and chmod 0600 (AC-1.5)."""
+    """Merge non-empty updates into env_path and chmod 0600 (AC-1.5).
+
+    The file is created at mode 0600 before it is visible at env_path, so a
+    rejected caller never observes a world-readable intermediate.
+    """
     existing = parse_env_file(env_path)
     for k, v in updates.items():
         key = k.strip()
@@ -81,10 +86,52 @@ def write_env_mode600(env_path: Path, updates: dict[str, str]) -> list[str]:
         elif key not in existing:
             existing[key] = ""
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{k}={v}" for k, v in existing.items()]
-    env_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    payload = ("\n".join(f"{k}={v}" for k, v in existing.items()) + ("\n" if existing else "")).encode("utf-8")
+    tmp = env_path.with_name(env_path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        os.write(fd, payload)
+    finally:
+        os.close(fd)
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    os.replace(tmp, env_path)
     os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
     return list(existing.keys())
+
+
+def _tokens_match(supplied: str, expected: str) -> bool:
+    if not supplied or not expected or len(supplied) != len(expected):
+        return False
+    return secrets.compare_digest(supplied, expected)
+
+
+def _write_secret_file(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+
+
+def subjects_root_from_preflight(preflight: dict) -> Path:
+    raw = preflight.get("subjects_root")
+    if isinstance(raw, str) and raw.strip():
+        return Path(raw).expanduser().resolve()
+    run_dir = Path(preflight["run_dir"]).expanduser().resolve()
+    if run_dir.parent.name == "runs":
+        return run_dir.parent.parent
+    raise ValueError("subjects_root is not recorded on this preflight; run preflight again")
+
+
+def confine_to_subjects(path: Path, subjects_root: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    try:
+        resolved.relative_to(subjects_root)
+    except ValueError as exc:
+        raise ValueError(f"env_path must stay inside the subjects workspace ({subjects_root})") from exc
+    return resolved
 
 
 def discover_subjects(subjects_root: Path) -> dict:
@@ -174,6 +221,14 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     runs_dir = Path(args.runs_dir).expanduser().resolve() if args.runs_dir else (subjects_root / "runs")
     run_dir = Path(args.run_dir).expanduser().resolve() if args.run_dir else (runs_dir / run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
+    # A new preflight is a new Glance cycle. An older intake.json must not
+    # satisfy wait.
+    stale_intake = run_dir / "intake.json"
+    if stale_intake.is_file():
+        stale_intake.unlink()
+    stale_token = run_dir / GLANCE_TOKEN_NAME
+    if stale_token.is_file():
+        stale_token.unlink()
 
     started_at = utc_now()
     disc = discover_subjects(subjects_root)
@@ -203,6 +258,7 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     preflight = {
         "run_id": run_id,
         "run_dir": str(run_dir),
+        "subjects_root": str(subjects_root),
         "started_at": started_at,
         "discovered": disc,
         "defaults": {
@@ -396,7 +452,13 @@ def render_glance_html(preflight: dict, csrf_token: str) -> str:
           </select>
         </label>
       </div>
-      <input type="hidden" name="on_subject_unreachable" value="{html.escape(d['on_subject_unreachable'])}">
+      <label class="field">
+        <span>If the subject cannot boot</span>
+        <select name="on_subject_unreachable">
+          <option value="stop"{' selected' if d['on_subject_unreachable'] == 'stop' else ''}>Stop and record failed</option>
+          <option value="ask"{' selected' if d['on_subject_unreachable'] == 'ask' else ''}>Ask — one click to retry or stop</option>
+        </select>
+      </label>
       <input type="hidden" name="appium_url" value="{html.escape(d['appium_url'])}">
       <input type="hidden" name="reset_script" value="{html.escape(d['reset_script'] or '')}">
       <input type="hidden" name="stop_loss_minutes" value="{d['stop_loss_minutes']}">
@@ -487,7 +549,6 @@ document.getElementById('intakeForm').addEventListener('submit', async (ev) => {
 }});
 async function copyFallbackJson() {{
   const payload = collectFormObject(false);
-  delete payload.csrf_token;
   const text = JSON.stringify(payload, null, 2);
   await navigator.clipboard.writeText(text);
   document.getElementById('status').textContent = 'Copied redacted intake JSON to clipboard — paste it into chat.';
@@ -498,10 +559,23 @@ async function copyFallbackJson() {{
 
 
 def build_intake_manifest(preflight: dict, sub: dict, channel: str) -> dict:
-    env_path = Path(sub["env_path"]).expanduser()
+    subjects_root = subjects_root_from_preflight(preflight)
+    env_path = confine_to_subjects(Path(str(sub.get("env_path") or "")), subjects_root)
     env_updates = sub.get("env_updates") or {}
-    if env_updates or not env_path.is_file():
-        keys_present = write_env_mode600(env_path, env_updates)
+    if not isinstance(env_updates, dict):
+        raise ValueError("env_updates must be an object")
+    will_write_env = bool(env_updates) or not env_path.is_file()
+    if will_write_env:
+        preview = parse_env_file(env_path)
+        for key, value in env_updates.items():
+            name = str(key).strip()
+            if not name:
+                continue
+            if value != "":
+                preview[name] = str(value)
+            elif name not in preview:
+                preview[name] = ""
+        keys_present = list(preview.keys())
     else:
         keys_present = list(parse_env_file(env_path).keys()) or list(sub.get("keys_present", []))
 
@@ -558,6 +632,10 @@ def build_intake_manifest(preflight: dict, sub: dict, channel: str) -> dict:
     errs = validate_payload("intake", manifest)
     if errs:
         raise ValueError("; ".join(errs))
+    if will_write_env:
+        manifest["credentials"]["keys_present"] = write_env_mode600(
+            env_path, {str(k): "" if v is None else str(v) for k, v in env_updates.items()}
+        )
     return manifest
 
 
@@ -577,6 +655,7 @@ def make_server(run_dir: Path, port: int) -> tuple[http.server.HTTPServer, str]:
         raise FileNotFoundError(f"preflight.json missing in {run_dir}; run preflight first.")
     preflight = json.loads(preflight_path.read_text(encoding="utf-8"))
     csrf_token = secrets.token_urlsafe(24)
+    _write_secret_file(run_dir / GLANCE_TOKEN_NAME, csrf_token + "\n")
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
@@ -709,7 +788,19 @@ def cmd_apply_json(args: argparse.Namespace) -> int:
     preflight = json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))
     raw = Path(args.json).read_text(encoding="utf-8") if Path(args.json).is_file() else args.json
     sub = json.loads(raw)
-    manifest = build_intake_manifest(preflight, sub, channel="chat_json_paste")
+    token_path = run_dir / GLANCE_TOKEN_NAME
+    if not token_path.is_file():
+        sys.stderr.write("ERROR (AC-0.3): open the Glance form before apply-json\n")
+        return 2
+    expected = token_path.read_text(encoding="utf-8").strip()
+    if not _tokens_match(str(sub.get("csrf_token") or ""), expected):
+        sys.stderr.write("ERROR (AC-0.3): apply-json csrf_token does not match the Glance form\n")
+        return 2
+    try:
+        manifest = build_intake_manifest(preflight, sub, channel="chat_json_paste")
+    except ValueError as exc:
+        sys.stderr.write(f"ERROR: {exc}\n")
+        return 2
     intake_path = run_dir / "intake.json"
     intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": "approved", "run_id": manifest["run_id"], "intake_path": str(intake_path)}))
@@ -790,6 +881,143 @@ def ensure_appium_listening(subjects_root: Path, appium_url: str) -> bool:
     return False
 
 
+def _write_intake(intake_path: Path, manifest: dict) -> None:
+    intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def _mark_failed(manifest: dict, notes: str, pins_ok: bool, deviations: list[str]) -> None:
+    manifest["provision"] = {
+        "status": "failed",
+        "pins_verified": pins_ok,
+        "pin_deviations": deviations,
+        "session_boot_s": None,
+        "session_id": None,
+        "notes": notes[:300],
+    }
+
+
+def serve_unreachable_choice(run_dir: Path) -> str:
+    """One-click retry-or-stop page. Returns 'retry' or 'stop'. Does not change the target."""
+    token = secrets.token_urlsafe(24)
+    chosen: dict[str, str] = {}
+
+    class ChoiceHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def _send(self, code: int, body: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Subject unreachable</title></head>
+<body>
+<p>The subject did not boot. The recorded target is unchanged.</p>
+<input type="hidden" name="csrf_token" value="{html.escape(token)}">
+<button type="button" id="stopBtn">Stop</button>
+<button type="button" id="retryBtn">Retry boot once</button>
+<p id="msg"></p>
+<script>
+const CSRF = {json.dumps(token)};
+async function choose(choice) {{
+  const res = await fetch('/', {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ csrf_token: CSRF, choice: choice }})
+  }});
+  document.getElementById('msg').textContent = res.ok
+    ? (choice === 'retry' ? 'Retrying boot once.' : 'Stopped. Target unchanged.')
+    : 'Choice was rejected.';
+}}
+document.getElementById('stopBtn').addEventListener('click', () => choose('stop'));
+document.getElementById('retryBtn').addEventListener('click', () => choose('retry'));
+</script>
+</body></html>"""
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                self._send(400, b'{"error":"invalid_json"}', "application/json")
+                return
+            if not _tokens_match(str(body.get("csrf_token") or ""), token):
+                self._send(403, b'{"error":"csrf_token_mismatch"}', "application/json")
+                return
+            choice = body.get("choice")
+            if choice not in ("stop", "retry"):
+                self._send(400, b'{"error":"choice_required"}', "application/json")
+                return
+            chosen["choice"] = str(choice)
+            self._send(200, json.dumps({"choice": choice}).encode("utf-8"), "application/json")
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), ChoiceHandler)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+    (run_dir / "unreachable-choice.json").write_text(json.dumps({"url": url}) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "unreachable_ask", "url": url}), flush=True)
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+    return chosen.get("choice", "stop")
+
+
+def _boot_ios_session(subjects_root: Path, manifest: dict) -> tuple[dict | None, str]:
+    """Return (boot_info, "") on success, or (None, named failure) without raising."""
+    venv_py = subjects_root / "toolchains" / "appium-venv" / "bin" / "python"
+    if not venv_py.is_file():
+        return None, f"FileNotFoundError: Appium interpreter missing at {venv_py}"
+    wda_derived = subjects_root / "toolchains" / "appium" / "wda-derived"
+    target = manifest["target"]
+    boot_probe = f"""
+import json, time
+from appium import webdriver
+from appium.options.ios import XCUITestOptions
+opts = XCUITestOptions()
+opts.platform_name = "iOS"
+opts.automation_name = "XCUITest"
+opts.device_name = {target['device_name']!r}
+opts.platform_version = {target['platform_version']!r}
+if {target['udid']!r}:
+    opts.udid = {target['udid']!r}
+opts.app = {target['app_path']!r}
+opts.derived_data_path = {str(wda_derived)!r}
+opts.use_prebuilt_wda = True
+opts.use_new_wda = False
+opts.no_reset = True
+t0 = time.perf_counter()
+drv = webdriver.Remote({target['appium_url']!r}, options=opts)
+dt = round(time.perf_counter() - t0, 3)
+sid = drv.session_id
+drv.quit()
+print(json.dumps({{"session_boot_s": dt, "session_id": sid}}))
+"""
+    try:
+        proc = subprocess.run([str(venv_py), "-B", "-c", boot_probe], capture_output=True, text=True, timeout=240)
+    except subprocess.TimeoutExpired as exc:
+        return None, f"TimeoutExpired: {exc}"
+    except OSError as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    if proc.returncode != 0:
+        return None, (proc.stderr or proc.stdout).strip()[:300] or "session boot failed"
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        return None, "JSONDecodeError: boot probe produced no stdout"
+    try:
+        info = json.loads(lines[-1])
+    except json.JSONDecodeError as exc:
+        return None, f"JSONDecodeError: boot probe stdout was not JSON ({exc.msg})"
+    if not isinstance(info, dict) or "session_boot_s" not in info or "session_id" not in info:
+        return None, "JSONDecodeError: boot probe JSON missing session_boot_s or session_id"
+    return info, ""
+
+
 def cmd_provision(args: argparse.Namespace) -> int:
     run_dir = resolve_run_dir(args.run_dir, args.subjects_root)
     intake_path = run_dir / "intake.json"
@@ -805,6 +1033,8 @@ def cmd_provision(args: argparse.Namespace) -> int:
 
     subjects_root = Path(args.subjects_root).expanduser().resolve() if args.subjects_root else DEFAULT_SUBJECTS
     platform = manifest["target"]["platform"]
+    # Phase 1 has no UiAutomator2 session. An installed driver must not fall
+    # through into the iOS pin check, XCUITest boot, or a --skip-boot ready.
     if platform == "android":
         uia_pkg = (
             subjects_root
@@ -815,20 +1045,25 @@ def cmd_provision(args: argparse.Namespace) -> int:
             / "appium-uiautomator2-driver"
             / "package.json"
         )
-        if not uia_pkg.is_file():
-            manifest["provision"] = {
-                "status": "deferred_android",
-                "pins_verified": False,
-                "pin_deviations": ["appium-uiautomator2-driver@8.7.3 deferred in Phase 1"],
-                "session_boot_s": None,
-                "session_id": None,
-                "notes": "Android schema validated; UiAutomator2 install deferred per Phase-1 scope.",
-            }
-            intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-            print(json.dumps(manifest["provision"]))
-            return 0
+        driver_note = (
+            "appium-uiautomator2-driver is installed; Android session boot is not implemented in Phase 1."
+            if uia_pkg.is_file()
+            else "appium-uiautomator2-driver is not installed."
+        )
+        manifest["provision"] = {
+            "status": "deferred_android",
+            "pins_verified": False,
+            "pin_deviations": ["appium-uiautomator2-driver deferred in Phase 1"],
+            "session_boot_s": None,
+            "session_id": None,
+            "notes": "Android schema validated. iOS pin check and XCUITest were not run. " + driver_note,
+        }
+        _write_intake(intake_path, manifest)
+        print(json.dumps(manifest["provision"]))
+        return 0
 
     pins_ok, deviations = check_ios_pins(subjects_root)
+    ask = manifest.get("policies", {}).get("on_subject_unreachable") == "ask"
     if args.skip_boot:
         manifest["provision"] = {
             "status": "ready",
@@ -838,76 +1073,50 @@ def cmd_provision(args: argparse.Namespace) -> int:
             "session_id": "skipped-boot-check",
             "notes": "Pin check completed (--skip-boot).",
         }
-        intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        _write_intake(intake_path, manifest)
+        print(json.dumps(manifest["provision"]))
+        return 0
+
+    def record_failure(notes: str) -> str:
+        _mark_failed(manifest, notes, pins_ok, deviations)
+        _write_intake(intake_path, manifest)
+        sys.stderr.write(f"ERROR (AC-1.3): {notes}\n")
+        if ask:
+            return serve_unreachable_choice(run_dir)
+        return "stop"
+
+    def mark_ready(boot_info: dict) -> int:
+        manifest["provision"] = {
+            "status": "ready",
+            "pins_verified": pins_ok,
+            "pin_deviations": deviations,
+            "session_boot_s": boot_info["session_boot_s"],
+            "session_id": boot_info["session_id"],
+            "notes": "Warm prebuilt-WDA session verified and quit cleanly.",
+        }
+        manifest["finished_at"] = utc_now()
+        manifest["duration_s"] = iso_diff_s(manifest["started_at"], manifest["finished_at"])
+        _write_intake(intake_path, manifest)
         print(json.dumps(manifest["provision"]))
         return 0
 
     if not ensure_appium_listening(subjects_root, manifest["target"]["appium_url"]):
-        manifest["provision"] = {
-            "status": "failed",
-            "pins_verified": pins_ok,
-            "pin_deviations": deviations,
-            "session_boot_s": None,
-            "session_id": None,
-            "notes": "Appium server unreachable at " + manifest["target"]["appium_url"],
-        }
-        intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        sys.stderr.write("ERROR (AC-1.3): Appium server unreachable\n")
-        return 2
+        choice = record_failure("Appium server unreachable at " + manifest["target"]["appium_url"])
+        if choice != "retry" or not ensure_appium_listening(subjects_root, manifest["target"]["appium_url"]):
+            return 2
 
-    venv_py = subjects_root / "toolchains" / "appium-venv" / "bin" / "python"
-    wda_derived = subjects_root / "toolchains" / "appium" / "wda-derived"
-    boot_probe = f"""
-import json, time
-from appium import webdriver
-from appium.options.ios import XCUITestOptions
-opts = XCUITestOptions()
-opts.platform_name = "iOS"
-opts.automation_name = "XCUITest"
-opts.device_name = {manifest['target']['device_name']!r}
-opts.platform_version = {manifest['target']['platform_version']!r}
-if {manifest['target']['udid']!r}:
-    opts.udid = {manifest['target']['udid']!r}
-opts.app = {manifest['target']['app_path']!r}
-opts.derived_data_path = {str(wda_derived)!r}
-opts.use_prebuilt_wda = True
-opts.use_new_wda = False
-opts.no_reset = True
-t0 = time.perf_counter()
-drv = webdriver.Remote({manifest['target']['appium_url']!r}, options=opts)
-dt = round(time.perf_counter() - t0, 3)
-sid = drv.session_id
-drv.quit()
-print(json.dumps({{"session_boot_s": dt, "session_id": sid}}))
-"""
-    proc = subprocess.run([str(venv_py), "-B", "-c", boot_probe], capture_output=True, text=True, timeout=240)
-    if proc.returncode != 0:
-        manifest["provision"] = {
-            "status": "failed",
-            "pins_verified": pins_ok,
-            "pin_deviations": deviations,
-            "session_boot_s": None,
-            "session_id": None,
-            "notes": (proc.stderr or proc.stdout).strip()[:300],
-        }
-        intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        sys.stderr.write(f"ERROR (AC-1.3): session boot failed: {manifest['provision']['notes']}\n")
-        return 2
-
-    boot_info = json.loads(proc.stdout.strip().splitlines()[-1])
-    manifest["provision"] = {
-        "status": "ready",
-        "pins_verified": pins_ok,
-        "pin_deviations": deviations,
-        "session_boot_s": boot_info["session_boot_s"],
-        "session_id": boot_info["session_id"],
-        "notes": "Warm prebuilt-WDA session verified and quit cleanly.",
-    }
-    manifest["finished_at"] = utc_now()
-    manifest["duration_s"] = iso_diff_s(manifest["started_at"], manifest["finished_at"])
-    intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(manifest["provision"]))
-    return 0
+    boot_info, boot_notes = _boot_ios_session(subjects_root, manifest)
+    if boot_info is None:
+        choice = record_failure(boot_notes)
+        if choice != "retry":
+            return 2
+        boot_info, boot_notes = _boot_ios_session(subjects_root, manifest)
+        if boot_info is None:
+            _mark_failed(manifest, boot_notes, pins_ok, deviations)
+            _write_intake(intake_path, manifest)
+            sys.stderr.write(f"ERROR (AC-1.3): {boot_notes}\n")
+            return 2
+    return mark_ready(boot_info)
 
 
 def run_selftest() -> int:
@@ -962,6 +1171,64 @@ def run_selftest() -> int:
                 expect('name="csrf_token"' in body and token in body, "CSRF token not embedded in GET / HTML (AC-0.3)")
                 expect(SECRET_OLD not in body, "existing .env secret leaked into HTML DOM")
                 expect('value="single" checked' in body, "CQ1 violated: single profile not preselected")
+                expect(
+                    '<select name="on_subject_unreachable"' in body,
+                    "on_subject_unreachable is not a clickable control",
+                )
+
+            outside_env = root / "outside.env"
+            outside_env.write_text("KEEP=1\n", encoding="utf-8")
+            outside_payload = {
+                "csrf_token": token,
+                "test_path": str(prose),
+                "platform": "ios",
+                "app_path": str(subj / "binaries" / "ios" / "WordPress.app"),
+                "device_name": "iPhone 16",
+                "udid": "SIM-UDID-1",
+                "platform_version": "18.0",
+                "appium_url": "http://127.0.0.1:4723",
+                "env_path": str(outside_env),
+                "env_updates": {"KEEP": "replaced"},
+                "run_profile": "single",
+            }
+            outside_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/submit",
+                data=json.dumps(outside_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(outside_req, timeout=3)
+                expect(False, "env_path outside the subjects workspace was accepted")
+            except urllib.error.HTTPError as e:
+                expect(e.code == 400, f"expected 400 for outside env_path, got {e.code}")
+            expect(outside_env.read_text(encoding="utf-8") == "KEEP=1\n", "rejected submit replaced an env file outside subjects")
+
+            rejected_payload = {
+                "csrf_token": token,
+                "test_path": str(prose),
+                "platform": "ios",
+                "app_path": str(subj / "binaries" / "ios" / "WordPress.app"),
+                "device_name": "iPhone 16",
+                "udid": "SIM-UDID-1",
+                "platform_version": "18.0",
+                "appium_url": "http://127.0.0.1:4723",
+                "env_path": str(env_file),
+                "env_updates": {"WP_ADMIN_PASS": SECRET_NEW},
+                "run_profile": "nope",
+            }
+            rejected_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/submit",
+                data=json.dumps(rejected_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(rejected_req, timeout=3)
+                expect(False, "schema-invalid submit was accepted")
+            except urllib.error.HTTPError as e:
+                expect(e.code == 400, f"expected 400 for invalid run_profile, got {e.code}")
+            expect(parse_env_file(env_file).get("WP_ADMIN_PASS") == SECRET_OLD, "rejected submit wrote .env before validation")
 
             # Bad CSRF -> 403
             bad_req = urllib.request.Request(
@@ -1014,30 +1281,145 @@ def run_selftest() -> int:
         expect(SECRET_NEW not in intake_raw and SECRET_OLD not in intake_raw, "AC-1.5 violated: secret leaked into intake.json")
         expect(validate_payload("intake", json.loads(intake_raw)) == [], "intake.json failed schema validation")
 
-        # 5. Verify apply-json fallback & android deferred status (AC-1.2, AC-1.6)
+        # Re-preflight must not let wait treat the previous intake.json as a new approval.
+        expect(main(["preflight", "--subjects-root", str(subj), "--run-dir", str(run_dir), "--profile", "single"]) == 0, "re-preflight failed")
+        expect(not (run_dir / "intake.json").is_file(), "re-preflight left the previous intake.json in place")
+        expect(main(["wait", "--run-dir", str(run_dir), "--timeout", "0.4"]) != 0, "wait treated a stale intake.json as approval")
+
+        # 5. apply-json requires the Glance CSRF token (AC-0.3 / AC-1.2)
         run_dir_2 = subj / "runs" / "run-test-02"
         main(["preflight", "--subjects-root", str(subj), "--run-dir", str(run_dir_2), "--platform", "android"])
-        fallback_json = json.dumps(
-            {
-                "test_path": str(prose),
-                "platform": "android",
-                "app_path": "/tmp/WordPress.apk",
-                "device_name": "Pixel_8",
-                "udid": "emulator-5554",
-                "platform_version": "15",
-                "appium_url": "http://127.0.0.1:4723",
-                "env_path": str(env_file),
-                "keys_present": ["WP_ADMIN_USER", "WP_ADMIN_PASS"],
-                "run_profile": "single",
-            }
+        httpd2, token2 = make_server(run_dir_2, 0)
+        httpd2.server_close()
+        fallback = {
+            "test_path": str(prose),
+            "platform": "android",
+            "app_path": str(subj / "binaries" / "ios" / "WordPress.app"),
+            "device_name": "Pixel_8",
+            "udid": "emulator-5554",
+            "platform_version": "15",
+            "appium_url": "http://127.0.0.1:4723",
+            "env_path": str(env_file),
+            "keys_present": ["WP_ADMIN_USER", "WP_ADMIN_PASS"],
+            "run_profile": "single",
+        }
+        forged = dict(fallback)
+        forged["csrf_token"] = "forged-token"
+        expect(
+            main(["apply-json", "--run-dir", str(run_dir_2), "--json", json.dumps(forged)]) != 0,
+            "apply-json approved a run without the Glance CSRF token",
         )
-        expect(main(["apply-json", "--run-dir", str(run_dir_2), "--json", fallback_json]) == 0, "apply-json fallback failed")
+        expect(not (run_dir_2 / "intake.json").is_file(), "forged apply-json wrote intake.json")
+        fallback["csrf_token"] = token2
+        expect(
+            main(["apply-json", "--run-dir", str(run_dir_2), "--json", json.dumps(fallback)]) == 0,
+            "apply-json with the Glance token failed",
+        )
+
+        driver_pkg = (
+            subj / "toolchains" / "appium" / "home" / "node_modules" / "appium-uiautomator2-driver" / "package.json"
+        )
+        driver_pkg.parent.mkdir(parents=True)
+        driver_pkg.write_text('{"name":"appium-uiautomator2-driver","version":"8.7.3"}\n', encoding="utf-8")
         expect(
             main(["provision", "--run-dir", str(run_dir_2), "--subjects-root", str(subj), "--skip-boot"]) == 0,
-            "android deferred provision failed",
+            "android provision failed when the driver package was present",
         )
         m2 = json.loads((run_dir_2 / "intake.json").read_text(encoding="utf-8"))
-        expect(m2["provision"]["status"] == "deferred_android", "AC-1.6 violated: android status != deferred_android")
+        expect(
+            m2["provision"]["status"] == "deferred_android",
+            f"installed Android driver fell through to iOS provision: {m2['provision']}",
+        )
+
+        # Missing Appium interpreter must record failed, not leave pending (AC-1.3).
+        run_dir_3 = subj / "runs" / "run-test-03"
+        main(["preflight", "--subjects-root", str(subj), "--run-dir", str(run_dir_3), "--platform", "ios"])
+        httpd3, token3 = make_server(run_dir_3, 0)
+        httpd3.server_close()
+        ios_fallback = dict(fallback)
+        ios_fallback["platform"] = "ios"
+        ios_fallback["csrf_token"] = token3
+        ios_fallback["device_name"] = "iPhone 16"
+        expect(main(["apply-json", "--run-dir", str(run_dir_3), "--json", json.dumps(ios_fallback)]) == 0, "ios apply-json failed")
+
+        class _StatusHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                raw = b'{"value":{"ready":true}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        status_httpd = http.server.HTTPServer(("127.0.0.1", 0), _StatusHandler)
+        status_port = status_httpd.server_address[1]
+        status_thread = threading.Thread(target=status_httpd.serve_forever, daemon=True)
+        status_thread.start()
+        try:
+            ios_manifest = json.loads((run_dir_3 / "intake.json").read_text(encoding="utf-8"))
+            ios_manifest["target"]["appium_url"] = f"http://127.0.0.1:{status_port}"
+            (run_dir_3 / "intake.json").write_text(json.dumps(ios_manifest, indent=2) + "\n", encoding="utf-8")
+            try:
+                rc_missing = main(["provision", "--run-dir", str(run_dir_3), "--subjects-root", str(subj)])
+            except OSError as exc:
+                rc_missing = 99
+                expect(False, f"missing interpreter raised {type(exc).__name__} before recording failed")
+            missing_manifest = json.loads((run_dir_3 / "intake.json").read_text(encoding="utf-8"))
+            expect(rc_missing != 0, "missing Appium interpreter exited 0")
+            expect(
+                missing_manifest["provision"]["status"] == "failed",
+                f"missing interpreter left provision {missing_manifest['provision']['status']}",
+            )
+
+            ios_manifest = json.loads((run_dir_3 / "intake.json").read_text(encoding="utf-8"))
+            ios_manifest["provision"]["status"] = "pending"
+            ios_manifest["policies"]["on_subject_unreachable"] = "ask"
+            (run_dir_3 / "intake.json").write_text(json.dumps(ios_manifest, indent=2) + "\n", encoding="utf-8")
+            holder: dict = {}
+
+            def _ask_provision() -> None:
+                holder["rc"] = main(["provision", "--run-dir", str(run_dir_3), "--subjects-root", str(subj)])
+
+            ask_thread = threading.Thread(target=_ask_provision)
+            ask_thread.start()
+            choice_path = run_dir_3 / "unreachable-choice.json"
+            deadline = time.monotonic() + 2.0
+            choice_info = None
+            while time.monotonic() < deadline:
+                if choice_path.is_file():
+                    choice_info = json.loads(choice_path.read_text(encoding="utf-8"))
+                    break
+                time.sleep(0.05)
+            expect(choice_info is not None, "ask policy did not offer a one-click choice")
+            if choice_info is not None:
+                with urllib.request.urlopen(choice_info["url"], timeout=3) as choice_page:
+                    choice_html = choice_page.read().decode("utf-8")
+                marker = 'name="csrf_token" value="'
+                start = choice_html.find(marker)
+                token_match = None
+                if start >= 0:
+                    rest = choice_html[start + len(marker):]
+                    token_match = rest.split('"', 1)[0]
+                expect(bool(token_match), "unreachable choice page has no CSRF token")
+                if token_match:
+                    stop_req = urllib.request.Request(
+                        choice_info["url"],
+                        data=json.dumps({"csrf_token": token_match, "choice": "stop"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(stop_req, timeout=3) as stop_resp:
+                        expect(stop_resp.status == 200, "stop choice was rejected")
+            ask_thread.join(timeout=5)
+            asked = json.loads((run_dir_3 / "intake.json").read_text(encoding="utf-8"))
+            expect(holder.get("rc") == 2, f"ask/stop provision returned {holder.get('rc')}")
+            expect(asked["provision"]["status"] == "failed", f"ask/stop left status {asked['provision']['status']}")
+        finally:
+            status_httpd.shutdown()
+            status_httpd.server_close()
 
     if failures:
         for f in failures:

@@ -51,3 +51,16 @@ Light spec carve-out (Phase-1 MVP): one spec + this atomic task board, no separa
 |----|------------------------------|---------|------|--------------------------------------|
 | P11 | End-to-end verification per CQ3 in `~/Documents/LDATm-subjects/runs/`: run `ldatm-intake` Glance Gate → `ldatm-author` / `ldatm-replay` (`single` profile on `ui-tests/gallery-block.md`, `WordPress.app`, iPhone 16 / iOS 18) → `ldatm-report`, plus `resolve_studio.py` trace verification; confirm `verdict.json` + `verdict.md` report exact stage durations and pass/fail % | P10 | AC-1.4, AC-2.2, AC-3.2, AC-4.3, AC-5.2 | `verdict.json` validates via `schema_check.py`, `stage_durations_s` has positive measured floats for every executed stage, and 0 LLM calls occurred during `wait`, `replay`, and `report` |
 | P12 | Final hygiene & governance sweep: update `AGENTS.md` workflow-skills table if appropriate, verify `git status` contains zero captures/scripts/`.env`/`__pycache__`, `git diff tooling/ldatm-authoring-skill/` is empty, `skill_sync.py check` exits `0`, `okf_lint.py` exits `0`; mark this board `DONE` | P11 | AC-0.1, AC-0.2, AC-0.4 | Both gates exit `0`; G3 grep/status check clean; board marked `DONE` with date |
+
+---
+
+### Review-fix wave — 2026-11-17 (code review of `d6915b7`)
+
+Fixes stay inside `P02` / `P04` / `P05` / `P03`. No new task ids. `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` is the merge gate (`.github/workflows/ldatm-selftests.yml`).
+
+| Area | What changed |
+|---|---|
+| Resolve ladder | Anonymous inner nodes promote to the owning control's unique id; structural index counts visible direct children only; hidden twins count toward uniqueness; `value` is not a text locator; a failed crop is not recorded. |
+| Resolve input | `type` sends W3C key actions and stores the characters in `locator.input_text`. `text_input_redacted` stays `"[typed]"`. Studio rows use `textContent`. Bad JSON returns 400. |
+| Intake | `apply-json` requires the Glance CSRF token. `.env` is confined to the subjects workspace and written only after schema validation. Re-preflight drops a stale `intake.json`. Android always records `deferred_android`. A missing interpreter records `failed`. `ask` serves a one-click retry/stop page. |
+| Report | `single` PASS is exactly 1/1. Rung totals use the longest step list. |

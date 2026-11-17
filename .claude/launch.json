@@ -15,7 +15,15 @@
     {
       "name": "ldatm-resolve",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-B", "tooling/ldatm-skills-bundle/_ldatm/resolve_studio.py", "serve"],
+      "runtimeArgs": [
+        "-B",
+        "tooling/ldatm-skills-bundle/_ldatm/resolve_studio.py",
+        "serve",
+        "--run-dir",
+        "${LDATM_RUN_DIR}",
+        "--session-id",
+        "${LDATM_SESSION_ID}"
+      ],
       "port": 54711,
       "autoPort": true,
       "autoVerify": false,

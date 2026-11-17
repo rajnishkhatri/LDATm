@@ -131,9 +131,15 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             if isinstance(s.get("screenshot_s"), (int, float)) and s["screenshot_s"] > 0:
                 screenshots.append(float(s["screenshot_s"]))
 
-    # Rung breakdown counts authored steps from first completed run (or author-meta)
-    if rows and rows[0].get("steps"):
-        for s in rows[0]["steps"]:
+    # Rung breakdown uses the longest step list, so a short early failure
+    # does not replace a later completed run. author-meta is the fallback.
+    longest_steps: list[dict] = []
+    for row in rows:
+        steps = row.get("steps") or []
+        if len(steps) > len(longest_steps):
+            longest_steps = steps
+    if longest_steps:
+        for s in longest_steps:
             ar = s.get("authored_rung")
             if ar in rungs:
                 rungs[ar] += 1
@@ -150,9 +156,10 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     if runs_executed == 0:
         verdict_str = "FAIL"
     elif profile == "single":
-        if pass_count >= 1 and amber_count == 0 and fail_count == 0:
+        # AC-4.3: single is exactly one clean-reset run. PASS is 1/1.
+        if runs_executed == 1 and pass_count == 1 and amber_count == 0 and fail_count == 0:
             verdict_str = "PASS"
-        elif fail_count == 0 and amber_count > 0:
+        elif runs_executed == 1 and pass_count == 0 and amber_count == 1 and fail_count == 0:
             verdict_str = "AMBER"
         else:
             verdict_str = "FAIL"
@@ -418,6 +425,36 @@ def run_selftest() -> int:
         v2, md2, _ = build_verdict(run_dir)
         expect(v2["verdict"] == "PASS" and v2["pass_rate_pct"] == 100.0, f"expected clean PASS, got {v2}")
         expect("Pipeline Total" in md2, "verdict.md missing Stage Durations table")
+
+        # AC-4.3: single is 1/1. Two green runs are not a PASS.
+        two = json.dumps(
+            {
+                "run": 1,
+                "replay": True,
+                "duration_s": 10.0,
+                "result": "pass",
+                "steps": [{"name": "only", "authored_rung": "text", "resolving_rung": "text", "amber": False}],
+            }
+        )
+        two += "\n" + json.dumps(
+            {
+                "run": 2,
+                "replay": True,
+                "duration_s": 12.0,
+                "result": "pass",
+                "steps": [
+                    {"name": "open", "authored_rung": "id", "resolving_rung": "id", "amber": False},
+                    {"name": "type", "authored_rung": "structural", "resolving_rung": "structural", "amber": False},
+                ],
+            }
+        )
+        replay_file.write_text(two + "\n", encoding="utf-8")
+        v3, _, _ = build_verdict(run_dir)
+        expect(v3["verdict"] == "FAIL", f"AC-4.3: single profile with 2 green runs must not PASS, got {v3['verdict']}")
+        expect(
+            v3["rung_breakdown"]["id"] == 1 and v3["rung_breakdown"]["structural"] == 1 and v3["rung_breakdown"]["text"] == 0,
+            f"rung totals followed the short early row: {v3['rung_breakdown']}",
+        )
 
     if failures:
         for f in failures:

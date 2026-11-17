@@ -26,7 +26,9 @@ description: >-
    and `policies` (`stop_loss_minutes`, `stop_loss_usd`, `on_unlocated_step`).
 2. `navigation-trace.json` *(optional)* — human-grounded locators and crops from
    `ldatm-resolve`. When present, prefer its resolved rungs and locators first before
-   probing remaining steps live.
+   probing remaining steps live. A step with `"action": "type"` replays
+   `locator.input_text` after focusing the control. `text_input_redacted` is only
+   the marker `"[typed]"` and is not the keystrokes.
 
 ## Closed locator ladder (Chain of Responsibility)
 

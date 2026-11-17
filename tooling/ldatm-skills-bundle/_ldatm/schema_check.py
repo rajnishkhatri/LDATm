@@ -104,8 +104,13 @@ def validate_payload(kind: str, data: object) -> list[str]:
                 f"$.runs_executed ({data['runs_executed']}) != pass+amber+fail ({total})"
             )
         if data["run_profile"] == "single" and data["verdict"] == "PASS":
-            if data["pass_count"] < 1 or data["amber_count"] > 0 or data["fail_count"] > 0:
-                errs.append("AC-4.1/4.3: single profile PASS requires 1 pass and 0 amber/fail")
+            if (
+                data["runs_executed"] != 1
+                or data["pass_count"] != 1
+                or data["amber_count"] != 0
+                or data["fail_count"] != 0
+            ):
+                errs.append("AC-4.3: single profile PASS requires exactly 1/1 green")
         if data["run_profile"] == "rehearsal" and data["verdict"] == "PASS":
             if not data["three_consecutive_green"]:
                 errs.append("AC-4.1/4.3: rehearsal profile PASS requires three_consecutive_green=true")
@@ -249,6 +254,12 @@ def run_selftest() -> int:
     amber_pass["pass_count"] = 0
     amber_pass["verdict"] = "PASS"
     expect(bool(validate_payload("verdict", amber_pass)), "amber run marked PASS was not rejected (AC-4.1)")
+
+    two_green = copy.deepcopy(sample_verdict())
+    two_green["runs_executed"] = 2
+    two_green["pass_count"] = 2
+    two_green["verdict"] = "PASS"
+    expect(bool(validate_payload("verdict", two_green)), "AC-4.3: single PASS with two green runs was accepted")
 
     if failures:
         for f in failures:

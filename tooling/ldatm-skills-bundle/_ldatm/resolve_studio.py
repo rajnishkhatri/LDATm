@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
@@ -84,16 +85,108 @@ def parse_bounds(elem: ET.Element) -> tuple[float, float, float, float] | None:
     return None
 
 
+def _png_chunk(ctype: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+
 def make_rgb_png(width: int, height: int, rgb: tuple[int, int, int] = (30, 41, 59)) -> bytes:
-    """Stdlib-only valid RGB PNG generator for selftests and fallback crops."""
-    raw_rows = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    """Stdlib-only valid RGB PNG generator for synthetic screenshots and selftests."""
+    raw = bytes(rgb) * width * height
+    return encode_rgb_png(width, height, raw)
 
-    def chunk(ctype: bytes, data: bytes) -> bytes:
-        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
+def encode_rgb_png(width: int, height: int, rgb: bytes) -> bytes:
+    if len(rgb) != width * height * 3:
+        raise ValueError(f"RGB buffer length {len(rgb)} != {width}*{height}*3")
+    rows = b"".join(b"\x00" + rgb[y * width * 3 : (y + 1) * width * 3] for y in range(height))
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw_rows)) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(rows)) + _png_chunk(b"IEND", b"")
+
+
+def _paeth(left: int, up: int, up_left: int) -> int:
+    estimate = left + up - up_left
+    dl, du, dul = abs(estimate - left), abs(estimate - up), abs(estimate - up_left)
+    if dl <= du and dl <= dul:
+        return left
+    if du <= dul:
+        return up
+    return up_left
+
+
+def _unfilter_scanline(filter_type: int, scan: bytes, prev: bytes, bpp: int) -> bytes:
+    out = bytearray(len(scan))
+    for i, value in enumerate(scan):
+        left = out[i - bpp] if i >= bpp else 0
+        up = prev[i] if prev else 0
+        up_left = prev[i - bpp] if prev and i >= bpp else 0
+        if filter_type == 0:
+            pred = 0
+        elif filter_type == 1:
+            pred = left
+        elif filter_type == 2:
+            pred = up
+        elif filter_type == 3:
+            pred = (left + up) // 2
+        elif filter_type == 4:
+            pred = _paeth(left, up, up_left)
+        else:
+            raise ValueError(f"unsupported PNG filter {filter_type}")
+        out[i] = (value + pred) & 0xFF
+    return bytes(out)
+
+
+def decode_rgb_png(png_bytes: bytes) -> tuple[int, int, bytes]:
+    """Decode a non-interlaced 8-bit RGB or RGBA PNG into tightly packed RGB bytes."""
+    if png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos = 8
+    ihdr = b""
+    idat = bytearray()
+    while pos + 8 <= len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        start = pos + 8
+        chunk = png_bytes[start : start + length]
+        if len(chunk) != length:
+            raise ValueError("truncated PNG chunk")
+        pos = start + length + 4
+        if ctype == b"IHDR":
+            ihdr = chunk
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    if len(ihdr) < 13:
+        raise ValueError("PNG missing IHDR")
+    width, height, bit, color, comp, filt, inter = struct.unpack(">IIBBBBB", ihdr[:13])
+    if bit != 8 or color not in (2, 6) or comp != 0 or filt != 0 or inter != 0:
+        raise ValueError("PNG encoding is outside the stdlib cropper")
+    channels = 3 if color == 2 else 4
+    raw = zlib.decompress(bytes(idat))
+    stride = width * channels
+    rows = []
+    prev = b""
+    offset = 0
+    for _ in range(height):
+        if offset >= len(raw):
+            raise ValueError("PNG rows truncated")
+        filter_type = raw[offset]
+        offset += 1
+        scan = raw[offset : offset + stride]
+        if len(scan) != stride:
+            raise ValueError("PNG scanline truncated")
+        offset += stride
+        prev = _unfilter_scanline(filter_type, scan, prev, channels)
+        rows.append(prev)
+    packed = bytearray()
+    for row in rows:
+        if channels == 3:
+            packed.extend(row)
+        else:
+            for i in range(0, len(row), 4):
+                packed.extend(row[i : i + 3])
+    return width, height, bytes(packed)
 
 
 def png_dimensions(png_bytes: bytes) -> tuple[int, int]:
@@ -104,33 +197,57 @@ def png_dimensions(png_bytes: bytes) -> tuple[int, int]:
 
 
 def crop_png(src_png: Path, out_png: Path, px_box: tuple[int, int, int, int]) -> bool:
-    """Crop src_png to (left, top, width, height) into out_png using Pillow, sips, or stdlib RGB fallback."""
-    left, top, w, h = px_box
-    w, h = max(8, w), max(8, h)
+    """Crop src_png to (left, top, width, height).
+
+    Returns False, and does not leave a file, when the rectangle cannot be cut
+    from real pixels. A solid-color stand-in is not a vision crop.
+    """
+    left, top, width, height = px_box
+    width, height = max(1, width), max(1, height)
     out_png.parent.mkdir(parents=True, exist_ok=True)
+    if out_png.is_file():
+        out_png.unlink()
+
+    def box_inside(img_w: int, img_h: int) -> bool:
+        return left >= 0 and top >= 0 and width > 0 and height > 0 and left + width <= img_w and top + height <= img_h
+
     try:
         from PIL import Image  # type: ignore
 
         with Image.open(src_png) as im:
-            im.crop((left, top, left + w, top + h)).save(out_png, format="PNG")
-        return True
-    except Exception:
+            if not box_inside(im.width, im.height):
+                return False
+            im.crop((left, top, left + width, top + height)).save(out_png, format="PNG")
+        return out_png.is_file() and out_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    except ImportError:
         pass
-    # Pure-stdlib decode for uncompressed/filter-0 RGB PNGs or macOS sips crop
-    raw = src_png.read_bytes()
-    img_w, img_h = png_dimensions(raw)
-    if Path("/usr/bin/sips").is_file() and img_w >= left + w and img_h >= top + h:
+    except (OSError, ValueError):
+        pass
+
+    try:
+        img_w, img_h, rgb = decode_rgb_png(src_png.read_bytes())
+    except (OSError, ValueError, zlib.error, struct.error):
+        img_w, img_h, rgb = 0, 0, b""
+    if rgb and box_inside(img_w, img_h):
+        cropped = bytearray()
+        for y in range(top, top + height):
+            start = (y * img_w + left) * 3
+            cropped.extend(rgb[start : start + width * 3])
+        out_png.write_bytes(encode_rgb_png(width, height, bytes(cropped)))
+        return True
+    if not box_inside(*png_dimensions(src_png.read_bytes())):
+        return False
+    if Path("/usr/bin/sips").is_file():
         try:
-            # sips --cropOffset top left -c height width
             subprocess.run(
                 [
                     "/usr/bin/sips",
                     "--cropOffset",
-                    str(max(1, top)),
-                    str(max(1, left)),
+                    str(max(0, top)),
+                    str(max(0, left)),
                     "-c",
-                    str(h),
-                    str(w),
+                    str(height),
+                    str(width),
                     str(src_png),
                     "--out",
                     str(out_png),
@@ -141,10 +258,27 @@ def crop_png(src_png: Path, out_png: Path, px_box: tuple[int, int, int, int]) ->
             )
             if out_png.is_file() and out_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n":
                 return True
-        except Exception:
+        except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
             pass
-    out_png.write_bytes(make_rgb_png(w, h))
-    return True
+    if out_png.is_file():
+        out_png.unlink()
+    return False
+
+
+_FULLSCREEN_TAGS = {"XCUIElementTypeApplication", "XCUIElementTypeWindow"}
+
+
+def _is_visible(elem: ET.Element) -> bool:
+    return elem.attrib.get("visible", "true").lower() != "false"
+
+
+def _node_id(elem: ET.Element) -> str:
+    return (elem.attrib.get("name") or elem.attrib.get("resource-id") or "").strip()
+
+
+def _node_text(elem: ET.Element) -> str:
+    """Accessible name. `value` is the field contents, not a locator."""
+    return (elem.attrib.get("label") or elem.attrib.get("text") or "").strip()
 
 
 def resolve_point_on_tree(
@@ -155,7 +289,13 @@ def resolve_point_on_tree(
     crops_dir: Path,
     step_idx: int,
 ) -> tuple[str, dict, str | None]:
-    """Resolve logical (x, y) against page-source.xml using the closed 4-rung ladder (+ crop on blind)."""
+    """Resolve logical (x, y) against page-source.xml using the closed 4-rung ladder (+ crop on blind).
+
+    The smallest box that contains the point is the hit target, then the ladder
+    climbs through non-container ancestors. An anonymous inner node must not hide
+    the unique id of the control that owns it, and a container's id must not
+    replace a duplicate child (that child stays on the structural rung).
+    """
     tree = ET.parse(xml_path)
     root = tree.getroot()
     parent_map: dict[ET.Element, ET.Element] = {c: p for p in root.iter() for c in p}
@@ -173,26 +313,39 @@ def resolve_point_on_tree(
         if tag == "XCUIElementTypeApplication" or app_box is None:
             if app_box is None or tag == "XCUIElementTypeApplication":
                 app_box = box
-        if elem.attrib.get("visible", "true").lower() == "false":
-            continue
-        nid = (elem.attrib.get("name") or elem.attrib.get("resource-id") or "").strip()
-        lbl = (elem.attrib.get("label") or elem.attrib.get("text") or elem.attrib.get("value") or "").strip()
+        # Hidden twins still consume uniqueness. They are not tap targets.
+        nid = _node_id(elem)
+        lbl = _node_text(elem)
         if nid:
             id_counts[nid] += 1
         if lbl:
             text_counts[lbl] += 1
+        if not _is_visible(elem):
+            continue
         all_nodes.append((elem, box))
 
     if app_box is None:
         app_box = (0.0, 0.0, 393.0, 852.0)
     screen_area = max(1.0, app_box[2] * app_box[3])
 
+    def unique_id(elem: ET.Element) -> str:
+        nid = _node_id(elem)
+        return nid if nid and id_counts[nid] == 1 else ""
+
+    def unique_text(elem: ET.Element) -> str:
+        lbl = _node_text(elem)
+        return lbl if lbl and text_counts[lbl] == 1 else ""
+
+    def is_specific(tag: str, box: tuple[float, float, float, float]) -> bool:
+        if tag in _FULLSCREEN_TAGS:
+            return False
+        return (box[2] * box[3]) < 0.85 * screen_area
+
     hits = [
         (el, bx)
         for el, bx in all_nodes
         if bx[0] <= x <= (bx[0] + bx[2]) and bx[1] <= y <= (bx[1] + bx[3])
     ]
-    # Smallest bounding-box area wins (deepest specific control)
     hits.sort(key=lambda item: (item[1][2] * item[1][3], 1 if local_tag(item[0].tag) in CONTAINER_TAGS else 0))
 
     if not hits:
@@ -202,46 +355,61 @@ def resolve_point_on_tree(
             _cut_blind_crop(png_path, crops_dir, step_idx, app_box, (x - 24, y - 24, 48, 48)),
         )
 
-    target, tbox = hits[0]
+    specific = [(el, bx) for el, bx in hits if is_specific(local_tag(el.tag), bx)]
+    pool = specific or hits
+    target, tbox = pool[0]
     ttag = local_tag(target.tag)
-    tid = (target.attrib.get("name") or target.attrib.get("resource-id") or "").strip()
-    tlbl = (target.attrib.get("label") or target.attrib.get("text") or target.attrib.get("value") or "").strip()
 
-    # Rung 1: unique accessibility id / resource-id
-    if tid and id_counts[tid] == 1:
-        return ("id", {"id": tid, "type": ttag}, None)
+    # Climb only while the ancestor is still the same control, not a grid or the screen.
+    chain = [target]
+    anc = parent_map.get(target)
+    while anc is not None:
+        atag = local_tag(anc.tag)
+        abox = parse_bounds(anc)
+        if atag in CONTAINER_TAGS or atag in _FULLSCREEN_TAGS:
+            break
+        if abox is None or (abox[2] * abox[3]) >= 0.5 * screen_area:
+            break
+        chain.append(anc)
+        anc = parent_map.get(anc)
 
-    # Rung 2: unique visible label / text
-    if tlbl and text_counts[tlbl] == 1:
-        return ("text", {"text": tlbl, "type": ttag}, None)
+    for elem in chain:
+        tid = unique_id(elem)
+        if tid:
+            return ("id", {"id": tid, "type": local_tag(elem.tag)}, None)
+    for elem in chain:
+        tlbl = unique_text(elem)
+        if tlbl:
+            return ("text", {"text": tlbl, "type": local_tag(elem.tag)}, None)
 
-    # Rung 3: structural (relative to an identifiable or container parent + child index)
-    if (tbox[2] * tbox[3]) < 0.85 * screen_area and ttag not in {"XCUIElementTypeApplication", "XCUIElementTypeWindow"}:
+    if is_specific(ttag, tbox):
         anc = parent_map.get(target)
         while anc is not None:
             atag = local_tag(anc.tag)
-            aid = (anc.attrib.get("name") or anc.attrib.get("resource-id") or "").strip()
+            aid = _node_id(anc)
             if (aid and id_counts[aid] == 1) or atag in CONTAINER_TAGS:
-                siblings = [c for c in anc.iter() if c is not anc and local_tag(c.tag) == ttag and parse_bounds(c) is not None]
+                siblings = [
+                    child
+                    for child in list(anc)
+                    if local_tag(child.tag) == ttag and _is_visible(child) and parse_bounds(child) is not None
+                ]
                 if target in siblings:
-                    idx = siblings.index(target)
                     return (
                         "structural",
                         {
                             "parent_id": aid or None,
                             "parent_type": atag,
                             "child_type": ttag,
-                            "index": idx,
-                            "duplicate_name": tid or tlbl or None,
+                            "index": siblings.index(target),
+                            "duplicate_name": _node_id(target) or _node_text(target) or None,
                         },
                         None,
                     )
             anc = parent_map.get(anc)
 
-    # Rung 4: blind / full-screen nameless canvas -> offset+under-tap + tight M3 crop
     crop_box = tbox if (tbox[2] * tbox[3]) < 0.5 * screen_area else (max(0.0, x - 32.0), max(0.0, y - 32.0), 64.0, 64.0)
     crop_file = _cut_blind_crop(png_path, crops_dir, step_idx, app_box, crop_box)
-    under = f"type={ttag} name={tid} label={tlbl}"
+    under = f"type={ttag} name={_node_id(target)} label={_node_text(target)}"
     return (
         "offset+under-tap",
         {"x": round(x, 1), "y": round(y, 1), "under_tap": under},
@@ -261,14 +429,19 @@ def _cut_blind_crop(
     img_w, img_h = png_dimensions(png_path.read_bytes())
     sx = img_w / max(1.0, app_box[2])
     sy = img_h / max(1.0, app_box[3])
-    px_box = (
-        max(0, int(round(logical_box[0] * sx))),
-        max(0, int(round(logical_box[1] * sy))),
-        max(8, int(round(logical_box[2] * sx))),
-        max(8, int(round(logical_box[3] * sy))),
-    )
+    left = max(0, int(round(logical_box[0] * sx)))
+    top = max(0, int(round(logical_box[1] * sy)))
+    width = max(8, int(round(logical_box[2] * sx)))
+    height = max(8, int(round(logical_box[3] * sy)))
+    if left >= img_w or top >= img_h:
+        return None
+    width = min(width, img_w - left)
+    height = min(height, img_h - top)
+    if width < 1 or height < 1:
+        return None
     out = crops_dir / f"crop-step-{step_idx:02d}.png"
-    crop_png(png_path, out, px_box)
+    if not crop_png(png_path, out, (left, top, width, height)):
+        return None
     return str(out)
 
 
@@ -297,24 +470,7 @@ class LiveBridge:
         self.current_xml, self.current_png = xml_out, png_out
         return xml_out, png_out
 
-    def perform_tap(self, x: float, y: float) -> None:
-        if not self.session_url:
-            return
-        actions = {
-            "actions": [
-                {
-                    "type": "pointer",
-                    "id": "finger1",
-                    "parameters": {"pointerType": "touch"},
-                    "actions": [
-                        {"type": "pointerMove", "duration": 0, "x": int(round(x)), "y": int(round(y))},
-                        {"type": "pointerDown", "button": 0},
-                        {"type": "pause", "duration": 80},
-                        {"type": "pointerUp", "button": 0},
-                    ],
-                }
-            ]
-        }
+    def _post_actions(self, actions: dict) -> None:
         req = urllib.request.Request(
             f"{self.session_url}/actions",
             data=json.dumps(actions).encode("utf-8"),
@@ -322,7 +478,44 @@ class LiveBridge:
             method="POST",
         )
         urllib.request.urlopen(req, timeout=20).read()
+
+    def _pointer_action(self, x: float, y: float) -> dict:
+        return {
+            "type": "pointer",
+            "id": "finger1",
+            "parameters": {"pointerType": "touch"},
+            "actions": [
+                {"type": "pointerMove", "duration": 0, "x": int(round(x)), "y": int(round(y))},
+                {"type": "pointerDown", "button": 0},
+                {"type": "pause", "duration": 80},
+                {"type": "pointerUp", "button": 0},
+            ],
+        }
+
+    def perform_tap(self, x: float, y: float) -> None:
+        if not self.session_url:
+            return
+        self._post_actions({"actions": [self._pointer_action(x, y)]})
         time.sleep(0.8)
+        self.refresh_capture()
+
+    def perform_type(self, x: float, y: float, text: str) -> None:
+        """Focus the control and send the characters. Fixture mode (no session) is a no-op."""
+        if not self.session_url:
+            return
+        keys = []
+        for ch in text:
+            keys.append({"type": "keyDown", "value": ch})
+            keys.append({"type": "keyUp", "value": ch})
+        self._post_actions(
+            {
+                "actions": [
+                    self._pointer_action(x, y),
+                    {"type": "key", "id": "keyboard", "actions": keys},
+                ]
+            }
+        )
+        time.sleep(0.4)
         self.refresh_capture()
 
 
@@ -399,10 +592,38 @@ async function sendStep(action, x, y, textInput) {{
     }})
   }});
   const step = await res.json();
-  const tr = document.createElement('tr');
-  tr.innerHTML = `<td>${{step.index}}</td><td>${{step.action}}</td><td><strong>${{step.resolved_rung}}</strong></td><td><code>${{JSON.stringify(step.locator)}}</code></td><td>${{step.intent_note}}</td>`;
-  document.getElementById('stepsBody').appendChild(tr);
+  if (!res.ok) {{
+    document.getElementById('msg').textContent = step.error || 'step failed';
+    return;
+  }}
+  appendStep(step);
   document.getElementById('screenImg').src = '/screen.png?t=' + Date.now();
+}}
+function appendStep(step) {{
+  const tr = document.createElement('tr');
+  const values = [
+    String(step.index ?? ''),
+    String(step.action ?? ''),
+    String(step.resolved_rung ?? ''),
+    JSON.stringify(step.locator ?? {{}}),
+    String(step.intent_note ?? '')
+  ];
+  values.forEach((value, i) => {{
+    const td = document.createElement('td');
+    if (i === 2) {{
+      const strong = document.createElement('strong');
+      strong.textContent = value;
+      td.appendChild(strong);
+    }} else if (i === 3) {{
+      const code = document.createElement('code');
+      code.textContent = value;
+      td.appendChild(code);
+    }} else {{
+      td.textContent = value;
+    }}
+    tr.appendChild(td);
+  }});
+  document.getElementById('stepsBody').appendChild(tr);
 }}
 async function finishWalkthrough() {{
   const res = await fetch('/finish', {{
@@ -466,9 +687,14 @@ def make_studio_server(run_dir: Path, run_id: str, bridge: LiveBridge, port: int
             self._send_json(404, {"error": "not_found"})
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not secrets.compare_digest(str(body.get("csrf_token") or ""), csrf_token):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            supplied = str(body.get("csrf_token") or "")
+            if len(supplied) != len(csrf_token) or not secrets.compare_digest(supplied, csrf_token):
                 self._send_json(403, {"error": "csrf_token_mismatch"})
                 return
             if self.path == "/step":
@@ -486,7 +712,13 @@ def make_studio_server(run_dir: Path, run_id: str, bridge: LiveBridge, port: int
                         xml_snap, png_snap, x, y, crops_dir, idx
                     )
                     tap_xy = [round(x, 1), round(y, 1)]
-                    bridge.perform_tap(x, y)
+                    text_input = body.get("text_input")
+                    if action == "type" and isinstance(text_input, str) and text_input:
+                        locator = dict(locator)
+                        locator["input_text"] = text_input
+                        bridge.perform_type(x, y, text_input)
+                    else:
+                        bridge.perform_tap(x, y)
                 rec = {
                     "index": idx,
                     "action": action,
@@ -537,16 +769,38 @@ def resolve_run_dir(run_dir_arg: str | None, subjects_root_arg: str | None) -> P
     raise FileNotFoundError("No --run-dir provided and no runs/.active-run pointer found.")
 
 
+def _flag_or_env(value: str | None, env_key: str) -> tuple[str | None, bool]:
+    """Resolve a CLI flag. A `${NAME}` placeholder comes from the preview config.
+
+    Returns (resolved, unresolved_placeholder). An unresolved placeholder must
+    not fall through to runs/.active-run.
+    """
+    if value and not (value.startswith("${") and value.endswith("}")):
+        return value, False
+    env_val = os.environ.get(env_key, "").strip()
+    if env_val:
+        return env_val, False
+    return None, bool(value and value.startswith("${"))
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
-    run_dir = resolve_run_dir(args.run_dir, args.subjects_root)
+    run_dir_arg, run_unresolved = _flag_or_env(args.run_dir, "LDATM_RUN_DIR")
+    session_id, session_unresolved = _flag_or_env(args.session_id, "LDATM_SESSION_ID")
+    if run_unresolved or session_unresolved:
+        sys.stderr.write(
+            "ERROR: ldatm-resolve preview requires LDATM_RUN_DIR and LDATM_SESSION_ID "
+            "(refusing runs/.active-run).\n"
+        )
+        return 2
+    run_dir = resolve_run_dir(run_dir_arg, args.subjects_root)
     intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
     frames_dir = run_dir / "resolve-frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     xml_path = Path(args.xml) if args.xml else (frames_dir / "screen-00.xml")
     png_path = Path(args.png) if args.png else (frames_dir / "screen-00.png")
     session_url = None
-    if args.session_id:
-        session_url = intake["target"]["appium_url"].rstrip("/") + f"/session/{args.session_id}"
+    if session_id:
+        session_url = intake["target"]["appium_url"].rstrip("/") + f"/session/{session_id}"
     bridge = LiveBridge(session_url, frames_dir, xml_path, png_path)
     if session_url and not xml_path.is_file():
         bridge.refresh_capture()
@@ -592,15 +846,23 @@ def run_selftest() -> int:
 <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="WordPress" x="0" y="0" width="393" height="852" visible="true">
   <XCUIElementTypeWindow type="XCUIElementTypeWindow" x="0" y="0" width="393" height="852" visible="true">
     <!-- 1. Unique accessibility id -->
-    <XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton" label="Create" x="320" y="745" width="56" height="56" visible="true"/>
+    <XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton" label="Create" x="320" y="745" width="56" height="56" visible="true">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" x="330" y="755" width="30" height="30" visible="true"/>
+    </XCUIElementTypeButton>
     <!-- 2. Empty id, unique text label -->
     <XCUIElementTypeTextView type="XCUIElementTypeTextView" name="" label="Post title. Empty" x="16" y="110" width="360" height="44" visible="true"/>
     <!-- 3. Duplicate-named photo cells inside CollectionView -> must resolve structural -->
     <XCUIElementTypeCollectionView type="XCUIElementTypeCollectionView" name="PhotosGrid" x="0" y="200" width="393" height="300" visible="true">
-      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="0" y="200" width="130" height="130" visible="true"/>
+      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="0" y="200" width="130" height="130" visible="false"/>
+      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="0" y="200" width="130" height="130" visible="true">
+        <XCUIElementTypeImage type="XCUIElementTypeImage" name="PhotoNested" label="PhotoNested" x="10" y="210" width="20" height="20" visible="true"/>
+      </XCUIElementTypeImage>
       <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="131" y="200" width="130" height="130" visible="true"/>
       <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="262" y="200" width="130" height="130" visible="true"/>
     </XCUIElementTypeCollectionView>
+    <XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save" x="16" y="500" width="80" height="36" visible="false"/>
+    <XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save" x="16" y="540" width="80" height="36" visible="true"/>
+    <XCUIElementTypeTextField type="XCUIElementTypeTextField" name="" label="" value="user@example.com" x="16" y="400" width="200" height="40" visible="true"/>
     <!-- 4. Full-screen nameless canvas region (blind icon painted at 50, 620) -->
     <XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" x="0" y="0" width="393" height="852" visible="true"/>
   </XCUIElementTypeWindow>
@@ -635,12 +897,38 @@ def run_selftest() -> int:
             s2 = post("/step", {"csrf_token": token, "action": "type", "x": 180, "y": 130, "text_input": "Gallery", "intent_note": "enter title"})
             expect(s2["resolved_rung"] == "text" and s2["locator"]["text"] == "Post title. Empty", f"expected text rung, got {s2}")
             expect(s2["text_input_redacted"] == "[typed]", "typed text was not redacted")
+            expect(s2["locator"].get("input_text") == "Gallery", f"type step did not keep replayable keys, got {s2}")
 
             s3 = post("/step", {"csrf_token": token, "action": "tap", "x": 195, "y": 260, "intent_note": "pick 2nd photo"})
             expect(
                 s3["resolved_rung"] == "structural" and s3["locator"]["index"] == 1,
                 f"expected structural index=1 on duplicate cell, got {s3}",
             )
+
+            s_hidden = post("/step", {"csrf_token": token, "action": "tap", "x": 40, "y": 558, "intent_note": "tap visible twin"})
+            expect(
+                s_hidden["resolved_rung"] not in ("id", "text"),
+                f"hidden twin was treated as unique, got {s_hidden}",
+            )
+
+            s_value = post("/step", {"csrf_token": token, "action": "tap", "x": 40, "y": 420, "intent_note": "tap value field"})
+            expect(
+                "user@example.com" not in json.dumps(s_value["locator"]),
+                f"value attribute became a text locator, got {s_value}",
+            )
+
+            bad_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/step",
+                data=b"not-json",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(bad_req, timeout=3)
+                expect(False, "malformed POST body was accepted")
+            except urllib.error.HTTPError as err:
+                raw_err = err.read().decode("utf-8")
+                expect(err.code == 400 and "invalid_json" in raw_err, f"bad POST body code={err.code} body={raw_err}")
 
             s4 = post("/step", {"csrf_token": token, "action": "tap", "x": 50, "y": 620, "intent_note": "tap blind icon"})
             expect(s4["resolved_rung"] == "offset+under-tap", f"expected offset+under-tap on blind area, got {s4}")
@@ -650,13 +938,82 @@ def run_selftest() -> int:
             )
 
             fin = post("/finish", {"csrf_token": token})
-            expect(fin["status"] == "finished" and fin["steps_count"] == 4, f"finish failed: {fin}")
+            expect(fin["status"] == "finished" and fin["steps_count"] == 6, f"finish failed: {fin}")
         finally:
             httpd.shutdown()
             httpd.server_close()
 
         trace_data = json.loads((run_dir / "navigation-trace.json").read_text(encoding="utf-8"))
         expect(validate_payload("navigation-trace", trace_data) == [], "navigation-trace.json failed schema validation")
+
+        src_png = run_dir / "crop-src.png"
+        out_png = run_dir / "crop-out.png"
+        src_png.write_bytes(make_rgb_png(8, 8, (9, 8, 7)))
+        outside = crop_png(src_png, out_png, (100, 100, 16, 16))
+        expect(outside is False and not out_png.is_file(), "out-of-range crop was saved as a real PNG")
+
+        page = render_studio_html("run-resolve-test", "token", 393, 852)
+        expect("innerHTML" not in page and "textContent" in page, "studio page inserts locator text with innerHTML")
+
+        launch_path = Path(__file__).resolve().parents[3] / ".claude" / "launch.json"
+        launch = json.loads(launch_path.read_text(encoding="utf-8"))
+        resolve_cfg = next(c for c in launch["configurations"] if c["name"] == "ldatm-resolve")
+        args = resolve_cfg["runtimeArgs"]
+        expect("--run-dir" in args and "--session-id" in args, f"resolve preview args omit run binding: {args}")
+
+        class _KeySink(http.server.BaseHTTPRequestHandler):
+            bodies: list[bytes] = []
+
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def _ok(self, payload: bytes) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_GET(self) -> None:
+                if self.path.endswith("/screenshot"):
+                    blob = base64.b64encode(make_rgb_png(20, 20)).decode("ascii")
+                    self._ok(json.dumps({"value": blob}).encode("utf-8"))
+                    return
+                self._ok(json.dumps({"value": "<App/>"}).encode("utf-8"))
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                _KeySink.bodies.append(self.rfile.read(n))
+                self._ok(b'{"value":null}')
+
+        sink = http.server.HTTPServer(("127.0.0.1", 0), _KeySink)
+        sink_thread = threading.Thread(target=sink.serve_forever, daemon=True)
+        sink_thread.start()
+        try:
+            session = f"http://127.0.0.1:{sink.server_address[1]}/session/s1"
+            live = LiveBridge(session, run_dir, xml_path, png_path)
+            try:
+                live.perform_type(12, 12, "Gallery")
+            except AttributeError:
+                expect(False, "type step has no Appium key path")
+            else:
+                posted = b"".join(_KeySink.bodies).decode("utf-8")
+                keys: list[str] = []
+                try:
+                    payload = json.loads(posted)
+                    for group in payload.get("actions", []):
+                        if group.get("type") == "key":
+                            keys.extend(
+                                str(step.get("value") or "")
+                                for step in group.get("actions", [])
+                                if step.get("type") == "keyDown"
+                            )
+                except json.JSONDecodeError:
+                    keys = []
+                expect("".join(keys) == "Gallery", f"typed characters were not sent to Appium: {posted}")
+        finally:
+            sink.shutdown()
+            sink.server_close()
 
     if failures:
         for f in failures:

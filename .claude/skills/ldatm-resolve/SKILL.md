@@ -41,7 +41,10 @@ simulator (pinch, system sheet), the human clicks **[Snapshot Current Screen]**.
    (or pass `--xml` / `--png` when running against saved captures).
 2. Launch `resolve_studio.py` and open it in the IDE internal browser:
    - **Cursor:** start `{{python_cmd}} {{helpers_dir}}/resolve_studio.py serve --run-dir "<run_dir>" --session-id "<session_id>"` in background, read `"url"` from `<run_dir>/resolve-server-state.json`, and call `browser_navigate` (`cursor-ide-browser`).
-   - **Claude Desktop:** call `preview_start` with `"name": "ldatm-resolve"` (`.claude/launch.json`, `"autoVerify": false`).
+   - **Claude Desktop:** export `LDATM_RUN_DIR` to the run directory and `LDATM_SESSION_ID`
+     to the live Appium session, then call `preview_start` with `"name": "ldatm-resolve"`
+     (`.claude/launch.json` passes `--run-dir` and `--session-id`; `"autoVerify": false`).
+     If either variable is unset, `serve` exits and does not bind `runs/.active-run`.
 3. Block with zero LLM calls until the human clicks **[Finish Walkthrough]**:
    ```bash
    {{python_cmd}} {{helpers_dir}}/resolve_studio.py wait --run-dir "<run_dir>" --timeout 1800
