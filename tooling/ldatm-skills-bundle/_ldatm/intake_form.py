@@ -19,6 +19,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import hashlib
 import html
 import http.server
 import json
@@ -103,6 +104,30 @@ def _tokens_match(supplied: str, expected: str) -> bool:
     if not supplied or not expected or len(supplied) != len(expected):
         return False
     return secrets.compare_digest(supplied, expected)
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def served_token_sha(run_dir: Path) -> str | None:
+    """sha256 of the one-time token this run's served Glance form issued, or None
+    if no form was ever served for this run (GLANCE_TOKEN_NAME absent)."""
+    token_path = run_dir / GLANCE_TOKEN_NAME
+    if not token_path.is_file():
+        return None
+    return _sha256_text(token_path.read_text(encoding="utf-8").strip())
+
+
+def verify_gate_token(run_dir: Path, token: str | None) -> bool:
+    """AC-H4.1 / AC-H3.3 — a token is valid iff it matches the one-time token this
+    run's served Glance form issued. The same binding gates apply-json/--resume
+    approvals and a post-run reviewer approval (pass_with_deviation). A bar-raise,
+    not a cryptographic guarantee against a same-host agent (refuted D1)."""
+    expected = served_token_sha(run_dir)
+    if expected is None or not token:
+        return False
+    return secrets.compare_digest(_sha256_text(token), expected)
 
 
 def _write_secret_file(path: Path, text: str) -> None:
@@ -558,7 +583,7 @@ async function copyFallbackJson() {{
 </html>"""
 
 
-def build_intake_manifest(preflight: dict, sub: dict, channel: str) -> dict:
+def build_intake_manifest(preflight: dict, sub: dict, channel: str, gate_token: str | None = None) -> dict:
     subjects_root = subjects_root_from_preflight(preflight)
     env_path = confine_to_subjects(Path(str(sub.get("env_path") or "")), subjects_root)
     env_updates = sub.get("env_updates") or {}
@@ -629,6 +654,10 @@ def build_intake_manifest(preflight: dict, sub: dict, channel: str) -> dict:
             "notes": "",
         },
     }
+    # AC-H4.1: bind the approval to the one-time token the served Glance form
+    # issued for this run, so provision can refuse an unbound/forged intake.json.
+    if gate_token:
+        manifest["approval"]["gate_token_sha256"] = _sha256_text(gate_token)
     errs = validate_payload("intake", manifest)
     if errs:
         raise ValueError("; ".join(errs))
@@ -698,7 +727,7 @@ def make_server(run_dir: Path, port: int) -> tuple[http.server.HTTPServer, str]:
                 self._send_json(403, {"error": "csrf_token_mismatch"})
                 return
             try:
-                manifest = build_intake_manifest(preflight, sub, channel="http_post")
+                manifest = build_intake_manifest(preflight, sub, channel="http_post", gate_token=csrf_token)
             except Exception as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
@@ -797,7 +826,7 @@ def cmd_apply_json(args: argparse.Namespace) -> int:
         sys.stderr.write("ERROR (AC-0.3): apply-json csrf_token does not match the Glance form\n")
         return 2
     try:
-        manifest = build_intake_manifest(preflight, sub, channel="chat_json_paste")
+        manifest = build_intake_manifest(preflight, sub, channel="chat_json_paste", gate_token=expected)
     except ValueError as exc:
         sys.stderr.write(f"ERROR: {exc}\n")
         return 2
@@ -1029,6 +1058,15 @@ def cmd_provision(args: argparse.Namespace) -> int:
     errs = validate_payload("intake", manifest)
     if errs:
         sys.stderr.write(f"ERROR (AC-1.1): invalid intake.json: {errs}\n")
+        return 2
+
+    # AC-H4.1: the approval MUST be bound to the one-time token this run's served
+    # Glance form issued. An intake.json that bypassed the gate (no binding, or a
+    # binding that does not match the served token) is refused before any work.
+    bound = str(manifest.get("approval", {}).get("gate_token_sha256") or "")
+    expected_sha = served_token_sha(run_dir)
+    if not bound or expected_sha is None or not secrets.compare_digest(bound, expected_sha):
+        sys.stderr.write("ERROR (AC-H4.1): intake.json approval is not bound to this run's served Glance token\n")
         return 2
 
     subjects_root = Path(args.subjects_root).expanduser().resolve() if args.subjects_root else DEFAULT_SUBJECTS
@@ -1330,6 +1368,34 @@ def run_selftest() -> int:
             m2["provision"]["status"] == "deferred_android",
             f"installed Android driver fell through to iOS provision: {m2['provision']}",
         )
+        # AC-H6.1: the android branch must return BEFORE the iOS boot probe even
+        # without --skip-boot (the driver-present path never runs XCUITest).
+        expect(
+            main(["provision", "--run-dir", str(run_dir_2), "--subjects-root", str(subj)]) == 0,
+            "android provision (no --skip-boot) did not return deferred_android before the iOS boot probe",
+        )
+        expect(
+            json.loads((run_dir_2 / "intake.json").read_text(encoding="utf-8"))["provision"]["status"] == "deferred_android",
+            "android provision without --skip-boot did not record deferred_android",
+        )
+
+        # AC-H4.1: a schema-valid intake.json that is NOT bound to this run's served
+        # Glance token (written directly, bypassing the gate) MUST be refused by provision.
+        run_dir_forge = subj / "runs" / "run-forge"
+        main(["preflight", "--subjects-root", str(subj), "--run-dir", str(run_dir_forge), "--platform", "android"])
+        forged_manifest = json.loads((run_dir_2 / "intake.json").read_text(encoding="utf-8"))
+        forged_manifest["run_id"] = "run-forge"
+        forged_manifest["approval"].pop("gate_token_sha256", None)  # strip any binding
+        (run_dir_forge / "intake.json").write_text(json.dumps(forged_manifest, indent=2) + "\n", encoding="utf-8")
+        expect(
+            main(["provision", "--run-dir", str(run_dir_forge), "--subjects-root", str(subj), "--skip-boot"]) != 0,
+            "AC-H4.1: provision accepted an intake.json not bound to the served Glance token",
+        )
+        # AC-H4.1 / AC-H3.3: verify_gate_token binds to the served one-time token.
+        served = (run_dir_2 / GLANCE_TOKEN_NAME).read_text(encoding="utf-8").strip()
+        expect(verify_gate_token(run_dir_2, served), "verify_gate_token rejected the token it issued")
+        expect(not verify_gate_token(run_dir_2, "forged-token"), "verify_gate_token accepted a forged token")
+        expect(not verify_gate_token(run_dir_forge, served), "verify_gate_token accepted a token from another run's form")
 
         # Missing Appium interpreter must record failed, not leave pending (AC-1.3).
         run_dir_3 = subj / "runs" / "run-test-03"

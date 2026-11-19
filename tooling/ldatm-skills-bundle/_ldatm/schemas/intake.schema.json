@@ -87,7 +87,8 @@
       "properties": {
         "approved_by": { "const": "hitl" },
         "approved_at": { "type": "string", "format": "date-time" },
-        "channel": { "enum": ["http_post", "chat_json_paste", "resume"] }
+        "channel": { "enum": ["http_post", "chat_json_paste", "resume"] },
+        "gate_token_sha256": { "type": "string", "minLength": 16 }
       }
     },
     "provision": {

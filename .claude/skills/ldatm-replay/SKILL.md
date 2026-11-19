@@ -5,8 +5,10 @@ description: >-
   LDATm Stage 4 — Deterministic Replay & Cause Classification. Executes the
   authored flat replay script with zero model calls under the configured
   run_profile ('single' = 1x clean reset, 'rehearsal' = 20x fresh install +
-  reset), enforcing the ADR 0018 Amber rule and classifying every failure into
-  runner / test / data / environment / app in replay-log.jsonl.
+  reset), enforcing the ADR 0018 Amber rule via the shared _ldatm/replay_runtime
+  oracle and classifying every failure into the seven-way taxonomy
+  (runner / test / data / environment / infra / app / session_crash) in
+  replay-log.jsonl.
 ---
 
 # LDATm Stage 4 — Replay (`ldatm-replay`)
@@ -25,22 +27,49 @@ description: >-
      app uninstall/reinstall + `target.reset_script` reset, `usePrebuiltWDA = true`,
      `screenshotQuality = 0` lossless PNG with status-bar and home-indicator chrome
      bands excluded on any pixel check).
-3. **Amber rule (AC-4.1):**
-   - Ladder rank: `id (5) > text (4) > structural (3) > offset+under-tap (2) > vision_crop (1)`.
+3. **Earned PASS — the terminal success-signal gate (AC-H1.1):** a terminal
+   assertion step that defines a success signal (`wait_text`/`wait_id`) and does not
+   observe it in its wait window records `"fail"` — a terminal step is **never**
+   `pass` on "no amber, no miss." The verdict is decided by `rt.outcome_of(...)` in
+   the vendored `replay_runtime`, never a hand-rolled fall-through.
+4. **Amber rule (AC-4.1, AC-H3.1) via `rt.weaker`/`rt.RANK`:**
+   - Rank order (strongest→weakest): `id > text > structural > offset+under-tap >
+     vision_crop`. `vision_crop` is in `rt.RANK` and the weaker-rung check is guarded,
+     so an unknown rung is never a `KeyError` mislabeled `runner` (AC-H2.3).
    - If a step resolves on a lower rung than `authored_rung` (or `offset+under-tap`
-     whose `under_tap` differs from authored), flag `"amber": true` on that step.
+     whose `under_tap` differs from authored), flag `"amber": true` on that step. The
+     amber scan MUST iterate **`setup_steps` + `steps`**, never `steps` alone, so a
+     degraded login/setup step is not reported as a clean pass.
    - If `policies.on_weaker_rung == "stop"`, abort the run immediately; if
      `"amber_continue"`, finish the run and record `"result": "amber"` (unless a
-     later step fails, which records `"fail"`). **Amber is never a pass** and never
-     counts toward three consecutive greens.
-4. **Mandatory 5-way failure classification (AC-4.2):**
-   Every `"fail"` run MUST set `"cause_class"` to one of:
-   - `"runner"` — WebDriver/Appium crash or unhandled script exception before step check.
-   - `"test"` — required locator missed or assertion mismatch with healthy app & env.
-   - `"data"` — missing account/seed precondition.
-   - `"environment"` — tunnel down, local server unreachable, or upload hang without app refusal.
-   - `"app"` — in-app error dialog or device log refusal (e.g. `remoteAPIUnavailable` with zero server write).
-5. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
+     later step fails, which records `"fail"`). **Amber is never a clean pass** and
+     never counts toward three consecutive greens.
+   - **`pass_with_deviation` (AC-H3.3):** an `amber` deviation is promoted to
+     `"result": "pass_with_deviation"` **only** when a human reviewer records an
+     approval bound to this run's served gate token (`rt.outcome_of(..., review=,
+     verify_token=)`) with a non-empty justification; absent that bound approval it
+     stays `amber`. **Deferred:** the interactive post-run review form/loop is a
+     follow-up spec + ADR — this stage only consumes a `review` object already present
+     in the run dir; it does not serve a review UI.
+5. **Mandatory seven-way failure classification (AC-4.2, AC-H2.0) via `rt.classify_write`:**
+   Every `"fail"` run MUST set `"cause_class"` from gathered evidence (dialog /
+   device-log / server-access **before** classifying, AC-H2.2 — an observed app/device
+   refusal outranks a bare `locator_miss`) to one of:
+   - `"runner"` — a logic fault in the replay runtime itself (e.g. an unhandled
+     exception / `KeyError` before a step check).
+   - `"session_crash"` — the Appium session/WDA/driver crashed, disconnected, or failed
+     to establish.
+   - `"test"` — required locator missed or assertion mismatch with a healthy app & env
+     and no higher-ranked evidence.
+   - `"data"` — missing account/seed precondition with a healthy app & env (reachable,
+     never shadowed by `locator_miss → test`).
+   - `"environment"` — device/OS/simulator pin or boot state (wrong runtime, sim not
+     booted, disk floor), or an upload hang with nothing leaving the device.
+   - `"infra"` — off-device infrastructure: tunnel down, local WordPress/docker/DB
+     unreachable, or a request that left the device the server never persisted.
+   - `"app"` — in-app error dialog or device-log refusal (e.g. `remoteAPIUnavailable` /
+     `post-publish-failed` with zero server write).
+6. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
    replay. Log the run honestly in `<run_dir>/replay-log.jsonl` and advance to
    `ldatm-report`.
 
@@ -48,6 +77,10 @@ description: >-
 
 Each line records: `run`, `replay: true`, `started_at`, `finished_at`, `duration_s`,
 `reset_s`, `install_s`, `session_start_s`, `stall_count` (`findElements ≥ 15 s`),
-`result` (`"pass" | "amber" | "fail"`), `cause_class`, and `steps[]` (`name`,
-`authored_rung`, `resolving_rung`, `amber`, `skipped`, `latency_s`, `page_source_s`,
-`screenshot_s`).
+`result` (`"pass" | "pass_with_deviation" | "amber" | "fail"`), `cause_class`,
+`setup_steps[]` and `steps[]` (`name`, `authored_rung`, `resolving_rung`, `amber`,
+`skipped`, `latency_s`, `page_source_s`, `screenshot_s`), and an optional `review`
+object (`reviewed`, `reviewer`, `justification`, `token`) when a deviation was
+reviewed. Outcome fields that were never evaluated (`post_created`, `confirmed`,
+`upload_visible`) are emitted as `null` ("not_checked") via `rt.honest(...)`, never a
+default that reads as "checked and negative" (AC-H1.3).

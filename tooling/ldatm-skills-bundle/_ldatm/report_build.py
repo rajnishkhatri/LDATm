@@ -39,18 +39,42 @@ def sha256_file(p: Path) -> str | None:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def effective_run_result(row: dict) -> str:
-    raw = str(row.get("result") or "fail").lower()
-    if raw not in ("pass", "amber", "fail"):
-        return "fail"
-    # AC-4.1: any amber step or weaker resolving rung can NEVER be a pass
-    for s in row.get("steps") or []:
+def _review_present(row: dict) -> bool:
+    """Structural presence check for a reviewer approval. Full token verification
+    happened at replay time (rt.outcome_of); the report only guards against a
+    claimed pass_with_deviation with no review object (AC-H3.3)."""
+    review = row.get("review")
+    if not isinstance(review, dict):
+        return False
+    return bool(review.get("reviewed")) and bool((review.get("justification") or "").strip()) and bool(review.get("token"))
+
+
+def _has_deviation(row: dict) -> bool:
+    # AC-H3.1: the deviation scan MUST iterate setup_steps + steps, never steps alone.
+    for s in (row.get("setup_steps") or []) + (row.get("steps") or []):
         if s.get("amber"):
-            return "amber" if raw == "pass" else raw
+            return True
         ar = s.get("authored_rung")
         rr = s.get("resolving_rung")
         if ar in RUNG_RANK and rr in RUNG_RANK and RUNG_RANK[rr] < RUNG_RANK[ar]:
-            return "amber" if raw == "pass" else raw
+            return True
+    return False
+
+
+def effective_run_result(row: dict) -> str:
+    raw = str(row.get("result") or "fail").lower()
+    if raw not in ("pass", "pass_with_deviation", "amber", "fail"):
+        return "fail"
+    deviation = _has_deviation(row)
+    # AC-4.1: a clean 'pass' with any amber step / weaker rung can NEVER stay a pass.
+    if raw == "pass":
+        return "amber" if deviation else "pass"
+    # AC-H3.3: pass_with_deviation is honoured only with a real deviation AND a
+    # reviewer approval present; otherwise it collapses to the honest state.
+    if raw == "pass_with_deviation":
+        if deviation and _review_present(row):
+            return "pass_with_deviation"
+        return "amber" if deviation else "pass"
     return raw
 
 
@@ -91,12 +115,15 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
                 rows.append(obj)
 
     pass_count = 0
+    pass_with_deviation_count = 0
     amber_count = 0
     fail_count = 0
     consec = 0
     max_consec = 0
-    causes = {"runner": 0, "test": 0, "data": 0, "environment": 0, "app": 0}
+    # AC-H2.0: seven-way cause taxonomy (environment vs infra split; session_crash added).
+    causes = {"runner": 0, "test": 0, "data": 0, "environment": 0, "infra": 0, "app": 0, "session_crash": 0}
     rungs = {"id": 0, "text": 0, "structural": 0, "offset+under-tap": 0, "vision_crop": 0}
+    review_obj: dict | None = None
 
     sess_starts: list[float] = []
     page_sources: list[float] = []
@@ -110,6 +137,13 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             pass_count += 1
             consec += 1
             max_consec = max(max_consec, consec)
+        elif eff == "pass_with_deviation":
+            # A human-approved deviation is not a clean green: it does not extend
+            # the three-consecutive-green streak.
+            pass_with_deviation_count += 1
+            consec = 0
+            if isinstance(row.get("review"), dict):
+                review_obj = row["review"]
         elif eff == "amber":
             amber_count += 1
             consec = 0
@@ -149,7 +183,9 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
 
     runs_executed = len(rows)
     pass_rate = round((pass_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
+    amber_rate = round((amber_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     fail_rate = round((fail_count / runs_executed) * 100.0, 1) if runs_executed else (100.0 if author.get("status") == "attempted_and_failed" else 0.0)
+    pass_with_deviation_rate = round((pass_with_deviation_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     three_green = max_consec >= 3
 
     profile = intake["run_profile"]
@@ -157,16 +193,20 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         verdict_str = "FAIL"
     elif profile == "single":
         # AC-4.3: single is exactly one clean-reset run. PASS is 1/1.
-        if runs_executed == 1 and pass_count == 1 and amber_count == 0 and fail_count == 0:
+        if runs_executed == 1 and pass_count == 1 and amber_count == 0 and fail_count == 0 and pass_with_deviation_count == 0:
             verdict_str = "PASS"
-        elif runs_executed == 1 and pass_count == 0 and amber_count == 1 and fail_count == 0:
+        elif runs_executed == 1 and pass_with_deviation_count == 1 and fail_count == 0 and amber_count == 0:
+            verdict_str = "PASS_WITH_DEVIATION"
+        elif runs_executed == 1 and amber_count == 1 and pass_count == 0 and fail_count == 0 and pass_with_deviation_count == 0:
             verdict_str = "AMBER"
         else:
             verdict_str = "FAIL"
     else:
         if three_green:
             verdict_str = "PASS"
-        elif fail_count == 0 and amber_count > 0:
+        elif fail_count == 0 and amber_count == 0 and pass_with_deviation_count > 0:
+            verdict_str = "PASS_WITH_DEVIATION"
+        elif fail_count == 0 and (amber_count > 0 or pass_with_deviation_count > 0):
             verdict_str = "AMBER"
         else:
             verdict_str = "FAIL"
@@ -196,10 +236,13 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         "verdict": verdict_str,
         "runs_executed": runs_executed,
         "pass_count": pass_count,
+        "pass_with_deviation_count": pass_with_deviation_count,
         "amber_count": amber_count,
         "fail_count": fail_count,
         "pass_rate_pct": pass_rate,
+        "amber_rate_pct": amber_rate,
         "fail_rate_pct": fail_rate,
+        "pass_with_deviation_rate_pct": pass_with_deviation_rate,
         "three_consecutive_green": three_green,
         "cause_breakdown": causes,
         "rung_breakdown": rungs,
@@ -225,6 +268,15 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         },
     }
 
+    # AC-H3.3: surface the reviewer approval that earned a PASS_WITH_DEVIATION.
+    if verdict_str == "PASS_WITH_DEVIATION" and isinstance(review_obj, dict):
+        verdict_obj["review"] = {
+            "reviewed": bool(review_obj.get("reviewed")),
+            "reviewer": str(review_obj.get("reviewer") or "unknown"),
+            "justification": str(review_obj.get("justification") or ""),
+            "token": str(review_obj.get("token") or ""),
+        }
+
     errs = validate_payload("verdict", verdict_obj)
     if errs:
         raise ValueError(f"Generated verdict failed schema validation: {errs}")
@@ -246,6 +298,14 @@ def _fmt_s(val: float | None) -> str:
     return f"{val:.3f} s" if isinstance(val, (int, float)) else "skipped / n/a"
 
 
+def _review_md(v: dict) -> str:
+    r = v.get("review")
+    if not isinstance(r, dict):
+        return ""
+    return (f"\n- **Reviewed deviation:** reviewer `{r.get('reviewer')}` — "
+            f"{r.get('justification')}")
+
+
 def render_markdown(v: dict, intake: dict) -> str:
     sd = v["stage_durations_s"]
     cb = v["cause_breakdown"]
@@ -257,8 +317,8 @@ def render_markdown(v: dict, intake: dict) -> str:
 
 - **Verdict:** **{v['verdict']}** (`run_profile = {v['run_profile']}`)
 - **Run ID:** `{v['run_id']}`
-- **Runs Executed:** `{v['runs_executed']}` — Pass `{v['pass_count']}` (`{v['pass_rate_pct']}%`) · Amber `{v['amber_count']}` · Fail `{v['fail_count']}` (`{v['fail_rate_pct']}%`)
-- **Three Consecutive Green:** `{v['three_consecutive_green']}`
+- **Runs Executed:** `{v['runs_executed']}` — Pass `{v['pass_count']}` (`{v['pass_rate_pct']}%`) · Pass+Deviation `{v.get('pass_with_deviation_count', 0)}` · Amber `{v['amber_count']}` (`{v['amber_rate_pct']}%`) · Fail `{v['fail_count']}` (`{v['fail_rate_pct']}%`)
+- **Three Consecutive Green:** `{v['three_consecutive_green']}`{_review_md(v)}
 - **Provenance:** agent `{v['provenance']['agent']}` · model `{v['provenance']['model']}` · skill `{v['provenance']['skill_commit']}`
 
 ## Stage Durations
@@ -272,15 +332,27 @@ def render_markdown(v: dict, intake: dict) -> str:
 | 5. Report | {_fmt_s(sd['report'])} |
 | **Pipeline Total** | **{_fmt_s(sd['pipeline_total'])}** |
 
-## Rung & Failure Cause Breakdown
+## Rung Breakdown
 
-| Authored Rung | Steps | Failure Cause Class | Runs |
-|---|---|---|---|
-| `id` | {rb['id']} | `runner` | {cb['runner']} |
-| `text` | {rb['text']} | `test` | {cb['test']} |
-| `structural` | {rb['structural']} | `data` | {cb['data']} |
-| `offset+under-tap` | {rb['offset+under-tap']} | `environment` | {cb['environment']} |
-| `vision_crop` | {rb['vision_crop']} | `app` | {cb['app']} |
+| Authored Rung | Steps |
+|---|---|
+| `id` | {rb['id']} |
+| `text` | {rb['text']} |
+| `structural` | {rb['structural']} |
+| `offset+under-tap` | {rb['offset+under-tap']} |
+| `vision_crop` | {rb['vision_crop']} |
+
+## Failure Cause Breakdown (seven-way)
+
+| Cause Class | Runs |
+|---|---|
+| `runner` | {cb['runner']} |
+| `session_crash` | {cb['session_crash']} |
+| `test` | {cb['test']} |
+| `data` | {cb['data']} |
+| `environment` | {cb['environment']} |
+| `infra` | {cb['infra']} |
+| `app` | {cb['app']} |
 
 ## Replay Telemetry Medians
 
@@ -293,7 +365,8 @@ def render_markdown(v: dict, intake: dict) -> str:
 
 def render_html(v: dict, intake: dict) -> str:
     sd = v["stage_durations_s"]
-    badge_color = {"PASS": "#15803d", "AMBER": "#b45309", "FAIL": "#b91c1c"}[v["verdict"]]
+    badge_color = {"PASS": "#15803d", "PASS_WITH_DEVIATION": "#4d7c0f",
+                   "AMBER": "#b45309", "FAIL": "#b91c1c"}.get(v["verdict"], "#64748b")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>LDATm Verdict — {html.escape(v['test_id'])}</title>
 <style>
@@ -309,7 +382,7 @@ def render_html(v: dict, intake: dict) -> str:
   <div class="card">
     <span class="badge">{html.escape(v['verdict'])}</span>
     <h1 style="margin:8px 0 4px;font-size:18px;">{html.escape(v['test_id'])} ({html.escape(v['run_profile'])})</h1>
-    <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Amber: <strong>{v['amber_count']}</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
+    <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Pass+Deviation: <strong>{v.get('pass_with_deviation_count', 0)}</strong> · Amber: <strong>{v['amber_count']} ({v['amber_rate_pct']}%)</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
   </div>
   <div class="card">
     <h2 style="margin:0 0 6px;font-size:15px;">Stage Durations</h2>
@@ -395,6 +468,63 @@ def run_selftest() -> int:
         expect(v1["verdict"] == "AMBER", f"AC-4.1 violated: expected AMBER on weaker rung, got {v1['verdict']}")
         expect(sha256_file(replay_file) == sha_before, "AC-5.1 violated: replay-log.jsonl was mutated")
         expect(v1["stage_durations_s"]["intake"] == 12.0 and v1["stage_durations_s"]["author"] == 30.0, "stage durations wrong")
+
+        # AC-H3.1: an amber SETUP step (clean main steps) must still yield AMBER, not a clean PASS.
+        replay_file.write_text(
+            json.dumps(
+                {
+                    "run": 1,
+                    "replay": True,
+                    "duration_s": 55.0,
+                    "session_start_s": 7.0,
+                    "stall_count": 0,
+                    "result": "pass",
+                    "cause_class": None,
+                    "setup_steps": [
+                        {
+                            "name": "login-my-site",
+                            "authored_rung": "id",
+                            "resolving_rung": "offset+under-tap",
+                            "amber": True,
+                        }
+                    ],
+                    "steps": [
+                        {"name": "ok", "authored_rung": "id", "resolving_rung": "id", "amber": False},
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        v_setup, _, _ = build_verdict(run_dir)
+        expect(v_setup["verdict"] == "AMBER", f"AC-H3.1: amber setup_step must yield AMBER, got {v_setup['verdict']}")
+        expect(v_setup["amber_rate_pct"] == 100.0, f"AC-H3.2: amber_rate_pct wrong, got {v_setup.get('amber_rate_pct')}")
+        expect(set(v_setup["cause_breakdown"].keys()) ==
+               {"runner", "test", "data", "environment", "infra", "app", "session_crash"},
+               f"AC-H2.0: cause_breakdown must have 7 keys, got {sorted(v_setup['cause_breakdown'])}")
+
+        # AC-H3.3: an amber run carrying a token-bound review projects PASS_WITH_DEVIATION.
+        replay_file.write_text(
+            json.dumps(
+                {
+                    "run": 1,
+                    "replay": True,
+                    "duration_s": 55.0,
+                    "result": "pass_with_deviation",
+                    "cause_class": None,
+                    "review": {"reviewed": True, "reviewer": "rajnish",
+                               "justification": "picker fell to offset; cells verified correct", "token": "T-1"},
+                    "steps": [
+                        {"name": "pick", "authored_rung": "id", "resolving_rung": "offset+under-tap", "amber": True},
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        v_pwd, _, _ = build_verdict(run_dir)
+        expect(v_pwd["verdict"] == "PASS_WITH_DEVIATION", f"AC-H3.3: expected PASS_WITH_DEVIATION, got {v_pwd['verdict']}")
+        expect(v_pwd.get("review", {}).get("reviewer") == "rajnish", f"AC-H3.3: review not projected, got {v_pwd.get('review')}")
 
         # Case 2: clean pass on single profile -> PASS
         replay_file.write_text(

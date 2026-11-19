@@ -4,9 +4,10 @@ type: skill
 description: >-
   LDATm Stage 3 — Test Script Authoring. Reads approved intake.json (plus
   optional navigation-trace.json from ldatm-resolve) and drives a live Appium
-  session to emit one flat, standalone, zero-model Python replay script in
-  LDATm-subjects/runs/<run-id>/ with per-step locator-ladder rungs and
-  author-meta.json provenance.
+  session to emit one flat, zero-model Python replay script in
+  LDATm-subjects/runs/<run-id>/ that imports the versioned _ldatm/replay_runtime
+  verdict oracle, with per-step locator-ladder rungs and author-meta.json
+  provenance.
 ---
 
 # LDATm Stage 3 — Author (`ldatm-author`)
@@ -58,11 +59,22 @@ control (ambiguous multi-match does not locate — drop to the next rung):
 
 ## Output contract (AC-3.2)
 
-1. **One flat, self-contained replay script** `<run_dir>/<test-slug>.py`:
+1. **One flat replay script** `<run_dir>/<test-slug>.py` **plus the pinned oracle** (`CQ-H1`):
    - Replays every step in order using `STEPS` with `"authored_rung"` frozen per step.
    - Makes **zero LLM / model calls** at replay time.
+   - **Imports the shared verdict oracle** rather than re-implementing it. The script
+     is flat *and* imports one versioned module: at author time, copy the pinned
+     `{{helpers_dir}}/replay_runtime.py` into `<run_dir>/` and
+     `import replay_runtime as rt`. Use `rt.outcome_of`, `rt.classify_write`,
+     `rt.weaker`/`rt.RANK`, `rt.redact`, and `rt.build_docker_sql_cmd`/`rt.docker_exec_sql`
+     for the verdict, cause class, deviation check, redaction, and any DB query —
+     never a hand-rolled copy. Record the snapshot's sha256 + `skill_commit` in
+     `author-meta.json` (`runtime_sha256`, `runtime_source`).
    - Reads credentials at runtime from `credentials.env_path` and redacts every secret
-     value from stdout and `replay-log.jsonl`.
+     value from stdout and `replay-log.jsonl` **through `rt.redact(...)`** (which also
+     masks whitespace-stripped, URL-encoded and `base64(user:secret)` transforms).
+   - Any DB/server-side query runs through `rt.docker_exec_sql(...)` so the secret
+     passes via the child environment, never in argv (AC-H5.1).
    - Supports `--runs <N> --replay` writing per-run JSON lines to
      `<run_dir>/replay-log.jsonl`.
 2. **`<run_dir>/author-meta.json`:**
@@ -80,6 +92,37 @@ control (ambiguous multi-match does not locate — drop to the next rung):
      "skill_commit": "<git rev-parse HEAD>",
      "steps_authored": 0,
      "rung_counts": {"id": 0, "text": 0, "structural": 0, "offset+under-tap": 0, "vision_crop": 0},
-     "used_navigation_trace": false
+     "used_navigation_trace": false,
+     "runtime_sha256": "<sha256 of the vendored replay_runtime.py>",
+     "runtime_source": "{{helpers_dir}}/replay_runtime.py"
    }
    ```
+
+## Verdict oracle contract (AC-H1)
+
+A PASS must be **earned by the end state**, not minted from "no step missed." The
+emitted script MUST, for the test's terminal assertion:
+
+1. **Gate `pass` on the success signal (AC-H1.1).** The terminal step defines a
+   success signal (`wait_text`/`wait_id`, e.g. `Image Block. Row 1`). Pass the
+   observed/not-observed result to `rt.outcome_of(...)` as
+   `evidence["terminal_signal_defined"] = True` and
+   `evidence["success_signal_observed"] = <bool>`. A terminal step MUST NOT fall
+   through to `pass` on "no amber, no miss" — if the signal was not observed in its
+   wait window, `rt.outcome_of` returns `fail`.
+2. **Assert the end-state collection (AC-H1.2).** When the test asserts a
+   gallery/collection of N items, read the editor `page_source` and pass
+   `evidence["expected_count"] = N`, `evidence["end_state_block_present"] = <bool>`
+   (the expected block(s) present) and `evidence["end_state_image_cells"] = <int>`
+   (image-cell count). `rt.outcome_of` fails the run when the block is absent or the
+   cell count is `< N` — never accept "N picker thumbnails were tappable" as proof.
+3. **Honest unevaluated telemetry (AC-H1.3).** Initialise outcome fields that may
+   never be evaluated (`post_created`, `confirmed`, `upload_visible`) to `None`, not
+   `False`. Emit them with `rt.honest(value, checked=<bool>)` so a field that was
+   never checked serializes as `null` ("not_checked"), never a default that reads as
+   "checked and negative."
+
+The classification of a failed/deviated run is delegated to `rt.classify_write`
+(seven-way, evidence-based) and `rt.outcome_of` (which keeps a deviation `amber`
+unless a token-bound reviewer approval promotes it — see `ldatm-replay`). The script
+never hardcodes a cause, a verdict, or any secret / APP-1 string.

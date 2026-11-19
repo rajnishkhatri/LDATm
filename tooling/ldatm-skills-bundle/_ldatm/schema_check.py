@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -86,6 +87,18 @@ def _check_schema(schema: dict, val: object, path: str, errs: list[str]) -> None
                 _check_schema(sub, val[k], f"{path}.{k}", errs)
 
 
+# AC-H4.2: content-based secret heuristics (not structural-only).
+_SECRET_ASSIGN = re.compile(r"(?i)\b(pass(word|wd)?|secret|token|api[_-]?key)\b\s*[:=]\s*\S+")
+_ENV_ASSIGN = re.compile(r"\b[A-Z][A-Z0-9_]{2,}=\S")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _looks_secret(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(_SECRET_ASSIGN.search(value) or _ENV_ASSIGN.search(value))
+
+
 def validate_payload(kind: str, data: object) -> list[str]:
     schema_path = SCHEMAS_DIR / f"{kind}.schema.json"
     if not schema_path.is_file():
@@ -98,11 +111,15 @@ def validate_payload(kind: str, data: object) -> list[str]:
 
     # Domain invariants beyond structural JSON Schema:
     if kind == "verdict":
-        total = data["pass_count"] + data["amber_count"] + data["fail_count"]
+        pwd = data.get("pass_with_deviation_count", 0)
+        total = data["pass_count"] + pwd + data["amber_count"] + data["fail_count"]
         if total != data["runs_executed"]:
             errs.append(
-                f"$.runs_executed ({data['runs_executed']}) != pass+amber+fail ({total})"
+                f"$.runs_executed ({data['runs_executed']}) != pass+pass_with_deviation+amber+fail ({total})"
             )
+        # AC-H3.3: a PASS_WITH_DEVIATION verdict MUST carry a reviewer approval.
+        if data["verdict"] == "PASS_WITH_DEVIATION" and "review" not in data:
+            errs.append("AC-H3.3: PASS_WITH_DEVIATION requires a review object (token-bound reviewer approval)")
         if data["run_profile"] == "single" and data["verdict"] == "PASS":
             if (
                 data["runs_executed"] != 1
@@ -116,6 +133,24 @@ def validate_payload(kind: str, data: object) -> list[str]:
                 errs.append("AC-4.1/4.3: rehearsal profile PASS requires three_consecutive_green=true")
         if data["pass_count"] == 0 and data["verdict"] == "PASS":
             errs.append("AC-4.1: verdict cannot be PASS when pass_count == 0")
+
+    if kind == "intake":
+        creds = data.get("credentials", {}) if isinstance(data.get("credentials"), dict) else {}
+        # keys_present items are bare env-var NAMES — never a KEY=value carrying a secret.
+        for item in creds.get("keys_present", []) or []:
+            if not isinstance(item, str) or "=" in item or not _ENV_NAME.match(item):
+                errs.append(f"AC-H4.2 $.credentials.keys_present: {item!r} is not a bare env-var name (no '=' / values)")
+        # String fields that must never carry secret-like content.
+        prov = data.get("provision", {}) if isinstance(data.get("provision"), dict) else {}
+        tsrc = data.get("test_source", {}) if isinstance(data.get("test_source"), dict) else {}
+        for path, val in (
+            ("$.provision.notes", prov.get("notes")),
+            ("$.test_source.path", tsrc.get("path")),
+            ("$.test_source.title", tsrc.get("title")),
+            ("$.credentials.env_path", creds.get("env_path")),
+        ):
+            if _looks_secret(val):
+                errs.append(f"AC-H4.2 {path}: contains secret-like content (use keys_present names only)")
     return errs
 
 
@@ -204,9 +239,11 @@ def sample_verdict() -> dict:
         "amber_count": 0,
         "fail_count": 0,
         "pass_rate_pct": 100.0,
+        "amber_rate_pct": 0.0,
         "fail_rate_pct": 0.0,
         "three_consecutive_green": False,
-        "cause_breakdown": {"runner": 0, "test": 0, "data": 0, "environment": 0, "app": 0},
+        "cause_breakdown": {"runner": 0, "test": 0, "data": 0, "environment": 0,
+                            "infra": 0, "app": 0, "session_crash": 0},
         "rung_breakdown": {"id": 8, "text": 2, "structural": 1, "offset+under-tap": 0, "vision_crop": 0},
         "stage_durations_s": {
             "intake": 12.0,
@@ -245,6 +282,21 @@ def run_selftest() -> int:
     secret_leak["credentials"]["values"] = {"WP_ADMIN_PASS": "hunter2"}
     expect(bool(validate_payload("intake", secret_leak)), "raw secret dict in credentials was not rejected (AC-1.5)")
 
+    # AC-H4.2: content-based secret checks (not structural-only).
+    key_value_leak = copy.deepcopy(sample_intake())
+    key_value_leak["credentials"]["keys_present"] = ["WP_ADMIN_USER", "WP_ADMIN_PASS=hunter2"]
+    expect(bool(validate_payload("intake", key_value_leak)), "AC-H4.2: KEY=value in keys_present was accepted")
+
+    notes_leak = copy.deepcopy(sample_intake())
+    notes_leak["provision"]["notes"] = "WP_DB_PASSWORD=s3cr3t-value in the notes field"
+    expect(bool(validate_payload("intake", notes_leak)), "AC-H4.2: secret-like content in provision.notes was accepted")
+
+    notes_leak2 = copy.deepcopy(sample_intake())
+    notes_leak2["provision"]["notes"] = "password: hunter2"
+    expect(bool(validate_payload("intake", notes_leak2)), "AC-H4.2: 'password: <value>' in notes was accepted")
+
+    expect(validate_payload("intake", sample_intake()) == [], "AC-H4.2: a clean intake was wrongly rejected")
+
     missing_ts = copy.deepcopy(sample_trace())
     del missing_ts["started_at"]
     expect(bool(validate_payload("navigation-trace", missing_ts)), "missing started_at was not rejected (AC-5.2)")
@@ -260,6 +312,25 @@ def run_selftest() -> int:
     two_green["pass_count"] = 2
     two_green["verdict"] = "PASS"
     expect(bool(validate_payload("verdict", two_green)), "AC-4.3: single PASS with two green runs was accepted")
+
+    # AC-H3.3 / H06: a PASS_WITH_DEVIATION verdict validates with a review object...
+    pwd = copy.deepcopy(sample_verdict())
+    pwd["verdict"] = "PASS_WITH_DEVIATION"
+    pwd["pass_count"] = 0
+    pwd["pass_with_deviation_count"] = 1
+    pwd["review"] = {"reviewed": True, "reviewer": "rajnish",
+                     "justification": "picker fell to offset; cells verified", "token": "T-1"}
+    expect(validate_payload("verdict", pwd) == [], f"valid PASS_WITH_DEVIATION rejected: {validate_payload('verdict', pwd)}")
+
+    # ...and is rejected without one.
+    pwd_noreview = copy.deepcopy(pwd)
+    del pwd_noreview["review"]
+    expect(bool(validate_payload("verdict", pwd_noreview)), "AC-H3.3: PASS_WITH_DEVIATION without review was accepted")
+
+    # AC-H2.0: a verdict whose cause_breakdown lacks the new infra/session_crash keys is rejected.
+    old_causes = copy.deepcopy(sample_verdict())
+    old_causes["cause_breakdown"] = {"runner": 0, "test": 0, "data": 0, "environment": 0, "app": 0}
+    expect(bool(validate_payload("verdict", old_causes)), "AC-H2.0: five-key cause_breakdown was accepted")
 
     if failures:
         for f in failures:

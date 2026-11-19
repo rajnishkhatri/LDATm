@@ -17,6 +17,7 @@
     "amber_count",
     "fail_count",
     "pass_rate_pct",
+    "amber_rate_pct",
     "fail_rate_pct",
     "three_consecutive_green",
     "cause_breakdown",
@@ -33,24 +34,29 @@
     "started_at": { "type": "string", "format": "date-time" },
     "finished_at": { "type": "string", "format": "date-time" },
     "duration_s": { "type": "number", "minimum": 0 },
-    "verdict": { "enum": ["PASS", "AMBER", "FAIL"] },
+    "verdict": { "enum": ["PASS", "PASS_WITH_DEVIATION", "AMBER", "FAIL"] },
     "runs_executed": { "type": "integer", "minimum": 0 },
     "pass_count": { "type": "integer", "minimum": 0 },
+    "pass_with_deviation_count": { "type": "integer", "minimum": 0 },
     "amber_count": { "type": "integer", "minimum": 0 },
     "fail_count": { "type": "integer", "minimum": 0 },
     "pass_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+    "amber_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
     "fail_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+    "pass_with_deviation_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
     "three_consecutive_green": { "type": "boolean" },
     "cause_breakdown": {
       "type": "object",
-      "required": ["runner", "test", "data", "environment", "app"],
+      "required": ["runner", "test", "data", "environment", "infra", "app", "session_crash"],
       "additionalProperties": false,
       "properties": {
         "runner": { "type": "integer", "minimum": 0 },
         "test": { "type": "integer", "minimum": 0 },
         "data": { "type": "integer", "minimum": 0 },
         "environment": { "type": "integer", "minimum": 0 },
-        "app": { "type": "integer", "minimum": 0 }
+        "infra": { "type": "integer", "minimum": 0 },
+        "app": { "type": "integer", "minimum": 0 },
+        "session_crash": { "type": "integer", "minimum": 0 }
       }
     },
     "rung_breakdown": {
@@ -63,6 +69,17 @@
         "structural": { "type": "integer", "minimum": 0 },
         "offset+under-tap": { "type": "integer", "minimum": 0 },
         "vision_crop": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": ["reviewed", "reviewer", "justification", "token"],
+      "additionalProperties": false,
+      "properties": {
+        "reviewed": { "type": "boolean" },
+        "reviewer": { "type": "string", "minLength": 1 },
+        "justification": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 }
       }
     },
     "stage_durations_s": {
@@ -98,5 +115,7 @@
         "skill_commit": { "type": "string" }
       }
     }
-  }
+  },
+  "if": { "properties": { "verdict": { "const": "PASS_WITH_DEVIATION" } } },
+  "then": { "required": ["review"] }
 }
