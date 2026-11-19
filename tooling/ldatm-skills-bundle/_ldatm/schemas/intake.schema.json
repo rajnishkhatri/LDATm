@@ -45,7 +45,21 @@
         "udid": { "type": "string" },
         "platform_version": { "type": "string", "minLength": 1 },
         "appium_url": { "type": "string", "minLength": 1 },
-        "reset_script": { "type": ["string", "null"] }
+        "reset_script": { "type": ["string", "null"] },
+        "build": {
+          "type": "object",
+          "required": ["identity_status", "bundle_id", "version", "build_number", "tree_sha256", "hash_method"],
+          "additionalProperties": false,
+          "properties": {
+            "identity_status": { "enum": ["ok", "unavailable"] },
+            "reason": { "type": ["string", "null"] },
+            "bundle_id": { "type": ["string", "null"] },
+            "version": { "type": ["string", "null"] },
+            "build_number": { "type": ["string", "null"] },
+            "tree_sha256": { "type": ["string", "null"] },
+            "hash_method": { "type": ["string", "null"] }
+          }
+        }
       }
     },
     "credentials": {
@@ -101,7 +115,44 @@
         "pin_deviations": { "type": "array", "items": { "type": "string" } },
         "session_boot_s": { "type": ["number", "null"] },
         "session_id": { "type": ["string", "null"] },
-        "notes": { "type": "string" }
+        "notes": { "type": "string" },
+        "reset_script_sha256": { "type": ["string", "null"] },
+        "readiness": {
+          "type": "object",
+          "required": ["status"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "enum": ["passed", "failed", "invalid", "not_configured"] },
+            "reason": { "type": ["string", "null"] },
+            "manifest_path": { "type": ["string", "null"] },
+            "manifest_sha256": { "type": ["string", "null"] },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "applicable", "exit_code", "timed_out", "duration_s", "cause_on_fail"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string" },
+                  "applicable": { "type": "boolean" },
+                  "exit_code": { "type": ["integer", "null"] },
+                  "timed_out": { "type": "boolean" },
+                  "duration_s": { "type": ["number", "null"] },
+                  "cause_on_fail": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        },
+        "skill_tree": {
+          "type": "object",
+          "required": ["head", "dirty"],
+          "additionalProperties": false,
+          "properties": {
+            "head": { "type": ["string", "null"] },
+            "dirty": { "type": ["boolean", "null"] }
+          }
+        }
       }
     }
   }

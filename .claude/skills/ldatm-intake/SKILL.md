@@ -101,3 +101,23 @@ Only after `intake.json` exists and validates:
 - If `provision.status == "failed"`: report the recorded failure note without swapping
   the target app (AC-1.3). When `policies.on_subject_unreachable` is `ask`, a one-click
   page offers **Retry boot once** or **Stop**; do not click it for the human.
+  A readiness failure is not that page: it returns non-zero and authoring does not start.
+
+## Build identity, skill tree, and readiness (AC-MB2, AC-MB3)
+
+The helper, never the model, records `target.build`, `provision.reset_script_sha256`,
+and `provision.skill_tree` (`head`, `dirty`) on every provision write (AC-MB2.2,
+AC-MB2.3, AC-MB2.4). If the app bundle cannot be read, `target.build.identity_status`
+is `"unavailable"` with a reason and null identity fields, and the provision outcome
+does not change (AC-MB2.1, AC-MB2.6). Nothing in AC-MB2 refuses a run.
+
+Readiness runs through that same writer on every path that reaches `ready`, after
+boot and under `--skip-boot` (AC-MB3.4). `finished_at` is stamped after the last
+check (AC-MB3.7). `provision.readiness.status` is `passed`, `failed`, `invalid`, or
+`not_configured`. `not_configured` is not a pass (AC-MB3.3). A check that exits
+non-zero or times out sets `provision.status` to `failed`, records the failing
+check id and its declared cause, skips the remaining checks, and returns non-zero,
+so authoring does not start (AC-MB3.1). A malformed manifest or a secret-like check
+id or argv item is `invalid` and runs no check (AC-MB3.2). Check stdout and stderr
+are not written to `intake.json` (AC-MB3.5). A readiness failure does not serve the
+retry page.

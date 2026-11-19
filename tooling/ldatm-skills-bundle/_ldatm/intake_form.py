@@ -19,11 +19,13 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import fnmatch
 import hashlib
 import html
 import http.server
 import json
 import os
+import plistlib
 import secrets
 import socket
 import stat
@@ -34,10 +36,11 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+import xml.parsers.expat
 from datetime import datetime, timezone
 from pathlib import Path
 
-from schema_check import validate_payload
+from schema_check import _looks_secret, validate_payload
 
 DEFAULT_SUBJECTS = Path.home() / "Documents" / "LDATm-subjects"
 PIN_EXPECTATIONS = {
@@ -914,15 +917,387 @@ def _write_intake(intake_path: Path, manifest: dict) -> None:
     intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
-def _mark_failed(manifest: dict, notes: str, pins_ok: bool, deviations: list[str]) -> None:
-    manifest["provision"] = {
-        "status": "failed",
-        "pins_verified": pins_ok,
-        "pin_deviations": deviations,
-        "session_boot_s": None,
-        "session_id": None,
-        "notes": notes[:300],
+def _repo_root_from_helper() -> Path:
+    """Repository root that contains this helper: ``_ldatm/`` → bundle → tooling → root."""
+    return Path(__file__).resolve().parents[3]
+
+
+def _unavailable_build(reason: str) -> dict:
+    """AC-MB2.1: identity could not be read. Null fields, never a guessed build."""
+    return {
+        "identity_status": "unavailable",
+        "reason": reason,
+        "bundle_id": None,
+        "version": None,
+        "build_number": None,
+        "tree_sha256": None,
+        "hash_method": None,
     }
+
+
+def _plist_text(info: dict, key: str):
+    value = info.get(key)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _sorted_tree_v1(root: Path) -> str:
+    """sha256 over sorted relative paths.
+
+    Each file contributes its relative path and the sha256 of its bytes.
+    A symlink contributes its target string instead of the bytes it points at.
+    Any path with a ``_CodeSignature`` component is excluded.
+    """
+    entries: list[tuple[str, bytes]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        kept: list[str] = []
+        for name in dirnames:
+            child = base / name
+            if "_CodeSignature" in child.relative_to(root).parts:
+                continue
+            if child.is_symlink():
+                rel = child.relative_to(root).as_posix()
+                entries.append((rel, os.readlink(child).encode("utf-8")))
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in filenames:
+            child = base / name
+            if "_CodeSignature" in child.relative_to(root).parts:
+                continue
+            rel = child.relative_to(root).as_posix()
+            if child.is_symlink():
+                payload = os.readlink(child).encode("utf-8")
+            else:
+                payload = hashlib.sha256(child.read_bytes()).hexdigest().encode("ascii")
+            entries.append((rel, payload))
+    hasher = hashlib.sha256()
+    for rel, payload in sorted(entries, key=lambda item: item[0]):
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(payload)
+        hasher.update(b"\n")
+    return hasher.hexdigest()
+
+
+def build_identity(app_path) -> dict:
+    """AC-MB2.1 / AC-MB2.2. A failure here is a record, not a provision outcome."""
+    if not isinstance(app_path, str) or not app_path.strip():
+        return _unavailable_build("app_path is missing")
+    path = Path(app_path)
+    if not path.is_dir() or not path.name.endswith(".app"):
+        return _unavailable_build("app_path is not an iOS .app directory")
+    plist_path = path / "Info.plist"
+    if not plist_path.is_file():
+        return _unavailable_build("Info.plist is missing")
+    try:
+        with plist_path.open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, plistlib.InvalidFileException, ValueError, xml.parsers.expat.ExpatError) as exc:
+        return _unavailable_build(f"Info.plist unreadable: {type(exc).__name__}: {exc}")
+    if not isinstance(info, dict):
+        return _unavailable_build("Info.plist is not a dictionary")
+    try:
+        digest = _sorted_tree_v1(path)
+    except OSError as exc:
+        return _unavailable_build(f"bundle tree unreadable: {type(exc).__name__}: {exc}")
+    return {
+        "identity_status": "ok",
+        "bundle_id": _plist_text(info, "CFBundleIdentifier"),
+        "version": _plist_text(info, "CFBundleShortVersionString"),
+        "build_number": _plist_text(info, "CFBundleVersion"),
+        "tree_sha256": digest,
+        "hash_method": "sorted-tree-v1",
+    }
+
+
+def reset_script_sha256(reset_script) -> str | None:
+    """AC-MB2.3. Null when the setting is null or the file cannot be read."""
+    if not isinstance(reset_script, str) or reset_script == "":
+        return None
+    try:
+        payload = Path(reset_script).read_bytes()
+    except OSError:
+        # Missing or unreadable reset script: there is no hash to record.
+        return None
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _has_ldatm_member(skills_dir: Path) -> bool:
+    if not skills_dir.is_dir():
+        return False
+    try:
+        return any(entry.name.startswith("ldatm-") for entry in skills_dir.iterdir())
+    except OSError:
+        return False
+
+
+def _porcelain_path(line: str) -> str | None:
+    if len(line) < 4:
+        return None
+    body = line[3:]
+    if " -> " in body:
+        body = body.split(" -> ", 1)[1]
+    if len(body) >= 2 and body[0] == '"' and body[-1] == '"':
+        body = body[1:-1]
+    return body
+
+
+def _path_in_skill_stamp(path: str) -> bool:
+    norm = path.replace("\\", "/").rstrip("/")
+    if norm == "tooling/ldatm-skills-bundle" or norm.startswith("tooling/ldatm-skills-bundle/"):
+        return True
+    for prefix in (".claude/skills/", ".cursor/skills/"):
+        if not norm.startswith(prefix):
+            continue
+        member = norm[len(prefix):].split("/", 1)[0]
+        if member.startswith("ldatm-"):
+            return True
+    return False
+
+
+def skill_tree_stamp(repo_root: Path | None = None) -> dict:
+    """AC-MB2.4. ``{head, dirty}``, or both null when git or a stamp path is unavailable.
+
+    ``repo_root`` defaults to the repository that contains this file. Tests pass
+    a temporary repository; provision does not.
+    """
+    unavailable = {"head": None, "dirty": None}
+    root = Path(repo_root) if repo_root is not None else _repo_root_from_helper()
+    if not (root / "tooling" / "ldatm-skills-bundle").is_dir():
+        return unavailable
+    if not _has_ldatm_member(root / ".claude" / "skills"):
+        return unavailable
+    if not _has_ldatm_member(root / ".cursor" / "skills"):
+        return unavailable
+    try:
+        head = subprocess.run(
+            ["git", "--no-optional-locks", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        status = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                "tooling/ldatm-skills-bundle",
+                ".claude/skills",
+                ".cursor/skills",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        # The git executable is missing or could not be started.
+        return unavailable
+    if head.returncode != 0 or status.returncode != 0:
+        return unavailable
+    dirty = False
+    for line in status.stdout.splitlines():
+        rel = _porcelain_path(line)
+        if rel and _path_in_skill_stamp(rel):
+            dirty = True
+            break
+    sha = head.stdout.strip()
+    if not sha:
+        return unavailable
+    return {"head": sha, "dirty": dirty}
+
+
+_READINESS_CAUSES = ("data", "infra", "environment", "app")
+
+
+def _readiness_record(status: str, path: Path | None, reason: str | None = None, checks: list | None = None, sha: str | None = None) -> dict:
+    return {
+        "status": status,
+        "reason": reason,
+        "manifest_path": str(path) if path is not None else None,
+        "manifest_sha256": sha,
+        "checks": checks or [],
+    }
+
+
+def _check_is_malformed(check: object) -> bool:
+    if not isinstance(check, dict):
+        return True
+    argv = check.get("argv")
+    timeout_s = check.get("timeout_s")
+    if not isinstance(check.get("id"), str) or check.get("id") == "":
+        return True
+    if not isinstance(argv, list) or not argv or not all(isinstance(item, str) for item in argv):
+        return True
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+        return True
+    if check.get("cause_on_fail") not in _READINESS_CAUSES:
+        return True
+    applies = check.get("applies_to", None)
+    if applies is not None and (
+        not isinstance(applies, list) or not all(isinstance(item, str) for item in applies)
+    ):
+        return True
+    return False
+
+
+def _argv_or_id_is_secret(check: dict) -> bool:
+    if _looks_secret(check.get("id")):
+        return True
+    return any(_looks_secret(item) for item in check.get("argv") or [])
+
+
+def run_readiness(manifest_path, ctx: dict) -> dict:
+    """Run the subject's readiness manifest. No shell. Check output is not returned.
+
+    A missing manifest is ``not_configured`` (not passed). Malformed JSON or a
+    secret-like id or argv item is ``invalid`` and runs no check.
+    """
+    path = Path(manifest_path) if manifest_path else None
+    if path is None or not path.is_file():
+        return _readiness_record("not_configured", path, reason="no readiness manifest")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        # The manifest path exists but cannot be read.
+        return _readiness_record("invalid", path, reason=f"readiness manifest unreadable: {type(exc).__name__}")
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError:
+        return _readiness_record("invalid", path, reason="readiness manifest is malformed JSON")
+    checks = document.get("checks") if isinstance(document, dict) else None
+    if not isinstance(checks, list):
+        return _readiness_record("invalid", path, reason="readiness manifest is malformed")
+    for check in checks:
+        if _check_is_malformed(check):
+            return _readiness_record("invalid", path, reason="readiness check is malformed")
+        if _argv_or_id_is_secret(check):
+            return _readiness_record("invalid", path, reason="readiness argv contains secret-like content")
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    test_name = Path(str(ctx.get("test_path") or "")).name
+    child_env = dict(os.environ)
+    child_env["LDATM_RUN_DIR"] = str(ctx.get("run_dir") or "")
+    child_env["LDATM_SUBJECTS_ROOT"] = str(ctx.get("subjects_root") or "")
+    child_env["LDATM_TEST_PATH"] = str(ctx.get("test_path") or "")
+    child_env["LDATM_ENV_PATH"] = str(ctx.get("env_path") or "")
+    results: list[dict] = []
+    for check in checks:
+        applies = check.get("applies_to")
+        applicable = True
+        if isinstance(applies, list):
+            applicable = any(fnmatch.fnmatch(test_name, pattern) for pattern in applies)
+        if not applicable:
+            results.append({
+                "id": check["id"],
+                "applicable": False,
+                "exit_code": None,
+                "timed_out": False,
+                "duration_s": 0,
+                "cause_on_fail": check["cause_on_fail"],
+            })
+            continue
+        started = time.perf_counter()
+        timed_out = False
+        exit_code = None
+        try:
+            proc = subprocess.run(
+                list(check["argv"]),
+                capture_output=True,
+                text=True,
+                timeout=float(check["timeout_s"]),
+                env=child_env,
+                shell=False,
+            )
+            exit_code = proc.returncode
+        except subprocess.TimeoutExpired:
+            # The child exceeded its declared timeout and was killed. Output is discarded.
+            timed_out = True
+        except OSError:
+            # The command could not be started. The check failed; output is discarded.
+            exit_code = None
+        duration_s = round(time.perf_counter() - started, 3)
+        results.append({
+            "id": check["id"],
+            "applicable": True,
+            "exit_code": exit_code,
+            "timed_out": timed_out,
+            "duration_s": duration_s,
+            "cause_on_fail": check["cause_on_fail"],
+        })
+        if timed_out or exit_code != 0:
+            return _readiness_record("failed", path, checks=results, sha=sha)
+    return _readiness_record("passed", path, checks=results, sha=sha)
+
+
+def _readiness_for(manifest: dict, subjects_root: Path, run_dir: Path) -> dict:
+    target = manifest.get("target") if isinstance(manifest.get("target"), dict) else {}
+    build = target.get("build") if isinstance(target.get("build"), dict) else {}
+    bundle_id = build.get("bundle_id")
+    if not isinstance(bundle_id, str) or bundle_id == "":
+        return _readiness_record("not_configured", None, reason="bundle id is unavailable")
+    test_source = manifest.get("test_source") if isinstance(manifest.get("test_source"), dict) else {}
+    creds = manifest.get("credentials") if isinstance(manifest.get("credentials"), dict) else {}
+    ctx = {
+        "run_dir": str(run_dir),
+        "subjects_root": str(subjects_root),
+        "test_path": test_source.get("path") if isinstance(test_source.get("path"), str) else "",
+        "env_path": creds.get("env_path") if isinstance(creds.get("env_path"), str) else "",
+    }
+    return run_readiness(subjects_root / "readiness" / f"{bundle_id}.json", ctx)
+
+
+def _write_provision(
+    manifest: dict,
+    *,
+    status: str,
+    pins_verified: bool,
+    pin_deviations: list,
+    session_boot_s,
+    session_id,
+    notes: str,
+    readiness: dict | None = None,
+) -> None:
+    """Single writer for manifest['provision'] so later keys are never dropped.
+
+    Identity is record-only: an unreadable build does not change ``status``.
+    """
+    target = manifest["target"]
+    target["build"] = build_identity(target.get("app_path"))
+    note = notes if isinstance(notes, str) else ""
+    provision = {
+        "status": status,
+        "pins_verified": bool(pins_verified),
+        "pin_deviations": list(pin_deviations),
+        "session_boot_s": session_boot_s,
+        "session_id": session_id,
+        "notes": note[:300],
+        "reset_script_sha256": reset_script_sha256(target.get("reset_script")),
+        "skill_tree": skill_tree_stamp(),
+    }
+    if readiness is not None:
+        provision["readiness"] = readiness
+    manifest["provision"] = provision
+
+
+def _mark_failed(manifest: dict, notes: str, pins_ok: bool, deviations: list[str]) -> None:
+    _write_provision(
+        manifest,
+        status="failed",
+        pins_verified=pins_ok,
+        pin_deviations=deviations,
+        session_boot_s=None,
+        session_id=None,
+        notes=notes,
+    )
 
 
 def serve_unreachable_choice(run_dir: Path) -> str:
@@ -1088,32 +1463,51 @@ def cmd_provision(args: argparse.Namespace) -> int:
             if uia_pkg.is_file()
             else "appium-uiautomator2-driver is not installed."
         )
-        manifest["provision"] = {
-            "status": "deferred_android",
-            "pins_verified": False,
-            "pin_deviations": ["appium-uiautomator2-driver deferred in Phase 1"],
-            "session_boot_s": None,
-            "session_id": None,
-            "notes": "Android schema validated. iOS pin check and XCUITest were not run. " + driver_note,
-        }
+        _write_provision(
+            manifest,
+            status="deferred_android",
+            pins_verified=False,
+            pin_deviations=["appium-uiautomator2-driver deferred in Phase 1"],
+            session_boot_s=None,
+            session_id=None,
+            notes="Android schema validated. iOS pin check and XCUITest were not run. " + driver_note,
+        )
         _write_intake(intake_path, manifest)
         print(json.dumps(manifest["provision"]))
         return 0
 
     pins_ok, deviations = check_ios_pins(subjects_root)
     ask = manifest.get("policies", {}).get("on_subject_unreachable") == "ask"
-    if args.skip_boot:
-        manifest["provision"] = {
-            "status": "ready",
-            "pins_verified": pins_ok,
-            "pin_deviations": deviations,
-            "session_boot_s": 0.0,
-            "session_id": "skipped-boot-check",
-            "notes": "Pin check completed (--skip-boot).",
-        }
+
+    def finish_with_readiness(session_boot_s, session_id, notes: str) -> int:
+        """Readiness runs before a ready stamp. A failure does not serve the retry page."""
+        manifest["target"]["build"] = build_identity(manifest["target"].get("app_path"))
+        readiness = _readiness_for(manifest, subjects_root, run_dir)
+        failed = readiness["status"] in ("failed", "invalid")
+        _write_provision(
+            manifest,
+            status="failed" if failed else "ready",
+            pins_verified=pins_ok,
+            pin_deviations=deviations,
+            session_boot_s=session_boot_s,
+            session_id=session_id,
+            notes="Readiness did not pass." if failed else notes,
+            readiness=readiness,
+        )
+        if not failed:
+            # AC-MB3.7: finished_at is after the last check, on every ready path.
+            manifest["finished_at"] = utc_now()
+            manifest["duration_s"] = iso_diff_s(manifest["started_at"], manifest["finished_at"])
         _write_intake(intake_path, manifest)
+        if failed:
+            sys.stderr.write("ERROR (AC-MB3): readiness did not pass\n")
+            print(json.dumps({"status": manifest["provision"]["status"], "readiness": readiness["status"]}))
+            return 2
         print(json.dumps(manifest["provision"]))
         return 0
+
+    if args.skip_boot:
+        return finish_with_readiness(0.0, "skipped-boot-check", "Pin check completed (--skip-boot).")
 
     def record_failure(notes: str) -> str:
         _mark_failed(manifest, notes, pins_ok, deviations)
@@ -1124,19 +1518,11 @@ def cmd_provision(args: argparse.Namespace) -> int:
         return "stop"
 
     def mark_ready(boot_info: dict) -> int:
-        manifest["provision"] = {
-            "status": "ready",
-            "pins_verified": pins_ok,
-            "pin_deviations": deviations,
-            "session_boot_s": boot_info["session_boot_s"],
-            "session_id": boot_info["session_id"],
-            "notes": "Warm prebuilt-WDA session verified and quit cleanly.",
-        }
-        manifest["finished_at"] = utc_now()
-        manifest["duration_s"] = iso_diff_s(manifest["started_at"], manifest["finished_at"])
-        _write_intake(intake_path, manifest)
-        print(json.dumps(manifest["provision"]))
-        return 0
+        return finish_with_readiness(
+            boot_info["session_boot_s"],
+            boot_info["session_id"],
+            "Warm prebuilt-WDA session verified and quit cleanly.",
+        )
 
     if not ensure_appium_listening(subjects_root, manifest["target"]["appium_url"]):
         choice = record_failure("Appium server unreachable at " + manifest["target"]["appium_url"])
@@ -1486,6 +1872,563 @@ def run_selftest() -> int:
         finally:
             status_httpd.shutdown()
             status_httpd.server_close()
+
+        # AC-MB2 — build identity, reset-script hash, skill-tree stamp.
+        import contextlib
+        import io
+        import plistlib
+
+        def load_intake(rd: Path) -> dict:
+            return json.loads((rd / "intake.json").read_text(encoding="utf-8"))
+
+        def approve_ios(name: str, app_path: Path, reset_script) -> Path:
+            rd = subj / "runs" / name
+            expect(
+                main(["preflight", "--subjects-root", str(subj), "--run-dir", str(rd), "--platform", "ios"]) == 0,
+                f"preflight failed for {name}",
+            )
+            httpd_i, token_i = make_server(rd, 0)
+            httpd_i.server_close()
+            payload = {
+                "csrf_token": token_i,
+                "test_path": str(prose),
+                "platform": "ios",
+                "app_path": str(app_path),
+                "device_name": "iPhone 16",
+                "udid": "SIM-UDID-1",
+                "platform_version": "18.0",
+                "appium_url": "http://127.0.0.1:4723",
+                "env_path": str(env_file),
+                "keys_present": ["WP_ADMIN_USER", "WP_ADMIN_PASS"],
+                "run_profile": "single",
+                "reset_script": reset_script,
+            }
+            expect(
+                main(["apply-json", "--run-dir", str(rd), "--json", json.dumps(payload)]) == 0,
+                f"apply-json failed for {name}",
+            )
+            return rd
+
+        def provision(rd: Path, *extra: str) -> tuple[int, str]:
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                rc = main(["provision", "--run-dir", str(rd), "--subjects-root", str(subj), *extra])
+            return rc, buf.getvalue()
+
+        app = root / "Fixture.app"
+        (app / "Payload").mkdir(parents=True)
+        (app / "Frameworks" / "X.framework" / "_CodeSignature").mkdir(parents=True)
+        icon = app / "Payload" / "icon.png"
+        icon.write_bytes(b"icon-v1")
+        signature = app / "Frameworks" / "X.framework" / "_CodeSignature" / "CodeResources"
+        signature.write_bytes(b"signature-v1")
+        link = app / "Payload" / "alias.txt"
+        link.symlink_to("original-target")
+        info = {
+            "CFBundleIdentifier": "org.example.fixture",
+            "CFBundleShortVersionString": "25.4.2",
+            "CFBundleVersion": "100",
+        }
+        with (app / "Info.plist").open("wb") as fh:
+            plistlib.dump(info, fh, fmt=plistlib.FMT_XML)
+        reset_file = root / "reset-state.sh"
+        reset_file.write_bytes(b"#!/bin/sh\necho reset-fixture\n")
+        reset_sha = hashlib.sha256(reset_file.read_bytes()).hexdigest()
+
+        id_run = approve_ios("run-identity", app, str(reset_file))
+        rc_id, err_id = provision(id_run, "--skip-boot")
+        ident = load_intake(id_run)
+        build = ident.get("target", {}).get("build")
+        expect(
+            rc_id == 0
+            and isinstance(build, dict)
+            and build.get("identity_status") == "ok"
+            and build.get("bundle_id") == "org.example.fixture"
+            and build.get("version") == "25.4.2"
+            and build.get("build_number") == "100"
+            and build.get("hash_method") == "sorted-tree-v1"
+            and isinstance(build.get("tree_sha256"), str)
+            and len(build.get("tree_sha256")) == 64,
+            f"AC-MB2.2: identity on a temporary .app must match the fixture plist, got rc={rc_id} build={build!r} err={err_id!r}",
+        )
+        tree_sha = build.get("tree_sha256") if isinstance(build, dict) else None
+        rc_again, _ = provision(id_run, "--skip-boot")
+        again = load_intake(id_run).get("target", {}).get("build") or {}
+        expect(
+            rc_again == 0 and again.get("tree_sha256") == tree_sha and tree_sha is not None,
+            f"AC-MB2.2: hashing twice must be equal, got {again.get('tree_sha256')!r} vs {tree_sha!r}",
+        )
+        signature.write_bytes(b"signature-v2")
+        provision(id_run, "--skip-boot")
+        sig_build = load_intake(id_run).get("target", {}).get("build") or {}
+        expect(
+            tree_sha is not None and sig_build.get("tree_sha256") == tree_sha,
+            f"AC-MB2.2: a change under Frameworks/X.framework/_CodeSignature/ must not change tree_sha256, got {sig_build.get('tree_sha256')!r}",
+        )
+        signature.write_bytes(b"signature-v1")
+        icon.write_bytes(b"icon-v2")
+        provision(id_run, "--skip-boot")
+        byte_build = load_intake(id_run).get("target", {}).get("build") or {}
+        expect(
+            byte_build.get("tree_sha256") not in (None, tree_sha),
+            f"AC-MB2.2: changing one byte must change tree_sha256, got {byte_build.get('tree_sha256')!r}",
+        )
+        icon.write_bytes(b"icon-v1")
+        link.unlink()
+        link.symlink_to("retargeted")
+        provision(id_run, "--skip-boot")
+        link_build = load_intake(id_run).get("target", {}).get("build") or {}
+        expect(
+            link_build.get("tree_sha256") not in (None, tree_sha),
+            f"AC-MB2.2: retargeting a symlink must change tree_sha256, got {link_build.get('tree_sha256')!r}",
+        )
+        link.unlink()
+        link.symlink_to("original-target")
+
+        status_before = load_intake(id_run)["provision"]["status"]
+        os.chmod(app / "Info.plist", 0)
+        rc_bad, _ = provision(id_run, "--skip-boot")
+        bad = load_intake(id_run)
+        bad_build = bad.get("target", {}).get("build") or {}
+        expect(
+            rc_bad == 0
+            and bad["provision"]["status"] == status_before
+            and bad_build.get("identity_status") == "unavailable"
+            and isinstance(bad_build.get("reason"), str)
+            and bad_build.get("reason")
+            and bad_build.get("bundle_id") is None
+            and bad_build.get("version") is None
+            and bad_build.get("build_number") is None
+            and bad_build.get("tree_sha256") is None,
+            f"AC-MB2.1: unreadable plist must be unavailable without changing provision status "
+            f"(before {status_before!r}), got rc={rc_bad} status={bad['provision']['status']!r} build={bad_build!r}",
+        )
+        os.chmod(app / "Info.plist", 0o644)
+
+        expect(
+            load_intake(id_run)["provision"].get("reset_script_sha256") == reset_sha,
+            f"AC-MB2.3: readable reset script sha mismatch, got {load_intake(id_run)['provision'].get('reset_script_sha256')!r}",
+        )
+        missing_reset = load_intake(id_run)
+        missing_reset["target"]["reset_script"] = str(root / "no-such-reset.sh")
+        (id_run / "intake.json").write_text(json.dumps(missing_reset, indent=2) + "\n", encoding="utf-8")
+        rc_miss, _ = provision(id_run, "--skip-boot")
+        missed = load_intake(id_run)["provision"]
+        expect(
+            rc_miss == 0 and "reset_script_sha256" in missed and missed["reset_script_sha256"] is None,
+            f"AC-MB2.3: unreadable reset path must record null, got {missed.get('reset_script_sha256')!r} keys={list(missed)}",
+        )
+        null_reset = load_intake(id_run)
+        null_reset["target"]["reset_script"] = None
+        (id_run / "intake.json").write_text(json.dumps(null_reset, indent=2) + "\n", encoding="utf-8")
+        rc_null, _ = provision(id_run, "--skip-boot")
+        nulled = load_intake(id_run)["provision"]
+        expect(
+            rc_null == 0 and "reset_script_sha256" in nulled and nulled["reset_script_sha256"] is None,
+            f"AC-MB2.3: null reset_script must record null, got {nulled.get('reset_script_sha256')!r} keys={list(nulled)}",
+        )
+
+        ready_run = approve_ios("run-ready-identity", app, str(reset_file))
+        saved_listen = ensure_appium_listening
+        saved_boot = _boot_ios_session
+        globals()["ensure_appium_listening"] = lambda subjects_root, appium_url: True
+        globals()["_boot_ios_session"] = lambda subjects_root, manifest: (
+            {"session_boot_s": 1.25, "session_id": "sess-injected"},
+            "",
+        )
+        try:
+            rc_ready, err_ready = provision(ready_run)
+        finally:
+            globals()["ensure_appium_listening"] = saved_listen
+            globals()["_boot_ios_session"] = saved_boot
+        ready_manifest = load_intake(ready_run)
+        ready_build = ready_manifest.get("target", {}).get("build") or {}
+        expect(
+            rc_ready == 0
+            and ready_manifest["provision"]["status"] == "ready"
+            and ready_manifest["provision"].get("session_id") == "sess-injected"
+            and ready_build.get("bundle_id") == "org.example.fixture"
+            and ready_manifest["provision"].get("reset_script_sha256") == reset_sha
+            and isinstance(ready_manifest["provision"].get("skill_tree"), dict),
+            f"AC-MB2: ready path dropped identity keys, got rc={rc_ready} provision={ready_manifest.get('provision')!r} "
+            f"build={ready_build!r} err={err_ready!r}",
+        )
+
+        for label, rd in (("deferred android", run_dir_2), ("failed boot", run_dir_3)):
+            written = load_intake(rd)
+            expect(
+                isinstance(written.get("target", {}).get("build"), dict)
+                and "reset_script_sha256" in written.get("provision", {})
+                and isinstance(written.get("provision", {}).get("skill_tree"), dict),
+                f"AC-MB2: {label} provision dropped identity keys, "
+                f"target={list(written.get('target', {}))} provision={list(written.get('provision', {}))}",
+            )
+
+        git_env = dict(os.environ)
+        git_env.update({
+            "GIT_AUTHOR_NAME": "LDATm Test",
+            "GIT_AUTHOR_EMAIL": "ldatm@example.com",
+            "GIT_COMMITTER_NAME": "LDATm Test",
+            "GIT_COMMITTER_EMAIL": "ldatm@example.com",
+        })
+
+        def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", *args], cwd=repo, capture_output=True, text=True, env=git_env,
+            )
+
+        repo = root / "skill-repo"
+        for rel in (
+            "tooling/ldatm-skills-bundle/README.txt",
+            ".claude/skills/ldatm-author/SKILL.md",
+            ".cursor/skills/ldatm-author/SKILL.md",
+        ):
+            path = repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(rel + "\n", encoding="utf-8")
+        stamp_fn = globals().get("skill_tree_stamp")
+        expect(callable(stamp_fn), "AC-MB2.4: skill_tree_stamp is not defined")
+        if callable(stamp_fn):
+            expect(git(repo, "init").returncode == 0, "git init failed for the skill-tree fixture")
+            expect(git(repo, "add", ".").returncode == 0, "git add failed for the skill-tree fixture")
+            expect(git(repo, "commit", "-m", "init").returncode == 0, "git commit failed for the skill-tree fixture")
+            head = git(repo, "rev-parse", "HEAD").stdout.strip()
+            clean = stamp_fn(repo)
+            expect(
+                clean.get("dirty") is False and clean.get("head") == head and bool(head),
+                f"AC-MB2.4: clean skill tree must be dirty false at HEAD, got {clean!r} head={head!r}",
+            )
+            tracked = repo / ".cursor" / "skills" / "ldatm-author" / "SKILL.md"
+            tracked.write_text("modified\n", encoding="utf-8")
+            modified = stamp_fn(repo)
+            expect(
+                modified.get("dirty") is True and modified.get("head") == head,
+                f"AC-MB2.4: a modified tracked file must be dirty true, got {modified!r}",
+            )
+            expect(git(repo, "checkout", "--", ".").returncode == 0, "git checkout failed to restore the skill-tree fixture")
+            untracked = repo / ".claude" / "skills" / "ldatm-author" / "UNTRACKED.txt"
+            untracked.write_text("new\n", encoding="utf-8")
+            dirty_untracked = stamp_fn(repo)
+            expect(
+                dirty_untracked.get("dirty") is True,
+                f"AC-MB2.4: an untracked file must be dirty true, got {dirty_untracked!r}",
+            )
+            import shutil
+            shutil.rmtree(repo / ".cursor" / "skills" / "ldatm-author")
+            missing_path = stamp_fn(repo)
+            expect(
+                missing_path.get("head") is None and missing_path.get("dirty") is None,
+                f"AC-MB2.4: a missing skill path must null both fields, got {missing_path!r}",
+            )
+            norepo = root / "not-a-repo"
+            for rel in (
+                "tooling/ldatm-skills-bundle/README.txt",
+                ".claude/skills/ldatm-author/SKILL.md",
+                ".cursor/skills/ldatm-author/SKILL.md",
+            ):
+                path = norepo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n", encoding="utf-8")
+            absent = stamp_fn(norepo)
+            expect(
+                absent.get("head") is None and absent.get("dirty") is None,
+                f"AC-MB2.4: no repository must null both fields, got {absent!r}",
+            )
+
+        preflight = json.loads((run_dir / "preflight.json").read_text(encoding="utf-8"))
+        built = build_intake_manifest(
+            preflight,
+            {
+                "test_path": str(prose),
+                "platform": "ios",
+                "app_path": str(subj / "binaries" / "ios" / "WordPress.app"),
+                "device_name": "iPhone 16",
+                "udid": "SIM-UDID-1",
+                "platform_version": "18.0",
+                "appium_url": "http://127.0.0.1:4723",
+                "env_path": str(env_file),
+                "run_profile": "single",
+            },
+            channel="http_post",
+            gate_token="builder-token",
+        )
+        expect(
+            "build" not in built["target"]
+            and "reset_script_sha256" not in built["provision"]
+            and "skill_tree" not in built["provision"]
+            and validate_payload("intake", built) == [],
+            f"AC-MB2: manifest builder intake must validate without the new keys, "
+            f"errs={validate_payload('intake', built)} keys={list(built['provision'])} target={list(built['target'])}",
+        )
+
+        for label, rd, extra in (
+            ("deferred android", run_dir_2, []),
+            ("failed boot", run_dir_3, []),
+            ("skip-boot identity", id_run, ["--skip-boot"]),
+            ("ready identity", ready_run, []),
+        ):
+            # The failed-boot fixture left on_subject_unreachable=ask. Entry
+            # validation is the claim here; do not serve the retry page.
+            current = load_intake(rd)
+            if current.get("policies", {}).get("on_subject_unreachable") == "ask":
+                current["policies"]["on_subject_unreachable"] = "stop"
+                (rd / "intake.json").write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+            rc2, err2 = provision(rd, *extra)
+            written = load_intake(rd)
+            errs = validate_payload("intake", written)
+            expect(
+                "invalid intake.json" not in err2 and errs == [],
+                f"AC-MB2: second provision on {label} failed entry validation rc={rc2} errs={errs} err={err2!r}",
+            )
+
+        # AC-MB3 — readiness checks run inside provision, with no shell and no captured output.
+        ready_root = subj / "readiness"
+        ready_root.mkdir(parents=True, exist_ok=True)
+        manifest_path = ready_root / "org.example.fixture.json"
+        readiness_run = approve_ios("run-readiness", app, str(reset_file))
+
+        def write_checks(checks: list) -> None:
+            manifest_path.write_text(
+                json.dumps({
+                    "schema_version": "1.0",
+                    "bundle_id": "org.example.fixture",
+                    "checks": checks,
+                }),
+                encoding="utf-8",
+            )
+
+        def readiness_of(rd: Path) -> dict:
+            return load_intake(rd).get("provision", {}).get("readiness") or {}
+
+        env_out = root / "readiness-env.json"
+        marker = "MARKER-NOT-IN-INTAKE"
+        write_checks([{
+            "id": "pass-env",
+            "argv": [
+                sys.executable, "-B", "-c",
+                "import json, os, sys\n"
+                f"open({str(env_out)!r}, 'w').write(json.dumps({{k: os.environ.get(k) for k in "
+                "('LDATM_RUN_DIR', 'LDATM_SUBJECTS_ROOT', 'LDATM_TEST_PATH', 'LDATM_ENV_PATH')}))\n"
+                f"sys.stdout.write({marker!r} + '\\n')\n"
+                f"sys.stderr.write({marker!r} + '\\n')\n",
+            ],
+            "timeout_s": 5,
+            "cause_on_fail": "environment",
+        }])
+        rc_pass, err_pass = provision(readiness_run, "--skip-boot")
+        passed = load_intake(readiness_run)
+        passed_ready = readiness_of(readiness_run)
+        expect(
+            rc_pass == 0
+            and passed["provision"]["status"] == "ready"
+            and passed_ready.get("status") == "passed",
+            f"AC-MB3.4: a passing check must leave readiness passed and provision ready, "
+            f"got rc={rc_pass} readiness={passed_ready!r} err={err_pass!r}",
+        )
+        expect(marker not in (readiness_run / "intake.json").read_text(encoding="utf-8"),
+               "AC-MB3.5: check stdout or stderr was written to intake.json")
+        if env_out.is_file():
+            seen = json.loads(env_out.read_text(encoding="utf-8"))
+            expect(
+                Path(seen.get("LDATM_RUN_DIR") or "").resolve() == readiness_run.resolve()
+                and Path(seen.get("LDATM_SUBJECTS_ROOT") or "").resolve() == subj.resolve()
+                and Path(seen.get("LDATM_TEST_PATH") or "").resolve() == prose.resolve()
+                and Path(seen.get("LDATM_ENV_PATH") or "").resolve() == env_file.resolve(),
+                f"AC-MB3.4: child env must carry the run paths, got {seen!r}",
+            )
+        else:
+            expect(False, "AC-MB3.4: passing check did not run, so the child env was not observed")
+
+        next_side = root / "next-check-ran"
+        write_checks([
+            {
+                "id": "short",
+                "argv": [sys.executable, "-B", "-c", "import sys; sys.exit(3)"],
+                "timeout_s": 5,
+                "cause_on_fail": "data",
+            },
+            {
+                "id": "next",
+                "argv": [sys.executable, "-B", "-c", f"open({str(next_side)!r}, 'w').write('ran')"],
+                "timeout_s": 5,
+                "cause_on_fail": "app",
+            },
+        ])
+        asked = load_intake(readiness_run)
+        asked["policies"]["on_subject_unreachable"] = "ask"
+        (readiness_run / "intake.json").write_text(json.dumps(asked), encoding="utf-8")
+        rc_fail, err_fail = provision(readiness_run, "--skip-boot")
+        failed = load_intake(readiness_run)
+        failed_ready = readiness_of(readiness_run)
+        failed_checks = failed_ready.get("checks") or []
+        expect(
+            rc_fail != 0
+            and failed["provision"]["status"] == "failed"
+            and failed_ready.get("status") == "failed"
+            and any(c.get("id") == "short" and c.get("exit_code") == 3 and c.get("cause_on_fail") == "data"
+                    for c in failed_checks)
+            and not any(c.get("id") == "next" and c.get("exit_code") not in (None,) for c in failed_checks)
+            and not next_side.exists()
+            and not (readiness_run / "unreachable-choice.json").exists(),
+            f"AC-MB3.1: exit 3 / data must fail, name the check, skip the next check, and not serve retry, "
+            f"got rc={rc_fail} status={failed['provision']['status']!r} readiness={failed_ready!r} err={err_fail!r}",
+        )
+        stopped = load_intake(readiness_run)
+        stopped["policies"]["on_subject_unreachable"] = "stop"
+        (readiness_run / "intake.json").write_text(json.dumps(stopped), encoding="utf-8")
+
+        write_checks([{
+            "id": "sleeper",
+            "argv": [sys.executable, "-B", "-c", "import time; time.sleep(30)"],
+            "timeout_s": 0.4,
+            "cause_on_fail": "infra",
+        }])
+        rc_time, _ = provision(readiness_run, "--skip-boot")
+        timed = readiness_of(readiness_run)
+        timed_checks = timed.get("checks") or []
+        expect(
+            rc_time != 0
+            and timed.get("status") == "failed"
+            and any(c.get("id") == "sleeper" and c.get("timed_out") is True for c in timed_checks),
+            f"AC-MB3.1: a sleeping check must time out, got rc={rc_time} readiness={timed!r}",
+        )
+
+        if manifest_path.exists():
+            manifest_path.unlink()
+        plain = load_intake(readiness_run)
+        plain["policies"]["on_subject_unreachable"] = "stop"
+        plain["provision"]["status"] = "pending"
+        (readiness_run / "intake.json").write_text(json.dumps(plain), encoding="utf-8")
+        rc_none, _ = provision(readiness_run, "--skip-boot")
+        none_ready = readiness_of(readiness_run)
+        none_manifest = load_intake(readiness_run)
+        expect(
+            rc_none == 0
+            and none_manifest["provision"]["status"] == "ready"
+            and none_ready.get("status") == "not_configured"
+            and none_ready.get("status") != "passed",
+            f"AC-MB3.3: no manifest must be not_configured and still ready, got rc={rc_none} readiness={none_ready!r}",
+        )
+
+        manifest_path.write_text("{", encoding="utf-8")
+        rc_bad_json, _ = provision(readiness_run, "--skip-boot")
+        bad_json = readiness_of(readiness_run)
+        expect(
+            rc_bad_json != 0
+            and load_intake(readiness_run)["provision"]["status"] == "failed"
+            and bad_json.get("status") == "invalid"
+            and not bad_json.get("checks"),
+            f"AC-MB3.2: malformed JSON must be invalid with no check run, got rc={rc_bad_json} readiness={bad_json!r}",
+        )
+        secret_side = root / "secret-check-ran"
+        write_checks([{
+            "id": "leaky",
+            "argv": [
+                sys.executable, "-B", "-c", f"open({str(secret_side)!r}, 'w').write('ran')",
+                "password: hunter2",
+            ],
+            "timeout_s": 5,
+            "cause_on_fail": "data",
+        }])
+        rc_secret, _ = provision(readiness_run, "--skip-boot")
+        secret_ready = readiness_of(readiness_run)
+        expect(
+            rc_secret != 0
+            and secret_ready.get("status") == "invalid"
+            and not secret_ready.get("checks")
+            and not secret_side.exists(),
+            f"AC-MB3.2: a secret-like argv item must be invalid and run no check, got rc={rc_secret} readiness={secret_ready!r}",
+        )
+
+        glob_side = root / "glob-check-ran"
+        write_checks([{
+            "id": "scoped",
+            "argv": [sys.executable, "-B", "-c", f"open({str(glob_side)!r}, 'w').write('ran')"],
+            "timeout_s": 5,
+            "cause_on_fail": "app",
+            "applies_to": ["no-such-*.md"],
+        }])
+        rc_glob, _ = provision(readiness_run, "--skip-boot")
+        glob_ready = readiness_of(readiness_run)
+        glob_checks = glob_ready.get("checks") or []
+        expect(
+            rc_glob == 0
+            and glob_ready.get("status") == "passed"
+            and any(c.get("id") == "scoped" and c.get("applicable") is False for c in glob_checks)
+            and not glob_side.exists(),
+            f"AC-MB3.4: an applies_to glob that does not match must record applicable false and not run, "
+            f"got rc={rc_glob} readiness={glob_ready!r}",
+        )
+
+        write_checks([{
+            "id": "pause",
+            "argv": [sys.executable, "-B", "-c", "import time; time.sleep(2)"],
+            "timeout_s": 10,
+            "cause_on_fail": "environment",
+        }])
+        pause_start = datetime.now(timezone.utc).replace(microsecond=0)
+        rc_pause, _ = provision(readiness_run, "--skip-boot")
+        pause_finished = datetime.fromisoformat(
+            load_intake(readiness_run)["finished_at"].replace("Z", "+00:00")
+        )
+        expect(
+            rc_pause == 0
+            and (pause_finished - pause_start).total_seconds() >= 2,
+            f"AC-MB3.7: --skip-boot finished_at must be at least 2s after provision start, "
+            f"start={pause_start.isoformat()} finished={pause_finished.isoformat()} rc={rc_pause}",
+        )
+        boot_run = approve_ios("run-readiness-boot", app, str(reset_file))
+        saved_listen = ensure_appium_listening
+        saved_boot = _boot_ios_session
+        globals()["ensure_appium_listening"] = lambda subjects_root, appium_url: True
+        globals()["_boot_ios_session"] = lambda subjects_root, manifest: (
+            {"session_boot_s": 0.2, "session_id": "sess-readiness"},
+            "",
+        )
+        boot_start = datetime.now(timezone.utc).replace(microsecond=0)
+        try:
+            rc_boot, err_boot = provision(boot_run)
+        finally:
+            globals()["ensure_appium_listening"] = saved_listen
+            globals()["_boot_ios_session"] = saved_boot
+        boot_manifest = load_intake(boot_run)
+        boot_finished = datetime.fromisoformat(boot_manifest["finished_at"].replace("Z", "+00:00"))
+        expect(
+            rc_boot == 0
+            and boot_manifest["provision"]["status"] == "ready"
+            and readiness_of(boot_run).get("status") == "passed"
+            and (boot_finished - boot_start).total_seconds() >= 2,
+            f"AC-MB3.7: the booted ready path must stamp finished_at after the check, "
+            f"rc={rc_boot} status={boot_manifest['provision']['status']!r} "
+            f"readiness={readiness_of(boot_run)!r} "
+            f"start={boot_start.isoformat()} finished={boot_finished.isoformat()} err={err_boot!r}",
+        )
+        write_checks([{
+            "id": "again",
+            "argv": [sys.executable, "-B", "-c", "import sys; sys.exit(0)"],
+            "timeout_s": 5,
+            "cause_on_fail": "environment",
+        }])
+        for label, rd, extra in (
+            ("readiness skip-boot", readiness_run, ["--skip-boot"]),
+            ("readiness boot", boot_run, []),
+        ):
+            globals()["ensure_appium_listening"] = lambda subjects_root, appium_url: True
+            globals()["_boot_ios_session"] = lambda subjects_root, manifest: (
+                {"session_boot_s": 0.2, "session_id": "sess-readiness"},
+                "",
+            )
+            try:
+                rc_again, err_again = provision(rd, *extra)
+            finally:
+                globals()["ensure_appium_listening"] = saved_listen
+                globals()["_boot_ios_session"] = saved_boot
+            again_errs = validate_payload("intake", load_intake(rd))
+            expect(
+                "invalid intake.json" not in err_again and again_errs == [],
+                f"AC-MB3: second provision on {label} failed entry validation rc={rc_again} "
+                f"errs={again_errs} err={err_again!r}",
+            )
 
     if failures:
         for f in failures:

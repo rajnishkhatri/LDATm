@@ -170,6 +170,14 @@ def sample_intake() -> dict:
             "platform_version": "18.0",
             "appium_url": "http://127.0.0.1:4723",
             "reset_script": "/tmp/reset-state.sh",
+            "build": {
+                "identity_status": "ok",
+                "bundle_id": "org.example.sample",
+                "version": "1.0",
+                "build_number": "1",
+                "tree_sha256": "a" * 64,
+                "hash_method": "sorted-tree-v1",
+            },
         },
         "credentials": {
             "env_path": "/tmp/.env",
@@ -196,6 +204,8 @@ def sample_intake() -> dict:
             "session_boot_s": 6.8,
             "session_id": "sess-1",
             "notes": "",
+            "reset_script_sha256": "b" * 64,
+            "skill_tree": {"head": "abc1234", "dirty": False},
         },
     }
 
@@ -244,6 +254,7 @@ def sample_verdict() -> dict:
         "three_consecutive_green": False,
         "cause_breakdown": {"runner": 0, "test": 0, "data": 0, "environment": 0,
                             "infra": 0, "app": 0, "session_crash": 0},
+        "evidence_gaps": [],
         "rung_breakdown": {"id": 8, "text": 2, "structural": 1, "offset+under-tap": 0, "vision_crop": 0},
         "stage_durations_s": {
             "intake": 12.0,
@@ -255,7 +266,34 @@ def sample_verdict() -> dict:
             "pipeline_total": 140.6,
         },
         "latency_medians_s": {"session_start_s": 6.9, "screenshot_s": 0.085},
-        "provenance": {"agent": "cursor", "model": "gemini-4-carbon", "skill_commit": "abc1234"},
+        "provenance": {
+            "agent": "cursor",
+            "model": "gemini-4-carbon",
+            "skill_commit": "abc1234",
+            "script_name": "flow.py",
+            "script_sha256": "c" * 64,
+            "runtime_sha256": "d" * 64,
+            "runtime_matches_author": True,
+            "skill_head": "abc1234",
+            "skill_tree_dirty": False,
+            "script_portable": True,
+            "build": {
+                "bundle_id": "org.example.sample",
+                "version": "1.0",
+                "build_number": "1",
+                "tree_sha256": "a" * 64,
+            },
+        },
+        "authoring_window": {
+            "status": "ok",
+            "start": "2026-11-17T18:00:00Z",
+            "end": "2026-11-17T18:09:50Z",
+            "end_source": "author_meta_mtime",
+            "seconds": 590,
+            "reason": None,
+            "resolve_s": None,
+            "script_modified_after_end": None,
+        },
     }
 
 
