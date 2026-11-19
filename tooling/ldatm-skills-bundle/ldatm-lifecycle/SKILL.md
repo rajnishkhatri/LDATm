@@ -33,11 +33,16 @@ route by artifact presence inside `<run-dir>/`:
 
 | Stage | Owner skill | Entry condition | Exit artifact | HITL interaction |
 |---|---|---|---|---|
-| 1. Intake | **ldatm-intake** | New run, or `intake.json` missing / `provision.status != "ready"` | `intake.json` (`approval.approved_by == "hitl"`, `provision.status == "ready"`) | **1-click Glance Approval** in IDE internal browser (mandatory unless `--resume`) |
+| 1. Intake | **ldatm-intake** | New run, or `intake.json` missing / `provision.status != "ready"` | `intake.json` (`approval.approved_by == "hitl"`, `provision.status == "ready"` after readiness) | **1-click Glance Approval** in IDE internal browser (mandatory unless `--resume`) |
 | 2. Resolve *(optional)* | **ldatm-resolve** | `intake.want_resolve_walkthrough == true`, OR `ldatm-author` escalated an unlocated control under `on_unlocated_step == "resolve_studio"` | `navigation-trace.json` | Interactive screen-tap studio in IDE internal browser; **skipped by default** |
 | 3. Author | **ldatm-author** | `intake.json` ready and `author-meta.json` missing | `author-meta.json` + `<test-slug>.py` | **0 clicks** (self-driven within `60 min / $25` stop-loss) |
 | 4. Replay | **ldatm-replay** | `<test-slug>.py` exists and `replay-log.jsonl` incomplete for `run_profile` | `replay-log.jsonl` | **0 clicks** (logs `pass / amber / fail` + cause class) |
 | 5. Report | **ldatm-report** | `replay-log.jsonl` complete (or `attempted_and_failed` recorded) and `verdict.json` missing | `verdict.json` + `verdict.md` + `verdict.html` | **0 clicks** (presents analytical verdict & stage durations) |
+
+**Intake exit (AC-MB3.1, AC-MB3.3).** The router enters authoring only when
+`provision.status == "ready"`. A readiness result of `failed` or `invalid` leaves
+provision failed and stops before `ldatm-author`. `not_configured` is not a pass;
+a run with no readiness manifest may still be `ready`.
 
 ## Router execution rules
 

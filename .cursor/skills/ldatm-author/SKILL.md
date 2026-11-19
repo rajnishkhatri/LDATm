@@ -86,7 +86,8 @@ control (ambiguous multi-match does not locate — drop to the next rung):
      "duration_s": 0.0,
      "status": "authored",
      "failure_reason": null,
-     "script_path": "<run_dir>/<test-slug>.py",
+     "script_path": "<test-slug>.py",
+    "run_inputs": [],
      "agent": "<cursor|claude>",
      "model": "<model-name>",
      "skill_commit": "<git rev-parse HEAD>",
@@ -126,3 +127,38 @@ The classification of a failed/deviated run is delegated to `rt.classify_write`
 (seven-way, evidence-based) and `rt.outcome_of` (which keeps a deviation `amber`
 unless a token-bound reviewer approval promotes it — see `ldatm-replay`). The script
 never hardcodes a cause, a verdict, or any secret / APP-1 string.
+
+## Portable script (AC-MB5.1)
+
+The script takes its run folder from its own file location. At run time it reads
+the app path, simulator id, Appium URL, reset script, and credentials path from
+that folder's `intake.json`. It contains no absolute path to a run folder or an
+app bundle. `author-meta.script_path` is the script's file name.
+
+## Run inputs (AC-MB5.5)
+
+Any other run-scoped input is read from a file in the run folder. `author-meta.json`
+names those files in `run_inputs`.
+
+## Replay row fields (AC-MB1.4)
+
+Every replay row carries `terminal_signal_defined`, `success_signal_observed`, and
+`evidence_gaps` when that list is non-empty. The list comes from
+`rt.evidence_gaps(records, evidence)`.
+
+## Failure source (AC-MB5.3)
+
+If a replay ends `fail` or `amber` while the session is alive, save the live page
+source once, at the first failing or amber step, to
+`<run_dir>/failure-sources/run-<n>.xml` and record `failure_source_path` on the row.
+If the session is dead, `failure_source_path` is null. A session is alive unless the
+row's cause is `session_crash`. The capture is one bounded attempt and does not
+change the result or the cause.
+
+## No-progress bound (AC-MB5.4)
+
+If authoring makes 3 consecutive failed attempts to commit one step, or spends 8
+minutes on one step without committing it, then — unless `policies.on_unlocated_step`
+routes that step to the resolve studio first (AC-3.1) — stop. Write `author-meta.json`
+with `status` `attempted_and_failed` and a `failure_reason` beginning `no_progress:`,
+and never swap in a different test. The authoring agent counts its own attempts.

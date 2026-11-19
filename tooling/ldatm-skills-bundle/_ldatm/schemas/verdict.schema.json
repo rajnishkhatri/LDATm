@@ -21,9 +21,11 @@
     "fail_rate_pct",
     "three_consecutive_green",
     "cause_breakdown",
+    "evidence_gaps",
     "rung_breakdown",
     "stage_durations_s",
-    "provenance"
+    "provenance",
+    "authoring_window"
   ],
   "additionalProperties": false,
   "properties": {
@@ -58,6 +60,10 @@
         "app": { "type": "integer", "minimum": 0 },
         "session_crash": { "type": "integer", "minimum": 0 }
       }
+    },
+    "evidence_gaps": {
+      "type": "array",
+      "items": { "type": "string" }
     },
     "rung_breakdown": {
       "type": "object",
@@ -107,12 +113,66 @@
     "latency_medians_s": { "type": "object" },
     "provenance": {
       "type": "object",
-      "required": ["agent", "model", "skill_commit"],
+      "required": [
+        "agent",
+        "model",
+        "skill_commit",
+        "script_name",
+        "script_sha256",
+        "runtime_sha256",
+        "runtime_matches_author",
+        "skill_head",
+        "skill_tree_dirty",
+        "script_portable",
+        "build"
+      ],
       "additionalProperties": false,
       "properties": {
         "agent": { "type": "string" },
         "model": { "type": "string" },
-        "skill_commit": { "type": "string" }
+        "skill_commit": { "type": "string" },
+        "script_name": { "type": ["string", "null"] },
+        "script_sha256": { "type": ["string", "null"] },
+        "runtime_sha256": { "type": ["string", "null"] },
+        "runtime_matches_author": { "type": ["boolean", "null"] },
+        "skill_head": { "type": ["string", "null"] },
+        "skill_tree_dirty": { "type": ["boolean", "null"] },
+        "script_portable": { "type": ["boolean", "null"] },
+        "build": {
+          "type": "object",
+          "required": ["bundle_id", "version", "build_number", "tree_sha256"],
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": { "type": ["string", "null"] },
+            "version": { "type": ["string", "null"] },
+            "build_number": { "type": ["string", "null"] },
+            "tree_sha256": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "authoring_window": {
+      "type": "object",
+      "required": [
+        "status",
+        "start",
+        "end",
+        "end_source",
+        "seconds",
+        "reason",
+        "resolve_s",
+        "script_modified_after_end"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["ok", "invalid", "carried"] },
+        "start": { "type": ["string", "null"], "format": "date-time" },
+        "end": { "type": ["string", "null"], "format": "date-time" },
+        "end_source": { "type": ["string", "null"] },
+        "seconds": { "type": ["number", "null"] },
+        "reason": { "type": ["string", "null"] },
+        "resolve_s": { "type": ["number", "null"] },
+        "script_modified_after_end": { "type": ["boolean", "null"] }
       }
     }
   },

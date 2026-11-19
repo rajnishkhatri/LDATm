@@ -79,8 +79,22 @@ Each line records: `run`, `replay: true`, `started_at`, `finished_at`, `duration
 `reset_s`, `install_s`, `session_start_s`, `stall_count` (`findElements ≥ 15 s`),
 `result` (`"pass" | "pass_with_deviation" | "amber" | "fail"`), `cause_class`,
 `setup_steps[]` and `steps[]` (`name`, `authored_rung`, `resolving_rung`, `amber`,
-`skipped`, `latency_s`, `page_source_s`, `screenshot_s`), and an optional `review`
+`skipped`, `latency_s`, `page_source_s`, `screenshot_s`), `terminal_signal_defined`,
+`success_signal_observed`, `evidence_gaps` when that list is non-empty,
+`failure_source_path` (null when the session is dead), and an optional `review`
 object (`reviewed`, `reviewer`, `justification`, `token`) when a deviation was
 reviewed. Outcome fields that were never evaluated (`post_created`, `confirmed`,
 `upload_visible`) are emitted as `null` ("not_checked") via `rt.honest(...)`, never a
 default that reads as "checked and negative" (AC-H1.3).
+
+## Fail-closed rule (AC-MB1.1, AC-MB1.2, AC-MB1.4)
+
+A gap turns a would-be `pass`, `pass_with_deviation`, or `amber` into `fail`. The
+gap codes are `no_terminal_signal` (evidence lacks `terminal_signal_defined == true`),
+`no_step_records` (the record list is empty), `step_missing_amber` (a non-skipped
+record lacks a boolean `amber`), and `unknown_rung` (a non-skipped record's
+`authored_rung` or `resolving_rung` is absent or not in `RANK`). When a gap is the
+reason for the fail, the cause is the evidence-based class if the evidence carries a
+classifying signal, otherwise `test` (AC-MB1.3). Every existing fail path keeps its
+result and its cause, including `session_crash`. `rt.weaker` does not raise on an
+unknown rung.

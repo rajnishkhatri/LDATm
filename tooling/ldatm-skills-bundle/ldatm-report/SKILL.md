@@ -38,6 +38,11 @@ after), and never upgrades an `amber` or `fail` run to `PASS`.
 3. Read `<run_dir>/verdict.md` and present a concise summary in chat containing:
    - **Verdict** (`PASS` / `AMBER` / `FAIL`) and `run_profile` (`single` vs `rehearsal`)
    - **Runs executed** and **Pass / Amber / Fail %** (+ cause breakdown if any failed)
-   - **Stage durations** (`intake`, `resolve`, `author`, `replay` total & avg/run, `report`, `pipeline_total`)
+   - **Stage durations** (`intake`, `resolve`, `author`, `replay` total & avg/run, `report`, `pipeline_total`).
+     Call the author stage duration **self-reported** (AC-MB4.6).
+   - **Observed authoring window** (`authoring_window`: status, start, end, end source, seconds).
+     This is the measured authoring time (AC-MB4.3, AC-MB4.6). Do not present
+     `author-meta.json` `duration_s` as that measurement.
+   - **Evidence gaps** (`verdict.json` `evidence_gaps`), empty when no pass claim was overridden (AC-MB1.5).
    - **Replay telemetry medians** (session start, page source, screenshot, WDA stalls)
    - Explicit honesty note: *indicative measurement on OSS subject — never ADR 0018 gate-2 evidence.*
