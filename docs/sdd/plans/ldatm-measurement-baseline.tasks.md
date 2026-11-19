@@ -11,7 +11,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm-skills, measurement, work
 
 # ldatm-measurement-baseline — Tasks
 
-**Status: APPROVED 2026-11-19 — written for the owner's answers to `CQ-MB1..CQ-MB5` and for the eleven post-answer items listed in the spec's §6, which the owner confirmed as written. MB00 and MB01 done. `/sdd-implement` continues at `MB02`.** Law: [`../specs/ldatm-measurement-baseline.spec.md`](../specs/ldatm-measurement-baseline.spec.md). Evidence: [`../../research/mobile-test-automation-authoring-intelligence-brainstorm.md`](../../research/mobile-test-automation-authoring-intelligence-brainstorm.md) and [`../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md`](../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md). Light-spec carve-out: one spec plus this board, no separate plan document. Task ids `MB00…MB70` are disjoint from `P00–P12`, `H00–H10`, `T01–T43`, `A01–A45`, `R01–R18`.
+**Status: APPROVED 2026-11-19 — written for the owner's answers to `CQ-MB1..CQ-MB5` and for the eleven post-answer items listed in the spec's §6, which the owner confirmed as written. MB00–MB02, MB10–MB16, MB40, and MB41 done. `main` is `1984599`. Next unblocked work is `MB43` (offline oracle) and the device chain at `MB31`.** Law: [`../specs/ldatm-measurement-baseline.spec.md`](../specs/ldatm-measurement-baseline.spec.md). Evidence: [`../../research/mobile-test-automation-authoring-intelligence-brainstorm.md`](../../research/mobile-test-automation-authoring-intelligence-brainstorm.md) and [`../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md`](../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md). Light-spec carve-out: one spec plus this board, no separate plan document. Task ids `MB00…MB70` are disjoint from `P00–P12`, `H00–H10`, `T01–T43`, `A01–A45`, `R01–R18`.
 
 ---
 
@@ -107,7 +107,15 @@ git worktree remove ../LDATm-worktrees/mb-core && git branch -d baseline/mb-core
 
 **MB00 (2026-11-19).** The Cursor hook route was not tested. The untracked probe (`.cursor/hooks.json` and `.cursor/hooks/telemetry_probe.py`) was removed without a capture. Token and cost tracking stays dropped (spec §6 item 1).
 
-**MB01 (2026-11-19).** Owner approved the commit on `main` of the hardening wave (12 modified files plus `replay_runtime.py`) and the pending research, spec, and plan documents, including the patent-landscape note. The new `HEAD` is reported in the session.
+**MB01 (2026-11-19).** Owner approved the commit on `main`. `HEAD` is `654c005` (`654c005568280d75713d405b21a77eb9582fb0d6`). The three gates exited 0. `git status --porcelain` was empty at that commit.
+
+**MB02 (2026-11-19).** Worktree `/Users/rajnishkhatri/Documents/LDATm-worktrees/mb-core` is branch `baseline/mb-core` at `654c005`. `run_selftests.py` exited 0 in that worktree.
+
+**MB10–MB16 (2026-11-19).** Implemented in the worktree by the lane session. Committed on `baseline/mb-core` as `531c65e`. The diff is the 21 Lane A files only; `tooling/ldatm-authoring-skill/` is untouched. Each task had a recorded red assertion before its green exit 0.
+
+**MB40 (2026-11-19).** Merged `baseline/mb-core` into `main` with no conflict. Merge commit `1984599` (`1984599f61326a2563a9d185cf914ee0e6fd5d0d`). On `main`, `run_selftests.py` exited 0 (schema_check, intake_form, resolve_studio, report_build, replay_runtime), and `skill_sync.py check` and `okf_lint.py` exited 0. `git diff tooling/ldatm-authoring-skill/` was empty. The subjects-side batch form imported `build_intake_manifest`, `_write_secret_file`, and `GLANCE_TOKEN_NAME` from the merged helpers and rendered its page; no approval was submitted.
+
+**MB41 (2026-11-19).** Worktree `mb-core` removed. Branch `baseline/mb-core` deleted after the merge (`531c65e`). `git worktree list` no longer shows `mb-core`.
 
 ---
 
