@@ -122,6 +122,15 @@ emitted script MUST, for the test's terminal assertion:
    `False`. Emit them with `rt.honest(value, checked=<bool>)` so a field that was
    never checked serializes as `null` ("not_checked"), never a default that reads as
    "checked and negative."
+4. **The success signal marks the finished state.** When the test's prose waits
+   for an operation to complete, the success signal MUST be one the app shows only
+   after that operation has completed, not one it shows as soon as the operation
+   starts. In the same wait window, check that the app's in-progress indicator for
+   that operation (a progress bar, an activity indicator, a pending status label)
+   is gone; if that indicator remains on screen when the window ends, set
+   `evidence["success_signal_observed"] = False`. Text that is on screen before the
+   operation completes, such as a navigation-bar title or a newly inserted
+   placeholder, is not proof on its own.
 
 The classification of a failed/deviated run is delegated to `rt.classify_write`
 (seven-way, evidence-based) and `rt.outcome_of` (which keeps a deviation `amber`
