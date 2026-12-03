@@ -19,7 +19,6 @@ import html
 import http.server
 import json
 import os
-import re
 import secrets
 import struct
 import subprocess
@@ -31,23 +30,26 @@ import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
 import zlib
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ladder_index import (
+    CONTAINER_TAGS,
+    FULLSCREEN_TAGS,
+    STUDIO_FIXTURE_XML,
+    document_screen_box,
+    id_and_text_counts,
+    is_specific,
+    is_visible,
+    local_tag,
+    node_id,
+    node_text,
+    parse_bounds,
+    structural_locator,
+)
 from schema_check import validate_payload
 
 DEFAULT_SUBJECTS = Path.home() / "Documents" / "LDATm-subjects"
-CONTAINER_TAGS = {
-    "XCUIElementTypeApplication",
-    "XCUIElementTypeWindow",
-    "XCUIElementTypeCollectionView",
-    "XCUIElementTypeTable",
-    "XCUIElementTypeScrollView",
-    "XCUIElementTypeNavigationBar",
-    "androidx.recyclerview.widget.RecyclerView",
-    "android.widget.ScrollView",
-}
 
 
 def utc_now() -> str:
@@ -58,31 +60,6 @@ def iso_diff_s(start_iso: str, end_iso: str) -> float:
     s = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
     e = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
     return round(max(0.0, (e - s).total_seconds()), 3)
-
-
-def local_tag(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def parse_bounds(elem: ET.Element) -> tuple[float, float, float, float] | None:
-    """Support both iOS XCUITest (x,y,width,height) and Android bounds='[l,t][r,b]'."""
-    if all(k in elem.attrib for k in ("x", "y", "width", "height")):
-        try:
-            return (
-                float(elem.attrib["x"]),
-                float(elem.attrib["y"]),
-                float(elem.attrib["width"]),
-                float(elem.attrib["height"]),
-            )
-        except ValueError:
-            return None
-    b = elem.attrib.get("bounds")
-    if b:
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", b.replace(" ", ""))
-        if m:
-            l, t, r, bot = (float(x) for x in m.groups())
-            return (l, t, max(0.0, r - l), max(0.0, bot - t))
-    return None
 
 
 def _png_chunk(ctype: bytes, data: bytes) -> bytes:
@@ -265,22 +242,6 @@ def crop_png(src_png: Path, out_png: Path, px_box: tuple[int, int, int, int]) ->
     return False
 
 
-_FULLSCREEN_TAGS = {"XCUIElementTypeApplication", "XCUIElementTypeWindow"}
-
-
-def _is_visible(elem: ET.Element) -> bool:
-    return elem.attrib.get("visible", "true").lower() != "false"
-
-
-def _node_id(elem: ET.Element) -> str:
-    return (elem.attrib.get("name") or elem.attrib.get("resource-id") or "").strip()
-
-
-def _node_text(elem: ET.Element) -> str:
-    """Accessible name. `value` is the field contents, not a locator."""
-    return (elem.attrib.get("label") or elem.attrib.get("text") or "").strip()
-
-
 def resolve_point_on_tree(
     xml_path: Path,
     png_path: Path,
@@ -292,54 +253,36 @@ def resolve_point_on_tree(
     """Resolve logical (x, y) against page-source.xml using the closed 4-rung ladder (+ crop on blind).
 
     The smallest box that contains the point is the hit target, then the ladder
-    climbs through non-container ancestors. An anonymous inner node must not hide
-    the unique id of the control that owns it, and a container's id must not
-    replace a duplicate child (that child stays on the structural rung).
+    climbs through non-container ancestors. Counts, visibility, and the structural
+    locator come from ladder_index so a hidden twin stays non-unique here and in
+    the authoring table. An anonymous inner node must not hide the unique id of
+    the control that owns it, and a container's id must not replace a duplicate
+    child (that child stays on the structural rung).
     """
     tree = ET.parse(xml_path)
     root = tree.getroot()
-    parent_map: dict[ET.Element, ET.Element] = {c: p for p in root.iter() for c in p}
+    parent_map: dict[ET.Element, ET.Element] = {child: parent for parent in root.iter() for child in parent}
 
-    id_counts: Counter[str] = Counter()
-    text_counts: Counter[str] = Counter()
+    id_counts, text_counts = id_and_text_counts(root)
+    app_box = document_screen_box(root)
+    screen_area = max(1.0, app_box[2] * app_box[3])
+
     all_nodes: list[tuple[ET.Element, tuple[float, float, float, float]]] = []
-
-    app_box: tuple[float, float, float, float] | None = None
     for elem in root.iter():
-        tag = local_tag(elem.tag)
         box = parse_bounds(elem)
         if box is None or box[2] <= 0 or box[3] <= 0:
             continue
-        if tag == "XCUIElementTypeApplication" or app_box is None:
-            if app_box is None or tag == "XCUIElementTypeApplication":
-                app_box = box
-        # Hidden twins still consume uniqueness. They are not tap targets.
-        nid = _node_id(elem)
-        lbl = _node_text(elem)
-        if nid:
-            id_counts[nid] += 1
-        if lbl:
-            text_counts[lbl] += 1
-        if not _is_visible(elem):
+        if not is_visible(elem):
             continue
         all_nodes.append((elem, box))
 
-    if app_box is None:
-        app_box = (0.0, 0.0, 393.0, 852.0)
-    screen_area = max(1.0, app_box[2] * app_box[3])
-
     def unique_id(elem: ET.Element) -> str:
-        nid = _node_id(elem)
+        nid = node_id(elem)
         return nid if nid and id_counts[nid] == 1 else ""
 
     def unique_text(elem: ET.Element) -> str:
-        lbl = _node_text(elem)
-        return lbl if lbl and text_counts[lbl] == 1 else ""
-
-    def is_specific(tag: str, box: tuple[float, float, float, float]) -> bool:
-        if tag in _FULLSCREEN_TAGS:
-            return False
-        return (box[2] * box[3]) < 0.85 * screen_area
+        label = node_text(elem)
+        return label if label and text_counts[label] == 1 else ""
 
     hits = [
         (el, bx)
@@ -355,7 +298,7 @@ def resolve_point_on_tree(
             _cut_blind_crop(png_path, crops_dir, step_idx, app_box, (x - 24, y - 24, 48, 48)),
         )
 
-    specific = [(el, bx) for el, bx in hits if is_specific(local_tag(el.tag), bx)]
+    specific = [(el, bx) for el, bx in hits if is_specific(local_tag(el.tag), bx, screen_area)]
     pool = specific or hits
     target, tbox = pool[0]
     ttag = local_tag(target.tag)
@@ -366,7 +309,7 @@ def resolve_point_on_tree(
     while anc is not None:
         atag = local_tag(anc.tag)
         abox = parse_bounds(anc)
-        if atag in CONTAINER_TAGS or atag in _FULLSCREEN_TAGS:
+        if atag in CONTAINER_TAGS or atag in FULLSCREEN_TAGS:
             break
         if abox is None or (abox[2] * abox[3]) >= 0.5 * screen_area:
             break
@@ -382,34 +325,13 @@ def resolve_point_on_tree(
         if tlbl:
             return ("text", {"text": tlbl, "type": local_tag(elem.tag)}, None)
 
-    if is_specific(ttag, tbox):
-        anc = parent_map.get(target)
-        while anc is not None:
-            atag = local_tag(anc.tag)
-            aid = _node_id(anc)
-            if (aid and id_counts[aid] == 1) or atag in CONTAINER_TAGS:
-                siblings = [
-                    child
-                    for child in list(anc)
-                    if local_tag(child.tag) == ttag and _is_visible(child) and parse_bounds(child) is not None
-                ]
-                if target in siblings:
-                    return (
-                        "structural",
-                        {
-                            "parent_id": aid or None,
-                            "parent_type": atag,
-                            "child_type": ttag,
-                            "index": siblings.index(target),
-                            "duplicate_name": _node_id(target) or _node_text(target) or None,
-                        },
-                        None,
-                    )
-            anc = parent_map.get(anc)
+    locator = structural_locator(target, parent_map, id_counts, screen_area=screen_area, box=tbox)
+    if locator is not None:
+        return ("structural", locator, None)
 
     crop_box = tbox if (tbox[2] * tbox[3]) < 0.5 * screen_area else (max(0.0, x - 32.0), max(0.0, y - 32.0), 64.0, 64.0)
     crop_file = _cut_blind_crop(png_path, crops_dir, step_idx, app_box, crop_box)
-    under = f"type={ttag} name={_node_id(target)} label={_node_text(target)}"
+    under = f"type={ttag} name={node_id(target)} label={node_text(target)}"
     return (
         "offset+under-tap",
         {"x": round(x, 1), "y": round(y, 1), "under_tap": under},
@@ -842,32 +764,7 @@ def run_selftest() -> int:
         if not cond:
             failures.append(msg)
 
-    sample_xml = """<?xml version="1.0" encoding="UTF-8"?>
-<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="WordPress" x="0" y="0" width="393" height="852" visible="true">
-  <XCUIElementTypeWindow type="XCUIElementTypeWindow" x="0" y="0" width="393" height="852" visible="true">
-    <!-- 1. Unique accessibility id -->
-    <XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton" label="Create" x="320" y="745" width="56" height="56" visible="true">
-      <XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" x="330" y="755" width="30" height="30" visible="true"/>
-    </XCUIElementTypeButton>
-    <!-- 2. Empty id, unique text label -->
-    <XCUIElementTypeTextView type="XCUIElementTypeTextView" name="" label="Post title. Empty" x="16" y="110" width="360" height="44" visible="true"/>
-    <!-- 3. Duplicate-named photo cells inside CollectionView -> must resolve structural -->
-    <XCUIElementTypeCollectionView type="XCUIElementTypeCollectionView" name="PhotosGrid" x="0" y="200" width="393" height="300" visible="true">
-      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="0" y="200" width="130" height="130" visible="false"/>
-      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="0" y="200" width="130" height="130" visible="true">
-        <XCUIElementTypeImage type="XCUIElementTypeImage" name="PhotoNested" label="PhotoNested" x="10" y="210" width="20" height="20" visible="true"/>
-      </XCUIElementTypeImage>
-      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="131" y="200" width="130" height="130" visible="true"/>
-      <XCUIElementTypeImage type="XCUIElementTypeImage" name="Photo, November 14, 11:44 AM" label="Photo, November 14, 11:44 AM" x="262" y="200" width="130" height="130" visible="true"/>
-    </XCUIElementTypeCollectionView>
-    <XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save" x="16" y="500" width="80" height="36" visible="false"/>
-    <XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save" x="16" y="540" width="80" height="36" visible="true"/>
-    <XCUIElementTypeTextField type="XCUIElementTypeTextField" name="" label="" value="user@example.com" x="16" y="400" width="200" height="40" visible="true"/>
-    <!-- 4. Full-screen nameless canvas region (blind icon painted at 50, 620) -->
-    <XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" x="0" y="0" width="393" height="852" visible="true"/>
-  </XCUIElementTypeWindow>
-</XCUIElementTypeApplication>
-"""
+    sample_xml = STUDIO_FIXTURE_XML
     with tempfile.TemporaryDirectory() as td:
         run_dir = Path(td)
         xml_path = run_dir / "screen-00.xml"

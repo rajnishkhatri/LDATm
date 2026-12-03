@@ -1,0 +1,1916 @@
+#!/usr/bin/env python3
+"""Authoring observe/act helper.
+
+One process owns the uniqueness table, and later the gesture, the breaker, and
+the author-meta stamps. The model still chooses which unique row the prose
+means. OA20 is the observe command: fixture XML in, one append-only
+author-steps.jsonl line out. No socket when --xml is set. No Appium import.
+"""
+from __future__ import annotations
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import argparse
+import hashlib
+import json
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from intake_form import xcuitest_session_capabilities
+from ladder_index import STUDIO_FIXTURE_XML, candidate_table
+from schema_check import _looks_secret
+
+UNSAFE_SNAPSHOT_KEYS = ("useFirstMatch", "snapshotMaxDepth", "snapshotMaxChildren")
+DEFAULT_MIN_POLLS = 2
+DEFAULT_DEADLINE_S = 15
+RUNG_RANK = {"id": 4, "text": 3, "structural": 2, "offset+under-tap": 1, "vision_crop": 0}
+TABLE_RUNGS = ("id", "text", "structural", "offset+under-tap")
+GESTURES = ("tap", "type", "scroll")
+ROW_KEYS = (
+    "candidate_id",
+    "type",
+    "node_id",
+    "text",
+    "visible",
+    "bounds",
+    "rungs",
+    "match_counts",
+    "strongest_unique",
+)
+RUNG_KEYS = ("id", "text", "structural", "offset+under-tap")
+
+
+class _SystemClock:
+    def now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def monotonic(self) -> float:
+        return time.perf_counter()
+
+
+def _stamp(moment: datetime) -> str:
+    if moment.tzinfo is None:
+        raise ValueError("helper stamp requires a UTC offset")
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+def unsafe_snapshot_key(settings: dict | None) -> str | None:
+    """The key that would drop visible or cap the tree, or None when safe.
+
+    useFirstMatch is set only when true. A depth or child cap is set when the
+    caller passed a value, including 0.
+    """
+    if not isinstance(settings, dict):
+        return None
+    for key in UNSAFE_SNAPSHOT_KEYS:
+        if key not in settings:
+            continue
+        value = settings[key]
+        if key == "useFirstMatch":
+            if value is True:
+                return key
+            continue
+        if value is not None:
+            return key
+    return None
+
+
+def source_carries_visible(xml: str) -> bool:
+    """False when the document cannot be parsed or no element carries visible.
+
+    A lean snapshot that drops visible is a failed observe, not an empty screen.
+    """
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return False
+    return any("visible" in elem.attrib for elem in root.iter())
+
+
+def _settings_from_args(args: argparse.Namespace) -> dict:
+    settings: dict = {}
+    if args.snapshot_max_depth is not None:
+        settings["snapshotMaxDepth"] = args.snapshot_max_depth
+    if args.snapshot_max_children is not None:
+        settings["snapshotMaxChildren"] = args.snapshot_max_children
+    if args.use_first_match:
+        settings["useFirstMatch"] = True
+    return settings
+
+
+def _load_source(xml_path, xml_text, transport, loader) -> str:
+    if loader is not None:
+        return loader()
+    if xml_text is not None:
+        return xml_text
+    if xml_path is not None:
+        return Path(xml_path).read_text(encoding="utf-8")
+    if transport is not None:
+        return transport.fetch_source()
+    raise FileNotFoundError("observe has no fixture XML and no session transport")
+
+
+def run_observe(
+    run_dir,
+    step_index: int,
+    *,
+    xml_path=None,
+    xml_text: str | None = None,
+    settings: dict | None = None,
+    clock=None,
+    transport=None,
+    loader=None,
+) -> int:
+    """Append one observe line, or refuse before any fetch.
+
+    Exit 2: unsafe snapshot setting, or a source that does not carry visible.
+    Exit 1: nothing to read. Exit 0: the jsonl line and the page source exist.
+    Exit 3 or 4: the no-progress breaker, before any fetch.
+    """
+    run_dir = Path(run_dir)
+    clock = clock or _SystemClock()
+    stopped = enforce_breaker(run_dir, step_index, clock.now())
+    if stopped:
+        return stopped
+    if unsafe_snapshot_key(settings):
+        return 2
+    started_at = _stamp(clock.now())
+    t0 = clock.monotonic()
+    fetch_t = clock.monotonic()
+    try:
+        if loader is None and xml_text is None and not xml_path:
+            if transport is None:
+                return 1
+            code, sid, status = prepare_session(run_dir, transport)
+            if code != 0:
+                if status:
+                    print(json.dumps({"status": status}))
+                return code
+            xml_text = transport.fetch_source(sid)
+        xml = _load_source(xml_path, xml_text, transport, loader)
+    except FileNotFoundError:
+        return 1
+    page_source_s = clock.monotonic() - fetch_t
+    if not source_carries_visible(xml):
+        return 2
+    table = candidate_table(xml)
+    seq = 1
+    jsonl_path = run_dir / "author-steps.jsonl"
+    if jsonl_path.is_file():
+        seq = sum(1 for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()) + 1
+    rel = f"sources/observe-{seq:04d}.xml"
+    dest = run_dir / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(xml, encoding="utf-8")
+    record = {
+        "phase": "observe",
+        "step_index": step_index,
+        "started_at": started_at,
+        "duration_s": clock.monotonic() - t0,
+        "page_source_s": page_source_s,
+        "candidate_count": table["candidate_count"],
+        "ambiguous_count": table["ambiguous_count"],
+        "page_source_path": rel,
+        "candidates": table["candidates"],
+    }
+    with jsonl_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+    return 0
+
+
+STEP_CLOCK = timedelta(minutes=8)
+DEFAULT_STOP_LOSS_MINUTES = 60
+
+
+def parse_helper_stamp(value) -> datetime | None:
+    """Aware UTC, or None when the text is missing, naive, or unparseable."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    elif not (len(text) >= 6 and text[-6] in "+-" and text[-3] == ":"):
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _policies(run_dir: Path) -> dict:
+    path = run_dir / "intake.json"
+    if not path.is_file():
+        return {}
+    intake = json.loads(path.read_text(encoding="utf-8"))
+    policies = intake.get("policies") if isinstance(intake, dict) else None
+    return policies if isinstance(policies, dict) else {}
+
+
+def _trace_has_index(run_dir: Path, step_index: int) -> bool:
+    path = run_dir / "navigation-trace.json"
+    if not path.is_file():
+        return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    steps = data.get("steps") if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        return False
+    return any(isinstance(step, dict) and step.get("step_index") == step_index for step in steps)
+
+
+def _write_no_progress(run_dir: Path, reason: str) -> None:
+    path = run_dir / "author-meta.json"
+    meta: dict = {}
+    if path.is_file():
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            meta = loaded
+    meta["status"] = "attempted_and_failed"
+    meta["failure_reason"] = reason
+    path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+
+
+def _fire_breaker(run_dir: Path, step_index: int, why: str) -> int:
+    policies = _policies(run_dir)
+    if policies.get("on_unlocated_step") == "resolve_studio" and not _trace_has_index(run_dir, step_index):
+        print(f"resolve_studio: {why}")
+        return 4
+    _write_no_progress(run_dir, f"no_progress: {why}")
+    return 3
+
+
+def enforce_breaker(run_dir: Path, step_index: int, now: datetime) -> int | None:
+    """Exit 3 or 4 when author-steps.jsonl already shows no progress. Otherwise None.
+
+    Strikes count failed acts only. Observe lines start the step clock and do
+    not add strikes. A commit resets strikes for that index. The stage cap
+    stays on the earliest stamp in the run.
+    """
+    meta_path = run_dir / "author-meta.json"
+    if meta_path.is_file():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        reason = meta.get("failure_reason") if isinstance(meta, dict) else None
+        if isinstance(reason, str) and reason.startswith("no_progress:"):
+            return 3
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    run_stamps: list[datetime] = []
+    step_stamps: list[datetime] = []
+    strikes = 0
+    step_committed = False
+    previous: datetime | None = None
+    for row in rows:
+        if row.get("phase") not in ("observe", "act"):
+            continue
+        stamp = parse_helper_stamp(row.get("started_at"))
+        if stamp is None or (previous is not None and stamp < previous):
+            return _fire_breaker(run_dir, step_index, "bad or backwards stamp")
+        previous = stamp
+        run_stamps.append(stamp)
+        if row.get("step_index") != step_index:
+            continue
+        step_stamps.append(stamp)
+        if row.get("phase") != "act":
+            continue
+        if row.get("committed") is True:
+            strikes = 0
+            step_committed = True
+        elif row.get("committed") is False:
+            strikes += 1
+    if not run_stamps:
+        return None
+    if now.tzinfo is None:
+        return _fire_breaker(run_dir, step_index, "bad or backwards stamp")
+    now_utc = now.astimezone(timezone.utc)
+    if now_utc < run_stamps[0]:
+        return _fire_breaker(run_dir, step_index, "bad or backwards stamp")
+    policies = _policies(run_dir)
+    minutes = policies.get("stop_loss_minutes", DEFAULT_STOP_LOSS_MINUTES)
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
+        minutes = DEFAULT_STOP_LOSS_MINUTES
+    if now_utc - run_stamps[0] >= timedelta(minutes=float(minutes)):
+        return _fire_breaker(run_dir, step_index, "stage cap")
+    if step_stamps and not step_committed and now_utc - step_stamps[0] >= STEP_CLOCK:
+        return _fire_breaker(run_dir, step_index, "step clock")
+    if strikes >= 3:
+        return _fire_breaker(run_dir, step_index, "3 failed acts")
+    return None
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _append_jsonl(path: Path, record: dict) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def _one_gesture(gesture) -> str | None:
+    if isinstance(gesture, str) and gesture in GESTURES:
+        return gesture
+    if isinstance(gesture, (list, tuple)) and len(gesture) == 1 and gesture[0] in GESTURES:
+        return gesture[0]
+    return None
+
+
+def _latest_observe(rows: list[dict], step_index: int) -> dict | None:
+    found = None
+    for row in rows:
+        if row.get("phase") == "observe" and row.get("step_index") == step_index:
+            found = row
+    return found
+
+
+def _candidate_by_id(observe: dict | None, candidate_id: str) -> dict | None:
+    if not observe:
+        return None
+    for row in observe.get("candidates") or []:
+        if row.get("candidate_id") == candidate_id:
+            return row
+    return None
+
+
+def _unique_on(table: dict, observe_row: dict, rung: str) -> dict | None:
+    """The refetch row whose authored rung is unique, matched by node identity."""
+    matches = []
+    for row in table["candidates"]:
+        if row.get("type") != observe_row.get("type"):
+            continue
+        if observe_row.get("node_id"):
+            if row.get("node_id") != observe_row.get("node_id"):
+                continue
+        elif row.get("bounds") != observe_row.get("bounds") or row.get("text") != observe_row.get("text"):
+            continue
+        if row.get("rungs", {}).get(rung) == "unique":
+            matches.append(row)
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def _selector_refusal(row: dict | None, rung: str) -> str | None:
+    if row is None:
+        return "candidate"
+    if rung == "vision_crop":
+        if any(row.get("rungs", {}).get(name) == "unique" for name in TABLE_RUNGS):
+            return "vision"
+        return None
+    if rung not in RUNG_RANK or row.get("rungs", {}).get(rung) != "unique":
+        return "not-unique"
+    strongest = row.get("strongest_unique")
+    if strongest in RUNG_RANK and RUNG_RANK[strongest] > RUNG_RANK[rung]:
+        return "stronger"
+    if rung == "offset+under-tap" and any(row.get("rungs", {}).get(name) == "unique" for name in TABLE_RUNGS[:3]):
+        return "offset"
+    return None
+
+
+def run_act(
+    run_dir,
+    step_index: int,
+    *,
+    candidate_id: str,
+    authored_rung: str,
+    gesture,
+    min_polls: int | None = None,
+    deadline_s: float | None = None,
+    clock=None,
+    transport=None,
+    fetch=None,
+    text: str | None = None,
+    text_env: str | None = None,
+    vision_crop: str | None = None,
+    completion_claim: bool = False,
+    finished_query: str | None = None,
+    in_progress_query: str | None = None,
+    expected_count: int | None = None,
+    end_state_block_query: str | None = None,
+    write_claim: bool = False,
+    server_check: str | None = None,
+) -> int:
+    """One gesture, then settle. A refusal appends committed false and exits 2.
+
+    The gesture uses the refetch row's bounds. Settle commits only after the
+    authored rung has been unique on min_polls polls. Offset uniqueness does
+    not satisfy an id, text, or structural rung.
+    """
+    run_dir = Path(run_dir)
+    clock = clock or _SystemClock()
+    stopped = enforce_breaker(run_dir, step_index, clock.now())
+    if stopped:
+        return stopped
+    if text_env:
+        text = _env_value(run_dir, text_env)
+    polls_needed = DEFAULT_MIN_POLLS if min_polls is None else min_polls
+    deadline = DEFAULT_DEADLINE_S if deadline_s is None else deadline_s
+    started_at = _stamp(clock.now())
+    t0 = clock.monotonic()
+    kind = _one_gesture(gesture)
+    jsonl = run_dir / "author-steps.jsonl"
+
+    def finish(committed: bool, code: int, *, match_count=None, polls_completed=0, settle_wait_s=0.0, deadline_hit=False) -> int:
+        record = {
+            "phase": "act",
+            "step_index": step_index,
+            "started_at": started_at,
+            "duration_s": clock.monotonic() - t0,
+            "gesture": kind,
+            "candidate_id": candidate_id,
+            "authored_rung": authored_rung,
+            "match_count": match_count,
+            "committed": committed,
+            "polls_completed": polls_completed,
+            "settle_wait_s": settle_wait_s,
+            "deadline_hit": deadline_hit,
+            "min_polls": polls_needed,
+            "deadline_s": deadline,
+        }
+        if kind == "type" and text is not None:
+            record["text_input_redacted"] = "[typed]"
+        if completion_claim:
+            record["completion_claim"] = True
+        if finished_query is not None:
+            record["finished_query"] = finished_query
+        if in_progress_query is not None:
+            record["in_progress_query"] = in_progress_query
+        if expected_count is not None:
+            record["expected_count"] = expected_count
+        if end_state_block_query is not None:
+            record["end_state_block_query"] = end_state_block_query
+        if write_claim:
+            record["write_claim"] = True
+        if server_check is not None:
+            record["server_check"] = server_check
+        if vision_crop is not None:
+            record["vision_crop"] = vision_crop
+        _append_jsonl(jsonl, record)
+        return code
+
+    if kind is None or _selector_refusal(_candidate_by_id(_latest_observe(_read_jsonl(jsonl), step_index), candidate_id), authored_rung):
+        return finish(False, 2)
+    chosen = _candidate_by_id(_latest_observe(_read_jsonl(jsonl), step_index), candidate_id)
+    if fetch is None:
+        if transport is None:
+            return finish(False, 2)
+        code, sid, status = prepare_session(run_dir, transport)
+        if code != 0:
+            if status:
+                print(json.dumps({"status": status}))
+            return finish(False, code)
+        def fetch():
+            return transport.fetch_source(sid)
+    refetch = fetch()
+    if not isinstance(refetch, str) or not source_carries_visible(refetch):
+        return finish(False, 2)
+    live = _unique_on(candidate_table(refetch), chosen, authored_rung)
+    if live is None:
+        return finish(False, 2)
+    if transport is not None:
+        transport.perform(kind, live["bounds"], text if kind == "type" else None)
+
+    settle_t = clock.monotonic()
+    unique_polls = 0
+    polls_completed = 0
+    deadline_hit = False
+    match_count = None
+    while unique_polls < polls_needed:
+        if clock.monotonic() - settle_t >= deadline:
+            deadline_hit = True
+            break
+        xml = fetch()
+        if not isinstance(xml, str):
+            break
+        polls_completed += 1
+        if source_carries_visible(xml):
+            hit = _unique_on(candidate_table(xml), chosen, authored_rung)
+            if hit is not None:
+                unique_polls += 1
+                match_count = hit["match_counts"][authored_rung]
+        if clock.monotonic() - settle_t >= deadline and unique_polls < polls_needed:
+            deadline_hit = True
+            break
+    committed = unique_polls >= polls_needed
+    return finish(
+        committed,
+        0,
+        match_count=match_count if committed else None,
+        polls_completed=polls_completed,
+        settle_wait_s=clock.monotonic() - settle_t,
+        deadline_hit=False if committed else deadline_hit,
+    )
+
+
+def wda_derived_path(run_dir) -> Path:
+    """Subjects-workspace WDA derived data for a run folder under runs/<id>."""
+    return Path(run_dir).resolve().parents[1] / "toolchains" / "appium" / "wda-derived"
+
+
+def author_boot_script(caps: dict) -> str:
+    """Boot script for an authoring session. It leaves the session open.
+
+    This is not intake_form._boot_ios_session: that probe records the id and quits.
+    """
+    return (
+        "import json\n"
+        "from appium import webdriver\n"
+        "from appium.options.ios import XCUITestOptions\n"
+        "opts = XCUITestOptions()\n"
+        f"opts.platform_name = {caps['platform_name']!r}\n"
+        f"opts.automation_name = {caps['automation_name']!r}\n"
+        f"opts.device_name = {caps['device_name']!r}\n"
+        f"opts.platform_version = {caps['platform_version']!r}\n"
+        f"if {caps['udid']!r}:\n"
+        f"    opts.udid = {caps['udid']!r}\n"
+        f"opts.app = {caps['app']!r}\n"
+        f"opts.derived_data_path = {caps['derived_data_path']!r}\n"
+        f"opts.use_prebuilt_wda = {caps['use_prebuilt_wda']!r}\n"
+        f"opts.use_new_wda = {caps['use_new_wda']!r}\n"
+        f"opts.no_reset = {caps['no_reset']!r}\n"
+        f"drv = webdriver.Remote({caps['appium_url']!r}, options=opts)\n"
+        "sid = drv.session_id\n"
+        "print(json.dumps({\"session_id\": sid}))\n"
+    )
+
+
+def _env_value(run_dir: Path, key: str) -> str:
+    """Read one key from credentials.env_path. A missing key is KeyError, not a blank."""
+    intake = json.loads((Path(run_dir) / "intake.json").read_text(encoding="utf-8"))
+    env_path = Path(intake["credentials"]["env_path"])
+    prefix = key + "="
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    raise KeyError(key)
+
+
+def prepare_session(run_dir, transport):
+    """Return (exit_code, session_id, status).
+
+    Exit 1 when intake is missing or not ready, the platform is android, or the
+    new session cannot be recorded (that session is quit first). Exit 0 reuses
+    a live author-session.json or boots one session from xcuitest_session_capabilities.
+    """
+    run_dir = Path(run_dir)
+    intake_path = run_dir / "intake.json"
+    if not intake_path.is_file():
+        return (1, None, "intake_missing")
+    intake = json.loads(intake_path.read_text(encoding="utf-8"))
+    provision = intake.get("provision") if isinstance(intake.get("provision"), dict) else {}
+    if provision.get("status") != "ready":
+        return (1, None, "intake_not_ready")
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    if target.get("platform") == "android":
+        print(json.dumps({"status": "deferred_android"}))
+        return (1, None, "deferred_android")
+    session_path = run_dir / "author-session.json"
+    if session_path.is_file():
+        current = json.loads(session_path.read_text(encoding="utf-8"))
+        sid = current.get("session_id")
+        if isinstance(sid, str) and current.get("appium_url") == target.get("appium_url") and transport.answers(sid):
+            return (0, sid, None)
+    caps = xcuitest_session_capabilities(target, wda_derived_path(run_dir))
+    script = author_boot_script(caps)
+    sid = transport.boot(caps, script)
+    try:
+        session_path.write_text(
+            json.dumps({"session_id": sid, "appium_url": target["appium_url"]}) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        transport.quit(sid)
+        return (1, None, "session_not_recorded")
+    return (0, sid, None)
+
+
+RUNG_COUNT_KEYS = ("id", "text", "structural", "offset+under-tap", "vision_crop")
+
+
+def _row_for_query(observe: dict | None, query) -> dict | None:
+    if not isinstance(query, str) or query == "" or not observe:
+        return None
+    for row in observe.get("candidates") or []:
+        if query in (row.get("candidate_id"), row.get("node_id"), row.get("text")):
+            return row
+    return None
+
+
+def _secret_text(value) -> bool:
+    if isinstance(value, str):
+        return _looks_secret(value)
+    if isinstance(value, dict):
+        return any(_secret_text(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_secret_text(item) for item in value)
+    return False
+
+
+def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
+    """Write helper-owned author-meta. Caller clocks and hashes are ignored.
+
+    A missing jsonl fails before any duration is written. A script that names
+    this module, a bad finished-state claim, or a secret-like descriptor exits 2
+    and does not set status to authored. This function does not open a database.
+    """
+    run_dir = Path(run_dir)
+    jsonl_path = run_dir / "author-steps.jsonl"
+    if not jsonl_path.is_file():
+        return 2
+    raw = jsonl_path.read_bytes()
+    rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+    counts = {key: 0 for key in RUNG_COUNT_KEYS}
+    for row in rows:
+        if row.get("phase") == "act" and row.get("committed") is True:
+            rung = row.get("authored_rung")
+            if rung not in counts:
+                return 2
+            counts[rung] += 1
+    for script in sorted(run_dir.glob("*.py")):
+        if script.name == "replay_runtime.py":
+            continue
+        if "author_observe_act" in script.read_text(encoding="utf-8"):
+            return 2
+    latest_observe: dict = {}
+    server_check = None
+    for row in rows:
+        if row.get("phase") == "observe":
+            latest_observe[row.get("step_index")] = row
+            continue
+        if row.get("phase") != "act" or row.get("committed") is not True:
+            continue
+        observe = latest_observe.get(row.get("step_index"))
+        if row.get("completion_claim") is True:
+            finished = _row_for_query(observe, row.get("finished_query"))
+            progress = _row_for_query(observe, row.get("in_progress_query"))
+            if finished is None or finished.get("strongest_unique") is None or progress is None:
+                return 2
+            if row.get("write_claim") is True and "server_check" not in row:
+                return 2
+            if "server_check" in row and _secret_text(row.get("server_check")):
+                return 2
+        if "expected_count" in row and row.get("expected_count") is not None:
+            if _row_for_query(observe, row.get("end_state_block_query")) is None:
+                return 2
+        if "server_check" in row:
+            server_check = row.get("server_check")
+    earliest_text = None
+    earliest = None
+    total = 0.0
+    for row in rows:
+        if row.get("phase") not in ("observe", "act"):
+            continue
+        stamp = parse_helper_stamp(row.get("started_at"))
+        if stamp is None:
+            return 2
+        if earliest is None or stamp < earliest:
+            earliest = stamp
+            earliest_text = row["started_at"]
+        duration = row.get("duration_s")
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            return 2
+        total += float(duration)
+    if earliest_text is None:
+        return 2
+    clock = clock or _SystemClock()
+    bundle = Path(__file__).resolve().parent / "replay_runtime.py"
+    blob = bundle.read_bytes()
+    (run_dir / "replay_runtime.py").write_bytes(blob)
+    meta_path = run_dir / "author-meta.json"
+    meta: dict = {}
+    if meta_path.is_file():
+        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            meta = loaded
+    meta.update(
+        {
+            "status": "authored",
+            "started_at": earliest_text,
+            "finished_at": _stamp(clock.now()),
+            "duration_s": total,
+            "runtime_sha256": hashlib.sha256(blob).hexdigest(),
+            "rung_counts": counts,
+            "stamped_by": "author_observe_act",
+            "steps_sha256": hashlib.sha256(raw).hexdigest(),
+            "agent": agent if agent is not None else None,
+            "model": model if model is not None else None,
+        }
+    )
+    if server_check is not None:
+        meta["server_check"] = server_check
+    meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    return 0
+
+
+def _blank_measure() -> dict:
+    return {
+        "phases_status": "not_recorded",
+        "observe_s": None,
+        "act_s": None,
+        "settle_s": None,
+        "candidate_count": None,
+        "ambiguous_count": None,
+        "page_source_s": None,
+        "polls_completed": None,
+        "deadline_hit": None,
+        "committed": None,
+        "script_loc": None,
+        "replay_imports_author_helper": None,
+        "official_seconds": None,
+        "evidence_gaps": None,
+        "terminal_signal_defined": None,
+    }
+
+
+def _verdict_fields(run_dir: Path) -> dict:
+    path = run_dir / "verdict.json"
+    fields = {"official_seconds": None, "evidence_gaps": None, "terminal_signal_defined": None}
+    if not path.is_file():
+        return fields
+    try:
+        verdict = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return fields
+    if not isinstance(verdict, dict):
+        return fields
+    window = verdict.get("authoring_window") if isinstance(verdict.get("authoring_window"), dict) else {}
+    if window.get("status") == "ok":
+        fields["official_seconds"] = window.get("seconds")
+    if "evidence_gaps" in verdict:
+        fields["evidence_gaps"] = verdict["evidence_gaps"]
+    if "terminal_signal_defined" in verdict:
+        fields["terminal_signal_defined"] = verdict["terminal_signal_defined"]
+    return fields
+
+
+def _sum_key(rows: list[dict], key: str, phase: str | None = None) -> float:
+    total = 0.0
+    for row in rows:
+        if phase is not None and row.get("phase") != phase:
+            continue
+        value = row.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        total += float(value)
+    return total
+
+
+def measure_authoring(run_dir) -> dict:
+    """Phase sums from author-steps.jsonl when its sha256 matches author-meta.
+
+    A missing, unreadable, or mismatched log returns null phase fields. It does
+    not substitute author-meta.duration_s and it does not substitute 0.
+    Official seconds stay the verdict window.
+    """
+    run_dir = Path(run_dir)
+    result = _blank_measure()
+    result.update(_verdict_fields(run_dir))
+    path = run_dir / "author-steps.jsonl"
+    try:
+        if not path.is_file():
+            return result
+        raw = path.read_bytes()
+        rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return result
+    meta_path = run_dir / "author-meta.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return result
+    if not isinstance(meta, dict) or meta.get("steps_sha256") != hashlib.sha256(raw).hexdigest():
+        return result
+    scripts = [item for item in sorted(run_dir.glob("*.py")) if item.name != "replay_runtime.py"]
+    script_text = "".join(item.read_text(encoding="utf-8") for item in scripts)
+    committed = [
+        {
+            "candidate_id": row.get("candidate_id"),
+            "authored_rung": row.get("authored_rung"),
+            "match_count": row.get("match_count"),
+        }
+        for row in rows
+        if row.get("phase") == "act" and row.get("committed") is True
+    ]
+    result.update(
+        {
+            "phases_status": "ok",
+            "observe_s": _sum_key(rows, "duration_s", "observe"),
+            "act_s": _sum_key(rows, "duration_s", "act"),
+            "settle_s": _sum_key(rows, "settle_wait_s", "act"),
+            "candidate_count": _sum_key(rows, "candidate_count"),
+            "ambiguous_count": _sum_key(rows, "ambiguous_count"),
+            "page_source_s": _sum_key(rows, "page_source_s"),
+            "polls_completed": _sum_key(rows, "polls_completed"),
+            "deadline_hit": sum(1 for row in rows if row.get("deadline_hit") is True),
+            "committed": committed,
+            "script_loc": sum(len(item.read_text(encoding="utf-8").splitlines()) for item in scripts),
+            "replay_imports_author_helper": "author_observe_act" in script_text,
+        }
+    )
+    return result
+
+
+class AppiumTransport:
+    """Live session for the CLI. Selftests pass a fake and never construct this.
+
+    Boot is a subprocess of the subjects venv, and it uses author_boot_script,
+    which does not quit. A dead socket is a connection error, not an empty screen.
+    """
+
+    def __init__(self, run_dir) -> None:
+        self.run_dir = Path(run_dir)
+        self.session_id: str | None = None
+
+    def _target(self) -> dict:
+        intake = json.loads((self.run_dir / "intake.json").read_text(encoding="utf-8"))
+        return intake["target"]
+
+    def _session_url(self, session_id: str) -> str:
+        return self._target()["appium_url"].rstrip("/") + f"/session/{session_id}"
+
+    def answers(self, session_id: str) -> bool:
+        try:
+            with urllib.request.urlopen(self._session_url(session_id) + "/source", timeout=5) as resp:
+                ok = resp.status == 200
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return False
+        if ok:
+            self.session_id = session_id
+        return ok
+
+    def boot(self, caps: dict, script: str) -> str:
+        python = wda_derived_path(self.run_dir).parents[2] / "toolchains" / "appium-venv" / "bin" / "python"
+        proc = subprocess.run([str(python), "-B", "-c", script], capture_output=True, text=True, timeout=240)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "boot failed").strip()
+            raise RuntimeError(detail[:300])
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        if not lines:
+            raise RuntimeError("boot probe produced no stdout")
+        info = json.loads(lines[-1])
+        self.session_id = info["session_id"]
+        return self.session_id
+
+    def fetch_source(self, session_id: str) -> str:
+        with urllib.request.urlopen(self._session_url(session_id) + "/source", timeout=20) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return payload["value"]
+
+    def quit(self, session_id: str) -> None:
+        request = urllib.request.Request(self._session_url(session_id), method="DELETE")
+        urllib.request.urlopen(request, timeout=20).read()
+
+    def perform(self, kind: str, bounds: dict, text: str | None = None) -> None:
+        if not self.session_id:
+            raise RuntimeError("act has no live session")
+        x = int(round(bounds["x"] + bounds["width"] / 2))
+        y = int(round(bounds["y"] + bounds["height"] / 2))
+        pointer = {
+            "type": "pointer",
+            "id": "finger1",
+            "parameters": {"pointerType": "touch"},
+            "actions": [
+                {"type": "pointerMove", "duration": 0, "x": x, "y": y},
+                {"type": "pointerDown", "button": 0},
+                {"type": "pause", "duration": 80},
+                {"type": "pointerUp", "button": 0},
+            ],
+        }
+        groups = [pointer]
+        if kind == "type" and text:
+            keys = []
+            for char in text:
+                keys.append({"type": "keyDown", "value": char})
+                keys.append({"type": "keyUp", "value": char})
+            groups.append({"type": "key", "id": "keyboard", "actions": keys})
+        request = urllib.request.Request(
+            self._session_url(self.session_id) + "/actions",
+            data=json.dumps({"actions": groups}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(request, timeout=20).read()
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if any(_looks_secret(item) for item in raw):
+        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    observe = sub.add_parser("observe")
+    observe.add_argument("--run-dir", required=True)
+    observe.add_argument("--step-index", type=int, required=True)
+    observe.add_argument("--xml", default=None)
+    observe.add_argument("--snapshot-max-depth", type=int, default=None)
+    observe.add_argument("--snapshot-max-children", type=int, default=None)
+    observe.add_argument("--use-first-match", action="store_true")
+    act = sub.add_parser("act")
+    act.add_argument("--run-dir", required=True)
+    act.add_argument("--step-index", type=int, required=True)
+    act.add_argument("--candidate-id", required=True)
+    act.add_argument("--rung", required=True)
+    act.add_argument("--gesture", action="append", required=True)
+    act.add_argument("--text-env", default=None)
+    act.add_argument("--min-polls", type=int, default=None)
+    act.add_argument("--deadline-s", type=float, default=None)
+    act.add_argument("--vision-crop", default=None)
+    act.add_argument("--completion-claim", action="store_true")
+    act.add_argument("--finished-query", default=None)
+    act.add_argument("--in-progress-query", default=None)
+    act.add_argument("--expected-count", type=int, default=None)
+    act.add_argument("--end-state-block-query", default=None)
+    act.add_argument("--write-claim", action="store_true")
+    act.add_argument("--server-check", default=None)
+    done = sub.add_parser("finalize")
+    done.add_argument("--run-dir", required=True)
+    done.add_argument("--agent", default=None)
+    done.add_argument("--model", default=None)
+    sub.add_parser("selftest")
+    args = parser.parse_args(argv)
+    if args.cmd == "selftest":
+        return selftest()
+    if args.cmd == "observe":
+        return run_observe(
+            args.run_dir,
+            args.step_index,
+            xml_path=args.xml,
+            settings=_settings_from_args(args),
+            transport=None if args.xml else AppiumTransport(args.run_dir),
+        )
+    if args.cmd == "act":
+        gestures = args.gesture
+        return run_act(
+            args.run_dir,
+            args.step_index,
+            candidate_id=args.candidate_id,
+            authored_rung=args.rung,
+            gesture=gestures[0] if len(gestures) == 1 else gestures,
+            text_env=args.text_env,
+            min_polls=args.min_polls,
+            deadline_s=args.deadline_s,
+            vision_crop=args.vision_crop,
+            completion_claim=args.completion_claim,
+            finished_query=args.finished_query,
+            in_progress_query=args.in_progress_query,
+            expected_count=args.expected_count,
+            end_state_block_query=args.end_state_block_query,
+            write_claim=args.write_claim,
+            server_check=args.server_check,
+            transport=AppiumTransport(args.run_dir),
+        )
+    if args.cmd == "finalize":
+        return finalize(args.run_dir, agent=args.agent, model=args.model)
+    return 2
+
+
+def _expect(cond: bool, msg: str) -> None:
+    if not cond:
+        print(f"[FAIL] {msg}", file=sys.stderr)
+        raise AssertionError(msg)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.mono = 0.0
+        self.wall = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+    def monotonic(self) -> float:
+        return self.mono
+
+    def now(self) -> datetime:
+        return self.wall
+
+
+class _Boom:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def fetch_source(self) -> str:
+        self.calls += 1
+        raise AssertionError("socket opened")
+
+
+def _lines(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _aware(stamp: str) -> datetime:
+    text = stamp[:-1] + "+00:00" if stamp.endswith("Z") else stamp
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        raise ValueError(stamp)
+    return parsed
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.gestures: list[dict] = []
+
+    def perform(self, kind: str, bounds: dict, text: str | None = None) -> None:
+        self.gestures.append({"gesture": kind, "bounds": dict(bounds)})
+
+
+def _with_create_twin(xml: str) -> str:
+    marker = '<XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton"'
+    twin = (
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton" '
+        'label="Create" x="1" y="1" width="2" height="2" visible="false"/>'
+    )
+    return xml.replace(marker, twin + marker, 1)
+
+
+def _shift_create(xml: str) -> str:
+    return xml.replace(
+        'name="floatingCreateButton" label="Create" x="320"',
+        'name="floatingCreateButton" label="Create" x="321"',
+        1,
+    )
+
+
+def _scripted(xmls: list[str], clock: _Clock | None = None, jump_on: int | None = None, jump: float = 0):
+    state = {"i": 0}
+
+    def fetch():
+        if state["i"] >= len(xmls):
+            return None
+        xml = xmls[state["i"]]
+        state["i"] += 1
+        if clock is not None and jump_on is not None and state["i"] == jump_on:
+            clock.mono += jump
+        return xml
+
+    return fetch
+
+
+def _create_row(run_dir: Path, clock=None) -> dict:
+    rc = run_observe(run_dir, 1, xml_text=STUDIO_FIXTURE_XML, clock=clock)
+    _expect(rc == 0, f"observe setup failed rc={rc}")
+    observe = _lines(run_dir / "author-steps.jsonl")[-1]
+    return next(row for row in observe["candidates"] if row["node_id"] == "floatingCreateButton")
+
+
+def _act_line(run_dir: Path) -> dict:
+    acts = [line for line in _lines(run_dir / "author-steps.jsonl") if line.get("phase") == "act"]
+    _expect(len(acts) == 1, f"expected one act line, got {acts!r}")
+    return acts[0]
+
+
+def _selftest_act() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shifted = _shift_create(STUDIO_FIXTURE_XML)
+        twin = _with_create_twin(STUDIO_FIXTURE_XML)
+
+        ok = root / "ok"
+        ok.mkdir()
+        ok_clock = _Clock()
+        row = _create_row(ok, ok_clock)
+        sink = _Sink()
+        rc = run_act(
+            ok,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            clock=ok_clock,
+            transport=sink,
+            fetch=_scripted([shifted, STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML]),
+        )
+        act = _act_line(ok)
+        _expect(
+            rc == 0 and act["committed"] is True and act["deadline_hit"] is False,
+            f"successful settle must commit without a deadline hit, rc={rc} act={act!r}",
+        )
+        _expect(
+            act["candidate_id"] == row["candidate_id"]
+            and act["authored_rung"] == "id"
+            and act["match_count"] == 1
+            and act["min_polls"] == 2
+            and act["deadline_s"] == 15
+            and act["polls_completed"] == 2,
+            f"commit line must record the candidate, rung, match count, and defaults, got {act!r}",
+        )
+        _expect(
+            len(sink.gestures) == 1 and sink.gestures[0]["bounds"]["x"] == 321,
+            f"gesture must use the refetch bounds once, got {sink.gestures!r}",
+        )
+
+        early = root / "early"
+        early.mkdir()
+        row = _create_row(early)
+        sink = _Sink()
+        rc = run_act(
+            early,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML, twin]),
+        )
+        act = _act_line(early)
+        _expect(
+            rc == 0 and act["committed"] is False and act["polls_completed"] == 2 and act["deadline_hit"] is False,
+            f"unique on poll 1 and not on poll 2 must not commit at poll 1, rc={rc} act={act!r}",
+        )
+        _expect(len(sink.gestures) == 1, f"the missed settle must not gesture again, got {sink.gestures!r}")
+
+        clock = _Clock()
+        late = root / "late"
+        late.mkdir()
+        row = _create_row(late, clock)
+        sink = _Sink()
+        rc = run_act(
+            late,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            clock=clock,
+            transport=sink,
+            fetch=_scripted(
+                [STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML],
+                clock=clock,
+                jump_on=2,
+                jump=15,
+            ),
+        )
+        act = _act_line(late)
+        _expect(
+            act["committed"] is False
+            and act["deadline_hit"] is True
+            and act["polls_completed"] < act["min_polls"]
+            and len(sink.gestures) == 1,
+            f"deadline with polls_completed below min_polls must not gesture twice, rc={rc} act={act!r}",
+        )
+
+        lost = root / "lost"
+        lost.mkdir()
+        row = _create_row(lost)
+        sink = _Sink()
+        rc = run_act(
+            lost,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([twin, STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML]),
+        )
+        act = _act_line(lost)
+        _expect(
+            rc == 2 and act["committed"] is False and sink.gestures == [],
+            f"a refetch that loses uniqueness must not gesture, rc={rc} act={act!r} gestures={sink.gestures!r}",
+        )
+
+        offset = root / "offset"
+        offset.mkdir()
+        row = _create_row(offset)
+        sink = _Sink()
+        rc = run_act(
+            offset,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, twin, twin]),
+        )
+        act = _act_line(offset)
+        _expect(
+            act["committed"] is False and act["authored_rung"] == "id",
+            f"a unique offset must not commit an id rung, rc={rc} act={act!r}",
+        )
+
+        def _refuse(name: str, **kwargs) -> None:
+            slot = root / name
+            slot.mkdir()
+            chosen = _create_row(slot)
+            sink = _Sink()
+
+            def boom():
+                raise AssertionError("fetched")
+
+            rc = run_act(
+                slot,
+                1,
+                candidate_id=kwargs.pop("candidate_id", chosen["candidate_id"]),
+                authored_rung=kwargs.pop("authored_rung", "id"),
+                gesture=kwargs.pop("gesture", "tap"),
+                transport=sink,
+                fetch=boom,
+                **kwargs,
+            )
+            act = _act_line(slot)
+            _expect(
+                rc == 2 and act["committed"] is False and sink.gestures == [],
+                f"{name} must exit 2 and append committed false, rc={rc} act={act!r} gestures={sink.gestures!r}",
+            )
+
+        _refuse("missing", candidate_id="missing")
+        _refuse("weaker", authored_rung="text")
+        _refuse("second", gesture=["tap", "scroll"])
+        _refuse("vision", authored_rung="vision_crop", vision_crop="crop.png")
+
+
+class _FakeSession:
+    """In-memory Appium stand-in. It never binds a socket."""
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+        self.alive: set[str] = set()
+        self.boots: list[dict] = []
+        self.scripts: list[str] = []
+        self.quits: list[str] = []
+
+    def answers(self, session_id: str) -> bool:
+        return session_id in self.alive
+
+    def boot(self, caps: dict, script: str) -> str:
+        self.boots.append(caps)
+        self.scripts.append(script)
+        sid = f"author-{len(self.boots)}"
+        self.alive.add(sid)
+        return sid
+
+    def quit(self, session_id: str) -> None:
+        self.quits.append(session_id)
+        self.alive.discard(session_id)
+
+    def fetch_source(self, session_id: str) -> str:
+        if session_id not in self.alive:
+            raise ConnectionError(f"session {session_id} is not answering")
+        return self.source
+
+
+def _write_intake(run_dir: Path, *, platform: str = "ios", status: str = "ready", env_path: str | None = None) -> dict:
+    target = {
+        "platform": platform,
+        "device_name": "iPhone 16",
+        "platform_version": "18.0",
+        "udid": "SIM-UDID-1",
+        "app_path": "/tmp/fixture/WordPress.app",
+        "appium_url": "http://127.0.0.1:4723",
+    }
+    body = {
+        "target": target,
+        "provision": {"status": status, "session_id": "provision-dead"},
+    }
+    if env_path is not None:
+        body["credentials"] = {"env_path": env_path}
+    (run_dir / "intake.json").write_text(json.dumps(body), encoding="utf-8")
+    return body
+
+
+def _selftest_session() -> None:
+    import socket
+
+    import intake_form
+
+    secret = "fixture-secret-991"
+
+    def forbid_boot(*_args, **_kwargs):
+        raise AssertionError("called _boot_ios_session")
+
+    class _NoSocket:
+        def __init__(self, *_args, **_kwargs):
+            raise AssertionError("socket opened")
+
+    old_boot = intake_form._boot_ios_session
+    old_socket = socket.socket
+    intake_form._boot_ios_session = forbid_boot
+    socket.socket = _NoSocket
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "subjects"
+            (root / "runs").mkdir(parents=True)
+            (root / "toolchains" / "appium" / "wda-derived").mkdir(parents=True)
+
+            missing = root / "runs" / "missing"
+            missing.mkdir()
+            code, sid, _status = prepare_session(missing, _FakeSession(STUDIO_FIXTURE_XML))
+            _expect(
+                code == 1 and sid is None and not (missing / "author-session.json").exists(),
+                f"missing intake must exit 1 and create no session, code={code} sid={sid!r}",
+            )
+
+            unready = root / "runs" / "unready"
+            unready.mkdir()
+            _write_intake(unready, status="failed")
+            fake = _FakeSession(STUDIO_FIXTURE_XML)
+            code, sid, _status = prepare_session(unready, fake)
+            _expect(
+                code == 1 and sid is None and fake.boots == [] and not (unready / "author-session.json").exists(),
+                f"non-ready intake must exit 1 and create no session, code={code} boots={fake.boots!r}",
+            )
+
+            live = root / "runs" / "live"
+            live.mkdir()
+            intake = _write_intake(live)
+            fake = _FakeSession(STUDIO_FIXTURE_XML)
+            code, sid, status = prepare_session(live, fake)
+            expected = intake_form.xcuitest_session_capabilities(intake["target"], wda_derived_path(live))
+            _expect(
+                code == 0 and sid and sid != "provision-dead" and status is None and fake.quits == [] and sid in fake.alive,
+                f"a dead provision session must boot once and stay open, code={code} sid={sid!r} quits={fake.quits!r}",
+            )
+            _expect(fake.boots == [expected], f"boot caps must equal xcuitest_session_capabilities, got {fake.boots!r}")
+            _expect(
+                len(fake.scripts) == 1 and "quit" not in fake.scripts[0],
+                f"authoring boot script must not quit, got {fake.scripts!r}",
+            )
+            recorded = json.loads((live / "author-session.json").read_text(encoding="utf-8"))
+            _expect(
+                set(recorded) == {"session_id", "appium_url"} and recorded["session_id"] == sid,
+                f"author-session.json must hold only session_id and appium_url, got {recorded!r}",
+            )
+            code2, sid2, _status = prepare_session(live, fake)
+            _expect(
+                code2 == 0 and sid2 == sid and len(fake.boots) == 1 and fake.quits == [],
+                f"a live author-session must be reused without another boot, code={code2} sid={sid2!r} boots={len(fake.boots)}",
+            )
+            rc = run_observe(live, 7, transport=fake)
+            line = [item for item in _lines(live / "author-steps.jsonl") if item.get("phase") == "observe"][-1]
+            _expect(
+                rc == 0 and line["candidate_count"] > 0 and len(fake.boots) == 1,
+                f"observe must reuse the live session, rc={rc} boots={len(fake.boots)} line={line!r}",
+            )
+
+            android = root / "runs" / "android"
+            android.mkdir()
+            _write_intake(android, platform="android")
+            fake = _FakeSession(STUDIO_FIXTURE_XML)
+            code, sid, status = prepare_session(android, fake)
+            _expect(
+                code == 1 and sid is None and status == "deferred_android" and fake.boots == [] and fake.scripts == [],
+                f"android must exit 1 deferred and must not build an iOS probe, code={code} status={status!r} boots={fake.boots!r}",
+            )
+
+            secret_run = root / "runs" / "secret"
+            secret_run.mkdir()
+            rc = main(
+                ["observe", "--run-dir", str(secret_run), "--step-index", "1", f"WP_ADMIN_PASS={secret}"]
+            )
+            _expect(
+                rc == 2 and not (secret_run / "author-session.json").exists() and not (secret_run / "author-steps.jsonl").exists(),
+                f"secret-like argv must exit 2 and create nothing, rc={rc}",
+            )
+
+            typed = root / "runs" / "typed"
+            typed.mkdir()
+            env_path = root / "credentials.env"
+            env_path.write_text(f"WP_ADMIN_PASS={secret}\n", encoding="utf-8")
+            _write_intake(typed, env_path=str(env_path))
+            row_run = run_observe(typed, 1, xml_text=STUDIO_FIXTURE_XML)
+            _expect(row_run == 0, f"fixture observe before type failed rc={row_run}")
+            chosen = next(
+                row for row in _lines(typed / "author-steps.jsonl")[-1]["candidates"] if row["node_id"] == "floatingCreateButton"
+            )
+            rc = run_act(
+                typed,
+                1,
+                candidate_id=chosen["candidate_id"],
+                authored_rung="id",
+                gesture="type",
+                text_env="WP_ADMIN_PASS",
+                fetch=_scripted([STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML]),
+                transport=_Sink(),
+            )
+            blob = (typed / "author-steps.jsonl").read_text(encoding="utf-8")
+            act = [item for item in _lines(typed / "author-steps.jsonl") if item.get("phase") == "act"][-1]
+            _expect(
+                rc == 0 and act.get("text_input_redacted") == "[typed]" and secret not in blob,
+                f"text-env must store [typed] and not the secret, rc={rc} act={act!r}",
+            )
+
+            blocked = root / "runs" / "blocked"
+            blocked.mkdir()
+            _write_intake(blocked)
+            (blocked / "author-session.json").mkdir()
+            fake = _FakeSession(STUDIO_FIXTURE_XML)
+            code, sid, _status = prepare_session(blocked, fake)
+            _expect(
+                code == 1 and fake.quits == [fake.boots and "author-1"] and fake.alive == set(),
+                f"an unrecordable session must be quit before exit, code={code} quits={fake.quits!r} alive={fake.alive!r}",
+            )
+    finally:
+        intake_form._boot_ios_session = old_boot
+        socket.socket = old_socket
+
+
+def _stamp_line(phase: str, step_index: int, started_at: str, *, committed: bool | None = None) -> dict:
+    line = {"phase": phase, "step_index": step_index, "started_at": started_at}
+    if phase == "act":
+        line["committed"] = committed
+    return line
+
+
+def _selftest_breaker() -> None:
+    import io
+    from contextlib import redirect_stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        strikes = root / "strikes"
+        strikes.mkdir()
+
+        def fail_act():
+            return run_act(
+                strikes,
+                1,
+                candidate_id="missing",
+                authored_rung="id",
+                gesture="tap",
+                fetch=lambda: (_ for _ in ()).throw(AssertionError("fetched")),
+            )
+
+        for _ in range(3):
+            _expect(fail_act() == 2, "a failed act before the latch must still append")
+        rc = fail_act()
+        meta_path = strikes / "author-meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        _expect(
+            rc == 3 and str(meta.get("failure_reason") or "").startswith("no_progress:") and meta.get("status") == "attempted_and_failed",
+            f"the third failed act must latch no_progress, rc={rc} meta={meta!r}",
+        )
+        before = (strikes / "author-steps.jsonl").read_text(encoding="utf-8")
+        rc = fail_act()
+        after = (strikes / "author-steps.jsonl").read_text(encoding="utf-8")
+        _expect(rc == 3 and after == before, f"a later act must exit 3 and append no committed line, rc={rc}")
+
+        clock = _Clock()
+        watched = root / "watched"
+        watched.mkdir()
+        for _ in range(3):
+            rc = run_observe(watched, 1, xml_text=STUDIO_FIXTURE_XML, clock=clock)
+            _expect(rc == 0, f"observe lines must not add strikes, rc={rc}")
+        _expect(len(_lines(watched / "author-steps.jsonl")) == 3, "three observes must remain three lines")
+        clock.wall += timedelta(minutes=8)
+        rc = run_observe(watched, 1, xml_text=STUDIO_FIXTURE_XML, clock=clock)
+        meta = json.loads((watched / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(
+            rc == 3 and len(_lines(watched / "author-steps.jsonl")) == 3 and str(meta["failure_reason"]).startswith("no_progress:"),
+            f"eight minutes on an observe-only step must latch, rc={rc} meta={meta!r}",
+        )
+
+        capped = root / "capped"
+        capped.mkdir()
+        cap_clock = _Clock()
+        _expect(run_observe(capped, 1, xml_text=STUDIO_FIXTURE_XML, clock=cap_clock) == 0, "stage seed observe failed")
+        cap_clock.wall += timedelta(minutes=60)
+        rc = run_observe(capped, 2, xml_text=STUDIO_FIXTURE_XML, clock=cap_clock)
+        _expect(rc == 3, f"a second step_index must not clear the stage cap, rc={rc}")
+
+        short = root / "short"
+        short.mkdir()
+        (short / "intake.json").write_text(json.dumps({"policies": {"stop_loss_minutes": 1}}), encoding="utf-8")
+        short_clock = _Clock()
+        _expect(run_observe(short, 1, xml_text=STUDIO_FIXTURE_XML, clock=short_clock) == 0, "policy seed observe failed")
+        short_clock.wall += timedelta(minutes=1)
+        rc = run_observe(short, 9, xml_text=STUDIO_FIXTURE_XML, clock=short_clock)
+        _expect(rc == 3, f"policies.stop_loss_minutes must replace the 60 minute default, rc={rc}")
+
+        bad = root / "bad"
+        bad.mkdir()
+        (bad / "author-steps.jsonl").write_text(
+            json.dumps(_stamp_line("observe", 1, "2026-12-03T12:00:00")) + "\n",
+            encoding="utf-8",
+        )
+        rc = run_observe(bad, 1, xml_text=STUDIO_FIXTURE_XML, clock=_Clock())
+        _expect(rc == 3, f"a stamp with no UTC offset must stop, rc={rc}")
+
+        backwards = root / "backwards"
+        backwards.mkdir()
+        (backwards / "author-steps.jsonl").write_text(
+            json.dumps(_stamp_line("observe", 1, "2026-12-03T12:08:00+00:00"))
+            + "\n"
+            + json.dumps(_stamp_line("observe", 1, "2026-12-03T12:00:00+00:00"))
+            + "\n",
+            encoding="utf-8",
+        )
+        rc = run_observe(backwards, 1, xml_text=STUDIO_FIXTURE_XML, clock=_Clock())
+        _expect(rc == 3, f"a backwards stamp must stop, rc={rc}")
+
+        studio = root / "studio"
+        studio.mkdir()
+        (studio / "intake.json").write_text(
+            json.dumps({"policies": {"on_unlocated_step": "resolve_studio"}}),
+            encoding="utf-8",
+        )
+        for _ in range(3):
+            _expect(
+                run_act(
+                    studio,
+                    4,
+                    candidate_id="missing",
+                    authored_rung="id",
+                    gesture="tap",
+                    fetch=lambda: (_ for _ in ()).throw(AssertionError("fetched")),
+                )
+                == 2,
+                "resolve-studio strikes must append before the redirect",
+            )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = run_observe(studio, 4, xml_text=STUDIO_FIXTURE_XML)
+        studio_meta = studio / "author-meta.json"
+        status = None
+        if studio_meta.is_file():
+            status = json.loads(studio_meta.read_text(encoding="utf-8")).get("status")
+        _expect(
+            rc == 4 and status is None and "resolve_studio:" in buf.getvalue(),
+            f"resolve_studio must exit 4 and must not set author-meta.status, rc={rc} status={status!r} out={buf.getvalue()!r}",
+        )
+
+
+def _write_lines(path: Path, records: list[dict]) -> None:
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+
+
+def _status_of(run_dir: Path):
+    path = run_dir / "author-meta.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("status")
+
+
+def _selftest_finalize() -> None:
+    import hashlib
+    import sqlite3
+
+    table = candidate_table(STUDIO_FIXTURE_XML)
+    create = next(row for row in table["candidates"] if row["node_id"] == "floatingCreateButton")
+    observe = {
+        "phase": "observe",
+        "step_index": 1,
+        "started_at": "2026-12-03T12:00:00+00:00",
+        "duration_s": 1.5,
+        "candidates": table["candidates"],
+        "candidate_count": table["candidate_count"],
+        "ambiguous_count": table["ambiguous_count"],
+    }
+    act = {
+        "phase": "act",
+        "step_index": 1,
+        "started_at": "2026-12-03T12:00:01+00:00",
+        "duration_s": 2.5,
+        "committed": True,
+        "authored_rung": "id",
+        "candidate_id": create["candidate_id"],
+    }
+
+    def planted(run_dir: Path, records: list[dict], script: str | None = None) -> None:
+        run_dir.mkdir(parents=True)
+        _write_lines(run_dir / "author-steps.jsonl", records)
+        if script is not None:
+            (run_dir / "flow.py").write_text(script, encoding="utf-8")
+
+    real_connect = sqlite3.connect
+
+    def _refuse_db(*_args, **_kwargs):
+        raise AssertionError("database opened")
+
+    sqlite3.connect = _refuse_db
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            happy = root / "happy"
+            planted(happy, [observe, act])
+            clock = _Clock()
+            clock.wall = datetime(2026, 12, 3, 12, 5, tzinfo=timezone.utc)
+            rc = finalize(
+                happy,
+                clock=clock,
+                started_at="1999-01-01T00:00:00+00:00",
+                finished_at="1999-01-01T01:00:00+00:00",
+                duration_s=99999,
+                runtime_sha256="deadbeef",
+                rung_counts={"id": 9},
+            )
+            meta_path = happy / "author-meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            body = meta_path.read_text(encoding="utf-8")
+            bundle = hashlib.sha256((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes()).hexdigest()
+            copied = hashlib.sha256((happy / "replay_runtime.py").read_bytes()).hexdigest()
+            steps = hashlib.sha256((happy / "author-steps.jsonl").read_bytes()).hexdigest()
+            _expect(
+                rc == 0
+                and meta["stamped_by"] == "author_observe_act"
+                and meta["started_at"] == observe["started_at"]
+                and meta["finished_at"] == "2026-12-03T12:05:00+00:00"
+                and meta["duration_s"] == 4.0
+                and "1999" not in body
+                and meta["duration_s"] != 99999
+                and meta["runtime_sha256"] == bundle == copied
+                and meta["runtime_sha256"] != "deadbeef"
+                and meta["rung_counts"] == {"id": 1, "text": 0, "structural": 0, "offset+under-tap": 0, "vision_crop": 0}
+                and meta["steps_sha256"] == steps
+                and meta["agent"] is None
+                and meta["model"] is None
+                and meta["status"] == "authored",
+                f"finalize must own the stamps, rc={rc} meta={meta!r}",
+            )
+
+            missing = root / "missing"
+            missing.mkdir()
+            rc = finalize(missing, duration_s=0)
+            written = (missing / "author-meta.json").read_text(encoding="utf-8") if (missing / "author-meta.json").is_file() else ""
+            _expect(rc != 0 and '"duration_s": 0' not in written and '"duration_s":0' not in written,
+                    f"missing jsonl must not write duration_s 0, rc={rc} meta={written!r}")
+
+            unknown = root / "unknown"
+            planted(unknown, [observe, dict(act, authored_rung="ocr")])
+            _expect(finalize(unknown) != 0, "an unknown authored_rung must fail finalize")
+
+            helper_import = root / "helper-import"
+            planted(helper_import, [observe, act], script="import author_observe_act\n")
+            _expect(
+                finalize(helper_import) == 2 and _status_of(helper_import) != "authored",
+                "a script that names author_observe_act must exit 2 and must not be authored",
+            )
+
+            bad_claim = root / "bad-claim"
+            planted(bad_claim, [observe, dict(act, completion_claim=True, finished_query="not-a-row", in_progress_query="dualSave")])
+            _expect(
+                finalize(bad_claim) == 2 and _status_of(bad_claim) != "authored",
+                "a completion claim whose queries were not on the observe must exit 2",
+            )
+
+            no_block = root / "no-block"
+            planted(no_block, [observe, dict(act, expected_count=2)])
+            _expect(finalize(no_block) == 2, "expected_count without end_state_block_query must exit 2")
+
+            no_server = root / "no-server"
+            planted(
+                no_server,
+                [observe, dict(act, completion_claim=True, finished_query="floatingCreateButton", in_progress_query="dualSave", write_claim=True)],
+            )
+            _expect(finalize(no_server) == 2, "write_claim without server_check must exit 2")
+
+            honest = root / "honest"
+            planted(
+                honest,
+                [observe, dict(
+                    act,
+                    completion_claim=True,
+                    finished_query="floatingCreateButton",
+                    in_progress_query="dualSave",
+                    write_claim=True,
+                    server_check="not_checked",
+                )],
+            )
+            rc = finalize(honest)
+            honest_meta = json.loads((honest / "author-meta.json").read_text(encoding="utf-8"))
+            _expect(
+                rc == 0 and honest_meta.get("server_check") == "not_checked",
+                f"server_check not_checked must round-trip, rc={rc} meta={honest_meta!r}",
+            )
+
+            secret_claim = root / "secret-claim"
+            planted(
+                secret_claim,
+                [observe, dict(
+                    act,
+                    completion_claim=True,
+                    finished_query="floatingCreateButton",
+                    in_progress_query="dualSave",
+                    write_claim=True,
+                    server_check="password=hunter2",
+                )],
+            )
+            _expect(finalize(secret_claim) == 2, "a secret-like server descriptor must exit 2")
+    finally:
+        sqlite3.connect = real_connect
+
+
+def _selftest_measure() -> None:
+    import hashlib
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        mismatched = root / "mismatched"
+        mismatched.mkdir()
+        lines = [
+            {"phase": "observe", "step_index": 1, "started_at": "2026-12-03T12:00:00+00:00", "duration_s": 1.25,
+             "candidate_count": 2, "ambiguous_count": 1, "page_source_s": 0.5},
+        ]
+        _write_lines(mismatched / "author-steps.jsonl", lines)
+        (mismatched / "author-meta.json").write_text(
+            json.dumps({"duration_s": 12, "steps_sha256": "not-the-file"}) + "\n",
+            encoding="utf-8",
+        )
+        measured = measure_authoring(mismatched)
+        _expect(
+            measured["phases_status"] == "not_recorded"
+            and measured["observe_s"] is None
+            and measured["observe_s"] != 12
+            and measured.get("act_s") is None
+            and measured.get("settle_s") is None,
+            f"a sha256 mismatch must be not_recorded and must not reuse duration_s 12 or 0, got {measured!r}",
+        )
+
+        missing = root / "missing"
+        missing.mkdir()
+        (missing / "author-meta.json").write_text(json.dumps({"duration_s": 12}) + "\n", encoding="utf-8")
+        missing_measure = measure_authoring(missing)
+        _expect(
+            missing_measure["phases_status"] == "not_recorded" and missing_measure["observe_s"] is None,
+            f"a missing jsonl must be not_recorded, got {missing_measure!r}",
+        )
+
+        agreed = root / "agreed"
+        agreed.mkdir()
+        records = [
+            {"phase": "observe", "duration_s": 1.5, "candidate_count": 4, "ambiguous_count": 1, "page_source_s": 0.4,
+             "started_at": "2026-12-03T12:00:00+00:00", "step_index": 1},
+            {"phase": "observe", "duration_s": 0.5, "candidate_count": 1, "ambiguous_count": 0, "page_source_s": 0.1,
+             "started_at": "2026-12-03T12:00:02+00:00", "step_index": 1},
+            {"phase": "act", "duration_s": 3, "settle_wait_s": 1.25, "polls_completed": 2, "deadline_hit": False,
+             "committed": True, "candidate_id": "c0", "authored_rung": "id", "match_count": 1,
+             "started_at": "2026-12-03T12:00:03+00:00", "step_index": 1},
+            {"phase": "act", "duration_s": 1, "settle_wait_s": 0.25, "polls_completed": 1, "deadline_hit": True,
+             "committed": False, "started_at": "2026-12-03T12:00:04+00:00", "step_index": 1},
+        ]
+        _write_lines(agreed / "author-steps.jsonl", records)
+        digest = hashlib.sha256((agreed / "author-steps.jsonl").read_bytes()).hexdigest()
+        (agreed / "author-meta.json").write_text(
+            json.dumps({"duration_s": 12, "steps_sha256": digest}) + "\n",
+            encoding="utf-8",
+        )
+        (agreed / "flow.py").write_text("print('one')\nprint('two')\n", encoding="utf-8")
+        no_verdict = measure_authoring(agreed)
+        _expect(
+            no_verdict["phases_status"] == "ok"
+            and no_verdict["observe_s"] == 2.0
+            and no_verdict["act_s"] == 4
+            and no_verdict["settle_s"] == 1.5
+            and no_verdict["candidate_count"] == 5
+            and no_verdict["ambiguous_count"] == 1
+            and no_verdict["page_source_s"] == 0.5
+            and no_verdict["polls_completed"] == 3
+            and no_verdict["deadline_hit"] == 1
+            and no_verdict["committed"] == [{"candidate_id": "c0", "authored_rung": "id", "match_count": 1}]
+            and no_verdict["script_loc"] == 2
+            and no_verdict["replay_imports_author_helper"] is False
+            and no_verdict["official_seconds"] is None
+            and no_verdict["evidence_gaps"] is None
+            and no_verdict["terminal_signal_defined"] is None,
+            f"a matching folder must sum the jsonl and leave official seconds null, got {no_verdict!r}",
+        )
+        (agreed / "verdict.json").write_text(
+            json.dumps({
+                "authoring_window": {"status": "ok", "seconds": 40},
+                "evidence_gaps": ["no_terminal_signal"],
+                "terminal_signal_defined": False,
+            }) + "\n",
+            encoding="utf-8",
+        )
+        with_verdict = measure_authoring(agreed)
+        _expect(
+            with_verdict["official_seconds"] == 40
+            and with_verdict["evidence_gaps"] == ["no_terminal_signal"]
+            and with_verdict["terminal_signal_defined"] is False
+            and with_verdict["observe_s"] == 2.0,
+            f"official seconds must be the verdict window, got {with_verdict!r}",
+        )
+
+
+def selftest() -> int:
+    table = candidate_table(STUDIO_FIXTURE_XML)
+    with tempfile.TemporaryDirectory() as tmp:
+        run_dir = Path(tmp)
+        xml_path = run_dir / "fixture.xml"
+        xml_path.write_text(STUDIO_FIXTURE_XML, encoding="utf-8")
+        clock = _Clock()
+        boom = _Boom()
+
+        def loader() -> str:
+            clock.mono += 1.25
+            clock.wall += timedelta(hours=3)
+            return xml_path.read_text(encoding="utf-8")
+
+        rc = run_observe(
+            run_dir,
+            4,
+            xml_path=xml_path,
+            clock=clock,
+            transport=boom,
+            loader=loader,
+        )
+        lines = _lines(run_dir / "author-steps.jsonl")
+        _expect(rc == 0 and len(lines) == 1, f"observe must append one line, rc={rc} lines={lines!r}")
+        line = lines[0]
+        _expect(line["phase"] == "observe", f"phase must be observe, got {line!r}")
+        _expect(line["step_index"] == 4, f"step_index missing, got {line!r}")
+        _aware(line["started_at"])
+        _expect("+" in line["started_at"], f"started_at needs a UTC offset, got {line['started_at']!r}")
+        _expect(
+            line["duration_s"] == 1.25 and line["page_source_s"] == 1.25,
+            f"duration_s and page_source_s must be the monotonic fetch, got {line!r}",
+        )
+        _expect(boom.calls == 0, "fixture --xml opened a socket")
+        _expect(
+            line["candidate_count"] == table["candidate_count"] == len(line["candidates"]),
+            f"candidate_count must match the visible rows, got {line['candidate_count']!r}",
+        )
+        dual = [row for row in line["candidates"] if row.get("node_id") == "dualSave"]
+        _expect(
+            len(dual) == 1 and dual[0]["rungs"]["id"] == "ambiguous" and line["ambiguous_count"] >= 1,
+            f"ambiguous_count must include the dualSave id, got {line.get('ambiguous_count')!r} {dual!r}",
+        )
+        for row in line["candidates"]:
+            missing = [key for key in ROW_KEYS if key not in row]
+            _expect(not missing and row["visible"] is True, f"row missing {missing} or not visible: {row!r}")
+            _expect(
+                set(row["rungs"]) == set(RUNG_KEYS) and set(row["match_counts"]) == set(RUNG_KEYS),
+                f"row rungs incomplete: {row!r}",
+            )
+        rel = line["page_source_path"]
+        _expect(
+            not Path(rel).is_absolute() and (run_dir / rel).read_text(encoding="utf-8") == STUDIO_FIXTURE_XML,
+            f"page source was not written under the run folder, got {rel!r}",
+        )
+
+        refused = run_dir / "refused"
+        refused.mkdir()
+        boom2 = _Boom()
+        rc_depth = run_observe(
+            refused,
+            0,
+            xml_text=STUDIO_FIXTURE_XML,
+            settings={"snapshotMaxDepth": 4},
+            transport=boom2,
+        )
+        _expect(
+            rc_depth == 2 and not (refused / "author-steps.jsonl").exists() and boom2.calls == 0,
+            f"snapshotMaxDepth must exit 2 and append nothing, rc={rc_depth} calls={boom2.calls}",
+        )
+        for key, value in (("snapshotMaxChildren", 1), ("useFirstMatch", True)):
+            slot = run_dir / key
+            slot.mkdir()
+            rc_key = run_observe(
+                slot,
+                0,
+                xml_text=STUDIO_FIXTURE_XML,
+                settings={key: value},
+                transport=_Boom(),
+            )
+            _expect(
+                rc_key == 2 and not (slot / "author-steps.jsonl").exists(),
+                f"{key} must exit 2 and append nothing, rc={rc_key}",
+            )
+        rc_cli = main(
+            [
+                "observe",
+                "--run-dir",
+                str(refused),
+                "--step-index",
+                "0",
+                "--xml",
+                str(xml_path),
+                "--snapshot-max-depth",
+                "2",
+            ]
+        )
+        _expect(rc_cli == 2 and not (refused / "author-steps.jsonl").exists(), f"CLI snapshotMaxDepth rc={rc_cli}")
+
+        bare = run_dir / "bare"
+        bare.mkdir()
+        rc_bare = run_observe(
+            bare,
+            0,
+            xml_text='<XCUIElementTypeButton name="go" label="Go" x="0" y="0" width="8" height="8"/>',
+        )
+        written = _lines(bare / "author-steps.jsonl")
+        _expect(
+            rc_bare != 0 and not any(item.get("phase") == "observe" for item in written),
+            f"source missing visible must not write a success line, rc={rc_bare} lines={written!r}",
+        )
+
+    _selftest_act()
+    _selftest_session()
+    _selftest_breaker()
+    _selftest_finalize()
+    _selftest_measure()
+    print("selftest: PASS (author_observe_act observe, act, session, breaker, finalize)")
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "selftest":
+        raise SystemExit(selftest())
+    raise SystemExit(main())

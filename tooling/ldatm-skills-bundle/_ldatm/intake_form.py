@@ -23,6 +23,7 @@ import fnmatch
 import hashlib
 import html
 import http.server
+import inspect
 import json
 import os
 import plistlib
@@ -1372,31 +1373,53 @@ document.getElementById('retryBtn').addEventListener('click', () => choose('retr
     return chosen.get("choice", "stop")
 
 
+def xcuitest_session_capabilities(target: dict, wda_derived) -> dict:
+    """XCUITest capability set shared by the provision probe and authoring boot.
+
+    `use_prebuilt_wda`, `use_new_wda` false, and `no_reset` true are the whole
+    reset policy. No auto-accept and no extra permission capability. The
+    provision probe still quits; authoring boot must leave the session open.
+    """
+    return {
+        "platform_name": "iOS",
+        "automation_name": "XCUITest",
+        "device_name": target["device_name"],
+        "platform_version": target["platform_version"],
+        "udid": target.get("udid") or "",
+        "app": target["app_path"],
+        "derived_data_path": str(wda_derived),
+        "appium_url": target["appium_url"],
+        "use_prebuilt_wda": True,
+        "use_new_wda": False,
+        "no_reset": True,
+    }
+
+
 def _boot_ios_session(subjects_root: Path, manifest: dict) -> tuple[dict | None, str]:
     """Return (boot_info, "") on success, or (None, named failure) without raising."""
     venv_py = subjects_root / "toolchains" / "appium-venv" / "bin" / "python"
     if not venv_py.is_file():
         return None, f"FileNotFoundError: Appium interpreter missing at {venv_py}"
     wda_derived = subjects_root / "toolchains" / "appium" / "wda-derived"
-    target = manifest["target"]
+    caps = xcuitest_session_capabilities(manifest["target"], wda_derived)
     boot_probe = f"""
 import json, time
 from appium import webdriver
 from appium.options.ios import XCUITestOptions
 opts = XCUITestOptions()
-opts.platform_name = "iOS"
-opts.automation_name = "XCUITest"
-opts.device_name = {target['device_name']!r}
-opts.platform_version = {target['platform_version']!r}
-if {target['udid']!r}:
-    opts.udid = {target['udid']!r}
-opts.app = {target['app_path']!r}
-opts.derived_data_path = {str(wda_derived)!r}
-opts.use_prebuilt_wda = True
-opts.use_new_wda = False
-opts.no_reset = True
+opts.platform_name = {caps["platform_name"]!r}
+opts.automation_name = {caps["automation_name"]!r}
+opts.device_name = {caps["device_name"]!r}
+opts.platform_version = {caps["platform_version"]!r}
+if {caps["udid"]!r}:
+    opts.udid = {caps["udid"]!r}
+opts.app = {caps["app"]!r}
+opts.derived_data_path = {caps["derived_data_path"]!r}
+opts.use_prebuilt_wda = {caps["use_prebuilt_wda"]!r}
+opts.use_new_wda = {caps["use_new_wda"]!r}
+opts.no_reset = {caps["no_reset"]!r}
 t0 = time.perf_counter()
-drv = webdriver.Remote({target['appium_url']!r}, options=opts)
+drv = webdriver.Remote({caps["appium_url"]!r}, options=opts)
 dt = round(time.perf_counter() - t0, 3)
 sid = drv.session_id
 drv.quit()
@@ -1549,6 +1572,27 @@ def run_selftest() -> int:
     def expect(cond: bool, msg: str) -> None:
         if not cond:
             failures.append(msg)
+
+    # AC-OA3.2: one capability dict, and the provision probe still quits.
+    fixture_target = {
+        "platform": "ios",
+        "device_name": "iPhone 16",
+        "platform_version": "18.0",
+        "udid": "SIM-UDID-1",
+        "app_path": "/tmp/fixture/WordPress.app",
+        "appium_url": "http://127.0.0.1:4723",
+    }
+    caps = xcuitest_session_capabilities(fixture_target, "/tmp/fixture/wda-derived")
+    expect(caps.get("use_prebuilt_wda") is True, f"use_prebuilt_wda must be true, got {caps!r}")
+    expect(caps.get("use_new_wda") is False, f"use_new_wda must be false, got {caps!r}")
+    expect(caps.get("no_reset") is True, f"no_reset must be true, got {caps!r}")
+    expect(caps.get("app") == fixture_target["app_path"], f"app path missing from capabilities, got {caps!r}")
+    expect(caps.get("udid") == fixture_target["udid"], f"udid missing from capabilities, got {caps!r}")
+    expect("quit" in inspect.getsource(_boot_ios_session), "provision probe must still quit the session")
+    expect(
+        "xcuitest_session_capabilities" in inspect.getsource(_boot_ios_session),
+        "probe must be built from xcuitest_session_capabilities",
+    )
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

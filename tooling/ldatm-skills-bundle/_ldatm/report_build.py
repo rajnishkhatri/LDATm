@@ -154,6 +154,10 @@ def _pass_claim_gaps(row: dict) -> list[str]:
         gaps.append("step_missing_amber")
     if unknown:
         gaps.append("unknown_rung")
+    # AC-OA6.4. Pass claims only; amber and fail already returned above.
+    # authoring_window does not read these fields.
+    if row.get("completion_claim") is True and row.get("in_progress_negation") is not True:
+        gaps.append("no_in_progress_negation")
     return gaps
 
 
@@ -949,6 +953,38 @@ def run_selftest() -> int:
             f"got {clean['verdict']!r} {clean.get('evidence_gaps')!r} sha_same={sha_same}",
         )
 
+        # AC-OA6.4 — pass claim with completion_claim and no in-progress negation.
+        claimed, sha_same = project(
+            claim_row("pass", completion_claim=True, in_progress_negation=False)
+        )
+        expect(
+            claimed["verdict"] == "FAIL"
+            and claimed["cause_breakdown"]["test"] == 1
+            and "no_in_progress_negation" in (claimed.get("evidence_gaps") or [])
+            and sha_same,
+            "AC-OA6.4: pass claim without in-progress negation must be FAIL/test "
+            f"with the code, got {claimed['verdict']!r} {claimed['cause_breakdown']} "
+            f"{claimed.get('evidence_gaps')!r}",
+        )
+        held, sha_same = project(
+            claim_row("pass", completion_claim=True, in_progress_negation=True)
+        )
+        expect(
+            held["verdict"] == "PASS"
+            and "no_in_progress_negation" not in (held.get("evidence_gaps") or [])
+            and sha_same,
+            "AC-OA6.4: negation true must stay PASS without the code, "
+            f"got {held['verdict']!r} {held.get('evidence_gaps')!r}",
+        )
+        claim_off, sha_same = project(claim_row("pass", completion_claim=False))
+        expect(
+            claim_off["verdict"] == "PASS"
+            and "no_in_progress_negation" not in (claim_off.get("evidence_gaps") or [])
+            and sha_same,
+            "AC-OA6.4: completion_claim false must not add the code, "
+            f"got {claim_off['verdict']!r} {claim_off.get('evidence_gaps')!r}",
+        )
+
         already_fail, sha_same = project(
             claim_row(
                 "fail",
@@ -968,6 +1004,24 @@ def run_selftest() -> int:
             f"AC-MB1.5: a row that already says fail must keep cause data and evidence_gaps [], "
             f"got {already_fail['verdict']!r} {already_fail['cause_breakdown']} "
             f"{already_fail.get('evidence_gaps')!r} sha_same={sha_same}",
+        )
+        fail_claim, sha_same = project(
+            claim_row(
+                "fail",
+                cause_class="environment",
+                completion_claim=True,
+                in_progress_negation=False,
+            )
+        )
+        expect(
+            fail_claim["verdict"] == "FAIL"
+            and fail_claim["cause_breakdown"]["environment"] == 1
+            and fail_claim["cause_breakdown"]["test"] == 0
+            and "no_in_progress_negation" not in (fail_claim.get("evidence_gaps") or [])
+            and sha_same,
+            "AC-OA6.4: a row that already says fail must keep its cause, "
+            f"got {fail_claim['verdict']!r} {fail_claim['cause_breakdown']} "
+            f"{fail_claim.get('evidence_gaps')!r}",
         )
 
         skipped_ok, sha_same = project(

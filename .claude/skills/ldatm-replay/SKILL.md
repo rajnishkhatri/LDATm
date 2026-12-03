@@ -93,7 +93,10 @@ A gap turns a would-be `pass`, `pass_with_deviation`, or `amber` into `fail`. Th
 gap codes are `no_terminal_signal` (evidence lacks `terminal_signal_defined == true`),
 `no_step_records` (the record list is empty), `step_missing_amber` (a non-skipped
 record lacks a boolean `amber`), and `unknown_rung` (a non-skipped record's
-`authored_rung` or `resolving_rung` is absent or not in `RANK`). When a gap is the
+`authored_rung` or `resolving_rung` is absent or not in `RANK`).
+`no_in_progress_negation` is added only when `completion_claim` is true and
+`in_progress_negation` is not true; a claim that is absent or false does not
+gain that code. When a gap is the
 reason for the fail, the cause is the evidence-based class if the evidence carries a
 classifying signal, otherwise `test` (AC-MB1.3). Every existing fail path keeps its
 result and its cause, including `session_crash`. `rt.weaker` does not raise on an

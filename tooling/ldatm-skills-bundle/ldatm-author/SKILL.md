@@ -45,6 +45,34 @@ control (ambiguous multi-match does not locate — drop to the next rung):
 | 4 | `offset+under-tap` | Coordinate `(x, y)` + recorded `under_tap` element descriptor. |
 | 5 (fallback) | `vision_crop` | Deterministic local ADR 0019 crop/OCR match via `{{vision_python}}` ONLY when rungs 1–4 leave a blind control unlocated and `{{vision_python}} != "<none>"`. |
 
+## Helper loop (observe, act, finalize)
+
+Drive the live session through `author_observe_act.py`. Do not reimplement the
+uniqueness table, the settle, or the author-meta clocks in the agent.
+
+1. `observe --run-dir <run_dir> --step-index N` writes `author-steps.jsonl` and
+   the page source. Read the latest observe for that step. Commit a
+   `candidate_id` that line marks `unique`. Do not invent a selector, and do
+   not commit a weaker rung when `strongest_unique` is higher.
+2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll`.
+   One gesture. A typed secret is `--text-env KEY`, read from
+   `credentials.env_path` inside the process. Never put the secret on argv.
+   The jsonl stores `text_input_redacted` `[typed]`.
+3. When the prose step completes an operation, set `completion_claim` and name
+   the finished-state pair from that observe: `--finished-query` is a unique
+   row (the success signal) and `--in-progress-query` is a row on that observe
+   (unique or ambiguous — a spinner need not be unique). Replay fails a pass
+   when `in_progress_negation` is not true.
+4. When the prose asserts a collection of N items, pass `--expected-count N`
+   and `--end-state-block-query` chosen from that same observe (AC-H1.2).
+5. When the step is a write and `completion_claim` is set, pass
+   `--write-claim --server-check not_checked` unless a non-secret check was
+   actually run. Do not substitute true or false for `not_checked`.
+6. `finalize --run-dir <run_dir> --agent <cursor|claude> --model <model>`
+   writes the clocks, `runtime_sha256`, `rung_counts`, `stamped_by`, and
+   `steps_sha256`. Do not type those measurement fields yourself. The replay
+   script imports `replay_runtime` only. It must not import `author_observe_act`.
+
 ## Stop-loss & unlocated-control escalation (AC-3.1)
 
 - Track `started_at` (ISO-8601 UTC) when Stage 3 begins.
@@ -166,8 +194,13 @@ change the result or the cause.
 
 ## No-progress bound (AC-MB5.4)
 
-If authoring makes 3 consecutive failed attempts to commit one step, or spends 8
-minutes on one step without committing it, then — unless `policies.on_unlocated_step`
-routes that step to the resolve studio first (AC-3.1) — stop. Write `author-meta.json`
-with `status` `attempted_and_failed` and a `failure_reason` beginning `no_progress:`,
-and never swap in a different test. The authoring agent counts its own attempts.
+The helper counts attempts. It stops the next `observe` or `act` after 3 failed
+`act` lines for one step, after 8 minutes on a step with no commit, or after
+`policies.stop_loss_minutes` (default 60) from the first stamp in the run.
+When `policies.on_unlocated_step` is `resolve_studio` and the trace has no step
+with that index, the helper exits `4` and the reason begins `resolve_studio:`.
+Do not set `author-meta.status` yourself on that path. Otherwise the helper
+writes `author-meta.json` with `status` `attempted_and_failed` and a
+`failure_reason` beginning `no_progress:`. A helper result that begins
+`no_progress:` or `resolve_studio:` ends the stage. Do not count the strikes
+yourself, and never swap in a different test.

@@ -15,6 +15,8 @@ Contract (spec `ldatm-pipeline-hardening`):
                      only by a token-bound reviewer approval (AC-H3.3).
                      AC-MB1: `evidence_gaps` lists `no_terminal_signal`,
                      `no_step_records`, `step_missing_amber`, `unknown_rung`.
+                     AC-OA6.4 adds `no_in_progress_negation` only when
+                     `completion_claim` is true and `in_progress_negation` is not.
                      A gap turns a would-be pass, pass_with_deviation, or amber
                      into fail. Existing fail paths and their causes stay.
   * `classify_write` — AC-H2.0/.1/.2: seven-way, evidence-before-classify; an
@@ -104,11 +106,22 @@ def any_amber(records) -> bool:
     return any(r.get("amber") for r in (records or []))
 
 
+def _in_progress_gap(evidence: dict) -> list[str]:
+    """AC-OA6.4. Only a true completion claim without a true negation.
+
+    Absent or false claims leave the existing gap list unchanged.
+    """
+    if evidence.get("completion_claim") is True and evidence.get("in_progress_negation") is not True:
+        return ["no_in_progress_negation"]
+    return []
+
+
 def evidence_gaps(records, evidence) -> list[str]:
     """AC-MB1.2 gap codes. A skipped record is not graded for amber or rung.
 
     Order is the spec order: missing terminal signal, empty records, then a
     non-skipped record with no boolean ``amber`` or a rung absent from ``RANK``.
+    ``no_in_progress_negation`` is appended only for a completion claim (AC-OA6.4).
     """
     evidence = evidence if isinstance(evidence, dict) else {}
     gaps: list[str] = []
@@ -117,6 +130,7 @@ def evidence_gaps(records, evidence) -> list[str]:
     recs = list(records) if records else []
     if not recs:
         gaps.append("no_step_records")
+        gaps.extend(_in_progress_gap(evidence))
         return gaps
     missing_amber = False
     unknown = False
@@ -135,6 +149,7 @@ def evidence_gaps(records, evidence) -> list[str]:
         gaps.append("step_missing_amber")
     if unknown:
         gaps.append("unknown_rung")
+    gaps.extend(_in_progress_gap(evidence))
     return gaps
 
 
@@ -499,6 +514,51 @@ def selftest() -> int:
         weaker("ocr", "id")
     except Exception as exc:
         _expect(False, f"AC-MB1.2: weaker('ocr', 'id') raised {type(exc).__name__}: {exc}")
+
+    # AC-OA6.4 — a completion claim without the in-progress negation is a gap.
+    # A claim that is absent or false must not add the code. authoring_window is untouched.
+    ev_claim = dict(ev_pass, completion_claim=True, in_progress_negation=False)
+    res, cause = outcome_of(complete, ev_claim)
+    gaps = evidence_gaps(complete, ev_claim)
+    _expect(
+        res == "fail" and cause == "test" and "no_in_progress_negation" in gaps,
+        "AC-OA6.4: completion claim without negation must be fail/test "
+        f"with no_in_progress_negation, got {res!r}/{cause!r} {gaps!r}",
+    )
+    ev_held = dict(ev_pass, completion_claim=True, in_progress_negation=True)
+    res, cause = outcome_of(complete, ev_held)
+    gaps = evidence_gaps(complete, ev_held)
+    _expect(
+        res == "pass" and cause is None and "no_in_progress_negation" not in gaps,
+        "AC-OA6.4: negation true must stay pass with no new code, "
+        f"got {res!r}/{cause!r} {gaps!r}",
+    )
+    ev_false = dict(ev_pass, completion_claim=False)
+    _expect(
+        outcome_of(complete, ev_false) == ("pass", None)
+        and "no_in_progress_negation" not in evidence_gaps(complete, ev_false)
+        and "no_in_progress_negation" not in evidence_gaps(complete, ev_pass),
+        "AC-OA6.4: claim absent or false must not add no_in_progress_negation",
+    )
+    res, cause = outcome_of(amber_records, ev_claim, review=good_review, verify_token=verify)
+    _expect(
+        res == "fail" and "no_in_progress_negation" in evidence_gaps(amber_records, ev_claim),
+        "AC-OA6.4: a would-be pass_with_deviation with the claim and no negation must fail, "
+        f"got {res!r}/{cause!r}",
+    )
+    res, cause = outcome_of(amber_records, ev_claim)
+    _expect(
+        res == "fail" and cause == "test" and "no_in_progress_negation" in evidence_gaps(amber_records, ev_claim),
+        "AC-OA6.4: a would-be amber with the claim and no negation must fail, "
+        f"got {res!r}/{cause!r}",
+    )
+    ev_env = dict(ev_claim, environment=True)
+    res, cause = outcome_of(complete, ev_env)
+    _expect(
+        res == "fail" and cause == "environment" and "no_in_progress_negation" in evidence_gaps(complete, ev_env),
+        "AC-OA6.4: an environment gap cause must stay environment, "
+        f"got {res!r}/{cause!r} {evidence_gaps(complete, ev_env)!r}",
+    )
 
     print("selftest: PASS (replay_runtime oracle, taxonomy, review-gate, redact, argv-safe sql)")
     return 0

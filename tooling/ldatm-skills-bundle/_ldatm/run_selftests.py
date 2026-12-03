@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Merge-gate runner for the four _ldatm helper selftests.
+"""Merge-gate runner for the _ldatm helper selftests.
 
-Exit 0 only when schema_check, intake_form, resolve_studio, and report_build
-each exit 0. Stdlib only; bytecode disabled.
+Exit 0 only when every helper in HELPERS exits 0. Stdlib only; bytecode disabled.
 """
 from __future__ import annotations
 
@@ -10,7 +9,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-HELPERS = ("schema_check.py", "intake_form.py", "resolve_studio.py", "report_build.py", "replay_runtime.py")
+HELPERS = (
+    "schema_check.py",
+    "intake_form.py",
+    "ladder_index.py",
+    "resolve_studio.py",
+    "report_build.py",
+    "replay_runtime.py",
+    "author_observe_act.py",
+)
 
 
 def main() -> int:
@@ -24,7 +31,9 @@ def main() -> int:
     if failed:
         print(f"selftests: FAIL ({failed} helper(s))", file=sys.stderr)
         return 2
-    print("selftests: PASS (schema_check, intake_form, resolve_studio, report_build, replay_runtime)")
+    print(
+        "selftests: PASS (schema_check.py, intake_form.py, ladder_index.py, resolve_studio.py, report_build.py, replay_runtime.py, author_observe_act.py)"
+    )
     return 0
 
 
