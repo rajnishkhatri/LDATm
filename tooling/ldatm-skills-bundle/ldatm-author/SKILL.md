@@ -73,6 +73,23 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    `steps_sha256`. Do not type those measurement fields yourself. The replay
    script imports `replay_runtime` only. It must not import `author_observe_act`.
 
+## Stamp (`author-plan.json`)
+
+Write `author-plan.json` in the run folder. It binds each prose step to a
+`candidate_id` and `authored_rung` from the committed act. It does not carry a
+selector. Then call `author_stamp.py stamp --run-dir <run_dir>`. The stamp is
+the only writer of `<slug>.py` on this path. Do not hand-edit `<slug>.py`.
+
+Do not type `script_sha256`, `ir_sha256`, `steps_authored`, or the helper
+clocks (`started_at`, `finished_at`, `duration_s`). `author_stamp.py lint
+--run-dir <run_dir>` checks the stamp. A lint failure is a re-stamp: change
+`author-plan.json` and run `stamp` again.
+
+When the prose includes signing in, pass the profile; do not author the credential screen in the test-body plan while that profile matches.
+`author_stamp.py stamp --run-dir <run_dir> --profile <profile>` expands that
+profile into `SETUP_STEPS`. A reason that begins `login_profile_miss:` is a
+pin miss, not a cue to copy login steps out of `author-plan.json`.
+
 ## Stop-loss & unlocated-control escalation (AC-3.1)
 
 - Track `started_at` (ISO-8601 UTC) when Stage 3 begins.
@@ -87,7 +104,8 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
 
 ## Output contract (AC-3.2)
 
-1. **One flat replay script** `<run_dir>/<test-slug>.py` **plus the pinned oracle** (`CQ-H1`):
+1. **One flat replay script** `<run_dir>/<test-slug>.py` **plus the pinned oracle** (`CQ-H1`).
+   `author_stamp.py stamp` writes the script. Do not hand-edit it:
    - Replays every step in order using `STEPS` with `"authored_rung"` frozen per step.
    - Makes **zero LLM / model calls** at replay time.
    - **Imports the shared verdict oracle** rather than re-implementing it. The script

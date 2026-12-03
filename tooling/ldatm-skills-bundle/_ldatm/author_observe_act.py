@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from author_stamp import lint_text
 from intake_form import xcuitest_session_capabilities
 from ladder_index import STUDIO_FIXTURE_XML, candidate_table
 from schema_check import _looks_secret
@@ -616,14 +617,61 @@ def _secret_text(value) -> bool:
     return False
 
 
+def _load_meta(path: Path) -> tuple[dict | None, bool]:
+    """Return (object, unreadable). A missing file is ({}, False)."""
+    if not path.is_file():
+        return {}, False
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, True
+    if not isinstance(loaded, dict):
+        return None, True
+    return loaded, False
+
+
+def _accepted_ir(run_dir: Path, rows: list[dict], meta: dict) -> dict | None:
+    """The IR when the stamp hashes, the lint, and the committed-act count agree."""
+    ir_path = run_dir / "author-ir.json"
+    if not ir_path.is_file():
+        return None
+    try:
+        ir = json.loads(ir_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(ir, dict) or not isinstance(ir.get("steps"), list) or not ir["steps"]:
+        return None
+    committed = [row for row in rows if row.get("phase") == "act" and row.get("committed") is True]
+    if not committed or len(committed) != len(ir["steps"]):
+        return None
+    if meta.get("script_stamped_by") != "author_stamp":
+        return None
+    name = meta.get("script_path")
+    if not isinstance(name, str) or name != Path(name).name or not name.endswith(".py") or name == "replay_runtime.py":
+        return None
+    script_path = run_dir / name
+    if not script_path.is_file():
+        return None
+    if lint_text(script_path.read_bytes(), ir_path.read_bytes(), meta) is not None:
+        return None
+    return ir
+
+
 def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
     """Write helper-owned author-meta. Caller clocks and hashes are ignored.
 
     A missing jsonl fails before any duration is written. A script that names
     this module, a bad finished-state claim, or a secret-like descriptor exits 2
-    and does not set status to authored. This function does not open a database.
+    and does not set status to authored. A run whose stamp does not match the
+    script and the IR does not become authored. This function does not open a database.
     """
     run_dir = Path(run_dir)
+    meta_path = run_dir / "author-meta.json"
+    existing, unreadable = _load_meta(meta_path)
+    if unreadable:
+        return 2
+    if existing.get("carried_from") not in (None, ""):
+        return 2
     jsonl_path = run_dir / "author-steps.jsonl"
     if not jsonl_path.is_file():
         return 2
@@ -682,16 +730,14 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
         total += float(duration)
     if earliest_text is None:
         return 2
+    ir = _accepted_ir(run_dir, rows, existing)
+    if ir is None:
+        return 2
     clock = clock or _SystemClock()
     bundle = Path(__file__).resolve().parent / "replay_runtime.py"
     blob = bundle.read_bytes()
     (run_dir / "replay_runtime.py").write_bytes(blob)
-    meta_path = run_dir / "author-meta.json"
-    meta: dict = {}
-    if meta_path.is_file():
-        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            meta = loaded
+    meta = existing
     meta.update(
         {
             "status": "authored",
@@ -702,6 +748,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
             "rung_counts": counts,
             "stamped_by": "author_observe_act",
             "steps_sha256": hashlib.sha256(raw).hexdigest(),
+            "steps_authored": len(ir["steps"]),
             "agent": agent if agent is not None else None,
             "model": model if model is not None else None,
         }
@@ -734,7 +781,12 @@ def _blank_measure() -> dict:
 
 def _verdict_fields(run_dir: Path) -> dict:
     path = run_dir / "verdict.json"
-    fields = {"official_seconds": None, "evidence_gaps": None, "terminal_signal_defined": None}
+    fields = {
+        "official_seconds": None,
+        "evidence_gaps": None,
+        "terminal_signal_defined": None,
+        "window_status": None,
+    }
     if not path.is_file():
         return fields
     try:
@@ -744,7 +796,10 @@ def _verdict_fields(run_dir: Path) -> dict:
     if not isinstance(verdict, dict):
         return fields
     window = verdict.get("authoring_window") if isinstance(verdict.get("authoring_window"), dict) else {}
-    if window.get("status") == "ok":
+    status = window.get("status")
+    if isinstance(status, str) and status:
+        fields["window_status"] = status
+    if status == "ok":
         fields["official_seconds"] = window.get("seconds")
     if "evidence_gaps" in verdict:
         fields["evidence_gaps"] = verdict["evidence_gaps"]
@@ -765,16 +820,118 @@ def _sum_key(rows: list[dict], key: str, phase: str | None = None) -> float:
     return total
 
 
-def measure_authoring(run_dir) -> dict:
+def _sha_file(path: Path | None):
+    if path is None or not path.is_file():
+        return None
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _read_meta(run_dir: Path) -> dict:
+    path = run_dir / "author-meta.json"
+    if not path.is_file():
+        return {}
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if isinstance(loaded, dict):
+        return loaded
+    return {}
+
+
+def _script_file(run_dir: Path, meta: dict) -> Path | None:
+    name = meta.get("script_path")
+    if not isinstance(name, str) or name != Path(name).name or not name.endswith(".py"):
+        return None
+    if name.casefold() == "replay_runtime.py":
+        return None
+    candidate = run_dir / name
+    if candidate.is_file():
+        return candidate
+    return None
+
+
+def _prose_sha(run_dir: Path):
+    path = run_dir / "intake.json"
+    if not path.is_file():
+        return None
+    try:
+        intake = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(intake, dict):
+        return None
+    source = intake.get("test_source")
+    if not isinstance(source, dict) or source.get("kind") != "prose":
+        return None
+    prose = source.get("path")
+    if not isinstance(prose, str) or prose == "":
+        return None
+    return _sha_file(Path(prose))
+
+
+def _identity_fields(run_dir: Path, earlier_script_hashes) -> dict:
+    meta = _read_meta(run_dir)
+    script = _script_file(run_dir, meta)
+    script_sha = _sha_file(script)
+    ir_sha = _sha_file(run_dir / "author-ir.json")
+    runtime_sha = _sha_file(run_dir / "replay_runtime.py")
+    login = meta.get("login_profile_sha256")
+    if not isinstance(login, str):
+        login = None
+    carried = meta.get("carried_from")
+    carried_present = "carried_from" in meta and carried not in (None, "")
+    if carried_present:
+        produced = "carry"
+    elif (
+        meta.get("script_stamped_by") == "author_stamp"
+        and isinstance(meta.get("script_sha256"), str)
+        and script_sha == meta.get("script_sha256")
+        and isinstance(meta.get("ir_sha256"), str)
+        and ir_sha == meta.get("ir_sha256")
+    ):
+        produced = "stamp"
+    else:
+        produced = "unknown"
+    pin = False
+    if isinstance(carried, dict):
+        prose_sha = _prose_sha(run_dir)
+        pin = (
+            prose_sha is not None
+            and runtime_sha is not None
+            and script_sha is not None
+            and carried.get("prose_sha256") == prose_sha
+            and carried.get("runtime_sha256") == runtime_sha
+            and carried.get("script_sha256") == script_sha
+        )
+    if earlier_script_hashes is None:
+        informal = None
+    else:
+        informal = (not carried_present) and script_sha is not None and script_sha in earlier_script_hashes
+    return {
+        "script_sha256": script_sha,
+        "ir_sha256": ir_sha,
+        "login_profile_sha256": login,
+        "script_produced_by": produced,
+        "carry_pin_complete": pin,
+        "informal_copy": informal,
+    }
+
+
+def measure_authoring(run_dir, earlier_script_hashes=None) -> dict:
     """Phase sums from author-steps.jsonl when its sha256 matches author-meta.
 
     A missing, unreadable, or mismatched log returns null phase fields. It does
     not substitute author-meta.duration_s and it does not substitute 0.
-    Official seconds stay the verdict window.
+    Official seconds stay the verdict window when that window is ok.
     """
     run_dir = Path(run_dir)
     result = _blank_measure()
     result.update(_verdict_fields(run_dir))
+    result.update(_identity_fields(run_dir, earlier_script_hashes))
     path = run_dir / "author-steps.jsonl"
     try:
         if not path.is_file():
@@ -1573,11 +1730,43 @@ def _selftest_finalize() -> None:
         "candidate_id": create["candidate_id"],
     }
 
+    clean_script = (
+        "import replay_runtime as rt\n"
+        "SETUP_STEPS = []\n"
+        "STEPS = [{'step_index': 1}]\n"
+        "\n"
+        "def replay():\n"
+        "    return rt.outcome_of([], {})\n"
+    )
+
     def planted(run_dir: Path, records: list[dict], script: str | None = None) -> None:
         run_dir.mkdir(parents=True)
         _write_lines(run_dir / "author-steps.jsonl", records)
         if script is not None:
             (run_dir / "flow.py").write_text(script, encoding="utf-8")
+
+    def install_stamp(run_dir: Path, script_text: str, n_steps: int = 1) -> None:
+        ir = {"setup_steps": [], "steps": [{"step_index": index} for index in range(1, n_steps + 1)]}
+        ir_bytes = (json.dumps(ir, sort_keys=True) + "\n").encode("utf-8")
+        script_bytes = script_text.encode("utf-8")
+        (run_dir / "author-ir.json").write_bytes(ir_bytes)
+        (run_dir / "flow.py").write_bytes(script_bytes)
+        meta_path = run_dir / "author-meta.json"
+        meta = {}
+        if meta_path.is_file():
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
+        meta.update(
+            {
+                "ir_sha256": hashlib.sha256(ir_bytes).hexdigest(),
+                "script_path": "flow.py",
+                "script_sha256": hashlib.sha256(script_bytes).hexdigest(),
+                "script_stamped_by": "author_stamp",
+                "steps_authored": 99,
+            }
+        )
+        meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
 
     real_connect = sqlite3.connect
 
@@ -1601,12 +1790,30 @@ def _selftest_finalize() -> None:
                 runtime_sha256="deadbeef",
                 rung_counts={"id": 9},
             )
-            meta_path = happy / "author-meta.json"
+            _expect(
+                rc != 0 and _status_of(happy) != "authored",
+                f"an unstamped finalize must not be authored, rc={rc} status={_status_of(happy)!r}",
+            )
+
+            stamped = root / "stamped"
+            planted(stamped, [observe, act])
+            install_stamp(stamped, clean_script, 1)
+            rc = finalize(
+                stamped,
+                clock=clock,
+                started_at="1999-01-01T00:00:00+00:00",
+                finished_at="1999-01-01T01:00:00+00:00",
+                duration_s=99999,
+                runtime_sha256="deadbeef",
+                rung_counts={"id": 9},
+                steps_authored=99,
+            )
+            meta_path = stamped / "author-meta.json"
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             body = meta_path.read_text(encoding="utf-8")
             bundle = hashlib.sha256((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes()).hexdigest()
-            copied = hashlib.sha256((happy / "replay_runtime.py").read_bytes()).hexdigest()
-            steps = hashlib.sha256((happy / "author-steps.jsonl").read_bytes()).hexdigest()
+            copied = hashlib.sha256((stamped / "replay_runtime.py").read_bytes()).hexdigest()
+            steps_hash = hashlib.sha256((stamped / "author-steps.jsonl").read_bytes()).hexdigest()
             _expect(
                 rc == 0
                 and meta["stamped_by"] == "author_observe_act"
@@ -1618,12 +1825,29 @@ def _selftest_finalize() -> None:
                 and meta["runtime_sha256"] == bundle == copied
                 and meta["runtime_sha256"] != "deadbeef"
                 and meta["rung_counts"] == {"id": 1, "text": 0, "structural": 0, "offset+under-tap": 0, "vision_crop": 0}
-                and meta["steps_sha256"] == steps
+                and meta["steps_sha256"] == steps_hash
+                and meta["steps_authored"] == 1
+                and meta["steps_authored"] != 99
                 and meta["agent"] is None
                 and meta["model"] is None
                 and meta["status"] == "authored",
-                f"finalize must own the stamps, rc={rc} meta={meta!r}",
+                f"a stamped finalize must own the stamps, rc={rc} meta={meta!r}",
             )
+
+            for label, carried in (("string", "prior-run"), ("object", {"source_run_id": "prior-run"})):
+                frozen = root / f"frozen-{label}"
+                planted(frozen, [observe, act])
+                install_stamp(frozen, clean_script, 1)
+                frozen_meta = json.loads((frozen / "author-meta.json").read_text(encoding="utf-8"))
+                frozen_meta["carried_from"] = carried
+                frozen_text = json.dumps(frozen_meta) + "\n"
+                (frozen / "author-meta.json").write_text(frozen_text, encoding="utf-8")
+                before = (frozen / "author-meta.json").read_bytes()
+                rc = finalize(frozen, steps_authored=99)
+                _expect(
+                    rc == 2 and (frozen / "author-meta.json").read_bytes() == before,
+                    f"carried_from {label} must exit 2 and leave the meta bytes unchanged, rc={rc}",
+                )
 
             missing = root / "missing"
             missing.mkdir()
@@ -1634,10 +1858,12 @@ def _selftest_finalize() -> None:
 
             unknown = root / "unknown"
             planted(unknown, [observe, dict(act, authored_rung="ocr")])
+            install_stamp(unknown, clean_script, 1)
             _expect(finalize(unknown) != 0, "an unknown authored_rung must fail finalize")
 
             helper_import = root / "helper-import"
             planted(helper_import, [observe, act], script="import author_observe_act\n")
+            install_stamp(helper_import, "import author_observe_act\n", 1)
             _expect(
                 finalize(helper_import) == 2 and _status_of(helper_import) != "authored",
                 "a script that names author_observe_act must exit 2 and must not be authored",
@@ -1645,6 +1871,7 @@ def _selftest_finalize() -> None:
 
             bad_claim = root / "bad-claim"
             planted(bad_claim, [observe, dict(act, completion_claim=True, finished_query="not-a-row", in_progress_query="dualSave")])
+            install_stamp(bad_claim, clean_script, 1)
             _expect(
                 finalize(bad_claim) == 2 and _status_of(bad_claim) != "authored",
                 "a completion claim whose queries were not on the observe must exit 2",
@@ -1652,6 +1879,7 @@ def _selftest_finalize() -> None:
 
             no_block = root / "no-block"
             planted(no_block, [observe, dict(act, expected_count=2)])
+            install_stamp(no_block, clean_script, 1)
             _expect(finalize(no_block) == 2, "expected_count without end_state_block_query must exit 2")
 
             no_server = root / "no-server"
@@ -1659,6 +1887,7 @@ def _selftest_finalize() -> None:
                 no_server,
                 [observe, dict(act, completion_claim=True, finished_query="floatingCreateButton", in_progress_query="dualSave", write_claim=True)],
             )
+            install_stamp(no_server, clean_script, 1)
             _expect(finalize(no_server) == 2, "write_claim without server_check must exit 2")
 
             honest = root / "honest"
@@ -1673,6 +1902,7 @@ def _selftest_finalize() -> None:
                     server_check="not_checked",
                 )],
             )
+            install_stamp(honest, clean_script, 1)
             rc = finalize(honest)
             honest_meta = json.loads((honest / "author-meta.json").read_text(encoding="utf-8"))
             _expect(
@@ -1692,6 +1922,7 @@ def _selftest_finalize() -> None:
                     server_check="password=hunter2",
                 )],
             )
+            install_stamp(secret_claim, clean_script, 1)
             _expect(finalize(secret_claim) == 2, "a secret-like server descriptor must exit 2")
     finally:
         sqlite3.connect = real_connect
@@ -1710,16 +1941,20 @@ def _selftest_measure() -> None:
         ]
         _write_lines(mismatched / "author-steps.jsonl", lines)
         (mismatched / "author-meta.json").write_text(
-            json.dumps({"duration_s": 12, "steps_sha256": "not-the-file"}) + "\n",
+            json.dumps({"duration_s": 12, "script_path": "flow.py", "steps_sha256": "not-the-file"}) + "\n",
             encoding="utf-8",
         )
+        kept_script = b"print('kept')\n"
+        (mismatched / "flow.py").write_bytes(kept_script)
         measured = measure_authoring(mismatched)
         _expect(
             measured["phases_status"] == "not_recorded"
             and measured["observe_s"] is None
             and measured["observe_s"] != 12
             and measured.get("act_s") is None
-            and measured.get("settle_s") is None,
+            and measured.get("settle_s") is None
+            and measured.get("script_sha256") == hashlib.sha256(kept_script).hexdigest()
+            and measured.get("script_sha256") != 0,
             f"a sha256 mismatch must be not_recorded and must not reuse duration_s 12 or 0, got {measured!r}",
         )
 
@@ -1748,7 +1983,7 @@ def _selftest_measure() -> None:
         _write_lines(agreed / "author-steps.jsonl", records)
         digest = hashlib.sha256((agreed / "author-steps.jsonl").read_bytes()).hexdigest()
         (agreed / "author-meta.json").write_text(
-            json.dumps({"duration_s": 12, "steps_sha256": digest}) + "\n",
+            json.dumps({"duration_s": 12, "script_path": "flow.py", "steps_sha256": digest}) + "\n",
             encoding="utf-8",
         )
         (agreed / "flow.py").write_text("print('one')\nprint('two')\n", encoding="utf-8")
@@ -1786,6 +2021,143 @@ def _selftest_measure() -> None:
             and with_verdict["terminal_signal_defined"] is False
             and with_verdict["observe_s"] == 2.0,
             f"official seconds must be the verdict window, got {with_verdict!r}",
+        )
+        oa7_keys = (
+            "phases_status", "observe_s", "act_s", "settle_s", "candidate_count", "ambiguous_count",
+            "page_source_s", "polls_completed", "deadline_hit", "committed", "script_loc",
+            "replay_imports_author_helper", "official_seconds", "evidence_gaps", "terminal_signal_defined",
+        )
+        _expect(all(key in with_verdict for key in oa7_keys), f"AC-OA7.2 keys must stay present, got {sorted(with_verdict)}")
+
+        carried = root / "carried-object"
+        carried.mkdir()
+        prose = carried / "prose.md"
+        prose.write_bytes(b"same prose\n")
+        script_bytes = b"print('carried')\n"
+        runtime_bytes = b"runtime\n"
+        (carried / "flow.py").write_bytes(script_bytes)
+        (carried / "replay_runtime.py").write_bytes(runtime_bytes)
+        ir_bytes = b'{"steps":[]}\n'
+        (carried / "author-ir.json").write_bytes(ir_bytes)
+        script_sha = hashlib.sha256(script_bytes).hexdigest()
+        runtime_sha = hashlib.sha256(runtime_bytes).hexdigest()
+        ir_sha = hashlib.sha256(ir_bytes).hexdigest()
+        prose_sha = hashlib.sha256(prose.read_bytes()).hexdigest()
+        (carried / "intake.json").write_text(
+            json.dumps({"test_source": {"kind": "prose", "path": str(prose)}}) + "\n",
+            encoding="utf-8",
+        )
+        (carried / "author-meta.json").write_text(
+            json.dumps({
+                "script_path": "flow.py",
+                "script_stamped_by": "author_stamp",
+                "script_sha256": script_sha,
+                "ir_sha256": ir_sha,
+                "carried_from": {
+                    "source_run_id": "earlier",
+                    "prose_sha256": prose_sha,
+                    "runtime_sha256": runtime_sha,
+                    "script_sha256": script_sha,
+                },
+            }) + "\n",
+            encoding="utf-8",
+        )
+        (carried / "verdict.json").write_text(
+            json.dumps({"authoring_window": {"status": "carried", "seconds": 9}}) + "\n",
+            encoding="utf-8",
+        )
+        carried_measure = measure_authoring(carried, earlier_script_hashes={script_sha})
+        _expect(
+            carried_measure["script_produced_by"] == "carry"
+            and carried_measure["carry_pin_complete"] is True
+            and carried_measure["informal_copy"] is False
+            and carried_measure["official_seconds"] is None
+            and carried_measure["window_status"] == "carried",
+            f"a carried object with matching pins must win over a stamp, got {carried_measure!r}",
+        )
+
+        copied = root / "carried-string"
+        copied.mkdir()
+        (copied / "flow.py").write_bytes(script_bytes)
+        (copied / "author-meta.json").write_text(
+            json.dumps({"carried_from": "earlier", "script_path": "flow.py"}) + "\n",
+            encoding="utf-8",
+        )
+        (copied / "verdict.json").write_text(
+            json.dumps({"authoring_window": {"status": "carried", "seconds": 9}}) + "\n",
+            encoding="utf-8",
+        )
+        string_measure = measure_authoring(copied)
+        _expect(
+            string_measure["script_produced_by"] == "carry"
+            and string_measure["carry_pin_complete"] is False
+            and string_measure["official_seconds"] is None
+            and string_measure["informal_copy"] is None,
+            f"a carried string must not complete the pin and must not become 0 seconds, got {string_measure!r}",
+        )
+
+        informal = root / "informal"
+        informal.mkdir()
+        (informal / "flow.py").write_bytes(script_bytes)
+        (informal / "author-meta.json").write_text(json.dumps({"script_path": "flow.py"}) + "\n", encoding="utf-8")
+        informal_measure = measure_authoring(informal, earlier_script_hashes={script_sha})
+        _expect(
+            informal_measure["informal_copy"] is True and informal_measure["script_produced_by"] == "unknown",
+            f"a prior hash without carried_from is an informal copy, got {informal_measure!r}",
+        )
+        absent = measure_authoring(informal, earlier_script_hashes={"other"})
+        _expect(absent["informal_copy"] is False, f"a hash outside the prior set is not an informal copy, got {absent!r}")
+
+        unnamed = root / "unnamed-script"
+        unnamed.mkdir()
+        (unnamed / "other.py").write_bytes(script_bytes)
+        (unnamed / "author-ir.json").write_bytes(ir_bytes)
+        (unnamed / "author-meta.json").write_text(
+            json.dumps({
+                "script_stamped_by": "author_stamp",
+                "script_sha256": script_sha,
+                "ir_sha256": ir_sha,
+            }) + "\n",
+            encoding="utf-8",
+        )
+        unnamed_measure = measure_authoring(unnamed)
+        _expect(
+            unnamed_measure["script_produced_by"] == "unknown" and unnamed_measure["script_sha256"] is None,
+            f"a missing script_path must not hash some other py as a stamp, got {unnamed_measure!r}",
+        )
+
+        stamped = root / "real-stamp"
+        stamped.mkdir()
+        (stamped / "flow.py").write_bytes(script_bytes)
+        (stamped / "author-ir.json").write_bytes(ir_bytes)
+        (stamped / "author-meta.json").write_text(
+            json.dumps({
+                "script_path": "flow.py",
+                "script_stamped_by": "author_stamp",
+                "script_sha256": script_sha,
+                "ir_sha256": ir_sha,
+            }) + "\n",
+            encoding="utf-8",
+        )
+        stamped_measure = measure_authoring(stamped)
+        _expect(
+            stamped_measure["script_produced_by"] == "stamp" and stamped_measure["script_sha256"] == script_sha,
+            f"a real stamp with matching hashes must be stamp, got {stamped_measure!r}",
+        )
+        (stamped / "author-meta.json").write_text(
+            json.dumps({
+                "script_path": "flow.py",
+                "script_stamped_by": "author_stamp",
+                "script_sha256": script_sha,
+                "ir_sha256": ir_sha,
+                "carried_from": "earlier",
+            }) + "\n",
+            encoding="utf-8",
+        )
+        both = measure_authoring(stamped)
+        _expect(
+            both["script_produced_by"] == "carry",
+            f"carried_from must win over a matching stamp, got {both!r}",
         )
 
 

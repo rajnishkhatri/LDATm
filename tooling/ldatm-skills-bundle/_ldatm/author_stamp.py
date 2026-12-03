@@ -1,0 +1,2459 @@
+#!/usr/bin/env python3
+"""Deterministic author-plan stamp.
+
+Owns the merge of author-plan.json with author-steps.jsonl, the flat-script
+template, lint, and pin-login. It does not boot a session, choose which row
+the prose means, or copy a prior script.
+"""
+from __future__ import annotations
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import ast
+import contextlib
+import hashlib
+import io
+import json
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from ladder_index import (
+    STUDIO_FIXTURE_XML,
+    candidate_table,
+    document_screen_box,
+    id_and_text_counts,
+    is_visible,
+    parse_bounds,
+    structural_locator,
+)
+from schema_check import _looks_secret
+
+RUNG_RANK = {"id": 4, "text": 3, "structural": 2, "offset+under-tap": 1, "vision_crop": 0}
+TABLE_RUNGS = ("id", "text", "structural", "offset+under-tap")
+DISAGREE_KEYS = (
+    "completion_claim",
+    "finished_query",
+    "in_progress_query",
+    "expected_count",
+    "end_state_block_query",
+    "write_claim",
+    "server_check",
+)
+SEMANTIC_KEYS = (
+    "step_index",
+    "prose",
+    "candidate_id",
+    "authored_rung",
+    "precondition_query",
+    "text",
+    "text_env",
+)
+
+
+def _emit(payload: dict) -> None:
+    print(json.dumps(payload, sort_keys=True))
+
+
+def _refuse(reason: str) -> int:
+    _emit({"reason": reason, "result": "refused"})
+    return 2
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _has_secret(value) -> bool:
+    return any(_looks_secret(item) for item in _strings(value))
+
+
+def _is_type(gesture) -> bool:
+    if gesture == "type":
+        return True
+    return isinstance(gesture, (list, tuple)) and len(gesture) == 1 and gesture[0] == "type"
+
+
+def _nonempty_text(step: dict, key: str) -> bool:
+    value = step.get(key)
+    return isinstance(value, str) and value != ""
+
+
+def _load_json_object(path: Path, reason: str) -> tuple[dict | None, str | None]:
+    if not path.is_file():
+        return None, None
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, reason
+    if not isinstance(loaded, dict):
+        return None, reason
+    return loaded, None
+
+
+def canonical_bytes(obj) -> bytes:
+    return (json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _missing(obj: dict, key: str) -> bool:
+    return key not in obj or obj.get(key) is None
+
+
+def _merged_value(step: dict, act: dict, key: str):
+    step_set = not _missing(step, key)
+    act_set = not _missing(act, key)
+    if step_set and act_set and step.get(key) != act.get(key):
+        return None, "disagree"
+    if step_set:
+        return step.get(key), None
+    if act_set:
+        return act.get(key), None
+    return None, None
+
+
+def _latest_observe(rows: list, step_index) -> dict | None:
+    found = None
+    for row in rows:
+        if isinstance(row, dict) and row.get("phase") == "observe" and row.get("step_index") == step_index:
+            found = row
+    return found
+
+
+def _page_xml(run_dir: Path, observe: dict | None) -> tuple[str | None, str | None]:
+    if not isinstance(observe, dict):
+        return None, "page_source"
+    rel = observe.get("page_source_path")
+    if not isinstance(rel, str) or rel == "" or Path(rel).is_absolute():
+        return None, "page_source"
+    path = (run_dir / rel).resolve()
+    root = run_dir.resolve()
+    if path != root and root not in path.parents:
+        return None, "page_source"
+    if not path.is_file():
+        return None, "page_source"
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except (OSError, UnicodeDecodeError):
+        return None, "page_source"
+
+
+def _visible_elements(xml: str):
+    root = ET.fromstring(xml)
+    parent_map = {child: parent for parent in root.iter() for child in parent}
+    id_counts, _text_counts = id_and_text_counts(root)
+    screen = document_screen_box(root)
+    screen_area = max(1.0, screen[2] * screen[3])
+    elements = []
+    for elem in root.iter():
+        box = parse_bounds(elem)
+        if box is None or box[2] <= 0 or box[3] <= 0 or not is_visible(elem):
+            continue
+        elements.append((elem, box))
+    return parent_map, id_counts, screen_area, elements
+
+
+def _row_for_query(rows: list[dict], query):
+    if not isinstance(query, str) or query == "":
+        return None
+    for row in rows:
+        if query in (row.get("candidate_id"), row.get("node_id"), row.get("text")):
+            return row
+    return None
+
+
+def _derive_selector(xml: str, candidate_id, rung: str, act: dict) -> tuple[dict | None, str | None]:
+    try:
+        table = candidate_table(xml)
+        parent_map, id_counts, screen_area, elements = _visible_elements(xml)
+    except ET.ParseError:
+        return None, "page_source"
+    rows = table["candidates"]
+    if len(rows) != len(elements):
+        return None, "page_source"
+    row = next((item for item in rows if item.get("candidate_id") == candidate_id), None)
+    if row is None:
+        return None, "candidate"
+    if rung == "vision_crop":
+        if any(row.get("rungs", {}).get(name) == "unique" for name in TABLE_RUNGS):
+            return None, "vision"
+        path = act.get("vision_crop")
+        if not isinstance(path, str) or path == "":
+            return None, "vision_crop"
+        return {"kind": "vision_crop", "path": path}, None
+    if rung not in RUNG_RANK or row.get("rungs", {}).get(rung) != "unique":
+        return None, "not_unique"
+    strongest = row.get("strongest_unique")
+    if strongest in RUNG_RANK and RUNG_RANK[strongest] > RUNG_RANK[rung]:
+        return None, "weaker"
+    if rung == "id":
+        node = row.get("node_id")
+        if not isinstance(node, str) or node == "":
+            return None, "selector"
+        return {"kind": "id", "node_id": node}, None
+    if rung == "text":
+        label = row.get("text")
+        if not isinstance(label, str) or label == "":
+            return None, "selector"
+        return {"kind": "text", "text": label}, None
+    if rung == "offset+under-tap":
+        bounds = row.get("bounds")
+        if not isinstance(bounds, dict):
+            return None, "selector"
+        return {"kind": "offset+under-tap", "bounds": bounds}, None
+    if rung == "structural":
+        index = rows.index(row)
+        elem, box = elements[index]
+        locator = structural_locator(elem, parent_map, id_counts, screen_area=screen_area, box=box)
+        if not isinstance(locator, dict):
+            return None, "selector"
+        return {
+            "kind": "structural",
+            "parent_id": locator.get("parent_id"),
+            "parent_type": locator.get("parent_type"),
+            "child_type": locator.get("child_type"),
+            "index": locator.get("index"),
+        }, None
+    return None, "rung"
+
+
+def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_index: dict) -> tuple[list | None, str | None]:
+    merged_steps = []
+    for step in plan_steps:
+        if "selector" in step:
+            return None, "selector"
+        act = acts_by_index[step.get("step_index")]
+        if step.get("candidate_id") != act.get("candidate_id"):
+            return None, "candidate"
+        if step.get("authored_rung") != act.get("authored_rung"):
+            return None, "rung"
+        merged = {key: step[key] for key in SEMANTIC_KEYS if key in step}
+        for key in DISAGREE_KEYS:
+            value, reason = _merged_value(step, act, key)
+            if reason:
+                return None, reason
+            if value is not None or (key in step and not _missing(step, key)) or (key in act and not _missing(act, key)):
+                merged[key] = value
+        xml, xml_reason = _page_xml(run_dir, _latest_observe(rows, step.get("step_index")))
+        if xml_reason:
+            return None, xml_reason
+        selector, selector_reason = _derive_selector(xml, step.get("candidate_id"), step.get("authored_rung"), act)
+        if selector_reason:
+            return None, selector_reason
+        merged["gesture"] = act.get("gesture")
+        merged["match_count"] = act.get("match_count")
+        merged["min_polls"] = act.get("min_polls")
+        merged["deadline_s"] = act.get("deadline_s")
+        merged["selector"] = selector
+        try:
+            table_rows = candidate_table(xml)["candidates"]
+        except ET.ParseError:
+            return None, "page_source"
+        for key in ("precondition_query", "finished_query", "in_progress_query", "end_state_block_query"):
+            if key in merged and not _missing(merged, key) and _row_for_query(table_rows, merged.get(key)) is None:
+                return None, key
+        if merged.get("completion_claim") is True:
+            finished = _row_for_query(table_rows, merged.get("finished_query"))
+            progress = _row_for_query(table_rows, merged.get("in_progress_query"))
+            if finished is None or finished.get("strongest_unique") is None or progress is None:
+                return None, "completion_pair"
+            if merged.get("write_claim") is True and _missing(merged, "server_check"):
+                return None, "server_check"
+        if "expected_count" in merged and not _missing(merged, "expected_count"):
+            if _row_for_query(table_rows, merged.get("end_state_block_query")) is None:
+                return None, "end_state_block"
+        if _has_secret(merged.get("server_check")) or _has_secret(merged):
+            return None, "secret"
+        merged_steps.append(merged)
+    return merged_steps, None
+
+
+def _script_name(meta: dict) -> str | None:
+    name = meta.get("script_path")
+    if not isinstance(name, str) or name == "" or name.casefold() == "replay_runtime.py":
+        return None
+    if name != Path(name).name or not name.endswith(".py"):
+        return None
+    return name
+
+
+_SCRIPT = """\
+import argparse
+import json
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import appium
+from appium import webdriver
+from appium.options.ios import XCUITestOptions
+import replay_runtime as rt
+
+SETUP_STEPS = __LDATM_SETUP_STEPS__
+STEPS = __LDATM_STEPS__
+
+
+def run_folder():
+    return Path(__file__).resolve().parent
+
+
+def load_intake():
+    return json.loads((run_folder() / "intake.json").read_text(encoding="utf-8"))
+
+
+def env_value(env_path, key):
+    prefix = key + "="
+    for line in Path(env_path).read_text(encoding="utf-8").splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    raise KeyError(key)
+
+
+def guard_status(present):
+    if not present:
+        return "fail"
+    return "ok"
+
+
+def _bounded_row(elem):
+    if elem.attrib.get("visible", "true").lower() == "false":
+        return False
+    try:
+        width = float(elem.attrib["width"])
+        height = float(elem.attrib["height"])
+    except (KeyError, ValueError):
+        return False
+    return width > 0 and height > 0
+
+
+def _find_row(page_xml, query):
+    if not isinstance(page_xml, str) or not isinstance(query, str) or query == "":
+        return None
+    try:
+        root = ET.fromstring(page_xml)
+    except ET.ParseError:
+        return None
+    index = 0
+    for elem in root.iter():
+        if not _bounded_row(elem):
+            continue
+        node_id = (elem.attrib.get("name") or elem.attrib.get("resource-id") or "").strip()
+        text = (elem.attrib.get("label") or elem.attrib.get("text") or "").strip()
+        candidate_id = "c" + str(index)
+        index += 1
+        if query == candidate_id or (node_id != "" and query == node_id) or (text != "" and query == text):
+            return elem
+    return None
+
+
+def query_present(page_xml, query):
+    return _find_row(page_xml, query) is not None
+
+
+def _image_cell_count(page_xml, block_query):
+    matched = _find_row(page_xml, block_query)
+    if matched is None:
+        return 0
+    count = 0
+    for elem in matched.iter():
+        if not _bounded_row(elem):
+            continue
+        tag = elem.tag.rsplit("}", 1)[-1]
+        kind = elem.attrib.get("type") or tag
+        if kind.endswith("Image") or kind.endswith("ImageView") or "ImageView" in kind:
+            count += 1
+    return count
+
+
+def build_driver(intake):
+    target = intake["target"]
+    options = XCUITestOptions()
+    options.platform_name = "iOS"
+    options.automation_name = "XCUITest"
+    options.device_name = target.get("device_name")
+    options.udid = target.get("udid")
+    options.app = target["app_path"]
+    return webdriver.Remote(target["appium_url"], options=options)
+
+
+def _predicate_text(text):
+    escaped = str(text).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+    return 'label == "' + escaped + '"'
+
+
+def _class_chain(selector):
+    parent_type = selector.get("parent_type")
+    child_type = selector.get("child_type")
+    index = selector.get("index")
+    if not isinstance(parent_type, str) or not isinstance(child_type, str):
+        return None
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        return None
+    parent_id = selector.get("parent_id")
+    if isinstance(parent_id, str) and parent_id != "":
+        escaped = parent_id.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+        parent = parent_type + '[`name == "' + escaped + '"`]'
+    else:
+        parent = parent_type
+    return "**/" + parent + "/" + child_type + "[" + str(index + 1) + "]"
+
+
+class SessionDead(RuntimeError):
+    # The Appium session crashed, disconnected, or failed to establish.
+    pass
+
+
+def _is_locator_miss(exc):
+    return type(exc).__name__ in {"NoSuchElementException", "InvalidSelectorException"}
+
+
+def _is_session_dead(exc):
+    if _is_locator_miss(exc):
+        return False
+    if type(exc).__name__ in {"InvalidSessionIdException", "SessionNotCreatedException", "NoSuchWindowException"}:
+        return True
+    return isinstance(exc, (ConnectionError, TimeoutError, OSError))
+
+
+def _matches(driver, by, value):
+    try:
+        if hasattr(driver, "find_elements"):
+            found = driver.find_elements(by, value)
+        else:
+            found = driver.find_element(by, value)
+            found = [] if found is None else [found]
+    except Exception as exc:
+        if _is_locator_miss(exc):
+            return []
+        if _is_session_dead(exc):
+            raise SessionDead("the Appium session is dead") from exc
+        raise
+    if found is None:
+        return []
+    return list(found)
+
+
+def _poll_unique(step, driver, by, value):
+    needed = step.get("min_polls")
+    if isinstance(needed, bool) or not isinstance(needed, int) or needed < 1:
+        needed = 1
+    deadline = step.get("deadline_s")
+    if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
+        deadline = 0
+    started = time.monotonic()
+    hits = 0
+    found = None
+    while True:
+        matches = _matches(driver, by, value)
+        if len(matches) == 1:
+            hits += 1
+            found = matches[0]
+        else:
+            hits = 0
+            found = None
+        if hits >= needed:
+            return found
+        if time.monotonic() - started >= deadline:
+            return None
+        time.sleep(0.01)
+
+
+def _tap_bounds(driver, bounds):
+    if not isinstance(bounds, dict):
+        return False
+    numbers = []
+    for key in ("x", "y", "width", "height"):
+        value = bounds.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        numbers.append(value)
+    x = int(round(numbers[0] + numbers[2] / 2))
+    y = int(round(numbers[1] + numbers[3] / 2))
+    driver.execute_script("mobile: tap", {"x": x, "y": y})
+    return True
+
+
+def _typed_text(step, intake):
+    if step.get("text_env"):
+        return env_value(intake["credentials"]["env_path"], step["text_env"])
+    if step.get("text") and not step.get("text_env"):
+        return step.get("text")
+    return None
+
+
+def _miss_record(step):
+    return {
+        "authored_rung": step.get("authored_rung"),
+        "resolving_rung": None,
+        "amber": False,
+        "missed": True,
+    }
+
+
+def _hit_record(step):
+    authored = step.get("authored_rung")
+    return {
+        "authored_rung": authored,
+        "resolving_rung": authored,
+        "amber": bool(rt.weaker(authored, authored)),
+        "missed": False,
+    }
+
+
+def perform_step(step, intake, driver):
+    if step.get("gesture") == "scroll":
+        return _miss_record(step)
+    selector = step["selector"]
+    kind = selector["kind"]
+    if kind == "vision_crop":
+        return _miss_record(step)
+    if kind == "offset+under-tap":
+        if step.get("gesture") != "tap" or not _tap_bounds(driver, selector.get("bounds")):
+            return _miss_record(step)
+        return _hit_record(step)
+    if kind == "id":
+        element = _poll_unique(step, driver, "accessibility id", selector["node_id"])
+    elif kind == "text":
+        element = _poll_unique(step, driver, "-ios predicate string", _predicate_text(selector["text"]))
+    elif kind == "structural":
+        chain = _class_chain(selector)
+        if chain is None:
+            return _miss_record(step)
+        element = _poll_unique(step, driver, "-ios class chain", chain)
+    else:
+        return _miss_record(step)
+    if element is None:
+        return _miss_record(step)
+    gesture = step.get("gesture")
+    if gesture == "tap":
+        if not hasattr(element, "click"):
+            return _miss_record(step)
+        element.click()
+    elif gesture == "type":
+        typed = _typed_text(step, intake)
+        if typed is None or not hasattr(element, "send_keys"):
+            return _miss_record(step)
+        element.send_keys(typed)
+    else:
+        return _miss_record(step)
+    return _hit_record(step)
+
+
+def apply_server_check(step, intake):
+    query = step.get("server_check")
+    if query is None or query == "not_checked":
+        return rt.honest(None, False)
+    target = intake["target"]
+    completed = rt.docker_exec_sql(
+        target.get("db_container"),
+        target.get("db_user"),
+        target.get("db_pass"),
+        target.get("db_name"),
+        query,
+    )
+    stdout = completed.stdout
+    observed = completed.returncode == 0 and isinstance(stdout, str) and stdout.strip() != ""
+    return rt.honest(observed, True)
+
+
+def note_evidence(step, evidence, page_xml, intake):
+    if step.get("finished_query"):
+        prior_defined = evidence.get("terminal_signal_defined") is True
+        prior_miss = prior_defined and evidence.get("success_signal_observed") is not True
+        observed = query_present(page_xml, step.get("finished_query"))
+        if step.get("in_progress_query"):
+            still_there = query_present(page_xml, step.get("in_progress_query"))
+            negation = not still_there
+            if evidence.get("in_progress_negation") is False:
+                negation = False
+            evidence["in_progress_negation"] = negation
+            if still_there:
+                observed = False
+        if prior_miss:
+            observed = False
+        evidence["terminal_signal_defined"] = True
+        evidence["success_signal_observed"] = observed
+    if step.get("expected_count") is not None:
+        evidence["expected_count"] = step.get("expected_count")
+        block_query = step.get("end_state_block_query")
+        evidence["end_state_block_present"] = query_present(page_xml, block_query)
+        evidence["end_state_image_cells"] = _image_cell_count(page_xml, block_query)
+    if step.get("write_claim") is True:
+        evidence["post_created"] = apply_server_check(step, intake)
+    if step.get("completion_claim") is True:
+        evidence["completion_claim"] = True
+    return evidence
+
+
+def _read_page(driver):
+    try:
+        source = driver.page_source
+    except Exception as exc:
+        if _is_session_dead(exc):
+            raise SessionDead("the Appium session is dead") from exc
+        raise
+    if not isinstance(source, str):
+        raise SessionDead("the Appium session did not yield a page")
+    return source
+
+
+def capture_failure_source(driver, run_dir, run_index, page_xml=None):
+    rel = f"failure-sources/run-{run_index}.xml"
+    dest = run_dir / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    source = page_xml if isinstance(page_xml, str) else None
+    if source is None and driver is not None:
+        try:
+            source = driver.page_source
+        except (ConnectionError, TimeoutError, OSError):
+            return None
+    if not isinstance(source, str):
+        return None
+    try:
+        dest.write_text(source, encoding="utf-8")
+    except OSError:
+        return None
+    return rel
+
+
+def replay_once(run_index):
+    intake = load_intake()
+    run_dir = run_folder()
+    reset_script = intake["target"]["reset_script"]
+    subprocess.run([reset_script], check=False)
+    driver = build_driver(intake)
+    records = []
+    evidence = {
+        "terminal_signal_defined": False,
+        "success_signal_observed": False,
+        "post_created": None,
+        "session_crash": False,
+    }
+    failure_source_path = None
+    for step in list(SETUP_STEPS) + list(STEPS):
+        try:
+            page_xml = _read_page(driver)
+        except SessionDead:
+            evidence["session_crash"] = True
+            break
+        status = "ok"
+        if step.get("precondition_query"):
+            status = guard_status(query_present(page_xml, step.get("precondition_query")))
+        if status == "fail":
+            evidence["locator_miss"] = True
+        try:
+            record = perform_step(step, intake, driver)
+        except SessionDead:
+            evidence["session_crash"] = True
+            break
+        records.append(record)
+        if record.get("missed"):
+            evidence["locator_miss"] = True
+        try:
+            page_xml = _read_page(driver)
+        except SessionDead:
+            evidence["session_crash"] = True
+            break
+        evidence = note_evidence(step, evidence, page_xml, intake)
+        step_failed = (
+            status == "fail"
+            or record.get("missed")
+            or record.get("amber") is True
+            or (bool(step.get("finished_query")) and evidence.get("success_signal_observed") is not True)
+        )
+        if failure_source_path is None and step_failed and not evidence.get("session_crash"):
+            failure_source_path = capture_failure_source(driver, run_dir, run_index, page_xml)
+    viewed = []
+    for step in STEPS:
+        item = dict(step)
+        if item.get("write_claim") is True:
+            item["kind"] = "write"
+        viewed.append(item)
+    result, cause = rt.outcome_of(records, evidence, steps=viewed)
+    rt.evidence_gaps(records, evidence)
+    rt.classify_write(evidence)
+    if evidence.get("session_crash") or cause == "session_crash":
+        failure_source_path = None
+    row = {
+        "setup_steps": list(SETUP_STEPS),
+        "steps": records,
+        "failure_source_path": failure_source_path,
+    }
+    return result, cause, row
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--replay", action="store_true")
+    args = parser.parse_args(argv)
+    run_dir = run_folder()
+    for index in range(1, args.runs + 1):
+        result, cause, row = replay_once(index)
+        line = {
+            "run": index,
+            "result": result,
+            "cause": cause,
+            "setup_steps": row["setup_steps"],
+            "steps": row["steps"],
+            "failure_source_path": row["failure_source_path"],
+            "replay": args.replay,
+        }
+        redacted = rt.redact(json.dumps(line), [])
+        with (run_dir / "replay-log.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(redacted + "\\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"""
+
+
+DEFAULT_SUBJECTS_ROOT = Path.home() / "Documents" / "LDATm-subjects"
+
+
+def _git_root() -> Path | None:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    resolved = path.expanduser().resolve()
+    base = root.expanduser().resolve()
+    return resolved == base or base in resolved.parents
+
+
+def _intake_tree(run_dir: Path) -> str | None:
+    intake, reason = _load_json_object(run_dir / "intake.json", "intake")
+    if reason or not isinstance(intake, dict):
+        return None
+    target = intake.get("target")
+    build = target.get("build") if isinstance(target, dict) else None
+    if not isinstance(build, dict):
+        return None
+    tree = build.get("tree_sha256")
+    if isinstance(tree, str) and tree:
+        return tree
+    return None
+
+
+def _profile_expansion(profile_path, run_dir: Path) -> tuple[list | None, str | None, str | None]:
+    path = Path(profile_path)
+    if not path.is_file():
+        return None, None, "login_profile_miss: missing"
+    try:
+        raw = path.read_bytes()
+        loaded = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, None, "login_profile_miss: unreadable"
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("steps"), list):
+        return None, None, "login_profile_miss: steps"
+    steps = loaded["steps"]
+    if loaded.get("ir_sha256") != hashlib.sha256(canonical_bytes(steps)).hexdigest():
+        return None, None, "login_profile_miss: ir_sha256"
+    bundle = Path(__file__).resolve().parent / "replay_runtime.py"
+    if loaded.get("runtime_sha256") != hashlib.sha256(bundle.read_bytes()).hexdigest():
+        return None, None, "login_profile_miss: runtime_sha256"
+    if loaded.get("tree_sha256") != _intake_tree(run_dir):
+        return None, None, "login_profile_miss: tree_sha256"
+    for step in steps:
+        if not isinstance(step, dict):
+            return None, None, "login_profile_miss: steps"
+        if step.get("gesture") == "type" and (not _nonempty_text(step, "text_env") or _nonempty_text(step, "text")):
+            return None, None, "login_profile_miss: type_step"
+    return steps, hashlib.sha256(raw).hexdigest(), None
+
+
+def pin_login(destination, steps_path, tree_sha256, subjects_root=None) -> int:
+    """Write a login profile outside the git checkout and under the subjects root."""
+    root = Path(subjects_root).expanduser() if subjects_root else DEFAULT_SUBJECTS_ROOT
+    dest = Path(destination).expanduser()
+    repo = _git_root()
+    if repo is not None and _is_inside(dest, repo):
+        return _refuse("destination_in_git")
+    if not _is_inside(dest, root):
+        return _refuse("destination_outside_subjects")
+    try:
+        loaded = json.loads(Path(steps_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return _refuse("steps_unreadable")
+    if not isinstance(loaded, list) or any(not isinstance(step, dict) for step in loaded):
+        return _refuse("steps")
+    if _has_secret(loaded):
+        return _refuse("secret")
+    for step in loaded:
+        if step.get("gesture") == "type" and (not _nonempty_text(step, "text_env") or _nonempty_text(step, "text")):
+            return _refuse("type_step")
+    if not isinstance(tree_sha256, str) or tree_sha256 == "":
+        return _refuse("tree_sha256")
+    bundle = Path(__file__).resolve().parent / "replay_runtime.py"
+    profile = {
+        "ir_sha256": hashlib.sha256(canonical_bytes(loaded)).hexdigest(),
+        "runtime_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+        "steps": loaded,
+        "tree_sha256": tree_sha256,
+    }
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(canonical_bytes(profile))
+    _emit({"result": "ok"})
+    return 0
+
+
+def render_script(document: dict) -> str:
+    """Insert repr values without scanning them for the other token.
+
+    Splitting the template keeps a setup string that contains
+    ``__LDATM_STEPS__`` as data. A second ``str.replace`` would rewrite it.
+    """
+    setup = repr(document["setup_steps"])
+    steps = repr(document["steps"])
+    head, rest = _SCRIPT.split("__LDATM_SETUP_STEPS__", 1)
+    middle, tail = rest.split("__LDATM_STEPS__", 1)
+    return head + setup + middle + steps + tail
+
+
+_FORBIDDEN_DEFS = {"outcome_of", "evidence_gaps", "redact", "classify_write"}
+_FORBIDDEN_IMPORTS = {"author_observe_act", "author_stamp"}
+
+
+def _calls_name(tree: ast.AST, name: str) -> bool:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == name:
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == name:
+            return True
+    return False
+
+
+def lint_text(script: bytes, ir: bytes, meta: dict) -> str | None:
+    """Return a refusal reason, or None when the stamp bytes and the script shape agree."""
+    if meta.get("script_sha256") != hashlib.sha256(script).hexdigest():
+        return "script_sha256"
+    if meta.get("ir_sha256") != hashlib.sha256(ir).hexdigest():
+        return "ir_sha256"
+    try:
+        tree = ast.parse(script.decode("utf-8"))
+    except (UnicodeDecodeError, SyntaxError):
+        return "script"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and _looks_secret(node.value):
+            return "secret"
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _FORBIDDEN_DEFS:
+            return "forbidden"
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in _FORBIDDEN_IMPORTS:
+                    return "forbidden"
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in _FORBIDDEN_IMPORTS:
+            return "forbidden"
+    if not _calls_name(tree, "outcome_of"):
+        return "outcome_of"
+    try:
+        document = json.loads(ir.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "steps"
+    if not isinstance(document, dict):
+        return "steps"
+    setup_lit = _assigned_literal(tree, "SETUP_STEPS")
+    steps_lit = _assigned_literal(tree, "STEPS")
+    if setup_lit != document.get("setup_steps") or steps_lit != document.get("steps"):
+        return "steps"
+    return None
+
+
+def lint(run_dir) -> int:
+    run_dir = Path(run_dir)
+    meta, reason = _load_json_object(run_dir / "author-meta.json", "meta_unreadable")
+    if reason:
+        return _refuse(reason)
+    if meta is None:
+        return _refuse("meta_missing")
+    name = _script_name(meta)
+    if name is None:
+        return _refuse("script_path")
+    script_path = run_dir / name
+    ir_path = run_dir / "author-ir.json"
+    if not script_path.is_file() or not ir_path.is_file():
+        return _refuse("missing_stamp")
+    problem = lint_text(script_path.read_bytes(), ir_path.read_bytes(), meta)
+    if problem:
+        return _refuse(problem)
+    _emit({"result": "ok"})
+    return 0
+
+
+def _index_conflict(values) -> bool:
+    seen = set()
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            return True
+        if value in seen:
+            return True
+        seen.add(value)
+    return False
+
+
+def stamp(run_dir, profile=None) -> int:
+    """Refuse a plan that must not become a script. Writes nothing on refusal.
+
+    A login profile is expanded into setup steps only when its three hashes match.
+    This path does not read credentials.env_path.
+    """
+    run_dir = Path(run_dir)
+    jsonl_path = run_dir / "author-steps.jsonl"
+    if not jsonl_path.is_file():
+        return _refuse("jsonl_missing")
+    try:
+        raw = jsonl_path.read_bytes()
+        rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return _refuse("jsonl_unreadable")
+    meta, meta_reason = _load_json_object(run_dir / "author-meta.json", "meta_unreadable")
+    if meta_reason:
+        return _refuse(meta_reason)
+    if meta is None:
+        meta = {}
+    if "steps_sha256" in meta and meta.get("steps_sha256") != hashlib.sha256(raw).hexdigest():
+        return _refuse("steps_sha256_mismatch")
+    plan, plan_reason = _load_json_object(run_dir / "author-plan.json", "plan_unreadable")
+    if plan_reason:
+        return _refuse(plan_reason)
+    plan_steps = []
+    if plan is not None:
+        steps = plan.get("steps")
+        if "steps" in plan and not isinstance(steps, list):
+            return _refuse("plan_unreadable")
+        if isinstance(steps, list):
+            plan_steps = steps
+    if any(not isinstance(step, dict) for step in plan_steps):
+        return _refuse("plan_unreadable")
+    committed = [
+        row for row in rows
+        if isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
+    ]
+    act_indexes = [row.get("step_index") for row in committed]
+    plan_indexes = [step.get("step_index") for step in plan_steps]
+    if _index_conflict(act_indexes) or _index_conflict(plan_indexes):
+        return _refuse("step_index")
+    for step in plan_steps:
+        if step.get("step_index") not in act_indexes:
+            return _refuse("plan_without_act")
+    for row in committed:
+        if row.get("step_index") not in plan_indexes:
+            return _refuse("act_without_plan")
+    if not plan_steps or not committed:
+        return _refuse("empty_steps")
+    if _has_secret(plan_steps) or _has_secret(committed):
+        return _refuse("secret")
+    acts_by_index = {row.get("step_index"): row for row in committed}
+    for step in plan_steps:
+        act = acts_by_index[step.get("step_index")]
+        if not _is_type(act.get("gesture")):
+            continue
+        has_text = _nonempty_text(step, "text")
+        has_env = _nonempty_text(step, "text_env")
+        if has_text == has_env:
+            return _refuse("type_step")
+    merged, merge_reason = _merge_steps(run_dir, rows, plan_steps, acts_by_index)
+    if merge_reason:
+        return _refuse(merge_reason)
+    setup_steps: list = []
+    profile_sha = None
+    if profile is not None:
+        setup_steps, profile_sha, miss = _profile_expansion(profile, run_dir)
+        if miss:
+            return _refuse(miss)
+    document = {"setup_steps": setup_steps, "steps": merged}
+    blob = canonical_bytes(document)
+    if _has_secret(document):
+        return _refuse("secret")
+    script_name = _script_name(meta)
+    if script_name is None:
+        return _refuse("script_path")
+    script_text = render_script(document)
+    try:
+        parsed = ast.parse(script_text)
+    except SyntaxError:
+        return _refuse("script")
+    if _assigned_literal(parsed, "SETUP_STEPS") != document["setup_steps"] or _assigned_literal(parsed, "STEPS") != document["steps"]:
+        return _refuse("script")
+    script = script_text.encode("utf-8")
+    (run_dir / "author-ir.json").write_bytes(blob)
+    (run_dir / script_name).write_bytes(script)
+    stored = dict(meta)
+    stored["script_path"] = script_name
+    stored["script_stamped_by"] = "author_stamp"
+    stored["script_sha256"] = hashlib.sha256(script).hexdigest()
+    stored["ir_sha256"] = hashlib.sha256(blob).hexdigest()
+    stored["login_profile_sha256"] = profile_sha
+    (run_dir / "author-meta.json").write_text(json.dumps(stored) + "\n", encoding="utf-8")
+    _emit({"result": "ok"})
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["selftest"]:
+        return selftest()
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    stamp_cmd = sub.add_parser("stamp")
+    stamp_cmd.add_argument("--run-dir", required=True)
+    stamp_cmd.add_argument("--profile", default=None)
+    lint_cmd = sub.add_parser("lint")
+    lint_cmd.add_argument("--run-dir", required=True)
+    pin_cmd = sub.add_parser("pin-login")
+    pin_cmd.add_argument("--destination", required=True)
+    pin_cmd.add_argument("--tree-sha256", required=True)
+    pin_cmd.add_argument("--steps", required=True)
+    pin_cmd.add_argument("--subjects-root", default=None)
+    sub.add_parser("selftest")
+    args = parser.parse_args(raw)
+    if args.cmd == "selftest":
+        return selftest()
+    if args.cmd == "stamp":
+        return stamp(args.run_dir, profile=args.profile)
+    if args.cmd == "lint":
+        return lint(args.run_dir)
+    if args.cmd == "pin-login":
+        return pin_login(args.destination, args.steps, args.tree_sha256, subjects_root=args.subjects_root)
+    return 2
+
+
+def _expect(cond: bool, msg: str) -> None:
+    if not cond:
+        print(f"[FAIL] {msg}", file=sys.stderr)
+        raise AssertionError(msg)
+
+
+def _invoke(argv: list[str]) -> tuple[int, str]:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = main(argv)
+    return code, buf.getvalue()
+
+
+def _snapshot(run: Path) -> dict[str, bytes]:
+    found = {}
+    for path in sorted(run.rglob("*")):
+        if path.is_file():
+            found[str(path.relative_to(run))] = path.read_bytes()
+    return found
+
+
+def _one_object(text: str) -> dict:
+    lines = [line for line in text.splitlines() if line.strip()]
+    _expect(len(lines) == 1, f"stdout must be one JSON object, got {text!r}")
+    payload = json.loads(lines[0])
+    _expect(isinstance(payload, dict), f"stdout must be an object, got {text!r}")
+    return payload
+
+
+def _write_json(path: Path, obj) -> None:
+    path.write_text(json.dumps(obj) + "\n", encoding="utf-8")
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def _observe(step_index: int = 1) -> dict:
+    return {
+        "phase": "observe",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:00+00:00",
+        "duration_s": 1.0,
+        "page_source_path": "sources/observe-0001.xml",
+    }
+
+
+def _act(step_index: int = 1, gesture: str = "tap", **extra) -> dict:
+    row = {
+        "phase": "act",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:01+00:00",
+        "duration_s": 1.0,
+        "committed": True,
+        "gesture": gesture,
+        "candidate_id": "c2",
+        "authored_rung": "id",
+        "match_count": 1,
+        "min_polls": 2,
+        "deadline_s": 15,
+    }
+    row.update(extra)
+    return row
+
+
+def _plan_step(step_index: int = 1, prose: str = "tap create", **extra) -> dict:
+    step = {
+        "step_index": step_index,
+        "prose": prose,
+        "candidate_id": "c2",
+        "authored_rung": "id",
+    }
+    step.update(extra)
+    return step
+
+
+def _prepare(run: Path, rows: list[dict], steps: list[dict], *, steps_sha256: str | None = "match") -> None:
+    run.mkdir(parents=True, exist_ok=True)
+    source = run / "sources"
+    source.mkdir()
+    (source / "observe-0001.xml").write_text(STUDIO_FIXTURE_XML, encoding="utf-8")
+    jsonl = run / "author-steps.jsonl"
+    _write_jsonl(jsonl, rows)
+    _write_json(run / "author-plan.json", {"steps": steps})
+    meta = {"script_path": "flow.py", "status": "draft"}
+    if steps_sha256 == "match":
+        meta["steps_sha256"] = hashlib.sha256(jsonl.read_bytes()).hexdigest()
+    elif steps_sha256 is not None:
+        meta["steps_sha256"] = steps_sha256
+    _write_json(run / "author-meta.json", meta)
+    _write_json(
+        run / "intake.json",
+        {
+            "run_id": run.name,
+            "test_source": {"kind": "prose", "path": str(run / "prose.md")},
+            "target": {
+                "app_path": "/tmp/fixture-app-do-not-embed",
+                "build": {"tree_sha256": "a" * 64},
+            },
+            "credentials": {"env_path": str(run / "missing.env")},
+            "provision": {"status": "ready"},
+        },
+    )
+
+
+def _refuse_case(run: Path, label: str) -> None:
+    before = _snapshot(run)
+    code, out = _invoke(["stamp", "--run-dir", str(run)])
+    payload = _one_object(out)
+    _expect(
+        code == 2
+        and payload.get("result") == "refused"
+        and _snapshot(run) == before
+        and json.loads((run / "author-meta.json").read_text(encoding="utf-8")).get("status") != "authored"
+        and not (run / "flow.py").exists(),
+        f"{label} must exit 2, write no flow.py, and leave status unauthored, code={code} out={out!r}",
+    )
+
+
+def _selftest_refusals() -> None:
+    source = Path(__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    banned = {"urllib", "socket", "appium", "author_observe_act"}
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module.split(".")[0])
+    _expect(banned.isdisjoint(found), f"stamp must not import {sorted(banned & found)}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        missing = root / "missing-jsonl"
+        missing.mkdir()
+        _write_json(missing / "author-meta.json", {"status": "draft", "script_path": "flow.py"})
+        _write_json(missing / "author-plan.json", {"steps": [_plan_step()]})
+        _refuse_case(missing, "missing jsonl")
+
+        mismatch = root / "hash-mismatch"
+        _prepare(mismatch, [_observe(), _act()], [_plan_step()], steps_sha256="0" * 64)
+        _refuse_case(mismatch, "steps_sha256 mismatch")
+
+        no_act = root / "plan-without-act"
+        _prepare(no_act, [_observe(), _act(step_index=1)], [_plan_step(step_index=1), _plan_step(step_index=2, prose="second")])
+        _refuse_case(no_act, "plan step without a committed act")
+
+        no_plan = root / "act-without-plan"
+        _prepare(
+            no_plan,
+            [_observe(), _act(step_index=1), _act(step_index=2)],
+            [_plan_step(step_index=1)],
+        )
+        _refuse_case(no_plan, "committed act without a plan step")
+
+        empty = root / "empty"
+        _prepare(empty, [_observe()], [])
+        _refuse_case(empty, "empty merged steps")
+
+        secret = root / "secret-prose"
+        _prepare(secret, [_observe(), _act()], [_plan_step(prose="password=hunter2")])
+        _refuse_case(secret, "secret-like prose")
+
+        both = root / "type-both"
+        _prepare(
+            both,
+            [_observe(), _act(gesture="type")],
+            [_plan_step(prose="type a title", text="hello", text_env="SAMPLE_KEY")],
+        )
+        _refuse_case(both, "type step with text and text_env")
+
+        neither = root / "type-neither"
+        _prepare(neither, [_observe(), _act(gesture="type")], [_plan_step(prose="type a title")])
+        _refuse_case(neither, "type step with neither text nor text_env")
+
+        env_only = root / "type-env"
+        _prepare(
+            env_only,
+            [_observe(), _act(gesture="type", text_input_redacted="[typed]")],
+            [_plan_step(prose="type a title", text_env="SAMPLE_KEY")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(env_only)])
+        payload = _one_object(out)
+        _expect(
+            code == 0 and payload.get("result") == "ok" and payload.get("reason") != "type_step",
+            f"a type step with only text_env must not be refused for AC-SA1.4, code={code} out={out!r}",
+        )
+        _expect(not (env_only / "missing.env").exists(), "stamp must not create or read credentials.env_path")
+        script = (env_only / "flow.py").read_text(encoding="utf-8") if (env_only / "flow.py").exists() else ""
+        _expect("[typed]" not in script, "the jsonl marker [typed] must not become the characters the script types")
+
+
+def _structural_expected(candidate_id: str) -> dict:
+    import xml.etree.ElementTree as ET
+
+    from ladder_index import (
+        candidate_table,
+        document_screen_box,
+        id_and_text_counts,
+        is_visible,
+        parse_bounds,
+        structural_locator,
+    )
+
+    table = candidate_table(STUDIO_FIXTURE_XML)
+    index = next(i for i, row in enumerate(table["candidates"]) if row["candidate_id"] == candidate_id)
+    root = ET.fromstring(STUDIO_FIXTURE_XML)
+    parent_map = {child: parent for parent in root.iter() for child in parent}
+    id_counts, _text_counts = id_and_text_counts(root)
+    screen = document_screen_box(root)
+    screen_area = max(1.0, screen[2] * screen[3])
+    elements = []
+    for elem in root.iter():
+        box = parse_bounds(elem)
+        if box is None or box[2] <= 0 or box[3] <= 0 or not is_visible(elem):
+            continue
+        elements.append((elem, box))
+    elem, box = elements[index]
+    return structural_locator(elem, parent_map, id_counts, screen_area=screen_area, box=box)
+
+
+def _selftest_accept() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        invented = root / "invented-selector"
+        _prepare(invented, [_observe(), _act()], [_plan_step()])
+        plan = json.loads((invented / "author-plan.json").read_text(encoding="utf-8"))
+        plan["steps"][0]["selector"] = {"kind": "id", "node_id": "floatingCreateButton"}
+        _write_json(invented / "author-plan.json", plan)
+        _refuse_case(invented, "plan selector object")
+
+        weaker = root / "weaker-rung"
+        _prepare(
+            weaker,
+            [_observe(), _act(authored_rung="text")],
+            [_plan_step(authored_rung="text")],
+        )
+        _refuse_case(weaker, "weaker rung")
+
+        blind = root / "vision-missing"
+        _prepare(
+            blind,
+            [_observe(), _act(candidate_id="c12", authored_rung="vision_crop")],
+            [_plan_step(candidate_id="c12", authored_rung="vision_crop", prose="tap the canvas")],
+        )
+        _refuse_case(blind, "vision act without vision_crop")
+
+        disagree = root / "server-disagree"
+        _prepare(
+            disagree,
+            [_observe(), _act(server_check="select 1")],
+            [_plan_step(server_check="not_checked")],
+        )
+        _refuse_case(disagree, "disagreeing server_check")
+
+        missing_pair = root / "missing-pair"
+        _prepare(
+            missing_pair,
+            [_observe(), _act(completion_claim=True)],
+            [_plan_step(completion_claim=True)],
+        )
+        _refuse_case(missing_pair, "completion claim without its pair")
+
+        bad_query = root / "bad-precondition"
+        _prepare(
+            bad_query,
+            [_observe(), _act()],
+            [_plan_step(precondition_query="no-such-row")],
+        )
+        _refuse_case(bad_query, "precondition query off the observe")
+
+        accepted = root / "accepted-id"
+        _prepare(accepted, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(accepted)])
+        payload = _one_object(out)
+        ir_path = accepted / "author-ir.json"
+        ir = json.loads(ir_path.read_text(encoding="utf-8"))
+        meta = json.loads((accepted / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and payload.get("result") == "ok"
+            and ir["steps"][0]["selector"] == {"kind": "id", "node_id": "floatingCreateButton"}
+            and meta.get("status") != "authored",
+            f"floatingCreateButton must stamp an id selector, code={code} out={out!r} ir={ir!r}",
+        )
+        _expect(
+            meta.get("ir_sha256") == hashlib.sha256(ir_path.read_bytes()).hexdigest(),
+            f"ir_sha256 must be the author-ir.json bytes, meta={meta!r}",
+        )
+        _expect(
+            meta.get("script_stamped_by") == "author_stamp"
+            and "stamped_by" not in meta
+            and "steps_authored" not in meta
+            and "started_at" not in meta
+            and "finished_at" not in meta
+            and "duration_s" not in meta,
+            f"stamp must record script_stamped_by and leave finalize clocks unset, meta={meta!r}",
+        )
+
+        typed_run = root / "text-env"
+        _prepare(
+            typed_run,
+            [_observe(), _act(gesture="type")],
+            [_plan_step(text_env="SAMPLE_KEY")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(typed_run)])
+        typed_script = (typed_run / "flow.py").read_text(encoding="utf-8")
+        _expect(
+            code == 0 and "SAMPLE_KEY" in typed_script and "[typed]" not in typed_script,
+            f"a text_env script must contain the key name and not the redacted placeholder, code={code} out={out!r}",
+        )
+
+        photo = root / "structural-photo"
+        _prepare(
+            photo,
+            [_observe(), _act(candidate_id="c6", authored_rung="structural")],
+            [_plan_step(candidate_id="c6", authored_rung="structural", prose="tap the first photo")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(photo)])
+        ir = json.loads((photo / "author-ir.json").read_text(encoding="utf-8"))
+        selector = ir["steps"][0]["selector"]
+        expected = _structural_expected("c6")
+        _expect(
+            code == 0
+            and selector.get("kind") == "structural"
+            and selector.get("parent_id") == expected["parent_id"]
+            and selector.get("parent_type") == expected["parent_type"]
+            and selector.get("child_type") == expected["child_type"]
+            and selector.get("index") == expected["index"],
+            f"structural selector must be re-derived, got {selector!r} expected {expected!r} out={out!r}",
+        )
+
+        kept = root / "not-checked"
+        _prepare(
+            kept,
+            [_observe(), _act()],
+            [_plan_step(server_check="not_checked")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(kept)])
+        ir = json.loads((kept / "author-ir.json").read_text(encoding="utf-8"))
+        _expect(
+            code == 0 and ir["steps"][0].get("server_check") == "not_checked",
+            f"server_check not_checked must round-trip into the IR, code={code} ir={ir!r} out={out!r}",
+        )
+
+
+def _calls(tree: ast.AST, name: str) -> bool:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == name:
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == name:
+            return True
+    return False
+
+
+def _assigned_literal(tree: ast.AST, name: str):
+    for node in tree.body if isinstance(tree, ast.Module) else []:
+        if not isinstance(node, ast.Assign):
+            continue
+        if any(isinstance(target, ast.Name) and target.id == name for target in node.targets):
+            return ast.literal_eval(node.value)
+    return None
+
+
+def _selftest_emit() -> None:
+    app_path = "/tmp/fixture-app-do-not-embed"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bad = root / "bad-script-path"
+        _prepare(bad, [_observe(), _act()], [_plan_step()])
+        meta = json.loads((bad / "author-meta.json").read_text(encoding="utf-8"))
+        meta["script_path"] = "replay_runtime.py"
+        _write_json(bad / "author-meta.json", meta)
+        _refuse_case(bad, "script_path replay_runtime.py")
+
+        nested = root / "nested-script-path"
+        _prepare(nested, [_observe(), _act()], [_plan_step()])
+        meta = json.loads((nested / "author-meta.json").read_text(encoding="utf-8"))
+        meta["script_path"] = "sub/flow.py"
+        _write_json(nested / "author-meta.json", meta)
+        _refuse_case(nested, "script_path with a separator")
+
+        emitted = root / "emitted"
+        _prepare(emitted, [_observe(), _act()], [_plan_step(precondition_query="floatingCreateButton")])
+        code, out = _invoke(["stamp", "--run-dir", str(emitted)])
+        script_path = emitted / "flow.py"
+        _expect(code == 0 and script_path.is_file(), f"stamp must write flow.py, code={code} out={out!r}")
+        source = script_path.read_text(encoding="utf-8")
+        _expect(app_path not in source and str(emitted) not in source, "the script must not embed the app path or the run folder")
+        _expect("failure-sources/run-" in source, "failure-source capture must name failure-sources/run-")
+        for banned in ("cookie", "session_blob", "logged_in"):
+            _expect(banned not in source, f"the script must not mention {banned}")
+        tree = ast.parse(source)
+        _expect(_calls(tree, "outcome_of") and _calls(tree, "docker_exec_sql"), "the script must call outcome_of and docker_exec_sql")
+        _expect(_assigned_literal(tree, "SETUP_STEPS") is not None and _assigned_literal(tree, "STEPS") is not None, "SETUP_STEPS and STEPS must be assigned")
+        _expect(
+            any(isinstance(node, ast.Constant) and node.value == "setup_steps" for node in ast.walk(tree)),
+            "the replay row must carry setup_steps",
+        )
+        forbidden_defs = {"outcome_of", "evidence_gaps", "redact", "classify_write"}
+        forbidden_imports = {"author_observe_act", "author_stamp"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                _expect(node.name not in forbidden_defs, f"the script must not define {node.name}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    _expect(alias.name.split(".")[0] not in forbidden_imports, f"forbidden import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                _expect(node.module.split(".")[0] not in forbidden_imports, f"forbidden import {node.module}")
+        guard_ifs = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If) and _calls(node, "guard_status"):
+                guard_ifs.append(node)
+        _expect(guard_ifs and all(node.orelse == [] for node in guard_ifs), "the emitted guard must call guard_status and have no else")
+        guard_def = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "guard_status")
+        module = ast.Module(body=[guard_def], type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace: dict = {}
+        exec(compile(module, "<guard>", "exec"), namespace)
+        _expect(namespace["guard_status"](False) == "fail" and namespace["guard_status"](True) != "fail", "guard_status(False) must be fail")
+        same_function = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            segment = ast.get_source_segment(source, node) or ""
+            if "SETUP_STEPS" in segment and "reset_script" in segment:
+                same_function = True
+        _expect(same_function, "setup steps must sit in the same function as the fresh install")
+
+
+def _selftest_lint() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "lint-run"
+        _prepare(run, [_observe(), _act()], [_plan_step(prose="tap create")])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"stamp before lint failed, code={code} out={out!r}")
+        script_path = run / "flow.py"
+        ir_path = run / "author-ir.json"
+        meta_path = run / "author-meta.json"
+        original_script = script_path.read_bytes()
+        original_ir = ir_path.read_bytes()
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 0, f"lint of a fresh stamp must exit 0, code={code} out={out!r}")
+
+        flipped = bytearray(original_script)
+        flipped[20] ^= 1
+        script_path.write_bytes(bytes(flipped))
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 2, f"a flipped script byte must make lint exit 2, code={code} out={out!r}")
+        script_path.write_bytes(original_script)
+
+        flipped_ir = bytearray(original_ir)
+        flipped_ir[20] ^= 1
+        ir_path.write_bytes(bytes(flipped_ir))
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 2, f"a flipped IR byte must make lint exit 2, code={code} out={out!r}")
+        ir_path.write_bytes(original_ir)
+
+        secret_script = original_script + b'\nNOTE = "password=hunter2"\n'
+        script_path.write_bytes(secret_script)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["script_sha256"] = hashlib.sha256(secret_script).hexdigest()
+        _write_json(meta_path, meta)
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 2, f"a secret-like literal must make lint exit 2, code={code} out={out!r}")
+        script_path.write_bytes(original_script)
+
+        helper_script = original_script + b"\nimport author_observe_act\n"
+        script_path.write_bytes(helper_script)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["script_sha256"] = hashlib.sha256(helper_script).hexdigest()
+        _write_json(meta_path, meta)
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 2, f"a forbidden import must make lint exit 2, code={code} out={out!r}")
+        script_path.write_bytes(original_script)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["script_sha256"] = hashlib.sha256(original_script).hexdigest()
+        _write_json(meta_path, meta)
+
+        renamed = original_script.replace(b"outcome_of", b"outcome_xx")
+        script_path.write_bytes(renamed)
+        meta["script_sha256"] = hashlib.sha256(renamed).hexdigest()
+        _write_json(meta_path, meta)
+        code, out = _invoke(["lint", "--run-dir", str(run)])
+        _expect(code == 2, f"a script that does not call outcome_of must make lint exit 2, code={code} out={out!r}")
+        script_path.write_bytes(original_script)
+        meta["script_sha256"] = hashlib.sha256(original_script).hexdigest()
+        _write_json(meta_path, meta)
+
+        plan = json.loads((run / "author-plan.json").read_text(encoding="utf-8"))
+        plan["steps"][0]["prose"] = "tap the create control"
+        _write_json(run / "author-plan.json", plan)
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        restamped = json.loads(meta_path.read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and restamped["script_sha256"] != hashlib.sha256(original_script).hexdigest()
+            and restamped["ir_sha256"] != hashlib.sha256(original_ir).hexdigest()
+            and restamped["script_sha256"] == hashlib.sha256(script_path.read_bytes()).hexdigest()
+            and restamped["ir_sha256"] == hashlib.sha256(ir_path.read_bytes()).hexdigest(),
+            f"a re-stamp must replace both hashes, code={code} out={out!r} meta={restamped!r}",
+        )
+        kept_script = script_path.read_bytes()
+        kept_ir = ir_path.read_bytes()
+        kept_hashes = (restamped["script_sha256"], restamped["ir_sha256"])
+        plan["steps"][0]["candidate_id"] = "c999"
+        _write_json(run / "author-plan.json", plan)
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        after = json.loads(meta_path.read_text(encoding="utf-8"))
+        _expect(
+            code == 2
+            and script_path.read_bytes() == kept_script
+            and ir_path.read_bytes() == kept_ir
+            and (after["script_sha256"], after["ir_sha256"]) == kept_hashes,
+            f"a failed re-stamp must leave the previous bytes, code={code} out={out!r}",
+        )
+
+
+def _selftest_profile() -> None:
+    repo = _git_root()
+    _expect(repo is not None, "the workspace checkout must be findable from this file")
+    probe = repo / "sa14-probe.json"
+    steps = [
+        {"authored_rung": "id", "candidate_id": "c2", "gesture": "tap", "prose": "open the form"},
+        {"authored_rung": "text", "candidate_id": "c4", "gesture": "type", "prose": "enter the name", "text_env": "SAMPLE_KEY"},
+    ]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steps_path = root / "steps.json"
+            _write_json(steps_path, steps)
+            code, out = _invoke([
+                "pin-login",
+                "--destination", str(probe),
+                "--tree-sha256", "a" * 64,
+                "--steps", str(steps_path),
+                "--subjects-root", str(root / "subjects"),
+            ])
+            _expect(code == 2 and not probe.exists(), f"a destination under the repo root must write nothing, code={code} out={out!r}")
+    finally:
+        if probe.exists():
+            probe.unlink()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        subjects = root / "subjects"
+        subjects.mkdir()
+        steps_path = root / "steps.json"
+        _write_json(steps_path, steps)
+        outside = root / "outside" / "profile.json"
+        code, out = _invoke([
+            "pin-login",
+            "--destination", str(outside),
+            "--tree-sha256", "a" * 64,
+            "--steps", str(steps_path),
+            "--subjects-root", str(subjects),
+        ])
+        _expect(code == 2 and not outside.exists(), f"a destination outside the subjects root must write nothing, code={code} out={out!r}")
+
+        secret_steps = root / "secret-steps.json"
+        _write_json(secret_steps, [{"gesture": "tap", "prose": "password=hunter2"}])
+        secret_dest = subjects / "secret.json"
+        code, out = _invoke([
+            "pin-login",
+            "--destination", str(secret_dest),
+            "--tree-sha256", "a" * 64,
+            "--steps", str(secret_steps),
+            "--subjects-root", str(subjects),
+        ])
+        _expect(code == 2 and not secret_dest.exists(), f"a secret-like step must write no profile, code={code} out={out!r}")
+
+        typed = root / "typed-steps.json"
+        _write_json(typed, [{"gesture": "type", "prose": "enter the name", "text": "hello"}])
+        typed_dest = subjects / "typed.json"
+        code, out = _invoke([
+            "pin-login",
+            "--destination", str(typed_dest),
+            "--tree-sha256", "a" * 64,
+            "--steps", str(typed),
+            "--subjects-root", str(subjects),
+        ])
+        _expect(code == 2 and not typed_dest.exists(), f"a type step without text_env must write no profile, code={code} out={out!r}")
+
+        dest = subjects / "login.json"
+        code, out = _invoke([
+            "pin-login",
+            "--destination", str(dest),
+            "--tree-sha256", "a" * 64,
+            "--steps", str(steps_path),
+            "--subjects-root", str(subjects),
+        ])
+        profile = json.loads(dest.read_text(encoding="utf-8"))
+        bundle = hashlib.sha256((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes()).hexdigest()
+        _expect(
+            code == 0
+            and profile["runtime_sha256"] == bundle
+            and profile["tree_sha256"] == "a" * 64
+            and profile["steps"] == steps
+            and profile["ir_sha256"] == hashlib.sha256(canonical_bytes(steps)).hexdigest()
+            and "password=hunter2" not in dest.read_text(encoding="utf-8"),
+            f"pin-login must record the steps hash and the bundle runtime, code={code} out={out!r} profile={profile!r}",
+        )
+
+        run = root / "profile-hit"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run), "--profile", str(dest)])
+        script = (run / "flow.py").read_text(encoding="utf-8")
+        tree = ast.parse(script)
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and len(_assigned_literal(tree, "SETUP_STEPS")) == len(steps)
+            and len(_assigned_literal(tree, "STEPS")) == 1
+            and meta["login_profile_sha256"] == hashlib.sha256(dest.read_bytes()).hexdigest()
+            and profile["ir_sha256"] != meta["login_profile_sha256"],
+            f"a matching profile must expand setup steps, code={code} out={out!r} meta={meta!r}",
+        )
+
+        broken_runtime = json.loads(dest.read_text(encoding="utf-8"))
+        broken_runtime["runtime_sha256"] = "0" * 64
+        runtime_path = subjects / "broken-runtime.json"
+        runtime_path.write_bytes(canonical_bytes(broken_runtime))
+        runtime_run = root / "broken-runtime"
+        _prepare(runtime_run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(runtime_run), "--profile", str(runtime_path)])
+        payload = _one_object(out)
+        _expect(
+            code == 2
+            and str(payload.get("reason", "")).startswith("login_profile_miss:")
+            and not (runtime_run / "flow.py").exists(),
+            f"a broken runtime_sha256 must be login_profile_miss, code={code} out={out!r}",
+        )
+
+        broken_steps = json.loads(dest.read_text(encoding="utf-8"))
+        broken_steps["ir_sha256"] = "0" * 64
+        steps_path = subjects / "broken-steps.json"
+        steps_path.write_bytes(canonical_bytes(broken_steps))
+        steps_run = root / "broken-steps"
+        _prepare(steps_run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(steps_run), "--profile", str(steps_path)])
+        payload = _one_object(out)
+        _expect(
+            code == 2
+            and str(payload.get("reason", "")).startswith("login_profile_miss:")
+            and not (steps_run / "flow.py").exists(),
+            f"a broken steps hash must be login_profile_miss, code={code} out={out!r}",
+        )
+
+        flipped = json.loads(dest.read_text(encoding="utf-8"))
+        flipped["tree_sha256"] = "b" * 64
+        flipped_path = subjects / "flipped.json"
+        _write_json(flipped_path, flipped)
+        missed = root / "profile-miss"
+        _prepare(missed, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(missed), "--profile", str(flipped_path)])
+        payload = _one_object(out)
+        _expect(
+            code == 2
+            and str(payload.get("reason", "")).startswith("login_profile_miss:")
+            and not (missed / "flow.py").exists(),
+            f"a flipped tree hash must be login_profile_miss and write no script, code={code} out={out!r}",
+        )
+
+        plain = root / "no-profile"
+        _prepare(plain, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        plain_meta = json.loads((plain / "author-meta.json").read_text(encoding="utf-8"))
+        plain_tree = ast.parse((plain / "flow.py").read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and plain_meta["login_profile_sha256"] is None
+            and len(_assigned_literal(plain_tree, "STEPS")) == 1,
+            f"omitting the profile must leave login_profile_sha256 null, code={code} out={out!r} meta={plain_meta!r}",
+        )
+
+
+def _selftest_substitution() -> None:
+    """A setup string that contains the steps token must survive as data.
+
+    The old chained replace rewrote that token inside the setup literal, so the
+    emitted module was not the IR and could replace a previously valid script.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "token-run"
+        _prepare(run, [_observe(), _act()], [_plan_step(prose="tap create")])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"the first stamp must write a parsable script, code={code} out={out!r}")
+        good = (run / "flow.py").read_bytes()
+        ast.parse(good.decode("utf-8"))
+        token = "__LDATM_STEPS__"
+        profile_steps = [
+            {
+                "authored_rung": "id",
+                "candidate_id": "c2",
+                "gesture": "tap",
+                "prose": f"keep {token} literal",
+            }
+        ]
+        bundle = Path(__file__).resolve().parent / "replay_runtime.py"
+        profile = {
+            "ir_sha256": hashlib.sha256(canonical_bytes(profile_steps)).hexdigest(),
+            "runtime_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+            "steps": profile_steps,
+            "tree_sha256": "a" * 64,
+        }
+        profile_path = root / "profile.json"
+        profile_path.write_bytes(canonical_bytes(profile))
+        code, out = _invoke(["stamp", "--run-dir", str(run), "--profile", str(profile_path)])
+        script_path = run / "flow.py"
+        script = script_path.read_text(encoding="utf-8")
+        tree = ast.parse(script)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and _assigned_literal(tree, "SETUP_STEPS") == ir["setup_steps"] == profile_steps
+            and _assigned_literal(tree, "STEPS") == ir["steps"]
+            and token in _assigned_literal(tree, "SETUP_STEPS")[0]["prose"],
+            f"SETUP_STEPS and STEPS must equal the IR, code={code} out={out!r}",
+        )
+        _expect(
+            script_path.read_bytes() != good and ast.parse(script_path.read_text(encoding="utf-8")) is not None,
+            "a token in setup must not replace a good script with an unparsable module",
+        )
+
+        lint_run = root / "lint-assignments"
+        _prepare(lint_run, [_observe(), _act()], [_plan_step(prose="tap create")])
+        code, out = _invoke(["stamp", "--run-dir", str(lint_run)])
+        _expect(code == 0, f"stamp before the assignment lint failed, code={code} out={out!r}")
+        script_path = lint_run / "flow.py"
+        meta_path = lint_run / "author-meta.json"
+        source = script_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        rewritten = source.replace(repr(_assigned_literal(tree, "STEPS")), repr([{"prose": "hand edit"}]), 1)
+        script_path.write_text(rewritten, encoding="utf-8")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["script_sha256"] = hashlib.sha256(script_path.read_bytes()).hexdigest()
+        _write_json(meta_path, meta)
+        code, out = _invoke(["lint", "--run-dir", str(lint_run)])
+        _expect(
+            code == 2 and ast.parse(rewritten) is not None,
+            f"lint must reject a script whose assignments are not the IR, code={code} out={out!r}",
+        )
+
+
+class _GestureElement:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.clicked = False
+        self.keys = None
+
+    def click(self) -> None:
+        self.clicked = True
+
+    def send_keys(self, text) -> None:
+        self.keys = text
+
+
+class _GestureDriver:
+    def __init__(self, elements) -> None:
+        self._elements = elements
+        self.finds: list[tuple[str, str]] = []
+        self.scripts: list[tuple] = []
+
+    def find_element(self, by, value):
+        self.finds.append((by, value))
+        found = self._elements(by, value) if callable(self._elements) else list(self._elements)
+        if len(found) != 1:
+            raise LookupError(value)
+        return found[0]
+
+    def find_elements(self, by, value):
+        self.finds.append((by, value))
+        found = self._elements(by, value) if callable(self._elements) else list(self._elements)
+        return list(found)
+
+    def execute_script(self, script, payload):
+        self.scripts.append((script, payload))
+
+
+def _load_emitted(script_path: Path, runtime):
+    import types
+
+    saved = {name: sys.modules.get(name) for name in ("appium", "appium.webdriver", "appium.options", "appium.options.ios", "replay_runtime")}
+    appium = types.ModuleType("appium")
+    webdriver_mod = types.ModuleType("appium.webdriver")
+    options_mod = types.ModuleType("appium.options")
+    ios_mod = types.ModuleType("appium.options.ios")
+
+    class XCUITestOptions:
+        pass
+
+    ios_mod.XCUITestOptions = XCUITestOptions
+    appium.webdriver = webdriver_mod
+    sys.modules["appium"] = appium
+    sys.modules["appium.webdriver"] = webdriver_mod
+    sys.modules["appium.options"] = options_mod
+    sys.modules["appium.options.ios"] = ios_mod
+    sys.modules["replay_runtime"] = runtime
+    namespace = {"__name__": "emitted_flow", "__file__": str(script_path)}
+    try:
+        exec(compile(script_path.read_text(encoding="utf-8"), str(script_path), "exec"), namespace)
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+    return namespace
+
+
+def _selftest_gestures() -> None:
+    """Execute the emitted gesture branches. Parsing the AST is not enough."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "gestures"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"gesture fixture must stamp, code={code} out={out!r}")
+        import replay_runtime as real_runtime
+
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        perform = namespace["perform_step"]
+        element = _GestureElement("create")
+        intake = {"credentials": {"env_path": str(run / "missing.env")}}
+
+        text_driver = _GestureDriver(lambda _by, _value: [element])
+        text_record = perform(
+            {
+                "authored_rung": "text",
+                "gesture": "tap",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {"kind": "text", "text": "Create"},
+            },
+            intake,
+            text_driver,
+        )
+        text_query = text_driver.finds[0][1] if text_driver.finds else ""
+        _expect(
+            element.clicked
+            and text_record.get("missed") is not True
+            and text_record.get("amber") is False
+            and text_query != "Create"
+            and 'label == "Create"' in text_query,
+            f"text must tap a quoted label predicate, finds={text_driver.finds!r} record={text_record!r}",
+        )
+
+        structural = _GestureDriver(lambda _by, _value: [element])
+        element.clicked = False
+        structural_record = perform(
+            {
+                "authored_rung": "structural",
+                "gesture": "tap",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {
+                    "kind": "structural",
+                    "parent_id": "PhotosGrid",
+                    "parent_type": "XCUIElementTypeCollectionView",
+                    "child_type": "XCUIElementTypeImage",
+                    "index": 0,
+                },
+            },
+            intake,
+            structural,
+        )
+        chain = structural.finds[0][1] if structural.finds else ""
+        _expect(
+            element.clicked
+            and structural_record.get("missed") is not True
+            and "PhotosGrid" in chain
+            and "XCUIElementTypeCollectionView" in chain
+            and "XCUIElementTypeImage" in chain
+            and "[1]" in chain,
+            f"structural must use parent, type, and index, finds={structural.finds!r}",
+        )
+
+        offset = _GestureDriver(lambda _by, _value: [])
+        offset_record = perform(
+            {
+                "authored_rung": "offset+under-tap",
+                "gesture": "tap",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {"kind": "offset+under-tap", "bounds": {"x": 10, "y": 20, "width": 30, "height": 40}},
+            },
+            intake,
+            offset,
+        )
+        _expect(
+            offset.scripts == [("mobile: tap", {"x": 25, "y": 40})]
+            and offset_record.get("missed") is not True
+            and offset_record.get("amber") is real_runtime.weaker("offset+under-tap", "offset+under-tap"),
+            f"offset must tap the bounds center, scripts={offset.scripts!r} record={offset_record!r}",
+        )
+
+        vision = _GestureDriver(lambda _by, _value: [])
+        vision_record = perform(
+            {
+                "authored_rung": "vision_crop",
+                "gesture": "tap",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {"kind": "vision_crop", "path": "crop.png"},
+            },
+            intake,
+            vision,
+        )
+        _expect(
+            vision_record.get("missed") is True and vision.scripts == [],
+            f"vision geometry is not in the payload, so the gesture must not report success, record={vision_record!r}",
+        )
+
+        scrolled = _GestureElement("row")
+        scroll = _GestureDriver(lambda _by, _value: [scrolled])
+        scroll_record = perform(
+            {
+                "authored_rung": "id",
+                "gesture": "scroll",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {"kind": "id", "node_id": "PhotosGrid"},
+            },
+            intake,
+            scroll,
+        )
+        _expect(
+            scroll_record.get("missed") is True and scrolled.clicked is False,
+            f"scroll has no stored delta, so it must not report a successful gesture, record={scroll_record!r}",
+        )
+
+        polls = {"count": 0}
+
+        def _polled(_by, _value):
+            polls["count"] += 1
+            return [element]
+
+        element.clicked = False
+        poll_driver = _GestureDriver(_polled)
+        poll_record = perform(
+            {
+                "authored_rung": "id",
+                "gesture": "tap",
+                "min_polls": 2,
+                "deadline_s": 5,
+                "selector": {"kind": "id", "node_id": "floatingCreateButton"},
+            },
+            intake,
+            poll_driver,
+        )
+        _expect(
+            polls["count"] >= 2 and element.clicked and poll_record.get("missed") is not True,
+            f"min_polls must be read before the tap, polls={polls['count']} record={poll_record!r}",
+        )
+
+        missed = _GestureDriver(lambda _by, _value: [])
+        missed_record = perform(
+            {
+                "authored_rung": "id",
+                "gesture": "tap",
+                "min_polls": 1,
+                "deadline_s": 0,
+                "selector": {"kind": "id", "node_id": "floatingCreateButton"},
+            },
+            intake,
+            missed,
+        )
+        _expect(
+            missed_record.get("missed") is True,
+            f"a missed find must not look like a successful gesture, record={missed_record!r}",
+        )
+
+
+def _selftest_query_guard() -> None:
+    """The precondition guard matches a row on the current page, not a substring."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "guard"
+        _prepare(
+            run,
+            [_observe(), _act()],
+            [_plan_step(precondition_query="floatingCreateButton")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"guard fixture must stamp, code={code} out={out!r}")
+        import replay_runtime as real_runtime
+
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        present = namespace["query_present"]
+        rows = candidate_table(STUDIO_FIXTURE_XML)["candidates"]
+        _expect(
+            present(STUDIO_FIXTURE_XML, rows[0]["candidate_id"]) is True
+            and present(STUDIO_FIXTURE_XML, "floatingCreateButton") is True
+            and present(STUDIO_FIXTURE_XML, "Create") is True
+            and present(STUDIO_FIXTURE_XML, "floating") is False,
+            "a query must be a row identity, not a substring of the page XML",
+        )
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(run / "intake.json", intake)
+        element = _GestureElement("create")
+        events = []
+
+        class _PageDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                events.append("page")
+                return STUDIO_FIXTURE_XML
+
+            def find_elements(self, by, value):
+                events.append("find")
+                self.finds.append((by, value))
+                return [element]
+
+        namespace["build_driver"] = lambda _intake: _PageDriver(lambda _by, _value: [element])
+        namespace["replay_once"](1)
+        _expect(
+            events[:2] == ["page", "find"],
+            f"the guard must read the current page before the gesture, events={events!r}",
+        )
+
+
+class _RecordingRuntime:
+    def __init__(self, result) -> None:
+        import replay_runtime as real_runtime
+
+        self._real = real_runtime
+        self.sql = []
+        self.result = result
+        self.evidence = None
+        self.steps = None
+
+    def docker_exec_sql(self, *args, **kwargs):
+        self.sql.append(args)
+        return self.result
+
+    def honest(self, value, checked):
+        return self._real.honest(value, checked)
+
+    def weaker(self, *args, **kwargs):
+        return self._real.weaker(*args, **kwargs)
+
+    def outcome_of(self, records, evidence, steps=None, review=None, verify_token=None):
+        self.evidence = evidence
+        self.steps = steps
+        return self._real.outcome_of(records, evidence, steps=steps, review=review, verify_token=verify_token)
+
+    def evidence_gaps(self, records, evidence):
+        return self._real.evidence_gaps(records, evidence)
+
+    def classify_write(self, evidence):
+        return self._real.classify_write(evidence)
+
+    def redact(self, text, secrets, basic_pairs=None):
+        return self._real.redact(text, secrets, basic_pairs=basic_pairs)
+
+
+def _selftest_write_claim() -> None:
+    """A write claim is visible to outcome_of and post_created comes from the server."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "write"
+        _prepare(
+            run,
+            [_observe(), _act(finished_query="floatingCreateButton", write_claim=True, server_check="select 1")],
+            [_plan_step(finished_query="floatingCreateButton", write_claim=True, server_check="select 1")],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"write fixture must stamp, code={code} out={out!r}")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(run / "intake.json", intake)
+        created = type("SqlResult", (), {"returncode": 0, "stdout": "1\n"})()
+        runtime = _RecordingRuntime(created)
+        namespace = _load_emitted(run / "flow.py", runtime)
+        element = _GestureElement("create")
+
+        class _PageDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                return STUDIO_FIXTURE_XML
+
+            def find_elements(self, by, value):
+                self.finds.append((by, value))
+                return [element]
+
+        namespace["build_driver"] = lambda _intake: _PageDriver(lambda _by, _value: [element])
+        result, cause, _row = namespace["replay_once"](1)
+        wrote = [step for step in (runtime.steps or []) if step.get("kind") == "write"]
+        _expect(
+            result == "pass"
+            and cause is None
+            and len(runtime.sql) == 1
+            and runtime.evidence.get("post_created") is True
+            and len(wrote) == 1,
+            f"a server row must be a true post_created on a write the oracle can see, result={result!r} cause={cause!r} sql={runtime.sql!r} evidence={runtime.evidence!r} steps={runtime.steps!r}",
+        )
+
+        runtime.sql.clear()
+        runtime.result = type("SqlResult", (), {"returncode": 0, "stdout": ""})()
+        absent = {"post_created": None, "terminal_signal_defined": False, "success_signal_observed": False}
+        namespace["note_evidence"](
+            {"write_claim": True, "server_check": "not_checked"},
+            absent,
+            STUDIO_FIXTURE_XML,
+            intake,
+        )
+        _expect(
+            runtime.sql == [] and absent.get("post_created") is None,
+            f"not_checked must skip the database and stay unevaluated, evidence={absent!r} sql={runtime.sql!r}",
+        )
+
+
+def _selftest_collection() -> None:
+    """A collection claim feeds outcome_of the image-cell count inside the block."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "collection"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"collection fixture must stamp, code={code} out={out!r}")
+        import replay_runtime as real_runtime
+
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        evidence = {
+            "terminal_signal_defined": False,
+            "success_signal_observed": False,
+            "post_created": None,
+            "session_crash": False,
+        }
+        namespace["note_evidence"](
+            {
+                "finished_query": "floatingCreateButton",
+                "expected_count": 4,
+                "end_state_block_query": "PhotosGrid",
+            },
+            evidence,
+            STUDIO_FIXTURE_XML,
+            {},
+        )
+        record = [{"authored_rung": "id", "resolving_rung": "id", "amber": False}]
+        result, cause = real_runtime.outcome_of(record, evidence, steps=[])
+        _expect(
+            evidence.get("end_state_block_present") is True
+            and evidence.get("end_state_image_cells") == 4
+            and result == "pass"
+            and cause is None,
+            f"four visible image cells inside PhotosGrid must pass, evidence={evidence!r} result={result!r} cause={cause!r}",
+        )
+        short = dict(evidence, expected_count=5)
+        short_result, _short_cause = real_runtime.outcome_of(record, short, steps=[])
+        _expect(short_result == "fail", f"more cells than the page holds must fail, result={short_result!r}")
+
+
+def _selftest_sticky_signal() -> None:
+    """An earlier absent terminal signal stays failed when a later query is present."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "sticky"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"sticky fixture must stamp, code={code} out={out!r}")
+        import replay_runtime as real_runtime
+
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        evidence = {
+            "terminal_signal_defined": False,
+            "success_signal_observed": False,
+            "post_created": None,
+            "session_crash": False,
+        }
+        namespace["note_evidence"]({"finished_query": "no-such-row"}, evidence, STUDIO_FIXTURE_XML, {})
+        namespace["note_evidence"]({"finished_query": "floatingCreateButton"}, evidence, STUDIO_FIXTURE_XML, {})
+        record = [{"authored_rung": "id", "resolving_rung": "id", "amber": False}]
+        result, cause = real_runtime.outcome_of(record, evidence, steps=[])
+        _expect(
+            evidence.get("success_signal_observed") is False and result == "fail",
+            f"a later finished query must not clear an earlier miss, evidence={evidence!r} result={result!r} cause={cause!r}",
+        )
+
+
+def _selftest_query_fields() -> None:
+    """Every query the spec names must be a row when either side sets it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        finished = root / "finished-off-row"
+        _prepare(finished, [_observe(), _act()], [_plan_step(finished_query="no-such-row")])
+        _refuse_case(finished, "finished_query off the observe")
+        progress = root / "progress-off-row"
+        _prepare(progress, [_observe(), _act()], [_plan_step(in_progress_query="no-such-row")])
+        _refuse_case(progress, "in_progress_query off the observe")
+        block = root / "block-off-row"
+        _prepare(block, [_observe(), _act()], [_plan_step(end_state_block_query="no-such-row")])
+        _refuse_case(block, "end_state_block_query off the observe")
+
+
+def _selftest_indexes() -> None:
+    """Plan and act indexes are one-to-one. A non-scalar index is a refusal, not a traceback."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dup_plan = root / "dup-plan"
+        _prepare(dup_plan, [_observe(), _act()], [_plan_step(), _plan_step(prose="again")])
+        _refuse_case(dup_plan, "duplicate plan step_index")
+        dup_act = root / "dup-act"
+        _prepare(dup_act, [_observe(), _act(), _act()], [_plan_step()])
+        _refuse_case(dup_act, "duplicate act step_index")
+        bad = root / "bad-index"
+        _prepare(bad, [_observe(), _act(step_index={"n": 1})], [_plan_step(step_index={"n": 1})])
+        before = _snapshot(bad)
+        code, out = _invoke(["stamp", "--run-dir", str(bad)])
+        payload = _one_object(out)
+        _expect(
+            code == 2 and payload.get("result") == "refused" and _snapshot(bad) == before and not (bad / "flow.py").exists(),
+            f"a non-scalar step_index must exit 2 with one JSON object, code={code} out={out!r}",
+        )
+
+
+def _selftest_profile_type() -> None:
+    """A hash-valid profile whose type step carries text is the same refusal as pin-login."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "typed-profile"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        steps = [{"authored_rung": "text", "candidate_id": "c4", "gesture": "type", "prose": "enter the name", "text": "hunter2"}]
+        bundle = Path(__file__).resolve().parent / "replay_runtime.py"
+        profile = {
+            "ir_sha256": hashlib.sha256(canonical_bytes(steps)).hexdigest(),
+            "runtime_sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+            "steps": steps,
+            "tree_sha256": "a" * 64,
+        }
+        profile_path = root / "typed.json"
+        profile_path.write_bytes(canonical_bytes(profile))
+        before = _snapshot(run)
+        code, out = _invoke(["stamp", "--run-dir", str(run), "--profile", str(profile_path)])
+        payload = _one_object(out)
+        _expect(
+            code == 2
+            and str(payload.get("reason", "")).startswith("login_profile_miss:")
+            and _snapshot(run) == before
+            and not (run / "flow.py").exists(),
+            f"a type step with text must refuse before a script is written, code={code} out={out!r}",
+        )
+
+
+def _selftest_redact_log() -> None:
+    """The replay log line is redact's return value, not the unredacted dump."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "redact"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"redact fixture must stamp, code={code} out={out!r}")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(run / "intake.json", intake)
+        runtime = _RecordingRuntime(type("SqlResult", (), {"returncode": 0, "stdout": ""})())
+
+        def _redact(text, secrets, basic_pairs=None):
+            return "REDACTED:" + text
+
+        runtime.redact = _redact
+        namespace = _load_emitted(run / "flow.py", runtime)
+        element = _GestureElement("create")
+
+        class _PageDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                return STUDIO_FIXTURE_XML
+
+            def find_elements(self, by, value):
+                self.finds.append((by, value))
+                return [element]
+
+        namespace["build_driver"] = lambda _intake: _PageDriver(lambda _by, _value: [element])
+        namespace["main"](["--runs", "1"])
+        log = (run / "replay-log.jsonl").read_text(encoding="utf-8")
+        _expect(
+            log.startswith("REDACTED:") and log.endswith("\n"),
+            f"the log line must be the redacted value, log={log!r}",
+        )
+
+
+def _selftest_script_case() -> None:
+    """A case-variant of replay_runtime.py must not overwrite the vendored runtime."""
+    _expect(
+        _script_name({"script_path": "Replay_Runtime.py"}) is None,
+        "Replay_Runtime.py must be refused on a case-insensitive volume",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "case"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        marker = b"runtime-marker\n"
+        (run / "replay_runtime.py").write_bytes(marker)
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        meta["script_path"] = "Replay_Runtime.py"
+        _write_json(run / "author-meta.json", meta)
+        before = _snapshot(run)
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        payload = _one_object(out)
+        _expect(
+            code == 2
+            and payload.get("result") == "refused"
+            and (run / "replay_runtime.py").read_bytes() == marker
+            and _snapshot(run) == before,
+            f"a case-variant script name must leave replay_runtime.py unchanged, code={code} out={out!r}",
+        )
+
+
+def _selftest_failure_source() -> None:
+    """Save the page at the first failing step. A dead session is session_crash; a miss is not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "capture"
+        _prepare(
+            run,
+            [_observe(1), _act(1, min_polls=1, deadline_s=0), _observe(2), _act(2, min_polls=1, deadline_s=0)],
+            [_plan_step(1), _plan_step(2)],
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"capture fixture must stamp, code={code} out={out!r}")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(run / "intake.json", intake)
+        import replay_runtime as real_runtime
+
+        pages = ["PAGE-1", "PAGE-FAIL", "PAGE-3", "PAGE-4", "PAGE-LAST"]
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        element = _GestureElement("create")
+        finds = {"n": 0}
+
+        class _SeqDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                return pages.pop(0)
+
+            def find_elements(self, by, value):
+                self.finds.append((by, value))
+                finds["n"] += 1
+                if finds["n"] == 1:
+                    return []
+                return [element]
+
+        namespace["build_driver"] = lambda _intake: _SeqDriver(lambda _by, _value: [])
+        namespace["replay_once"](1)
+        saved = (run / "failure-sources" / "run-1.xml").read_text(encoding="utf-8")
+        _expect(saved == "PAGE-FAIL", f"the failure source must be the first failing step, saved={saved!r} left={pages!r}")
+
+        crash_run = root / "crash"
+        _prepare(crash_run, [_observe(), _act(min_polls=1, deadline_s=0)], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(crash_run)])
+        _expect(code == 0, f"crash fixture must stamp, code={code} out={out!r}")
+        intake = json.loads((crash_run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(crash_run / "intake.json", intake)
+
+        class InvalidSessionIdException(Exception):
+            pass
+
+        class NoSuchElementException(Exception):
+            pass
+
+        crash_ns = _load_emitted(crash_run / "flow.py", real_runtime)
+
+        class _DeadDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                raise InvalidSessionIdException("session gone")
+
+        crash_ns["build_driver"] = lambda _intake: _DeadDriver(lambda _by, _value: [])
+        result, cause, row = crash_ns["replay_once"](1)
+        _expect(
+            result == "fail" and cause == "session_crash" and row["failure_source_path"] is None,
+            f"a dead session must be session_crash with no failure source, result={result!r} cause={cause!r} row={row!r}",
+        )
+
+        miss_ns = _load_emitted(crash_run / "flow.py", real_runtime)
+
+        class _MissDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                return STUDIO_FIXTURE_XML
+
+            def find_elements(self, by, value):
+                raise NoSuchElementException(value)
+
+        miss_ns["build_driver"] = lambda _intake: _MissDriver(lambda _by, _value: [])
+        result, cause, row = miss_ns["replay_once"](1)
+        _expect(
+            cause != "session_crash" and result == "fail",
+            f"a locator miss must not be a session crash, result={result!r} cause={cause!r}",
+        )
+
+
+def selftest() -> int:
+    _selftest_substitution()
+    _selftest_gestures()
+    _selftest_query_guard()
+    _selftest_write_claim()
+    _selftest_collection()
+    _selftest_sticky_signal()
+    _selftest_query_fields()
+    _selftest_indexes()
+    _selftest_profile_type()
+    _selftest_redact_log()
+    _selftest_script_case()
+    _selftest_failure_source()
+    _selftest_refusals()
+    _selftest_accept()
+    _selftest_emit()
+    _selftest_lint()
+    _selftest_profile()
+    print("selftest: PASS (author_stamp refusals, accept, emit, lint, profile)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
