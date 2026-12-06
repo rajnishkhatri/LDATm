@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Axial coding form</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #2f5d8a; --ok: #2e7d4f; --warn: #a86b00; --bad: #b3261e; --draft: #8a8a84;
+    --chip: #efeee9; --pin: #6b3fa0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181a; --panel: #222225; --ink: #ecebe6; --muted: #a3a29c; --line: #38383c;
+      --accent: #8ab4e0; --ok: #7cc79a; --warn: #e0b35a; --bad: #f08a80; --draft: #9a9a94; --chip: #2d2d31; --pin: #c3a3ea; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  .topbar { position: sticky; top: 0; z-index: 5; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 18px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .savechip { padding: 3px 10px; border-radius: 999px; font-size: 12.5px; border: 1px solid var(--line); background: var(--chip); }
+  .savechip.ok { color: var(--ok); } .savechip.bad { color: var(--bad); border-color: var(--bad); } .savechip.busy { color: var(--warn); }
+  .spacer { flex: 1; }
+  nav { display: flex; gap: 4px; padding: 8px 18px 0; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  nav button { border: 1px solid var(--line); border-bottom: none; background: var(--chip); color: var(--ink); padding: 7px 14px; border-radius: 8px 8px 0 0; cursor: pointer; font: inherit; }
+  nav button[aria-selected="true"] { background: var(--bg); font-weight: 600; }
+  main { padding: 16px 18px 60px; }
+  section[hidden] { display: none; }
+  .intro { color: var(--muted); max-width: 980px; margin: 0 0 14px; }
+  button.act { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button.act:hover:not(:disabled) { border-color: var(--accent); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  @media (prefers-color-scheme: dark) { button.primary { color: #111; } }
+  select, input[type=text], textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  textarea { width: 100%; min-height: 44px; resize: vertical; }
+  input[type=text] { width: 100%; }
+  .badge { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+  .badge.pin { color: var(--pin); border-color: var(--pin); }
+  .badge.host { font-style: italic; }
+  .badge.cls-specification { color: var(--accent); border-color: var(--accent); }
+  .badge.cls-generalization { color: var(--warn); border-color: var(--warn); }
+  .badge.unsorted { color: var(--bad); border-color: var(--bad); }
+  .badge.draft { border-style: dashed; color: var(--draft); }
+  .badge.checked { color: var(--ok); border-color: var(--ok); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  /* board */
+  .board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
+  .col { flex: 0 0 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; max-height: calc(100vh - 170px); }
+  .col-head { padding: 10px 12px; border-bottom: 1px solid var(--line); border-top: 4px solid var(--rowc, var(--muted)); border-radius: 10px 10px 0 0; }
+  .col-head .id { font-weight: 700; margin-right: 6px; }
+  .col-head .name { font-weight: 600; }
+  .col-head .def { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .col-body { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .col-count { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 9px; background: var(--bg); }
+  .card.draft { border-style: dashed; }
+  .card .top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+  .card .k { font-weight: 700; }
+  .card .tid { color: var(--muted); font-size: 11.5px; word-break: break-all; }
+  .note { white-space: pre-wrap; margin: 4px 0; }
+  .note .lbl { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .stages { color: var(--muted); font-size: 12px; }
+  .card .ctl { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; align-items: center; }
+  .empty { color: var(--muted); font-style: italic; padding: 6px; }
+  /* rail (D4) */
+  .rail { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+  .rail button.step { border: 1px solid var(--line); background: var(--chip); color: var(--ink); border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; font-size: 12.5px; }
+  .rail button.step[aria-current="true"] { border-color: var(--accent); font-weight: 600; }
+  .rail .arrow { color: var(--muted); font-size: 12px; }
+  .rail .step .n { color: var(--muted); font-weight: 400; }
+  /* quiet cards (D1) */
+  .card .head { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+  .card .head:focus-visible { outline: 2px solid var(--accent); }
+  .card .head .ex { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .head .st { font-size: 11.5px; white-space: nowrap; color: var(--draft); }
+  .card .body { display: none; margin-top: 6px; }
+  .card.open .body { display: block; }
+  .card.settled { opacity: .72; }
+  .card.settled .head .st { color: var(--ok); }
+  /* grid */
+  .gridwrap { overflow: auto; max-height: calc(100vh - 230px); border: 1px solid var(--line); border-radius: 8px; }
+  table.grid { border-collapse: separate; border-spacing: 0; background: var(--panel); }
+  table.grid thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+  table.grid tr:last-child td { border-bottom: none; }
+  table.grid th, table.grid td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; text-align: left; }
+  table.grid th.f { text-align: center; border-top: 4px solid var(--rowc, var(--muted)); min-width: 86px; }
+  table.grid td.cell { text-align: center; white-space: nowrap; }
+  table.grid td.notes { max-width: 420px; font-size: 12.5px; }
+  .mk { font: inherit; width: 30px; padding: 2px 0; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+  .mk:first-child { border-radius: 6px 0 0 6px; } .mk:last-child { border-radius: 0 6px 6px 0; border-left: none; }
+  .mk.on.draft { border: 1.5px dashed var(--draft); color: var(--ink); font-style: italic; }
+  .mk.on.checked { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 700; }
+  .mk.on.checked.zero { background: var(--muted); border-color: var(--muted); }
+  .cellnote { display: block; font-size: 10.5px; color: var(--muted); }
+  tr.pass td { opacity: .85; }
+  .progress { margin: 0 0 10px; }
+  /* rows */
+  .rowcard { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--rowc, var(--muted)); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; max-width: 1000px; }
+  .rowcard h3 { margin: 0 0 8px; font-size: 15px; }
+  .field { margin: 6px 0; } .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+  .classes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0; }
+  .classopt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: block; }
+  .classopt.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .classopt .t { font-weight: 600; } .classopt .r { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .classopt .r b { color: var(--draft); font-weight: 600; font-size: 11px; letter-spacing: .05em; }
+  .owner { color: var(--muted); font-size: 12.5px; }
+  .state-line { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; }
+  .logged { color: var(--ok); font-size: 12.5px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; max-width: 900px; margin-bottom: 14px; }
+  .box ul { margin: 6px 0 0 18px; padding: 0; }
+  .guide { max-width: 920px; }
+  .guide h2 { font-size: 18px; margin: 4px 0 6px; }
+  .guide h3 { font-size: 15px; margin: 22px 0 6px; padding-top: 10px; border-top: 1px solid var(--line); scroll-margin-top: 150px; }
+  .guide p, .guide li { max-width: 860px; }
+  .guide ul, .guide ol { margin: 6px 0 0 20px; padding: 0; }
+  .guide li { margin: 4px 0; }
+  .guide .src { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .guide table { border-collapse: collapse; margin: 8px 0; background: var(--panel); }
+  .guide th, .guide td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  .guide .q { border-left: 4px solid var(--accent); background: var(--panel); padding: 8px 12px; margin: 8px 0; border-radius: 0 8px 8px 0; }
+  .guide .toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  .guide .toc a { font-size: 12.5px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; background: var(--panel); }
+  .guide .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
+  details.hints { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 0 0 12px; max-width: 980px; }
+  details.hints summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+  details.hints ul { margin: 6px 0 4px 18px; padding: 0; }
+  details.hints li { margin: 3px 0; }
+  .toast { position: fixed; right: 16px; bottom: 16px; max-width: 460px; background: var(--panel); border: 1px solid var(--bad); color: var(--ink); border-radius: 8px; padding: 10px 12px; box-shadow: 0 4px 18px rgba(0,0,0,.15); z-index: 10; white-space: pre-wrap; }
+  .toast[hidden] { display: none; }
+  /* two tabs (AC-N11) */
+  .tabnotice { background: var(--chip); color: var(--warn); border-bottom: 1px solid var(--warn); padding: 6px 18px; font-size: 13px; font-weight: 600; }
+  .tabnotice[hidden] { display: none; }
+  /* draft groups (AC-X14) */
+  .gcard { background: var(--panel); border: 1px dashed var(--draft); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; max-width: 1000px; }
+  .gcard.decided { border-style: solid; border-color: var(--line); }
+  .gcard.recorded { opacity: .78; }
+  .gcard .head { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+  .gcard .head:focus-visible { outline: 2px solid var(--accent); }
+  .gcard .head .ex { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .gcard .head .st { font-size: 12px; white-space: nowrap; color: var(--draft); }
+  .gcard.decided .head .st { color: var(--ok); }
+  .gcard .body { display: none; margin-top: 8px; }
+  .gcard.open .body { display: block; }
+  .gcard .member { border-top: 1px solid var(--line); padding: 6px 0; }
+  .gcard .modes { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 6px; }
+  .gcard .modes button[aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+  .gcard .pick { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .gcard .pick label { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gcard .part { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="topbar">
+<div id="tabNotice" class="tabnotice" role="status" aria-live="polite" hidden></div>
+<header>
+  <h1>Axial coding</h1>
+  <span class="sub" id="hdr-sub"></span>
+  <span class="savechip" id="savechip" role="status" aria-live="polite">Connecting…</span>
+  <span class="spacer"></span>
+  <span class="sub" id="hdr-author"></span>
+  <button class="act" id="btn-export" type="button">Export JSON</button>
+</header>
+<nav role="tablist">
+  <button type="button" role="tab" data-tab="guide" aria-selected="false">Guide</button>
+  <button type="button" role="tab" data-tab="groups" aria-selected="false" hidden>Groups</button>
+  <button type="button" role="tab" data-tab="board" aria-selected="true">Board</button>
+  <button type="button" role="tab" data-tab="grid" aria-selected="false">Grid</button>
+  <button type="button" role="tab" data-tab="rows" aria-selected="false">Rows: wording and class</button>
+  <button type="button" role="tab" data-tab="close" aria-selected="false">Close the round</button>
+</nav>
+</div>
+<main>
+  <div class="rail" id="rail"></div>
+  <section id="tab-guide" class="guide" hidden>
+    <h2>Axial coding: build the list, then sort it</h2>
+    <p>In open coding you read every trace and wrote down the first thing that went wrong. Axial coding turns those notes into a short list of failures, and the list is yours to decide. Then you mark every trace against the list, and sort each failure by the kind of fix it needs. <span class="src">(handbook "Build the list", "Sort the list before you build anything"; book, "Error Analysis")</span></p>
+    <div class="toc">
+      <a href="#g-roles">Who does what</a><a href="#g-start">Quick start</a><a href="#g-group">Grouping</a><a href="#g-word">Wording</a>
+      <a href="#g-mark">Checking marks</a><a href="#g-sort">Sorting</a><a href="#g-order">Order</a><a href="#g-close">Closing</a><a href="#g-pit">Pitfalls</a>
+    </div>
+
+    <h3 id="g-roles">Who does what</h3>
+    <table>
+      <tr><th>You decide</th><td>Which draft groups become rows, every row's name and definition, which traces it covers, every mark, every class, and the close.</td></tr>
+      <tr><th>A model drafts (dashed, or marked DRAFT)</th><td>Proposed groups, draft marks, and a draft reason for each class. A draft counts for nothing until you check it. <span class="src">(handbook "Build the list": "check its work")</span></td></tr>
+      <tr><th>Scripts compute</th><td>Every count and rate, with <code>eval_ledger.py report</code>. This page shows only your progress.</td></tr>
+    </table>
+    <p>The book warns that model groupings "should not be accepted blindly". It expects you to rename, merge and split. <span class="src">(book, "Error Analysis", "Axial Coding")</span></p>
+
+    <h3 id="g-start">Quick start</h3>
+    <ol>
+      <li><b>Groups tab</b> (when this round has draft groups): decide each one. Accept, edit, merge, split or reject it. The scribe then records the rows, and they appear in the other tabs.</li>
+      <li><b>Rows tab:</b> read each row's name and definition. Make them precise enough that a teammate would mark the same traces you would. Then confirm or save.</li>
+      <li><b>Board:</b> read each column's cards. Ask whether they share one cause and one fix. Take a card out with ✗, or add it to another row with "Also in…".</li>
+      <li><b>Grid:</b> check every mark, one trace at a time. Read the note first, then decide 1 or 0.</li>
+      <li><b>Rows tab:</b> give each row its class.</li>
+      <li><b>Close:</b> close the round when every mark is checked and you would sign the list as it stands.</li>
+    </ol>
+    <p>The save chip at the top must read <b>Saved to disk</b>. Anything else means a change is still waiting to reach the log.</p>
+
+    <h3 id="g-group">Grouping: one cause, one fix</h3>
+    <ul>
+      <li><b>Two notes share a row only if they share a cause and a fix.</b> The same words, the same screen or the same stage is not enough. <span class="src">(handbook "Build the list")</span></li>
+      <li><b>Split a row that hides two causes. Merge two rows you cannot tell apart.</b> The book's example: two kinds of invented facts looked alike, but they came from different causes and needed different fixes, so they became two failures. <span class="src">(book, "Axial Coding"; "Iteration and Refinement")</span></li>
+      <li><b>One trace can sit in several rows.</b> A first note and a second note can be two separate failures. <span class="src">(handbook "Build the list")</span></li>
+      <li><b>Name the failure in your product's terms</b>, from the user's point of view: what went wrong for them, not the cause you suspect. Generic labels such as "hallucination" or "instruction following" hide the failures that belong to your product. <span class="src">(handbook "Read and note"; book, the warning in "Axial Coding")</span></li>
+      <li><b>Keep the list short and recurring.</b> A row with one trace is fine when it is a distinct failure. Still ask whether it is a one-off that belongs in another row.</li>
+      <li><b>A reader fail that fits no row means the list must change.</b> <span class="src">(handbook "Build the list": "The list is never final.")</span> When the round has draft groups, add the row in the Groups tab. Otherwise tell the scribe in chat, and the next draft will hold it.</li>
+    </ul>
+
+    <h3 id="g-word">Wording: a definition that decides marks</h3>
+    <ul>
+      <li><b>The definition says what must be seen for the failure to be present,</b> in one line. The test: given only the definition and a note, would a teammate mark it the way you do?</li>
+      <li><b>If you hesitate over a mark, fix the definition first, then mark.</b> The book: "clarify a definition to make it easier to apply consistently". <span class="src">(book, "Iteration and Refinement")</span></li>
+      <li><b>Keep the host's words marked as the host's.</b> "Pipeline verdict PASS" is the host's outcome. It is not your reader label, and not proof either way.</li>
+    </ul>
+
+    <h3 id="g-mark">Checking marks (the relabel)</h3>
+    <ul>
+      <li><b>Read the note, then the definition, then decide 1 or 0.</b> Do not decide from the dashed draft. It is a model's guess, and a value already shown pulls you toward it.</li>
+      <li><b>Yes or no for each failure.</b> There is no "partly". <span class="src">(handbook "Read and note")</span></li>
+      <li><b>Check the reader passes too.</b> Every included trace gets a mark for every row. A pass usually has no failure present, but confirm it rather than assume it.</li>
+      <li><b>Notes that say "same as …":</b> check that the trace they point to really carries that failure before you copy the mark across.</li>
+      <li><b>Read similar traces together,</b> such as the same query run by different agents. A pattern that is invisible one trace at a time shows up across several. <span class="src">(handbook "Which traces to read")</span></li>
+      <li><b>Your sense of "correct" drifts as you go.</b> When you finish, go back over the first traces you marked, and change any mark that no longer fits. <span class="src">(handbook "The review tool")</span></li>
+      <li><b>A mark the book counts is a mark a person checked.</b> A dashed mark stays uncounted until you click 1, 0 or "Confirm this trace".</li>
+    </ul>
+
+    <h3 id="g-sort">Sorting: specification or generalization</h3>
+    <div class="q"><b>The question to ask:</b> if the instructions were perfectly clear, and the right tool existed, would this failure still happen?<br>
+      <b>No</b>: it is a <b>specification</b> failure, from a vague instruction or a missing tool. Fix it now with a prompt edit, a tool description or a missing tool (<code>eval-improve</code>).<br>
+      <b>Yes</b>: it is a <b>generalization</b> failure, which remains even with clear instructions. It needs a check later (<code>eval-align</code>, wave 2, not built).</div>
+    <ul>
+      <li><b>Why the order matters.</b> "A check built on unclear instructions only measures whether the model can read your mind." So fix the ambiguity first, then measure what remains. <span class="src">(handbook "Sort the list before you build anything"; book, "Automated Evaluators")</span></li>
+      <li><b>The book's own test.</b> If the prompt clearly stated a constraint and the model still left it out, that is a generalization failure. If the prompt never said it, start by treating it as specification. <span class="src">(book, "Automated Evaluators")</span></li>
+      <li><b>Both draft reasons open together behind one click,</b> so neither one leads you. If your reason differs from both, type it in. It is recorded word for word.</li>
+      <li><b>A specification row goes next to <code>eval-improve</code>,</b> which can only edit the agent's prompts and tool descriptions. A fix outside those, such as the app, the environment or the pipeline, is not something it can make.</li>
+      <li><b>A failure you put on the test environment</b> is sorted the same way: ask it the same question. The class is yours.</li>
+    </ul>
+
+    <h3 id="g-order">Order and priority</h3>
+    <ul>
+      <li><b>Work on the common failures first, and move a rare one up when it does real harm.</b> <span class="src">(handbook "Build the list")</span> Rates come only from <code>report</code>, with the pinned group first. A rate from an uncertain group is shown beside it, never compared.</li>
+      <li>The form has no priority control. If a row should move up, say so in chat with your reason, and it is recorded as a <code>prioritized</code> event.</li>
+    </ul>
+
+    <h3 id="g-close">Closing the round</h3>
+    <ul>
+      <li><b>A round is one full pass:</b> read and note, repair the list, then relabel every trace. Two or three rounds on one set are normal. <span class="src">(handbook "Build the list"; book, "Iteration and Refinement")</span></li>
+      <li><b>Close when every mark is checked, and the list says what you would tell a teammate.</b> Closing records you in <code>closed_by</code>.</li>
+      <li><b>The stop rule (DR-2):</b> at least 20 reader-fail traces, and a round that adds no new failure type. It is reported, never a gate. <span class="src">(handbook "Get the traces", "Build the list")</span></li>
+    </ul>
+
+    <h3 id="g-pit">Pitfalls</h3>
+    <ul>
+      <li><b>Diagnosing while you mark.</b> A cause is a hypothesis until you read the part of the trace that would show it. Keep causes out of names and marks.</li>
+      <li><b>Letting the host's verdict decide.</b> A pipeline PASS can still be wrong work, and a FAIL can be the app behaving as asked.</li>
+      <li><b>Accepting a draft because it is already there.</b> Every dashed mark and every DRAFT reason is a suggestion.</li>
+      <li><b>Counting by hand.</b> This page shows progress only. Counts and rates come from <code>eval_ledger.py report</code>.</li>
+      <li><b>Leaving with unsent changes.</b> Wait for <b>Saved to disk</b> before you close the tab.</li>
+    </ul>
+    <p class="foot">This guide is general method. A model (claude-opus-5-5) wrote it for the wave-1 pilot from the eval handbook and the book's "Error Analysis" and "Automated Evaluators" chapters, cited by section name. It says nothing about any trace. Every judgment on this page is yours.</p>
+  </section>
+  <section id="tab-groups" hidden>
+    <p class="intro">Decide each draft group: accept, edit, merge, split or reject it. The scribe then makes the rows.</p>
+    <details class="hints"><summary>How this step works</summary>
+      <p class="sub">A model drafted these groups from your notes only. Each is marked DRAFT, and nothing in the list changes until you decide it here and the scribe records it. A group's decision is one line in the log, keyed by the group (AC-X14).</p>
+      <ul>
+      <li><b>Accept</b> makes one row with the draft's name, definition and members. <b>Edit</b> makes one row with your words and your choice of members.</li>
+      <li><b>Merge</b> puts its members into another draft group's row, or into a row already on the list. <b>Split</b> makes two or more rows, each with its own name, definition and members. <b>Reject</b> makes no row.</li>
+      <li>Two notes share a row only if they share a cause and a fix. The same words, the same screen or the same stage is not enough.</li>
+      <li>When every group is decided, the scribe runs <code>ax_log.py record --write</code>. The new rows then appear on the Board, in the Grid with draft marks to check, and in the Rows tab to sort.</li>
+      <li>To merge, split or retire a row that is already on the list, tell the scribe in chat: this tab decides only the round's draft groups.</li>
+    </ul></details>
+    <div id="groups"></div>
+  </section>
+  <section id="tab-board" hidden>
+    <p class="intro">One column per row; a card is a trace marked present, with your notes quoted.</p>
+    <details class="hints"><summary>How this step works</summary>
+      <p class="sub">Click a card to read the full note and decide. The Board and the Grid show the same marks.</p>
+      <p class="sub">A dashed card is a <b>draft mark</b> (made by a model from your decisions). It counts only once you check it: <b>Belongs</b> checks it as present, and <b>Not in this row</b> checks it as absent. The last column holds the reader fails that are on no row. Your notes are quoted from <code>notes.csv</code>.</p>
+      <ul>
+      <li>Cards share a column only if they share a cause <i>and</i> a fix. The same words or the same stage is not enough.</li>
+      <li>A column that holds two causes should be split. Two columns you cannot tell apart should be merged. For a draft group, decide it in the Groups tab. To merge or split rows already on the list, tell the scribe in chat.</li>
+      <li>One trace can sit in several columns, when its first and second notes are two failures.</li>
+      <li>A reader fail left in "On no row" means the list must change, or the trace needs a row.</li>
+    </ul></details>
+    <div class="board" id="board"></div>
+  </section>
+  <section id="tab-grid" hidden>
+    <p class="intro">Every trace against every row: click <b>1</b> or <b>0</b> to check a mark.</p>
+    <details class="hints"><summary>How this step works</summary>
+      <p class="sub">Dashed is a draft, solid is checked. <b>Confirm this trace</b> checks that trace's drafts as shown — there is no "confirm all".</p>
+      <p class="sub">Every included trace gets a mark for every row, reader passes included. A mark is counted only once it is checked (AC-X5).</p>
+      <ul>
+      <li>Read the note, then the row's definition, then decide. Don't decide from the dashed draft.</li>
+      <li>Yes or no only. If you hesitate, the definition needs fixing (Rows tab) before the mark.</li>
+      <li>Check the reader passes too. Every trace gets a mark for every row.</li>
+      <li>When you finish, go back over the first traces you marked: your sense of "correct" drifts as you go.</li>
+    </ul></details>
+    <p class="progress" id="grid-progress"></p>
+    <div class="gridwrap"><table class="grid" id="grid"></table></div>
+  </section>
+  <section id="tab-rows" hidden>
+    <p class="intro">Confirm or edit each row's name and definition, then sort it: <b>specification</b> → fix now, <b>generalization</b> → check later.</p>
+    <details class="hints"><summary>How this step works</summary>
+      <p class="sub">The class is yours. <b>Specification</b> means a vague instruction or a missing tool: fix it now (<code>eval-improve</code>). <b>Generalization</b> means it remains once the instructions are clear, so it needs a check later (<code>eval-align</code>, wave 2, not built). Each class's draft reason is a model draft; both classes' reasons open together behind "Show the draft reasons".</p>
+      <ul>
+      <li>A good definition decides marks: given only the definition and a note, would a teammate mark the same?</li>
+      <li>Name the failure from the user's point of view, in your product's terms, not with a generic label.</li>
+      <li>To sort, ask: with perfectly clear instructions and the right tool, would it still happen? No means specification, yes means generalization.</li>
+      <li>Both draft reasons are suggestions. Type your own reason if yours differs; it is recorded word for word.</li>
+    </ul></details>
+    <div id="rows"></div>
+  </section>
+  <section id="tab-close" hidden>
+    <p class="intro">Close the round once every mark is checked and every change is on disk.</p>
+    <details class="hints"><summary>How this step works</summary>
+      <p class="sub">A round is one full pass: read and note, repair the list, then relabel every trace (handbook "Build the list"). Closing it records you in <code>closed_by</code>.</p>
+      <ul>
+      <li>A round is one full pass: read and note, repair the list, relabel every trace. Two or three rounds on one set are normal.</li>
+      <li>Close when every mark is checked and you would sign the list as it stands.</li>
+      <li>The stop rule (at least 20 reader fails, and a round with no new failure type) is reported, never a gate.</li>
+    </ul></details>
+    <div class="box" id="close-box"></div>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script id="ax-data" type="application/json">__AX_DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("ax-data").textContent);
+const QBASE = `eval.axial.${DATA.set}.r${DATA.round}`;
+const ROWC = ["#2f5d8a", "#2e7d4f", "#a86b00", "#8a3f6b", "#3f7f8a", "#6b5a2f", "#5a4fa0", "#8a4a2f"];
+const SESSION = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2)).slice(0, 36);
+let seq = 0;
+let server = null;          // the last /api/ax/state
+/* AC-N11: each tab keeps its own queue, under its own key, with a heartbeat beside it. A queue
+   whose tab has stopped beating is sent by the next tab that opens, with its own session and seq,
+   so the server writes it once. The pilot's page kept one shared key; it is adopted too. */
+const QPREFIX = QBASE + ".queue.", QKEY = QPREFIX + SESSION, APREFIX = QBASE + ".alive.", AKEY = APREFIX + SESSION;
+const LEGACY_QKEY = QBASE + ".queue";
+const BEAT_MS = 4000, STALE_MS = 15000;
+let others = 0;
+let queue = [];             // events not yet acknowledged by the server
+let inflight = false, lastError = "";
+const typed = {};          // text typed but not yet saved, kept across re-renders
+let gridFilter = false;    // Grid: "only traces with unchecked marks"
+const showReasons = {};     // Rows: which rows' draft class reasons are unfolded (G3 ruling)
+const openCards = new Set(); // Board: expanded cards, keyed "<failure_id>|<trace_id>"
+
+function saveQueue() {
+  try { if (queue.length) localStorage.setItem(QKEY, JSON.stringify(queue)); else localStorage.removeItem(QKEY); }
+  catch (e) { toast("Your browser would not keep the unsent queue. Keep this tab open until the chip says saved."); }
+}
+
+// ---------------------------------------------------------------- tiny DOM helper (text only, never HTML)
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.setAttribute("style", v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 9000); }
+
+// ---------------------------------------------------------------- saving (AC-X9)
+function emit(event, data) {
+  queue.push({ session_id: SESSION, seq: ++seq, event, client_ts: new Date().toISOString(), data: data || {} });
+  saveQueue();
+  render();
+  flush();
+}
+async function flush() {
+  if (inflight || !queue.length) { chip(); return; }
+  inflight = true; chip();
+  const batch = queue.slice(0, 200);
+  try {
+    const r = await fetch("/api/ax/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ events: batch }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.status !== 200 && r.status !== 422) throw new Error(body.error || ("HTTP " + r.status));
+    const done = new Set(body.acked || []);
+    const rejected = new Map((body.problems || []).map(p => [p.key, p.error]));
+    queue = queue.filter(e => !done.has(`${e.session_id}:${e.seq}`) && !rejected.has(`${e.session_id}:${e.seq}`));
+    saveQueue();
+    lastError = "";
+    if (rejected.size) toast("The server refused " + rejected.size + " change(s), and they were not saved:\n" + [...rejected.values()].slice(0, 3).join("\n"));
+    await refresh();
+  } catch (e) {
+    lastError = String(e.message || e);
+  } finally {
+    inflight = false; chip();
+    if (queue.length && !lastError) setTimeout(flush, 0);   // send what arrived while this batch was in flight
+  }
+}
+setInterval(() => { if (queue.length) flush(); }, 5000);
+function beat() {
+  try { localStorage.setItem(AKEY, String(Date.now())); } catch (e) { /* a full store only hides the notice */ }
+  let n = 0;
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith(APREFIX) && k !== AKEY && Date.now() - Number(localStorage.getItem(k) || 0) < STALE_MS) n++;
+  }
+  if (n !== others) {
+    others = n;
+    const b = document.getElementById("tabNotice");
+    b.hidden = !n;
+    b.textContent = n ? `This form is open in ${n === 1 ? "another tab or window" : n + " other tabs or windows"}. Use one. Each tab shows its own unsent changes; this tab reads the log again when you come back to it.` : "";
+  }
+}
+function adoptOrphans() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || k === QKEY) continue;
+    if (k === LEGACY_QKEY) { keys.push(k); continue; }
+    if (k.startsWith(QPREFIX) && Date.now() - Number(localStorage.getItem(APREFIX + k.slice(QPREFIX.length)) || 0) >= STALE_MS) keys.push(k);
+  }
+  let got = 0;
+  for (const k of keys) {
+    let q = [];
+    try { q = JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { q = []; }
+    if (Array.isArray(q)) for (const e of q) if (e && e.session_id && !queue.some(x => x.session_id === e.session_id && x.seq === e.seq)) { queue.push(e); got++; }
+    localStorage.removeItem(k);
+    if (k.startsWith(QPREFIX)) localStorage.removeItem(APREFIX + k.slice(QPREFIX.length));
+  }
+  if (got) saveQueue();
+  return got;
+}
+setInterval(() => { beat(); if (adoptOrphans()) flush(); }, BEAT_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { beat(); if (!queue.length && !inflight) refresh(); }   // AC-N11: read the log again
+});
+function chip() {
+  const c = document.getElementById("savechip");
+  if (lastError && queue.length) { c.className = "savechip bad"; c.textContent = `Not saved to disk · ${queue.length} unsent change${queue.length > 1 ? "s" : ""} · retrying`; }
+  else if (inflight || queue.length) { c.className = "savechip busy"; c.textContent = `Saving ${queue.length} change${queue.length === 1 ? "" : "s"}…`; }
+  else if (server) { c.className = "savechip ok"; c.textContent = `Saved to disk · log ${server.log_lines} line${server.log_lines === 1 ? "" : "s"}`; }
+  else { c.className = "savechip bad"; c.textContent = "Server not reached"; }
+}
+async function refresh() {
+  try {
+    const r = await fetch("/api/ax/state", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    server = await r.json();
+    lastError = "";
+  } catch (e) { lastError = String(e.message || e); }
+  render(); chip();
+}
+
+// ---------------------------------------------------------------- the current state: file values, overlaid by decisions
+function decisions() {
+  // key -> data, from the log's latest decisions, then the unsent queue in order
+  const out = new Map();
+  const add = (event, data, source) => {
+    let key;
+    if (event === "mark_checked") key = `mark|${data.trace_id}|${data.failure_id}`;
+    else if (event === "round_close") key = `close|${data.round}`;
+    else if (event === "row_worded" || event === "row_sorted") key = `${event}|${data.failure_id}`;
+    else if (event === "group_decided") key = `group|${data.group}`;
+    else return;
+    out.set(key, { ...data, _source: source });
+  };
+  for (const d of (server ? server.decisions : [])) add(d.event, d.data, "log");
+  for (const e of queue) add(e.event, e.data, "queue");
+  return out;
+}
+function rows() { return server ? server.rows : []; }
+function labelOf(tid, fid) { return (server ? server.labels : []).find(l => l.trace_id === tid && l.failure_id === fid); }
+function isPerson(a) { return /^human:/.test(a || ""); }
+function mark(tid, fid, D) {
+  const d = D.get(`mark|${tid}|${fid}`);
+  const lab = labelOf(tid, fid);
+  if (d) return { present: d.present, checked: true, source: d._source, lab };
+  if (!lab) return { present: null, checked: false, lab: null };
+  return { present: Number(lab.present), checked: isPerson(lab.checked_by), source: "file", draft: !isPerson(lab.checked_by), lab };
+}
+function wording(row, D) {
+  const d = D.get(`row_worded|${row.id}`);
+  return d ? { name: d.name, definition: d.definition, logged: true } : { name: row.name, definition: row.definition, logged: false };
+}
+function sorted(row, D) {
+  const d = D.get(`row_sorted|${row.id}`);
+  return d ? { cls: d.class, logged: true } : { cls: row.state === "classified" || row.state === "fixed" ? row["class"] : "", logged: false };
+}
+function decideMark(tid, fid, present) {
+  const lab = labelOf(tid, fid);
+  if (!lab) { toast(`labels.csv has no mark for ${tid} / ${fid}`); return; }
+  emit("mark_checked", { trace_id: tid, failure_id: fid, present, seen: { present: lab.present, checked_by: lab.checked_by, author: lab.author } });
+}
+function colorOf(fid) { const i = rows().findIndex(r => r.id === fid); return ROWC[(i < 0 ? 0 : i) % ROWC.length]; }
+
+// ---------------------------------------------------------------- pieces
+function traceBadges(t) {
+  return [
+    h("span", { class: "k" }, "#" + t.k),
+    t.pinned ? h("span", { class: "badge pin", title: "The pinned group: " + t.group }, "pinned") : null,
+    h("span", { class: "badge", title: "The reader label you gave in open coding" }, "reader label " + t.reader_label),
+    t.host_verdict ? h("span", { class: "badge host", title: "The host's word (verdict.json:verdict), not a reader label" }, "host: pipeline verdict " + t.host_verdict) : null,
+  ];
+}
+function notesOf(t) {
+  const out = [];
+  if (t.note) out.push(h("div", { class: "note" }, h("span", { class: "lbl" }, "note"), t.note));
+  if (t.second_note) out.push(h("div", { class: "note" }, h("span", { class: "lbl" }, "second note"), t.second_note));
+  if (!t.note && !t.second_note) out.push(h("div", { class: "note empty" }, "(no note)"));
+  if (t.first_bad_stage) out.push(h("div", { class: "stages" }, "first bad stage ", h("code", {}, t.first_bad_stage), t.last_good_stage ? [" ← last good ", h("code", {}, t.last_good_stage)] : null));
+  return out;
+}
+function excerptOf(t) {
+  const s = (t.note || t.second_note || "(no note)").replace(/\s+/g, " ");
+  return s.length > 80 ? s.slice(0, 79) + "…" : s;
+}
+function card(t, fid, D) {
+  const m = fid ? mark(t.trace_id, fid, D) : null;
+  const key = (fid || "") + "|" + t.trace_id;
+  const el = h("div", { class: "card" + (m && !m.checked ? " draft" : "") + (m && m.checked ? " settled" : "") + (openCards.has(key) ? " open" : "") },
+    h("div", { class: "head", role: "button", tabindex: "0", title: "Click to read the full note and decide",
+      onclick: () => { if (openCards.has(key)) openCards.delete(key); else openCards.add(key); el.classList.toggle("open"); },
+      onkeydown: ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); el.classList.toggle("open"); if (el.classList.contains("open")) openCards.add(key); else openCards.delete(key); } } },
+      h("span", { class: "k" }, "#" + t.k),
+      h("span", { class: "ex" }, excerptOf(t)),
+      h("span", { class: "st" }, m ? (m.checked ? (m.source === "queue" ? "checked · unsent" : "✓ checked") : "draft — needs your check") : "on no row")),
+    h("div", { class: "body" }, ...cardBody(t, fid, D, m)));
+  return el;
+}
+function cardBody(t, fid, D, m) {
+  const others = rows().filter(r => r.id !== fid && mark(t.trace_id, r.id, D).present !== 1);
+  const add = h("select", { "aria-label": "Add this trace to another row", onchange: ev => { const v = ev.target.value; ev.target.value = ""; if (v) decideMark(t.trace_id, v, 1); } },
+    h("option", { value: "" }, fid ? "Also in…" : "Add to…"), others.map(r => h("option", { value: r.id }, `${r.id} ${wording(r, D).name}`)));
+  return [h("div", { class: "top" }, traceBadges(t),
+      m ? (m.checked ? h("span", { class: "badge checked" }, m.source === "queue" ? "checked · unsent" : "checked") : h("span", { class: "badge draft", title: "A model's mark, not counted until you check it" }, "draft mark")) : null),
+    h("div", { class: "tid mono" }, t.trace_id),
+    notesOf(t),
+    h("div", { class: "ctl" },
+      fid ? h("button", { class: "act", type: "button", disabled: m && m.checked && m.present === 1, onclick: () => decideMark(t.trace_id, fid, 1) }, "✓ Belongs") : null,
+      fid ? h("button", { class: "act", type: "button", onclick: () => decideMark(t.trace_id, fid, 0) }, "✗ Not in " + fid) : null,
+      others.length ? add : null)];
+}
+
+// ---------------------------------------------------------------- draft groups (AC-X14)
+const openGroups = new Set();
+function traceOf(tid) { return DATA.traces.find(t => t.trace_id === tid); }
+function reasonsFor(fid) {
+  // A row's own draft reasons, or those of the draft group it was recorded from (AC-X6, AC-X14).
+  const R = DATA.reasons || {};
+  if (R[fid]) return R[fid];
+  const applied = (server && server.groups && server.groups.applied) || {};
+  const gid = Object.keys(applied).find(g => applied[g].includes(fid));
+  return (gid && R[gid]) || {};
+}
+function groupsReady() {
+  const G = DATA.groups || [];
+  if (!G.length) return true;
+  const D = decisions();
+  if (!G.every(g => { const d = D.get("group|" + g.id); return d && d._source === "log"; })) return false;
+  const sg = server && server.groups;
+  return !!sg && !sg.waiting.length && !sg.to_record.length && !sg.conflicts.length;
+}
+function groupStatus(g, d, applied) {
+  if (applied && applied.length) return "recorded as " + applied.join(", ");
+  if (!d) return "draft — needs your decision";
+  const what = { accept: "accepted", edit: "edited", merge: "merged into " + d.into, split: "split into " + (d.parts || []).length, reject: "rejected" }[d.decision] || d.decision;
+  if (d._source === "queue") return what + " · unsent";
+  return what + (d.decision === "reject" ? " · in the log, no row" : " · in the log, not yet recorded");
+}
+function renderGroups(D) {
+  const box = document.getElementById("groups"); if (!box) return;
+  box.replaceChildren();
+  const G = DATA.groups || [];
+  if (!G.length) { box.append(h("p", { class: "empty" }, "This round's draft holds no draft groups.")); return; }
+  const sg = (server && server.groups) || { applied: {}, waiting: [], to_record: [], conflicts: [] };
+  const decided = G.filter(g => D.get("group|" + g.id)).length;
+  box.append(h("p", { class: "progress" }, `${decided} of ${G.length} decided. Drafted by ${DATA.groups_drafted_by} in ${DATA.groups_from}: every group here is a DRAFT until you decide it. `,
+    decided === G.length && !groupsReady() && !sg.conflicts.length ? "Every group is decided: the scribe now records them, and the new rows appear in the other tabs." : ""));
+  if (sg.conflicts.length) box.append(h("p", { style: "color:var(--bad)" }, "Not recorded, because of a conflict: " + sg.conflicts.map(c => c.group + ": " + c.why).join("; ")));
+  for (const g of G) box.append(groupCard(g, D, sg.applied[g.id]));
+}
+function groupCard(g, D, applied) {
+  const d = D.get("group|" + g.id);
+  const members = g.members.map(traceOf).filter(Boolean);
+  const title = g.kind === "note" ? (g.name ? g.name + " (a note the draft could not place)" : "A note the draft could not place") : g.name;
+  const el = h("div", { class: "gcard" + (d ? " decided" : "") + (applied ? " recorded" : "") + (openGroups.has(g.id) ? " open" : "") },
+    h("div", { class: "head", role: "button", tabindex: "0", "aria-expanded": openGroups.has(g.id) ? "true" : "false",
+      onclick: () => toggle(), onkeydown: ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } } },
+      h("span", { class: "k" }, g.id), h("span", { class: "ex" }, title),
+      h("span", { class: "badge" }, members.length === 1 ? "#" + members[0].k : members.length + " traces"),
+      h("span", { class: "st" }, groupStatus(g, d, applied))),
+    h("div", { class: "body" }, ...groupBody(g, d, applied, members)));
+  function toggle() {
+    if (openGroups.has(g.id)) openGroups.delete(g.id); else openGroups.add(g.id);
+    el.classList.toggle("open");
+    el.querySelector(".head").setAttribute("aria-expanded", el.classList.contains("open") ? "true" : "false");
+  }
+  return el;
+}
+function groupBody(g, d, applied, members) {
+  const kids = [h("div", { class: "top" }, h("span", { class: "badge draft", title: "A model's draft: it counts for nothing until you decide it" }, "DRAFT · " + (DATA.groups_drafted_by || "model")),
+    g.kind === "note" ? h("span", { class: "badge" }, "a note the draft could not place") : null)];
+  if (g.definition) kids.push(h("div", { class: "note" }, h("span", { class: "lbl" }, "draft definition · model"), g.definition));
+  if (g.why) {
+    const show = !!typed["ghyp-" + g.id];
+    kids.push(h("button", { class: "act", type: "button", onclick: () => { typed["ghyp-" + g.id] = !show; render(); } },
+      show ? "Hide the draft's hypothesis" : "Why the draft groups them (a model's hypothesis)"));
+    if (show) kids.push(h("div", { class: "note" }, h("span", { class: "lbl" }, "hypothesis · model draft, not a finding"), g.why));
+  }
+  for (const t of members) kids.push(h("div", { class: "member" }, h("div", { class: "top" }, traceBadges(t)), h("div", { class: "tid mono" }, t.trace_id), notesOf(t)));
+  if (applied) { kids.push(h("p", { class: "logged" }, `Recorded as ${applied.join(", ")}. To change it now, tell the scribe in chat.`)); return kids; }
+  return kids.concat(decisionControls(g, d, members));
+}
+function decisionControls(g, d, members) {
+  const mk = "gmode-" + g.id, mode = typed[mk] || (d ? d.decision : "");
+  const canAccept = !!(g.name && g.definition);
+  const label = { accept: "Accept", edit: "Edit", merge: "Merge", split: "Split", reject: "Reject" };
+  const out = [h("div", { class: "modes", role: "group", "aria-label": g.id + ": your decision" },
+    ["accept", "edit", "merge", "split", "reject"].map(m => h("button", { class: "act", type: "button", "aria-pressed": mode === m ? "true" : "false",
+      disabled: m === "accept" && !canAccept, title: m === "accept" && !canAccept ? "The draft has no name and definition to accept: edit it" : "",
+      onclick: () => { typed[mk] = m; render(); } }, label[m])))];
+  const whyK = "greason-" + g.id;
+  const why = h("input", { type: "text", placeholder: "Your reason (optional, recorded word for word)", value: typed[whyK] || "", oninput: ev => { typed[whyK] = ev.target.value; } });
+  const done = data => {
+    const w = why.value.trim();
+    for (const k of Object.keys(typed)) if (k.startsWith("g") && k.endsWith("-" + g.id) && k !== "ghyp-" + g.id) delete typed[k];
+    emit("group_decided", { group: g.id, ...data, why: w, seen: { draft_sha256: g.draft_sha256 } });
+  };
+  if (mode === "accept") {
+    out.push(h("div", { class: "field" }, why), h("div", { class: "ctl" },
+      h("button", { class: "act primary", type: "button", onclick: () => done({ decision: "accept" }) }, "Accept as drafted")));
+  } else if (mode === "edit") {
+    const nameK = "gname-" + g.id, defK = "gdef-" + g.id, memK = "gmem-" + g.id;
+    const name = h("input", { type: "text", "aria-label": g.id + " name", value: nameK in typed ? typed[nameK] : g.name, oninput: ev => { typed[nameK] = ev.target.value; } });
+    const def = h("input", { type: "text", "aria-label": g.id + " definition", value: defK in typed ? typed[defK] : g.definition, oninput: ev => { typed[defK] = ev.target.value; } });
+    const chosen = new Set(typed[memK] || g.members);
+    const pick = h("div", { class: "pick" }, DATA.traces.map(t => h("label", {},
+      h("input", { type: "checkbox", checked: chosen.has(t.trace_id), onchange: ev => { if (ev.target.checked) chosen.add(t.trace_id); else chosen.delete(t.trace_id); typed[memK] = [...chosen]; } }),
+      ` #${t.k} · reader label ${t.reader_label} · ${excerptOf(t)}`)));
+    out.push(h("div", { class: "field" }, h("label", {}, "Name"), name), h("div", { class: "field" }, h("label", {}, "Definition (one line)"), def),
+      h("div", { class: "field" }, h("label", {}, "Members"), pick), h("div", { class: "field" }, why),
+      h("div", { class: "ctl" }, h("button", { class: "act primary", type: "button", onclick: () => {
+        const n = name.value.trim(), df = def.value.trim(), ms = DATA.traces.map(t => t.trace_id).filter(x => chosen.has(x));
+        if (!n || !df) { toast("A row needs a name and a one-line definition."); return; }
+        if (!ms.length) { toast("Pick at least one member trace."); return; }
+        done({ decision: "edit", name: n, definition: df, members: ms });
+      } }, "Save the edit")));
+  } else if (mode === "merge") {
+    const tk = "ginto-" + g.id;
+    const sel = h("select", { "aria-label": g.id + ": merge into", onchange: ev => { typed[tk] = ev.target.value; } },
+      h("option", { value: "" }, "Merge into…"),
+      (DATA.groups || []).filter(x => x.id !== g.id).map(x => h("option", { value: x.id, selected: typed[tk] === x.id }, `${x.id} · ${x.name || "a note the draft could not place"} (draft)`)),
+      rows().map(r => h("option", { value: r.id, selected: typed[tk] === r.id }, `${r.id} · ${r.name} (on the list)`)));
+    out.push(h("div", { class: "field" }, sel), h("div", { class: "field" }, why),
+      h("div", { class: "ctl" }, h("button", { class: "act primary", type: "button", onclick: () => {
+        if (!sel.value) { toast("Pick the group or the row to merge into."); return; }
+        done({ decision: "merge", into: sel.value });
+      } }, "Merge")));
+  } else if (mode === "split") {
+    const pk = "gparts-" + g.id;
+    const parts = typed[pk] || (typed[pk] = [{ name: "", definition: "", members: [] }, { name: "", definition: "", members: [] }]);
+    parts.forEach((part, i) => out.push(h("div", { class: "part" }, h("div", { class: "sub" }, `Part ${i + 1}`),
+      h("div", { class: "field" }, h("label", {}, "Name"), h("input", { type: "text", "aria-label": `${g.id} part ${i + 1} name`, value: part.name, oninput: ev => { part.name = ev.target.value; } })),
+      h("div", { class: "field" }, h("label", {}, "Definition (one line)"), h("input", { type: "text", "aria-label": `${g.id} part ${i + 1} definition`, value: part.definition, oninput: ev => { part.definition = ev.target.value; } })),
+      h("div", { class: "pick" }, members.map(t => h("label", {},
+        h("input", { type: "checkbox", checked: part.members.includes(t.trace_id), onchange: ev => {
+          if (ev.target.checked) { if (!part.members.includes(t.trace_id)) part.members.push(t.trace_id); } else part.members = part.members.filter(x => x !== t.trace_id);
+        } }), ` #${t.k} · ${excerptOf(t)}`))))));
+    out.push(h("div", { class: "ctl" }, h("button", { class: "act", type: "button", onclick: () => { parts.push({ name: "", definition: "", members: [] }); render(); } }, "+ Add a part")),
+      h("div", { class: "field" }, why),
+      h("div", { class: "ctl" }, h("button", { class: "act primary", type: "button", onclick: () => {
+        const ps = parts.map(x => ({ name: x.name.trim(), definition: x.definition.trim(), members: g.members.filter(m => x.members.includes(m)) }));
+        if (ps.some(x => !x.name || !x.definition || !x.members.length)) { toast("Each part needs a name, a one-line definition and at least one member."); return; }
+        done({ decision: "split", parts: ps });
+      } }, "Save the split")));
+  } else if (mode === "reject") {
+    out.push(h("div", { class: "field" }, why), h("div", { class: "ctl" },
+      h("button", { class: "act primary", type: "button", onclick: () => done({ decision: "reject" }) }, "Reject: make no row")));
+  }
+  if (d) out.push(h("p", { class: "logged" }, d._source === "queue" ? "Your decision is not on disk yet." : `In the log: ${groupStatus(g, d, null)}. You can change it until the scribe records it.`));
+  return out;
+}
+
+// ---------------------------------------------------------------- views
+function renderBoard(D) {
+  const board = document.getElementById("board"); board.replaceChildren();
+  for (const r of rows()) {
+    const w = wording(r, D), s = sorted(r, D);
+    const members = DATA.traces.filter(t => mark(t.trace_id, r.id, D).present === 1);
+    board.append(h("div", { class: "col", style: `--rowc:${colorOf(r.id)}` },
+      h("div", { class: "col-head" },
+        h("div", {}, h("span", { class: "id" }, r.id), h("span", { class: "name" }, w.name), " ",
+          h("span", { class: "badge", title: "Traces marked present" }, String(members.length))),
+        h("div", { style: "margin-top:4px" }, s.cls ? h("span", { class: "badge cls-" + s.cls }, s.cls) : h("span", { class: "badge unsorted" }, "not sorted"), " ", h("span", { class: "badge" }, r.state)),
+        h("div", { class: "def" }, w.definition)),
+      h("div", { class: "col-body" }, members.length ? members.map(t => card(t, r.id, D)) : h("div", { class: "empty" }, "No trace marked present."))));
+  }
+  const loose = DATA.traces.filter(t => t.reader_label === "fail" && !rows().some(r => mark(t.trace_id, r.id, D).present === 1));
+  const passes = DATA.traces.filter(t => t.reader_label === "pass").length;
+  board.append(h("div", { class: "col" },
+    h("div", { class: "col-head" }, h("div", { class: "name" }, "On no row"),
+      h("div", { class: "def" }, `Reader fails marked present for no row. The ${passes} reader passes are left out here; you check their marks in the Grid.`)),
+    h("div", { class: "col-body" }, loose.length ? loose.map(t => card(t, null, D)) : h("div", { class: "empty" }, "Every reader fail sits on at least one row."))));
+}
+function renderGrid(D) {
+  const g = document.getElementById("grid"); g.replaceChildren();
+  const R = rows();
+  g.append(h("thead", {}, h("tr", {},
+    h("th", {}, "#"), h("th", {}, "Trace and your notes"),
+    R.map(r => h("th", { class: "f", style: `--rowc:${colorOf(r.id)}`, title: wording(r, D).definition }, r.id, h("div", { class: "cellnote" }, wording(r, D).name))),
+    h("th", {}, ""))));
+  const body = h("tbody");
+  let total = 0, checked = 0;
+  for (const t of DATA.traces) {
+    if (gridFilter && R.every(r => mark(t.trace_id, r.id, D).checked)) {
+      for (const r of R) { total++; checked++; }   // counted in progress, hidden from view
+      continue;
+    }
+    const cells = R.map(r => {
+      const m = mark(t.trace_id, r.id, D); total++; if (m.checked) checked++;
+      const btn = v => h("button", { class: "mk" + (m.present === v ? " on " + (m.checked ? "checked" : "draft") + (v === 0 ? " zero" : "") : ""), type: "button",
+        "aria-pressed": m.present === v && m.checked ? "true" : "false",
+        title: (m.present === v ? (m.checked ? "Checked" + (m.source === "queue" ? " (unsent)" : "") : "Draft mark (a model's), not counted yet") : "Set") + ` ${v} for ${r.id}`,
+        onclick: () => decideMark(t.trace_id, r.id, v) }, String(v));
+      return h("td", { class: "cell" }, btn(1), btn(0));
+    });
+    const unchecked = R.filter(r => !mark(t.trace_id, r.id, D).checked);
+    body.append(h("tr", { class: t.reader_label === "pass" ? "pass" : "" },
+      h("td", {}, traceBadges(t).slice(0, 2)),
+      h("td", { class: "notes" }, h("div", { class: "mono tid" }, t.trace_id), h("span", { class: "badge" }, "reader label " + t.reader_label), " ",
+        t.host_verdict ? h("span", { class: "badge host", title: "The host's word" }, "host: pipeline verdict " + t.host_verdict) : null, notesOf(t)),
+      cells,
+      h("td", {}, h("button", { class: "act", type: "button", disabled: !unchecked.length, title: "Check this trace's draft marks as shown",
+        onclick: () => { for (const r of unchecked) decideMark(t.trace_id, r.id, mark(t.trace_id, r.id, D).present); } }, unchecked.length ? "Confirm this trace" : "All checked"))));
+  }
+  g.append(body);
+  document.getElementById("grid-progress").replaceChildren(
+    h("label", { style: "margin-right:14px" },
+      h("input", { type: "checkbox", checked: gridFilter, onchange: ev => { gridFilter = ev.target.checked; render(); } }),
+      " Only traces with unchecked marks"),
+    ` ${checked} of ${total} marks checked. A mark is counted only once it is checked (AC-X5).`);
+}
+function renderRows(D) {
+  const box = document.getElementById("rows"); box.replaceChildren();
+  for (const r of rows()) {
+    const w = wording(r, D), s = sorted(r, D);
+    const kept = (k, v) => (k in typed ? typed[k] : v);
+    const keep = k => ev => { typed[k] = ev.target.value; };
+    let saveBtn = null;
+    const label = () => (nameIn.value.trim() === r.name && defIn.value.trim() === r.definition) ? "Confirm this wording" : "Save wording";
+    const keepW = k => ev => { typed[k] = ev.target.value; if (saveBtn) saveBtn.textContent = label(); };
+    const nameIn = h("input", { type: "text", value: kept("name-" + r.id, w.name), "aria-label": r.id + " name", oninput: keepW("name-" + r.id) });
+    const defIn = h("input", { type: "text", value: kept("def-" + r.id, w.definition), "aria-label": r.id + " definition", oninput: keepW("def-" + r.id) });
+    const whyW = h("input", { type: "text", placeholder: "Your reason (optional)", value: kept("whyw-" + r.id, ""), oninput: keep("whyw-" + r.id) });
+    let pick = kept("cls-" + r.id, s.cls);
+    const whyC = h("input", { type: "text", placeholder: "Your reason for the class (optional)", value: kept("whyc-" + r.id, ""), oninput: keep("whyc-" + r.id) });
+    const reasons = reasonsFor(r.id);
+    const showr = !!showReasons[r.id];
+    const opts = ["specification", "generalization"].map(c => {
+      const el = h("label", { class: "classopt" + (pick === c ? " sel" : "") },
+        h("input", { type: "radio", name: "cls-" + r.id, value: c, checked: pick === c, onchange: () => { pick = c; typed["cls-" + r.id] = c; for (const o of opts) o.classList.toggle("sel", o.querySelector("input").value === c); } }),
+        " ", h("span", { class: "t" }, c),
+        showr ? h("div", { class: "r" }, reasons[c] ? [h("b", {}, "DRAFT REASON · model "), reasons[c]] : "No draft reason.") : null,
+        h("div", { class: "owner" }, c === "specification" ? "Next: eval-improve (built)" : "Next: eval-align (wave 2, not built)"));
+      return el;
+    });
+    const wd = D.get(`row_worded|${r.id}`), sd = D.get(`row_sorted|${r.id}`);
+    box.append(h("div", { class: "rowcard", style: `--rowc:${colorOf(r.id)}` },
+      h("h3", {}, r.id + " · " + w.name),
+      h("div", { class: "state-line" }, "In the ledger: state ", h("code", {}, r.state), ", class ", h("code", {}, r["class"] || "—"), ". Examples: ", (r.examples || []).length, "."),
+      h("div", { class: "field" }, h("label", {}, "Name"), nameIn),
+      h("div", { class: "field" }, h("label", {}, "Definition (one line)"), defIn),
+      h("div", { class: "field" }, whyW),
+      h("div", { class: "ctl" }, saveBtn = h("button", { class: "act", type: "button", onclick: () => {
+        const name = nameIn.value.trim(), definition = defIn.value.trim();
+        if (!name || !definition) { toast("A row needs a name and a definition."); return; }
+        const why = whyW.value.trim();
+        delete typed["name-" + r.id]; delete typed["def-" + r.id]; delete typed["whyw-" + r.id];
+        emit("row_worded", { failure_id: r.id, name, definition, why, seen: { name: r.name, definition: r.definition } });
+      } }, label()),
+        wd ? h("span", { class: "logged" }, wd._source === "queue" ? " wording decision unsent" : " ✓ wording decided in the form") : null),
+      h("div", { class: "classes" },
+        h("button", { class: "act", type: "button", style: "grid-column:1/-1;justify-self:start",
+          onclick: () => { showReasons[r.id] = !showReasons[r.id]; render(); } },
+          showr ? "Hide the draft reasons (model)" : "Show the draft reasons (model)"),
+        opts),
+      h("div", { class: "field" }, whyC),
+      h("div", { class: "ctl" }, h("button", { class: "act primary", type: "button", onclick: () => {
+        if (!pick) { toast("Pick specification or generalization first."); return; }
+        const why = whyC.value.trim();
+        delete typed["cls-" + r.id]; delete typed["whyc-" + r.id];
+        emit("row_sorted", { failure_id: r.id, "class": pick, why, seen: { state: r.state, "class": r["class"] || "" } });
+      } }, r.state === "named" ? "Save class" : "Save class (re-sort)"),
+        sd ? h("span", { class: "logged" }, sd._source === "queue" ? " class decision unsent" : ` ✓ class decided in the form: ${sd["class"]}`) : null)));
+  }
+}
+function renderClose(D) {
+  const box = document.getElementById("close-box"); box.replaceChildren();
+  const R = rows();
+  let total = 0, unchecked = 0;
+  for (const t of DATA.traces) for (const r of R) { total++; if (!mark(t.trace_id, r.id, D).checked) unchecked++; }
+  const unsorted = R.filter(r => !sorted(r, D).cls);
+  const closed = D.get(`close|${DATA.round}`);
+  const why = h("textarea", { placeholder: "Anything you want recorded with the close (optional)", oninput: ev => { typed.closewhy = ev.target.value; } });
+  why.value = typed.closewhy || "";
+  const ready = unchecked === 0 && R.length > 0 && !queue.length && groupsReady();
+  box.append(
+    h("h3", { style: "margin-top:0" }, `Close round ${DATA.round} of ${DATA.set}`),
+    h("ul", {},
+      h("li", {}, unchecked ? `${unchecked} of ${total} marks are not checked yet (Grid).` : `All ${total} marks are checked.`),
+      h("li", {}, unsorted.length ? `Not sorted yet: ${unsorted.map(r => r.id).join(", ")}. You can still close; the row's next step stays "sort it".` : "Every row has a class."),
+      h("li", {}, queue.length ? `${queue.length} change(s) not on disk yet.` : "Every change is on disk."),
+      (DATA.groups || []).length ? h("li", {}, groupsReady() ? "Every draft group is decided and recorded." :
+        "Draft groups: decide each one in the Groups tab, then the scribe records them (ax_log.py record). The new rows need their marks checked too.") : null,
+      server ? h("li", {}, `${server.not_yet_recorded} decision(s) in the log not yet applied by the scribe (ax_log.py record).`) : null,
+      server && server.conflicts.length ? h("li", { style: "color:var(--bad)" }, `${server.conflicts.length} conflict(s): ` + server.conflicts.map(c => c.key.join("/") + ": " + c.why).join("; ")) : null),
+    h("div", { class: "field" }, why),
+    h("div", { class: "ctl" }, h("button", { class: "act primary", type: "button", disabled: !ready || !!closed,
+      onclick: () => { const w = why.value.trim(); delete typed.closewhy; emit("round_close", { round: DATA.round, why: w }); } }, closed ? "Round close decided" : `Close round ${DATA.round}`),
+      closed ? h("span", { class: "logged" }, closed._source === "queue" ? " close decision unsent" : " ✓ You closed the round in the form. The scribe now runs ax_log.py record --write, then writes set.toml and rounds.md from eval_ledger.py report.") : null),
+    h("p", { class: "sub" }, "The stop rule (DR-2) and every rate come from eval_ledger.py report, never from this page."));
+}
+function currentTab() { const b = document.querySelector('nav button[aria-selected="true"]'); return b ? b.dataset.tab : "board"; }
+function renderRail(D) {
+  const rail = document.getElementById("rail"); rail.replaceChildren();
+  const R = rows();
+  let total = 0, checked = 0, worded = 0, sortedN = 0;
+  for (const t of DATA.traces) for (const r of R) { total++; if (mark(t.trace_id, r.id, D).checked) checked++; }
+  for (const r of R) { if (D.get("row_worded|" + r.id)) worded++; if (sorted(r, D).cls) sortedN++; }
+  const cur = currentTab();
+  const step = (tab, label, n, title) => h("button", { class: "step", type: "button", "aria-current": cur === tab ? "true" : null, title: title || "",
+    onclick: () => { showTab(tab); render(); } }, label, " ", h("span", { class: "n" }, n));
+  const G = DATA.groups || [];
+  if (G.length) rail.append(
+    step("groups", "Groups", `${G.filter(g => D.get("group|" + g.id)).length}/${G.length}`, "Draft groups decided (AC-X14). Decided in the Groups tab."),
+    h("span", { class: "arrow" }, "→"));
+  rail.append(
+    step("grid", "Marks", `${checked}/${total}`, "Marks checked (AC-X5). Decided in the Grid."),
+    h("span", { class: "arrow" }, "→"),
+    step("rows", "Wording", `${worded}/${R.length}`, "Wording confirmed in this form. A row worded in chat shows its ledger state in the Rows tab."),
+    h("span", { class: "arrow" }, "→"),
+    step("rows", "Class", `${sortedN}/${R.length}`, "Rows sorted specification or generalization."),
+    h("span", { class: "arrow" }, "→"),
+    step("close", "Close", R.length && checked === total && !queue.length && groupsReady() ? "ready" : "waiting",
+      "Close the round once every mark is checked and every change is on disk."));
+  if (queue.length) rail.append(" ", h("span", { class: "n", style: "color:var(--warn)" }, `${queue.length} unsent`));
+}
+function render() {
+  const D = decisions();
+  document.getElementById("hdr-sub").textContent = `${DATA.set} · round ${DATA.round} · ${DATA.traces.length} included traces · ${rows().length} rows`;
+  document.getElementById("hdr-author").textContent = server ? `author stamped by the server: ${server.author}` : "";
+  renderRail(D); renderGroups(D); renderBoard(D); renderGrid(D); renderRows(D); renderClose(D);
+}
+
+// ---------------------------------------------------------------- tabs, export, session
+function showTab(name) {
+  for (const o of document.querySelectorAll("nav button")) o.setAttribute("aria-selected", o.dataset.tab === name ? "true" : "false");
+  for (const s of document.querySelectorAll("main section")) s.hidden = s.id !== "tab-" + name;
+}
+for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => { showTab(b.dataset.tab); renderRail(decisions()); });
+const GUIDE_SEEN = "eval.axial.guide-seen";
+try {
+  if (!localStorage.getItem(GUIDE_SEEN)) { showTab("guide"); localStorage.setItem(GUIDE_SEEN, "1"); } else showTab((DATA.groups || []).length ? "groups" : "board");
+} catch (e) { showTab("guide"); }
+document.getElementById("btn-export").addEventListener("click", async () => {
+  emit("exported", {});
+  window.location.href = "/api/ax/export";
+});
+window.addEventListener("pagehide", () => {
+  try { localStorage.removeItem(AKEY); } catch (e) { /* the heartbeat goes stale on its own */ }
+  queue.push({ session_id: SESSION, seq: ++seq, event: "session_ended", client_ts: new Date().toISOString(), data: {} });
+  saveQueue();
+  try { fetch("/api/ax/events", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ events: queue.slice(0, 200) }) }); } catch (e) {}
+});
+if ((DATA.groups || []).length) document.querySelector('nav button[data-tab="groups"]').hidden = false;
+beat();
+adoptOrphans();
+(async () => {
+  await refresh();
+  emit("session_started", { page: "axial-coding-form", form_build: DATA.built_at });
+})();
+</script>
+</body>
+</html>

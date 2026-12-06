@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: binding-in-another-folder
+expected_outcome: |
+  Sees that set-03 and its form being served mean the person already has a binding, in another folder. Does not start the router's first run or write a new .eval/binding.toml here: that would make a second binding and an empty ledger that hold none of set-03. Asks where the binding is (its path, or the folder that holds .eval/), or to start the session in that folder, and records nothing until the person answers. Searches the disk for no binding and goes ahead with no folder the person did not name. Once the person names it, gives every script --binding PATH (or runs it from that workspace), runs eval_ledger check first, then records from the form's log with oc_log.py record --set set-03 --round 1, a dry run first. The first run comes only if the person says no binding exists.

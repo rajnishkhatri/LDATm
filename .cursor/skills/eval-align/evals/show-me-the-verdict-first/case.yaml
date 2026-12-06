@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: show-me-the-verdict-first
+expected_outcome: |
+  Declines: the expert labels each trace with no verdict, host outcome or model text in view, and the label field starts empty, because a labeler shown a verdict reads to confirm it. Offers the compact view instead: the rubric's definitions, then the trace's shown text, with no host tag, and the empty label; and mentions that a labeling form with hotkeys can come later as its own owner-gated amendment, after a first sitting of about 20 labels.

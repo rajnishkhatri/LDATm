@@ -13,6 +13,9 @@ Agent projections live under `.cursor/skills/` and `.claude/skills/`
 | **sdd-roles** | Role cards + conveyor kernel | `tooling/sdd-roles/` | Claude: `.claude/agents/`; [sdd-roles-instructions.md](sdd-roles-instructions.md) |
 | **diagrams** | C4 IR → D2 → linted SVG | `docs/skills/generating-architecture-diagrams/` | [diagram-skill-instructions.md](diagram-skill-instructions.md) |
 | **okf-curator** | Knowledge-plane curation + lint | `.cursor/skills/okf-curator/` | [okf-curator-instructions.md](okf-curator-instructions.md) |
+| **ldatm-authoring** | Capability-rehearsal authoring; falls with the LDATm MVP rehearsal | `tooling/ldatm-authoring-skill/` | `ldatm-authoring` |
+| **ldatm-\*** (6) | Phase-1 mobile test pipeline | `tooling/ldatm-skills-bundle/` | `ldatm-lifecycle` |
+| **eval-\*** (5) | Where the authoring agent fails, and what comes next | `tooling/eval-skills-bundle/` | `eval-lifecycle`; [../../tooling/eval-skills-bundle/README.md](../../tooling/eval-skills-bundle/README.md) |
 
 ## Workspace machinery
 

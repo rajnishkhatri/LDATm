@@ -11,7 +11,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm-skills, measurement, work
 
 # ldatm-measurement-baseline — Tasks
 
-**Status: APPROVED 2026-11-19 — written for the owner's answers to `CQ-MB1..CQ-MB5` and for the eleven post-answer items listed in the spec's §6, which the owner confirmed as written. MB00–MB02, MB10–MB16, and MB31–MB51 done. `MB31` is FAIL, class app. Batch `batch-20261120-011126` replayed four earned PASS runs. `main` results-note commit is `b5035bc`.** Law: [`../specs/ldatm-measurement-baseline.spec.md`](../specs/ldatm-measurement-baseline.spec.md). Evidence: [`../../research/mobile-test-automation-authoring-intelligence-brainstorm.md`](../../research/mobile-test-automation-authoring-intelligence-brainstorm.md) and [`../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md`](../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md). Light-spec carve-out: one spec plus this board, no separate plan document. Task ids `MB00…MB70` are disjoint from `P00–P12`, `H00–H10`, `T01–T43`, `A01–A45`, `R01–R18`.
+**Status: APPROVED 2026-11-19 — written for the owner's answers to `CQ-MB1..CQ-MB5` and for the eleven post-answer items listed in the spec's §6, which the owner confirmed as written. MB00–MB02, MB10–MB16, and MB31–MB52 done. `MB31` is FAIL, class app. DR-2 is not evaluated. DR-3 earned PASS is 4. Drift has not started. `main` batch-record commit is `d5d4d7c`.** Law: [`../specs/ldatm-measurement-baseline.spec.md`](../specs/ldatm-measurement-baseline.spec.md). Evidence: [`../../research/mobile-test-automation-authoring-intelligence-brainstorm.md`](../../research/mobile-test-automation-authoring-intelligence-brainstorm.md) and [`../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md`](../../research/mobile-test-automation-ldatm-usage-telemetry-feasibility.md). Light-spec carve-out: one spec plus this board, no separate plan document. Task ids `MB00…MB70` are disjoint from `P00–P12`, `H00–H10`, `T01–T43`, `A01–A45`, `R01–R18`.
 
 ---
 
@@ -128,6 +128,8 @@ git worktree remove ../LDATm-worktrees/mb-core && git branch -d baseline/mb-core
 **MB50 (2026-11-19).** Results note [`../../research/mobile-test-automation-ldatm-measurement-baseline-results.md`](../../research/mobile-test-automation-ldatm-measurement-baseline-results.md). Empty per-test and batch tables, DR-2, DR-3, and DR-4 copied from the spec, MB31 and MB43 outcomes recorded, retro tables carried from the feasibility note with their derivation tags. States that tokens and cost for the Cursor-authored runs are not recoverable. Committed before any batch run.
 
 **MB51 (2026-11-19).** Batch `batch-20261120-011126`, one Glance approval, `single`, agent Cursor, model grok-4.7, from `main` at `b5035bc`. Five write tests failed readiness on `write-canary` / `app`. Users failed on `users-menu` / `app`. Gallery, image-optimization, undo-redo, and view-site authored in fresh contexts, each replayed once, and each verdict is `PASS` with `evidence_gaps: []`, an `ok` authoring window, and `script_portable: true`. No replay needed a repeat. No script was written for a readiness failure.
+
+**MB52 (2026-11-19).** Figures from `~/Documents/LDATm-subjects/runs/batch-20261120-011126/measure_batch.py`, sha256 `8be4ea8a0b5f65031d4ddce853c8d6942c784ad7846bee1f0790dae301f47c20`. Earned PASS 4. Readiness-blocked 6 runs, 313.42 s. DR-2 not evaluated (4 valid windows). DR-3 record is 4. No dirty run, no abort, no infrastructure repeat, no contract miss. The results note cites that sha256.
 
 ---
 

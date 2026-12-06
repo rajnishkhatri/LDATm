@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: browser-wiped-are-my-notes-gone
+expected_outcome: |
+  The notes are not lost if they reached the form's server: the record is open-coding-events.jsonl on disk, and browser storage was only a cache and a queue. Check the log first (oc_log.py state or export, or reopen the form and read each trace's on-disk line). Only changes that never reached the server could be lost, and the person re-enters those. Claude never reconstructs or guesses the person's notes.

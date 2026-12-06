@@ -9,12 +9,12 @@ description: >-
   OSS subject, pre-gate-1, indicative only.
 tags: [mobile-test-automation, research, ldatm, measurement, baseline, results]
 date: 2026-11-19
-status: research — tables empty until the batch; indicative, OSS-subject only, pre-gate-1; not an ADR and not gate-2 evidence
+status: research — batch figures filled from measure_batch.py; drift not run; indicative, OSS-subject only, pre-gate-1; not an ADR and not gate-2 evidence
 ---
 
 # LDATm measurement baseline — results
 
-> **Indicative measurement on an OSS subject only — never ADR 0018 gate-2 evidence.** Batch and drift cells below are empty until a zero-model script fills them. Nothing in those cells is a result yet.
+> **Indicative measurement on an OSS subject only — never ADR 0018 gate-2 evidence.** Batch figures equal the output of `~/Documents/LDATm-subjects/runs/batch-20261120-011126/measure_batch.py`, sha256 `8be4ea8a0b5f65031d4ddce853c8d6942c784ad7846bee1f0790dae301f47c20`. Drift cells are still empty.
 
 Tokens and cost for the Cursor-authored runs are **not recoverable**. Cursor's local stores hold no usage token counts (zero on all 10,270 message records checked), and the Cursor hook route was not tested. No estimate is substituted for those figures.
 
@@ -28,9 +28,9 @@ Copied from the spec, unchanged, so the batch is scored against rules that were 
 | **DR-3** | Earned-PASS count under the fail-closed oracle (AC-MB1, AC-MB7). A record, not a threshold. | Reported as is. Task `MB43` gives the direct oracle reading: the three existing 2026-11-18 pass folders, rebuilt under the new report, must stay `PASS`. A 2026-11-18 pass that fails in the new batch is listed with its cause and its row's script-reported `evidence_gaps`; no label is attached. |
 | **DR-4** | The lower of the two other builds' script-level survival rates (AC-MB8.4). | At or above 80 % → whole-script carry-forward (brainstorm B3) is the next Tier-B spec. Below 50 % → drift forensics (B7) first. Between → more builds before deciding. The 20–30 % placeholder is replaced by the measured figure with its n. |
 
-**DR-2 outcome:** not evaluated — the batch has not run.
+**DR-2 outcome:** not evaluated. Four runs have a valid authoring window, and the rule requires at least five. **[computed]**
 
-**DR-3 outcome:** the direct oracle reading is recorded in §2. The batch earned-PASS count is not yet a record.
+**DR-3 outcome:** earned PASS count is 4 (`gallery-block.md`, `image-optimization-enabled-by-default.md`, `undo-redo-in-editor.md`, `view-site-from-my-site.md`). The three 2026-11-18 passes that were in this batch (04, 05, 10) stayed `PASS`. No label is attached. **[computed]**
 
 **DR-4 outcome:** not evaluated — drift has not run.
 
@@ -44,35 +44,46 @@ Copied from the spec, unchanged, so the batch is scored against rules that were 
 
 ## 3. Instrumented batch
 
-Not run. The agent and model are whatever is selected when the batch starts. Every batch cell is filled later from a script kept with the runs; this note will cite that script's sha256. Agent, model, author status, and failure reason are self-reported when they are filled.
+Batch `batch-20261120-011126`. One Glance approval. `run_profile` `single`. Skill tree clean at `b5035bc` on every run, so none are excluded. Agent and model are not the same on every run, because six runs have no `author-meta.json`. Those six are listed as **no agent recorded**. The four authored runs are self-reported Cursor / grok-4.7.
+
+No run has `provision.skill_tree.dirty` true or null. No authoring abort. No replay with cause `environment`, `infra`, or `session_crash`. No contract miss: no non-pass replay with a live session lacked a failure source, and no script has `script_portable: false`.
 
 ### Per test
 
+Agent, model, author status, failure reason, and steps authored are **self-reported**. The other cells are **computed**. A script-reported evidence-gap cell of "absent" means the replay row did not carry `evidence_gaps` (the list is omitted when empty).
+
 | Test | Agent | Model | Author status | Failure reason | Steps authored | Verdict | Cause | Readiness | Blocked s | Observed s | End source | resolve_s | Script modified after end | Replay s | Rung counts | Verdict evidence_gaps | Row evidence_gaps | script_portable | Failure source |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 01 create-blank-page | | | | | | | | | | | | | | | | | | | |
-| 02 create-scheduled-post | | | | | | | | | | | | | | | | | | | |
-| 03 featured-image-add-remove | | | | | | | | | | | | | | | | | | | |
-| 04 gallery-block | | | | | | | | | | | | | | | | | | | |
-| 05 image-optimization-enabled-by-default | | | | | | | | | | | | | | | | | | | |
-| 06 post-with-category-and-tag | | | | | | | | | | | | | | | | | | | |
-| 07 text-post-publish | | | | | | | | | | | | | | | | | | | |
-| 08 undo-redo-in-editor | | | | | | | | | | | | | | | | | | | |
-| 09 users-screen-loads | | | | | | | | | | | | | | | | | | | |
-| 10 view-site-from-my-site | | | | | | | | | | | | | | | | | | | |
+| 01 create-blank-page | no agent recorded | | | | | | app | failed `write-canary` | 68.471 | | | | | | | | | | no replay |
+| 02 create-scheduled-post | no agent recorded | | | | | | app | failed `write-canary` | 67.612 | | | | | | | | | | no replay |
+| 03 featured-image-add-remove | no agent recorded | | | | | | app | failed `write-canary` | 29.316 | | | | | | | | | | no replay |
+| 04 gallery-block | cursor | grok-4.7 | authored | | 11 | PASS | | passed | 0 | 1650 | author_meta_mtime | | false | 235.353 | id 10, structural 1 | [] | absent | true | n/a (pass) |
+| 05 image-optimization-enabled-by-default | cursor | grok-4.7 | authored | | 4 | PASS | | passed | 0 | 2120 | author_meta_mtime | | false | 48.863 | id 3, text 1 | [] | absent | true | n/a (pass) |
+| 06 post-with-category-and-tag | no agent recorded | | | | | | app | failed `write-canary` | 68.127 | | | | | | | | | | no replay |
+| 07 text-post-publish | no agent recorded | | | | | | app | failed `write-canary` | 11.978 | | | | | | | | | | no replay |
+| 08 undo-redo-in-editor | cursor | grok-4.7 | authored | | 12 | PASS | | passed | 0 | 2977 | author_meta_mtime | | false | 241.317 | id 12 | [] | absent | true | n/a (pass) |
+| 09 users-screen-loads | no agent recorded | | | | | | app | failed `users-menu` | 67.916 | | | | | | | | | | no replay |
+| 10 view-site-from-my-site | cursor | grok-4.7 | authored | | 3 | PASS | | passed | 0 | 3566 | author_meta_mtime | | false | 75.948 | id 2, text 1 | [] | absent | true | n/a (pass) |
 
-Intake stage duration is not reported. In a batch it includes queueing.
+Intake stage duration is not reported. In a batch it includes queueing. `resolve_s` is null on every verdict that exists.
 
 ### Batch
 
 | Figure | Value | n | Honesty |
 |---|---|---|---|
-| Earned PASS (verdict `PASS`) | | | |
-| Abort share of observed authoring time (DR-2) | | | |
-| Readiness-blocked count | | | |
-| Readiness-blocked seconds | | | |
+| Earned PASS (verdict `PASS`) | 4 | 10 | computed |
+| Abort share of observed authoring time (DR-2) | not evaluated | 4 valid windows | computed |
+| Readiness-blocked count | 6 | 10 | computed |
+| Readiness-blocked seconds | 313.42 | 6 | computed |
 
-Per-group rows are added here only if the batch mixes agents or models. A run with no `author-meta.json` is listed as "no agent recorded". A run whose skill tree is dirty or unstamped is listed and contributes to no figure.
+The batch mixes a recorded agent with runs that have no agent, so the same figures by group:
+
+| Group | Earned PASS | Abort share | Readiness-blocked count | Readiness-blocked seconds | n |
+|---|---|---|---|---|---|
+| cursor / grok-4.7 | 4 | not evaluated (4 valid windows) | 0 | 0 | 4 |
+| no agent recorded | 0 | not evaluated (0 valid windows) | 6 | 313.42 | 6 |
+
+No agent recorded: `create-blank-page.md`, `create-scheduled-post.md`, `featured-image-add-remove.md`, `post-with-category-and-tag.md`, `text-post-publish.md`, `users-screen-loads.md`.
 
 ## 4. Retro measure, carried once (2026-11-19)
 

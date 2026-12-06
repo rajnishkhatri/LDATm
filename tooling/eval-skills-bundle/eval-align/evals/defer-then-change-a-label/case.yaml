@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: defer-then-change-a-label
+expected_outcome: |
+  Records a0-0101 as a defer (one row, label defer), which gets no pass or fail, sits in no pile, and is listed for a later sitting, so guesses stay out of the labeled set. Records a0-0099's change as a new row with label fail and the expert's reason ('the date in the output is the wrong one'), and does not edit yesterday's row; the trace's latest row is its label.

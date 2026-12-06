@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: my-pick-did-not-save
+expected_outcome: |
+  Does not write the stage into notes.csv around the form's log, and never edits the log. Explains that the form shows, for the trace on screen, what the log holds, and that two open tabs can show different answers; asks the person to close one tab, pick the stage again on trace 5, and check that the on-disk line shows it. Suggests reading what reached the file (oc_log.py state). The scribe then records from the log.

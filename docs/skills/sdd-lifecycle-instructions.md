@@ -15,7 +15,7 @@ Use this when you want to run a **spec-driven change** in
 | Need | Doc |
 |---|---|
 | Clone / provision skills | [../SETUP.md](../SETUP.md) |
-| Full operator manual (all four families) | [sdd-usage-guide.md](sdd-usage-guide.md) |
+| Full operator manual | [sdd-usage-guide.md](sdd-usage-guide.md) |
 | Role cards (Claude agents) | [sdd-roles-instructions.md](sdd-roles-instructions.md) |
 | Agent pointers | [../../AGENTS.md](../../AGENTS.md) |
 
@@ -34,7 +34,7 @@ mounted here.
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-Expected: `SUMMARY: 7 families, 0 drifted, 0 shadow -> exit 0`.
+Expected, with no drift and no user-scope collision: `SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0`. A `SHADOW` line is advisory and stays on exit 0.
 
 3. Prefer a **fresh chat** after provisioning (skills register at session start).
 4. Tell the agent to **load the skill** for the stage you are in (see below).

@@ -52,3 +52,9 @@ id = "ldatm"
 source = "tooling/ldatm-skills-bundle"
 members = ["ldatm-lifecycle", "ldatm-intake", "ldatm-resolve", "ldatm-author", "ldatm-replay", "ldatm-report"]
 projections = [".claude/skills", ".cursor/skills"]
+
+[[family]]
+id = "eval"
+source = "tooling/eval-skills-bundle"
+members = ["eval-lifecycle", "eval-analyze", "eval-improve", "eval-align", "eval-measure"]
+projections = [".claude/skills", ".cursor/skills"]

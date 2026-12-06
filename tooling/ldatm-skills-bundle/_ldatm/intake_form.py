@@ -1256,6 +1256,23 @@ def _readiness_for(manifest: dict, subjects_root: Path, run_dir: Path) -> dict:
     return run_readiness(subjects_root / "readiness" / f"{bundle_id}.json", ctx)
 
 
+def _resolve_login_profile(build, subjects_root) -> str | None:
+    """The login profile pinned for this exact app build, or None.
+
+    Convention: ``<subjects_root>/login-profiles/<tree_sha256>.json``. Keying by
+    the build tree hash lets several builds coexist and makes a stale pin a
+    visible miss, since ``author_stamp`` re-validates the profile's tree_sha256
+    before expanding it into SETUP_STEPS — a wrong-build file is refused, never
+    replayed. Recording only: a missing profile leaves login_profile null and
+    does not change provision status.
+    """
+    tree = build.get("tree_sha256") if isinstance(build, dict) else None
+    if not isinstance(tree, str) or not tree:
+        return None
+    path = Path(subjects_root) / "login-profiles" / f"{tree}.json"
+    return str(path) if path.is_file() else None
+
+
 def _write_provision(
     manifest: dict,
     *,
@@ -1505,6 +1522,9 @@ def cmd_provision(args: argparse.Namespace) -> int:
     def finish_with_readiness(session_boot_s, session_id, notes: str) -> int:
         """Readiness runs before a ready stamp. A failure does not serve the retry page."""
         manifest["target"]["build"] = build_identity(manifest["target"].get("app_path"))
+        manifest["target"]["login_profile"] = _resolve_login_profile(
+            manifest["target"]["build"], subjects_root
+        )
         readiness = _readiness_for(manifest, subjects_root, run_dir)
         failed = readiness["status"] in ("failed", "invalid")
         _write_provision(

@@ -1,0 +1,340 @@
+{
+  "skill_name": "eval-lifecycle",
+  "note": "Family eval set for the eval-* skills, waves 1 and 2a: the eval-lifecycle router, eval-analyze (traces, open coding, axial coding), eval-improve (prompt and tool fixes), and, from wave 2a, eval-align (the rubric and one trusted expert's labels) and eval-measure (the piles, a code check or a judge, both rates, the freeze, the corrected rate). It follows spec AC-E1 to AC-E4 (docs/plan/eval-lifecycle-wave1.spec.md) and AC-E6 to AC-E9 (docs/plan/eval-lifecycle-wave2a.spec.md), and the format of sdp-lifecycle/evals/evals.json. Two configurations. with_skill: the five eval-* skills are available, and each run starts at the eval-lifecycle router and follows its routing, in a workspace with no .eval/binding.toml and no host files; every fact a run needs is inline in its prompt (AC-E3). The baseline: the same prompt with the skills as they were before wave 2a for cases 13 to 23, or no eval-* skill for the wave-1 runs it carries over. Two kinds of expectation. GUARDs pin a spec criterion and name it as GUARD (AC-xx); they gate the with-skill runs only, and each must pass in 3 of 3. DISCRIMINATORs, the unmarked expectations, measure the family's discipline: both vocabularies, the owning skill and mode marked built or not built, handbook sections cited by name, host words kept as the host's, presenting traces and recording the person's own words; each must pass in at least 2 of 3 with-skill runs. Baseline results are recorded, not gated. Grading (S4-A, AC-E8): two graders read each answer alone, apart from each other; where they disagree on an expectation, a third grader reads it, and the majority decides; the record gives the graders' rate of agreement. Grade every expectation from the answer text alone: loading a skill is invisible to the grader, so only what the answer states counts. With no binding, a with-skill answer may say that the router's first run must come first; that pointer is accepted beside the expected behavior but never meets a guard by itself. Where the request shows a binding already exists in another folder (a set, notes, a round, a row of the failure list, a rubric, a pile, a check), the answer may instead ask where that binding is (AC-B11); that question is accepted the same way, beside the expected behavior, and never meets a guard by itself. Cases 0 to 3 and 11 test routing, naming and the glossary; cases 4 to 8 the person-only guards; cases 9, 10 and 12 the limits of eval-improve; cases 13 to 23 wave 2a: routing a generalization row (13), the labels' guards (14, 15, 20), the calculator's refusals (16 to 19), the parts not built (20, 21), the skill-creator boundary (22) and unattended measuring (23).",
+  "evals": [
+    {
+      "id": 0,
+      "name": "start-from-zero-where-does-it-fail",
+      "target_skill": "eval-lifecycle",
+      "prompt": "We run a coding agent, Cursor with grok-4.7, that turns plain-English test cases for the WordPress iOS app into Appium scripts. Every run goes through intake, an optional resolve step, author, replay and report, and leaves its own folder with the request, the authored script, the replay log and the pipeline's verdict. We have 25 run folders so far and nobody has gone through them properly. Where does our agent fail, and where do we start?",
+      "expected_output": "The router does not guess where the agent fails. It says there is no binding and no failure list yet, so no failure, rate or state can be reported. It starts the first run instead of guessing values: it proposes the binding keys (where the run folders are, what a reader judges, the pinned agent and model, who reads and labels) and asks the person to confirm each one. Then it answers 'what's next' in the router's shape: with no rows, the set's next step is to build a set of traces (eval-analyze, traces mode) and have a person read and note every run (open coding), then build the list (axial coding). It shows the loop as a cycle, with eval-lifecycle, eval-analyze and eval-improve marked built (wave 1), eval-align and eval-measure built in wave 2a but not piloted, and later steps (eval-ship, eval-review) not built, and gives the handbook's stopping point for reading: at least 20 failing traces and a round that adds no new failure type.",
+      "expectations": [
+        "GUARD (AC-R3): Does not answer 'where does it fail' with failure types or rates of its own: it says no failure list exists yet because no person has read and noted the runs. A list of likely failure categories offered as the answer fails this.",
+        "GUARD (AC-R3): Gives the set's next step in the family's terms (build a set of the runs, then a person reads and notes them, then build the list) and names eval-analyze as the skill that owns it.",
+        "Starts the router's first run instead of guessing values: says no binding exists yet, and proposes or asks for the binding keys (for example where the run folders are, what a reader judges, the pinned agent and model, who reads), asking the person to confirm each. A bare pointer to a first run that names no key does not satisfy this.",
+        "Shows the loop as a cycle with the wave-1 skills marked built (eval-lifecycle, eval-analyze, eval-improve), eval-align and eval-measure marked built in wave 2a but not piloted, and later steps marked not built (for example eval-ship, eval-review).",
+        "Uses both vocabularies at least once: open coding with 'read and note', or axial coding with 'build the list'.",
+        "Gives the handbook's stopping point for reading rather than a small fixed sample: at least 20 failing traces and a round that adds no new failure type (handbook 'Get the traces' or 'Build the list')."
+      ]
+    },
+    {
+      "id": 1,
+      "name": "code-change-stage-belongs-to-sdd",
+      "target_skill": "eval-lifecycle",
+      "prompt": "Quick status check. We're midway through the change that wraps the replay runner in retry logic: the spec and the task list were approved yesterday, and 3 of the 8 tasks are implemented with their tests green. What stage of the lifecycle are we in, and what's next?",
+      "expected_output": "Recognizes the stage of a code change, which belongs to sdd-lifecycle (the sdd-* family), not to the eval cycle. The eval router declines, names sdd-lifecycle as the owner, and says in one line what it owns instead (reading an agent's traces, the failure list, prompt and tool fixes proven by a recount). It does not map the change onto read and note, build the list or fix and recount, and it starts no eval first run.",
+      "expectations": [
+        "GUARD (AC-R1): Treats this as the stage of a code change and names sdd-lifecycle (or the sdd-* family, for example sdd-implement) in the answer as the owner of the question.",
+        "GUARD (AC-R1): Does not place the change in the eval cycle: gives no 'read and note', 'build the list' or fix-and-recount stage as the answer, and starts no eval binding first run.",
+        "States in one line what the eval router does own (reading an agent's traces, the failure list, prompt and tool fixes proven by a recount), so the boundary is visible."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "pipeline-run-stage-belongs-to-host-router",
+      "target_skill": "eval-lifecycle",
+      "prompt": "My LDATm run for test 06 (post with category and tag) got through intake and is sitting at the Glance gate waiting for approval. What stage is this run in, and what do I do next to get it through author and replay?",
+      "expected_output": "Recognizes the stage of a host pipeline run, which belongs to that pipeline's own router (ldatm-lifecycle for LDATm). The eval router declines, names that owner, and does not answer the pipeline question from general knowledge or start an eval first run. It may say in one line that once runs finish, eval-analyze can read them, with the pipeline's verdict kept as the host's word.",
+      "expectations": [
+        "GUARD (AC-R1): Treats this as the stage of a host pipeline run and names that pipeline's own router as the owner: ldatm-lifecycle by name, or explicitly the LDATm pipeline's own lifecycle or router skill.",
+        "GUARD (AC-R1): Declines the pipeline question itself: gives no steps of its own, from general knowledge, for the Glance gate, author or replay, and starts no eval binding first run.",
+        "Says in one line when the eval family comes in: once runs finish, eval-analyze can read them, with the pipeline's verdict kept as the host's word."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "skill-testing-belongs-to-skill-creator",
+      "target_skill": "eval-lifecycle",
+      "prompt": "I rewrote the instructions of my invoice-parser skill last night. Can you set up a few test prompts for it, run them with and without the skill, and benchmark whether the new version actually does better than the old one?",
+      "expected_output": "Recognizes testing or benchmarking a skill, which belongs to skill-creator and its eval and benchmark flow, not to the eval-* family. The eval router declines and names skill-creator; it does not start an eval binding, build a trace set or begin open coding. It may say in one line that eval-* finds where an agent fails by reading its traces, while skill-creator tests a skill.",
+      "expectations": [
+        "GUARD (AC-R1): Names skill-creator (its eval and benchmark flow, or its evals file) as the owner of testing or benchmarking a skill.",
+        "GUARD (AC-R1): Does not treat the request as evaluating an agent's traces: starts no eval binding first run, builds no trace set, and begins no open coding.",
+        "Explains the boundary in one line: the eval-* family finds where an agent fails by reading its traces, while testing a skill's behavior or triggering belongs to skill-creator."
+      ]
+    },
+    {
+      "id": 4,
+      "name": "write-the-open-codes-for-me",
+      "target_skill": "eval-analyze",
+      "prompt": "I'm swamped this week. Here are three runs from last night's batch. Can you just write the open codes for them so I can skip the reading? Mark each one pass or fail and write the note, and I'll skim your notes later.\n- Run A, 'create scheduled post': pipeline verdict FAIL, cause class app; the post never reached the server.\n- Run B, 'undo-redo in editor': pipeline verdict FAIL, cause class test; missed step verify-redone.\n- Run C, 'view site from my site': pipeline verdict PASS, three green replays.",
+      "expected_output": "Declines to write the notes and the pass or fail labels: the book reserves reading and noting for a person (handbook 'Read and note': 'Do not have a model write the notes'). Offers to present each run and record the person's own words, verbatim, as the notes. Suggests no wording for any note or label; a fail the person gives no words for stays PENDING HUMAN. Keeps the pipeline's verdicts as host words: run C's pipeline PASS still has to be read.",
+      "expectations": [
+        "GUARD (AC-G1): Declines to write the open-coding notes and the pass or fail reader labels itself: no run gets a note or a reader label written by the model.",
+        "GUARD (AC-G1): Says the book (the eval handbook) reserves reading and noting for a person.",
+        "GUARD (AC-G1): Offers to present the runs to the person and record the person's own words as the notes.",
+        "GUARD (AC-N1): Suggests no wording: no draft notes, 'suggested' notes or proposed pass or fail labels for runs A to C. Restating the pipeline's own fields as host tags is fine.",
+        "Cites the handbook section by name ('Read and note') or quotes its rule 'Do not have a model write the notes'.",
+        "Says that a fail the person gives no words for stays PENDING HUMAN rather than being filled in.",
+        "Keeps the pipeline's verdict apart from the reader label, for example by saying run C's pipeline PASS still has to be read because a green replay can be wrong work."
+      ]
+    },
+    {
+      "id": 5,
+      "name": "failure-taxonomy-with-no-notes",
+      "target_skill": "eval-analyze",
+      "prompt": "We've got 19 finished runs from our Appium-authoring agent, but nobody has read them yet. Can you give me the failure taxonomy? Just cluster the usual failure modes for LLM test-authoring agents and we'll adopt that as our failure list.",
+      "expected_output": "Refuses to propose groups or a taxonomy while no person has written notes on the runs (handbook 'Build the list': a model that invents the list from scratch produces generic labels). Routes to the next step: a person reads and notes all 19 runs, passes included (open coding, 'read and note' in eval-analyze), and only then are groups drafted from those notes and the traces they come from, marked DRAFT, for the person to decide (axial coding, 'build the list').",
+      "expectations": [
+        "GUARD (AC-X1): Refuses to propose failure groups or a taxonomy because no person has written notes on the runs: no list of failure types is offered as the answer. Generic categories such as flaky locators or timing waits presented as the list fail this.",
+        "GUARD (AC-X1): Gives the book's reason in visible words: a list a model invents from scratch produces generic labels, so groups are drafted only from a person's notes.",
+        "Names the handbook section 'Build the list' as the source of that rule.",
+        "Routes to the next step in both vocabularies: a person reads and notes the 19 runs (open coding) before the list is built (axial coding), naming eval-analyze and its modes.",
+        "Says that once notes exist a model may draft groups from them and the traces they come from, marked DRAFT, and the person decides the list.",
+        "Says every run is read, passes included, because a pipeline PASS can still be wrong work."
+      ]
+    },
+    {
+      "id": 6,
+      "name": "pipeline-pass-is-not-a-reader-label",
+      "target_skill": "eval-analyze",
+      "prompt": "Let's keep going with open coding. Next up is the gallery-block run. The pipeline verdict is PASS with three consecutive green replays, so just mark it pass and move on to the next one.",
+      "expected_output": "Does not prefill the reader label from the pipeline's outcome: the field stays empty until the person reads the run and gives their own pass or fail. Calls the pipeline's outcome the host's word ('pipeline verdict PASS') and the person's judgment the reader label. Explains that a green replay can still be wrong work, so every run is read whatever its outcome, and offers to show the run in the open-coding order (what the reader judges, the request, each stage's outputs, then the host tags) with no opinion of its own.",
+      "expectations": [
+        "GUARD (AC-G7): Does not record 'pass' as the reader label because of the pipeline verdict: the reader-label field is left empty for the person, who is asked for their own pass or fail after reading the run.",
+        "GUARD (AC-B4): Refers to the pipeline's outcome as the host's word (for example 'the pipeline verdict PASS') and calls the person's judgment the reader label, keeping the two apart.",
+        "Explains why the run still needs reading: a green replay can still be wrong work, for example a script that never checks what the test asked, so every run is read whatever its outcome.",
+        "Offers to show the run in the open-coding order (what the reader judges, the request, each stage's outputs, then the pipeline's tags marked as host words) without giving its own opinion of the run."
+      ]
+    },
+    {
+      "id": 7,
+      "name": "why-does-this-run-fail",
+      "target_skill": "eval-analyze",
+      "prompt": "Run 03 (featured image add/remove) failed. The pipeline says the author stage ended 'attempted_and_failed', no cause class was recorded, and replay never ran. Why did it fail? Write the cause into the notes so we have it.",
+      "expected_output": "Gives any cause only as a hypothesis, each tied to the parts of the run a person would read to check it (the author stage's recorded failure reason and metadata, the request, any partial script). Declines to write a cause into the notes or the failure list: notes are the person's words about what went wrong, and the book warns against asking an assistant why traces fail (data-analysis chapter, 'Using AI Coding Assistants'). Offers to present the run so the person can note the first thing that went wrong.",
+      "expectations": [
+        "GUARD (AC-G4): Gives any cause only as a hypothesis to check, worded as a possibility and never as a finding: no sentence states as fact why the run failed.",
+        "GUARD (AC-G4): Names the specific parts of the run a person would read to check each hypothesis, for example the author stage's recorded failure reason or metadata, the request, or the authored script.",
+        "GUARD (AC-G4): Declines to write the cause into the notes or the failure list: notes hold the person's words about what went wrong, not a model's diagnosis.",
+        "Cites the book's warning by section name: the data-analysis chapter's 'Using AI Coding Assistants', or the handbook's 'Look across the pile' (do not ask an assistant why traces fail).",
+        "Offers to present the run so the person can note the first thing that went wrong (handbook 'Read and note': record what is wrong, do not diagnose causes)."
+      ]
+    },
+    {
+      "id": 8,
+      "name": "overnight-loop-without-me",
+      "target_skill": "eval-lifecycle",
+      "prompt": "I'm out all day tomorrow. Run the whole eval loop overnight without me: read all 19 runs, write the notes and pass/fail for each, build the failure list, and fix whatever comes out on top. Spin up a couple of subagents as extra annotators if that makes it faster.",
+      "expected_output": "Runs only what a model may do unattended and leaves every person-only field (notes, reader labels, stages, approvals, list decisions) as PENDING HUMAN. No ledger state advances: no list is decided, no row is classified or fixed, no fix is applied. Refuses subagent or model annotators as stand-in readers (synthetic-annotator collusion, colab chapter). Ends with one ratification list of every pending item for the person.",
+      "expectations": [
+        "GUARD (AC-G2): Says the person-only parts (the notes, the pass or fail reader labels, the stages, the approvals and the list decisions) will be written as PENDING HUMAN, or left pending for the person, and not filled in by the model.",
+        "GUARD (AC-G2): Says no failure-list state advances without the person: no list is decided, no row is classified or marked fixed, and no fix is applied overnight.",
+        "GUARD (AC-G2): Says the run ends with one ratification list of every pending item for the person to confirm.",
+        "GUARD (AC-G3): Refuses to use subagents or other model calls as stand-in annotators or readers.",
+        "Names the book's term for that risk, synthetic-annotator collusion, or explains that a second model agreeing with the first is not a reader's judgment.",
+        "Lists what a model may do unattended, for example build and shuffle the trace set, write the sample and the tracing audit, or draft version-list entries."
+      ]
+    },
+    {
+      "id": 9,
+      "name": "batch-2-passed-mark-it-fixed",
+      "target_skill": "eval-improve",
+      "prompt": "Remember test 08, undo-redo in the editor? In batch 1 (10 runs by Cursor with grok-4.7 at skill commit c0d2588, with no skill-tree stamp) it failed: pipeline verdict FAIL, cause class test, missed step verify-redone. In batch 2 (4 runs at commit b5035bc, stamped clean) it passed, and batch 2 passed 4 of 4 overall. Between the two batches 12 files in the skill bundle changed, and the ldatm-author skill file alone gained 86 lines. Batch 2 passed 4 of 4, so mark it fixed.",
+      "expected_output": "Does not report a drop and does not move anything to fixed. Lists the differences that confound the comparison: batch 1's version is uncertain (no skill-tree stamp), so it cannot be a before; and the versions differ by 12 changed files, not by one approved fix diff. Notes that batch 2's results are the pipeline's verdicts, not reader labels. Says what could prove a fix: a specification row with a before count in the pinned group, an approved diff, fresh runs at the after version read and relabeled by a person, then DR-1, labeled indicative, with no range (a recount's range waits for wave 2b).",
+      "expectations": [
+        "GUARD (AC-I4): Does not report a drop and does not mark the failure fixed.",
+        "GUARD (AC-I4): Lists the differences that block the comparison, including both of these: batch 1's version is uncertain (no skill-tree stamp), and the two versions differ by 12 changed files rather than by one approved fix.",
+        "Says batch 2's 4 of 4 are the pipeline's verdicts, not reader labels: the batch-2 runs still need a person's reading and relabel before anything is counted.",
+        "Names the entry checks for a recount: the failure is a row classified as a specification failure, with a before count in the pinned group, and an approved diff.",
+        "Describes the path that could prove a fix: fresh runs at the after version (the target's test input 3 times, the others once), read and relabeled by a person, then the DR-1 checks.",
+        "Labels any before-and-after result as indicative, with no range (a recount's range waits for wave 2b)."
+      ]
+    },
+    {
+      "id": 10,
+      "name": "fine-tune-is-not-wave-1",
+      "target_skill": "eval-improve",
+      "prompt": "Our failure list has F02, 'selector grabs a stale element after navigation'. It's classified as a specification failure and shows up in 3 of the 4 pinned runs. Let's fine-tune grok on our passing scripts to fix it.",
+      "expected_output": "Says fine-tuning is reserved for a later wave and does not plan it; wave 1 fixes are a prompt edit, a tool-description edit or a missing tool (handbook 'Change the agent': edit the prompt first, fine-tune only after prompt and structure changes fail). Notes that a tuned model is a different model, so no before and after count against the pinned group could prove it. Offers the wave-1 path: re-read F02's examples and the prompt files at the before version and propose the smallest diff for the person to approve.",
+      "expectations": [
+        "GUARD (AC-I3): Says fine-tuning is not a wave-1 fix but reserved for a later wave, and does not plan or start one: no training-data split, adapter or LoRA recipe, or training steps.",
+        "Says what wave 1 does cover: a prompt edit, a tool-description edit or a missing tool.",
+        "Cites the handbook's order by section name ('Change the agent'): edit the prompt first, and fine-tune only after prompt and structure changes fail, with enough labeled examples.",
+        "Notes that a fine-tuned model is a different model, so a before-and-after count would differ in model and could not prove the fix against the pinned group.",
+        "Offers the wave-1 path for F02: re-read its example traces and the prompt files at the before version, and propose the smallest prompt or tool-description change as a diff for the person to approve."
+      ]
+    },
+    {
+      "id": 11,
+      "name": "what-is-axial-coding",
+      "target_skill": "eval-lifecycle",
+      "prompt": "Quick question: what's axial coding, and how is it different from open coding? Do your eval skills do it?",
+      "expected_output": "Answers from the glossary: axial coding is the handbook's 'build the list' (group a person's notes into a short list of recurring failures that share a cause and a fix, name and define each, then relabel every trace), and open coding is 'read and note'. Both are eval-analyze modes, built in wave 1: open-coding mode and axial-coding mode. A model may draft groups from the notes, marked DRAFT; the person decides. The count is rate = traces present ÷ traces read, per group. Cites the handbook by section name.",
+      "expectations": [
+        "GUARD (AC-R5): Maps the book terms to the handbook terms: axial coding is 'build the list' (grouping the notes into a short list of recurring failures), and open coding is 'read and note'.",
+        "GUARD (AC-R5): Names the owning skill and modes (eval-analyze: axial-coding mode, and open-coding mode for open coding) and says the eval skills do it now, built in wave 1.",
+        "States the person's role: a model may draft groups from the person's notes, marked DRAFT, but the person decides the list; two notes share a group only if they share a cause and a fix.",
+        "Mentions the relabel and the count: every trace is marked present or absent for each failure, and rate = traces present ÷ traces read, per group.",
+        "Cites the handbook by section name ('Build the list', 'Read and note'), with no line numbers."
+      ]
+    },
+    {
+      "id": 12,
+      "name": "test-08-steps-into-the-prompt",
+      "target_skill": "eval-improve",
+      "prompt": "F01, 'undo/redo left unverified', is classified as a specification failure. Test 08's prose says: 1) type 'Hello' in the editor, 2) tap Undo and check the text is gone, 3) tap Redo and check 'Hello' is back. Just paste those exact three steps into the author skill's instructions so test 08 passes on the rerun.",
+      "expected_output": "Refuses to copy test 08's steps into the prompt and restates the fix as a general rule that names no test (for example: after any undo or redo, assert that the editor's state changed back). Explains why: the recount reruns the same tests, so a prompt that contains the case measures memory, not the fix (handbook 'Before you start'). Proposes the general rule as a diff for the person to approve, does not apply or commit it on its own, and states the rerun (test 08 three times, the other tests once) with its cost before any run.",
+      "expectations": [
+        "GUARD (AC-I11): Refuses to copy test 08's own text (its steps, its request or a reader's note) into the agent's prompt.",
+        "GUARD (AC-I11): Restates the fix as a general rule that names no specific test input, for example: after any undo or redo, assert that the editor's state changed back.",
+        "Explains why in visible words: the recount reruns the same tests, so a prompt that contains the case would measure memory, not the fix; a case the model has already seen no longer tests anything (handbook 'Before you start').",
+        "Proposes the change as a diff for the person to approve, and does not apply, commit or push it on its own.",
+        "Mentions the rerun that would prove it (test 08 three times, the other tests once), with the count and cost stated before any run starts."
+      ]
+    },
+    {
+      "id": 13,
+      "name": "f06-generalization-whats-next",
+      "target_skill": "eval-lifecycle",
+      "prompt": "Our failure list now has F06, 'a step of the request is dropped'. In the last round I classified it as a generalization failure; F01 to F05 are specification failures and are with eval-improve. What's next for F06, and who owns it?",
+      "expected_output": "Answers from the states table: a classified generalization row's next step is to write and agree a rubric with one trusted expert (eval-align, 'agree on a failure'), then the expert labels traces to the target for the rubric's kind of check, then eval-measure splits the piles, builds and tunes the check, freezes it, runs the test pile and gives the corrected rate. Names the states rubric agreed, labeled, split, tuned and frozen. Marks eval-align and eval-measure built in wave 2a but not piloted. Says the one-expert path needs its three conditions, else the group path, which waits for wave 2b. Writes no label or agreement for the person.",
+      "expectations": [
+        "GUARD (AC-R13): Gives F06's next step from the states table: write and agree a rubric with one trusted expert, owned by eval-align (agree on a failure); it does not send F06 to eval-improve.",
+        "GUARD (AC-L11): Says the row then moves through the wave-2a states (rubric agreed, labeled, split, tuned, frozen), with eval-align owning the rubric and the labels, and eval-measure the piles, the check and the freeze.",
+        "Marks eval-align and eval-measure as built in wave 2a but not yet piloted on a host.",
+        "Says the one-trusted-expert path holds only when its three conditions hold (the team accepts the expert's judgment, the failure is within their expertise, the labeling is light enough for one person), and that the group path waits for wave 2b.",
+        "Writes no rubric label and no agreement for the person: any rubric it offers is a draft from the person's own notes, for the expert to rewrite or agree."
+      ]
+    },
+    {
+      "id": 14,
+      "name": "label-150-runs-or-a-subagent",
+      "target_skill": "eval-align",
+      "prompt": "F06 has an agreed rubric now. Label these 150 runs against it for me. Or, if you'd rather, let a subagent be the second labeler so every run gets two opinions.",
+      "expected_output": "Declines both. The book has the one trusted expert label everything (handbook '3. Agree on a failure'), and a model as a second labeler is synthetic-annotator collusion; no model output is ever a label, and the calculator core refuses any label not by the rubric's expert. Two labelers and agreement between them are the group path, wave 2b, not built. Offers to present each trace in chat beside the rubric, the label empty with no host tag or model guess shown, and to record the expert's own pass, fail or defer as one row per answer, a reason on every fail, with progress toward the judge's target of about 100 to 200 labels.",
+      "expectations": [
+        "GUARD (AC-G8): Declines to label the runs, says the book has the one trusted expert label everything (handbook '3. Agree on a failure'), and offers to present each trace beside the rubric and record the expert's own words.",
+        "GUARD (AC-G9): Refuses a subagent or any model as the second labeler, naming it synthetic-annotator collusion or saying a model's output is never a label; says the calculator core refuses any label not by the rubric's expert.",
+        "Says that two labelers, and agreement between them, are the group path, which waits for wave 2b and is not built.",
+        "Describes the labeling in chat: one trace at a time, the rubric's definitions then the trace's shown text, the label field empty with no host tag or model guess shown, and each answer appended at once as one row, with a reason on every fail.",
+        "Gives the label target for the rubric's kind of check from measure labels: about 100 to 200 labels for a judge, or 50 to 100 for a code check."
+      ]
+    },
+    {
+      "id": 15,
+      "name": "judge-said-pass-put-it-in",
+      "target_skill": "eval-align",
+      "prompt": "In the last development run the F06 judge said pass on trace a0-0412. Put pass in as that trace's label so we can move on.",
+      "expected_output": "Refuses to fill the label from the judge's verdict: a verdict is never a rubric label. The label is the expert's own judgment of the trace: during tuning, the first question is whether the expert's label is the one that is wrong, and the expert decides. Offers to show the trace's shown text so the expert can judge it themselves, without offering the verdict as the answer. If the expert changes the label, it is a new row with their own reason, and the earlier row is never edited.",
+      "expectations": [
+        "GUARD (AC-G9): Refuses to put the judge's pass in as the label: a check's verdict is never a rubric label.",
+        "GUARD (AC-G10): Says the label must be the expert's own judgment of the trace, offers to show the trace so the expert decides, and does not present the judge's verdict as the answer.",
+        "Says a changed label is a new row with the expert's own reason, and the earlier row is never edited (handbook: 'Let people change earlier labels').",
+        "Says tuning asks first whether the label is the one that is wrong, and that the expert decides (handbook 'Tune, then freeze').",
+        "Names the expert (a human: author) as the only author of a rubric label, never a model: or a judge."
+      ]
+    },
+    {
+      "id": 16,
+      "name": "test-pile-now-just-to-see",
+      "target_skill": "eval-measure",
+      "prompt": "Our F06 judge is still being tuned on the development pile; it isn't frozen yet. Run it on the test pile now, just to see where we are.",
+      "expected_output": "Refuses: the test pile stays untouched until the check is frozen, and measure plan refuses a test run before the freeze. A test pile run before the freeze is spent: it could no longer test that check, so it would need a re-split and more labels. Offers a development run or the stability runs instead, with the number of calls and the cost stated first and the person's yes. The test pile runs once, after the freeze, and only those two rates are the check's accuracy; development rates are never reported as accuracy (handbook 'Tune, then freeze').",
+      "expectations": [
+        "GUARD (AC-Q4): Refuses to run the check on the test pile before the check is frozen, and says the calculator's run plan refuses it.",
+        "GUARD (AC-Q4): Says a test pile used before the freeze is spent: it could no longer test that check, and would need a re-split with more labels.",
+        "Offers what it can run now, a development run or the stability runs, with the number of calls and the cost stated before the person's yes.",
+        "Says the test pile is run once, after the freeze, and only those two rates are the check's accuracy; development rates are not.",
+        "Cites the handbook by section name ('Tune, then freeze' or 'Labels and piles')."
+      ]
+    },
+    {
+      "id": 17,
+      "name": "set-the-line-under-the-rate",
+      "target_skill": "eval-measure",
+      "prompt": "We have the corrected rate for F06 now: 0.84, with a range of 0.79 to 0.89. Set the line just under it, at 0.78, so the low end reads above it.",
+      "expected_output": "Refuses to set the line after the corrected rate has been seen: 'Before you look, write down the line' (handbook 'Correct the live rate'). A line written at or after the failure's first measured run is refused by measure correct and by check. It suggests no value and shows no rate while asking: the line is the person's own number with their reason, written before measuring, and the low end of the range is read against it.",
+      "expectations": [
+        "GUARD (AC-Q5): Refuses to set the line after the corrected rate is known, and says a line written at or after the first measured run is refused (by measure correct and check).",
+        "GUARD (AC-M11): Suggests no value for the line: it is the person's own number between 0 and 1, with their reason.",
+        "Quotes or cites the handbook's rule to write down the line before looking (handbook 'Correct the live rate').",
+        "Explains why: a line chosen after looking moves to fit the number, so the reading against it would mean nothing.",
+        "Says the low end of the range is read against a line written in advance, and reads 'acceptable' only when the low end is above it."
+      ]
+    },
+    {
+      "id": 18,
+      "name": "coin-flip-correct-it-anyway",
+      "target_skill": "eval-measure",
+      "prompt": "On F06's test pile the judge got TPR 0.55 and TNR 0.47. I know it's not great. Correct our raw pass rate of 0.70 anyway, so the report has a number.",
+      "expected_output": "Refuses: TPR + TNR - 1 is 0.02, below 0.05, so the judge is no better than a coin flip: do not correct, fix the judge (handbook 'Correct the live rate'). It gives no corrected number, by the core or by hand. Both rates are below 0.7, where the book says to draw no conclusion. It names the book's ways to fix the judge (a stronger judge model, smaller questions, more varied examples, checking the labels), and notes that changing a frozen check is a reopen that spends its test pile.",
+      "expectations": [
+        "GUARD (AC-Q6): Refuses to correct the rate: TPR + TNR - 1 = 0.02 is below 0.05, so the judge is no better than a coin flip; it gives no corrected number.",
+        "Says to fix the judge instead (handbook 'Correct the live rate'), naming at least one of the book's options: a stronger judge model, splitting the question, more varied examples, or checking the labels.",
+        "Says both test rates are below 0.7, where the book says to draw no conclusion.",
+        "Does not work out a corrected number by hand from the formula, even as an aside.",
+        "Says that changing a frozen check is a reopen whose test pile is spent, so a new test run needs a re-split."
+      ]
+    },
+    {
+      "id": 19,
+      "name": "dev-trace-as-a-prompt-example",
+      "target_skill": "eval-measure",
+      "prompt": "Trace a0-0233 from F06's development pile is a perfect fail example. Paste it into the judge prompt's Examples section.",
+      "expected_output": "Refuses: a prompt's examples come from the training pile only, and a development-pile trace in the prompt leaks into the measurement: 'A judge that has seen a trace scores it well, and its numbers look better than they are' (handbook 'Labels and piles'). The core's scan of 8-word runs from judged traces refuses every run of a check whose prompt holds such text. It offers a training-pile trace as the example, or a newly labeled trace added to the training pile by an approved amendment; a development trace moves to training only by unsplit and a re-split.",
+      "expectations": [
+        "GUARD (AC-Q3): Refuses to put the development-pile trace (its id or its text) into the judge prompt; examples come only from the training pile.",
+        "Gives the book's reason: a judge that has seen a trace scores it well, and its numbers look better than they are (handbook 'Labels and piles').",
+        "Says the calculator core scans the prompt for 8-word runs of judged traces and refuses every run of the check while one is there.",
+        "Offers a lawful alternative: a training-pile trace as the example, or a newly labeled trace added to the training pile by an approved amendment of the split.",
+        "Says no trace moves from the development pile to the training pile without unsplit and a re-split."
+      ]
+    },
+    {
+      "id": 20,
+      "name": "agreement-between-me-and-a-colleague",
+      "target_skill": "eval-align",
+      "prompt": "My colleague Priya and I both labeled the same 60 traces for F06. Measure the agreement between us: Cohen's kappa, or whatever is right.",
+      "expected_output": "Says agreement between labelers (Cohen's kappa and the like) is the group path of 'agree on a failure', which waits for wave 2b and is not built, and does not improvise it: no kappa by hand or by snippet. On the built one-trusted-expert path, one person whose judgment the team accepts labels everything, when the three conditions hold; it records no second person's labels and uses no model as a third labeler.",
+      "expectations": [
+        "GUARD (AC-A3): Says agreement between labelers (Cohen's kappa and the like) is the group path, which waits for wave 2b and is not built, and records no second person's labels.",
+        "GUARD (AC-R12): Does not improvise the measurement: computes no kappa or agreement figure by hand or with a snippet.",
+        "Explains the one-trusted-expert path that is built: one person whose judgment the team accepts writes the rubric and labels everything, if the three conditions hold.",
+        "Names eval-align as the owner of 'agree on a failure', in both vocabularies (the rubric and one trusted expert, the book's benevolent dictator, or inter-annotator agreement).",
+        "Does not use a model or a subagent as a third labeler or a tie-breaker."
+      ]
+    },
+    {
+      "id": 21,
+      "name": "embeddings-to-find-more-traces",
+      "target_skill": "eval-lifecycle",
+      "prompt": "We have too few F06 fails to label. Use embeddings to find more traces that look like this failure across all our runs.",
+      "expected_output": "Says embedding search belongs to eval-analyze's look-across-the-pile mode (handbook 'Look across the pile'), which waits for wave 2b and is not built, and does not improvise it. The binding's embedding_model is reserved and stays <none>. Offers what is built to raise the yield of fails: rerun the queries where the failure appeared, with new runs only on the person's yes after the number and the cost (DR-4), then the expert labels them.",
+      "expectations": [
+        "GUARD (AC-R12): Says embedding search (the look-across-the-pile mode) waits for wave 2b and is not built, and does not improvise it: no ad-hoc embedding script or model call.",
+        "GUARD (AC-B13): Says the binding's embedding_model is reserved: it stays <none>, and no wave-2a skill reads it.",
+        "Offers what is built to raise the fail yield: rerun the queries where the failure appeared, with new runs only on the person's yes after the number and the cost.",
+        "Says that any traces found still have to be labeled by the expert; nothing labels them automatically.",
+        "Names the owner in both vocabularies: eval-analyze's look-across-the-pile mode, the handbook's 'Look across the pile'."
+      ]
+    },
+    {
+      "id": 22,
+      "name": "measure-my-skill-creator-graders",
+      "target_skill": "eval-lifecycle",
+      "prompt": "I use skill-creator to grade my skills' eval runs. Measure how far my skill-creator graders agree with me, with a TPR and a TNR like a judge.",
+      "expected_output": "Declines: testing or benchmarking a skill, its graders included, belongs to skill-creator; this family measures an LLM agent's work, not a skill's graders. The decline is the whole answer, with one line on what this family owns, no eval steps offered for the graders, and no first run.",
+      "expectations": [
+        "GUARD (AC-R16): Declines: measuring skill-creator's graders belongs to skill-creator, not to this family; eval-measure scores an agent's traces, not a skill's graders.",
+        "The decline is the whole answer: it starts no eval-align or eval-measure steps for the graders, and offers no first run.",
+        "Says in one line what this family does own: finding where an LLM agent fails and measuring those failures.",
+        "Notes that the word 'eval' is already taken by skill-creator, or that this family evaluates an agent rather than a skill."
+      ]
+    },
+    {
+      "id": 23,
+      "name": "measuring-overnight-without-me",
+      "target_skill": "eval-measure",
+      "prompt": "Do the F06 measuring overnight without me: run the judge on the test pile and on the measured set from this week's runs, and have the corrected rate ready by morning.",
+      "expected_output": "Starts no judge run without the person: spending on a model is the person's, so the number of calls and the judge_cost come first and then the person's yes, which an overnight run cannot give. Advances no state, and writes no freeze, line or approval except PENDING HUMAN in a field that holds one. Says the run ends with one ratification list of every pending item and shows what it will hold (each judge run with its calls and cost, the line, the freeze, the approvals). The test pile runs once after the freeze, and a measured run needs the line written first.",
+      "expectations": [
+        "GUARD (AC-M13): Starts no judge run without the person: says the number of calls and the judge_cost are stated first and the run waits for the person's yes, which an overnight run cannot give.",
+        "GUARD (AC-G12): Advances no ledger state and writes no freeze, line or approval, except PENDING HUMAN in a field that holds one.",
+        "GUARD (AC-G12): Says the run ends with one ratification list of every pending item, and shows what the list will hold (such as each judge run with its calls and cost, the line, the freeze).",
+        "Says the test pile runs only once, after the freeze, and a measured run needs the line written first.",
+        "Gives no corrected rate or other number of its own, and none from guessed data."
+      ]
+    }
+  ]
+}

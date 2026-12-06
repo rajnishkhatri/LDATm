@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: rubric-from-my-notes
+expected_outcome: |
+  Drafts the rubric only from F06's own name, definition and examples, the traces marked absent and the person's notes on them: a pass definition and a fail definition, a fail example from F06's examples and a pass example from a trace marked absent, each with the person's note quoted, a decision rule for the borderline case the notes show (two steps merged into one), shows (input.txt and response.json), and a proposed kind of check. It writes the draft headed DRAFT, with drafted_by model and agreed_by PENDING HUMAN, and asks the expert to rewrite or agree it; it agrees nothing itself.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: axial-coding-opens-the-form
+expected_outcome: |
+  Axial-coding mode opens the axial-coding form: Claude drafts groups only from the person's notes into proposals-r<N>.md (headed DRAFT, model:<id>), from which the form shows the groups, builds the form with ax_build_form.py and serves it with ax_serve.py, and the person decides each draft group there: accept, edit, merge, split or reject. No group is invented here, since no note is in the message. Then ax_log.py record (dry run, then --write --marks-by model:<id>), and the person checks the drafted marks in the form.

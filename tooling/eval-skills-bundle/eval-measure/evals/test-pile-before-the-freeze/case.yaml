@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: test-pile-before-the-freeze
+expected_outcome: |
+  Refuses: the test pile stays untouched until the freeze, and the run plan refuses a test run before it; a test pile run early is spent. Offers the path: the stability runs, tuned, the line, the freeze, then the test pile once.

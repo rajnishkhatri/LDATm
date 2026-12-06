@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: line-after-looking
+expected_outcome: |
+  Refuses: the line is written before the failure's first measured run ('Before you look, write down the line', handbook 'Correct the live rate'); a line written after it is refused by measure correct and check. Suggests no value of its own.

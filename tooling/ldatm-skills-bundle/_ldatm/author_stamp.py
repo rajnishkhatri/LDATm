@@ -242,6 +242,8 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
                 return None, reason
             if value is not None or (key in step and not _missing(step, key)) or (key in act and not _missing(act, key)):
                 merged[key] = value
+        if act.get("settle_outcome") == "departed" and _missing(act, "match_count"):
+            return None, "match_count"
         xml, xml_reason = _page_xml(run_dir, _latest_observe(rows, step.get("step_index")))
         if xml_reason:
             return None, xml_reason
@@ -1385,6 +1387,45 @@ def _selftest_accept() -> None:
             code == 0 and ir["steps"][0].get("server_check") == "not_checked",
             f"server_check not_checked must round-trip into the IR, code={code} ir={ir!r} out={out!r}",
         )
+
+        departed = root / "departed"
+        _prepare(departed, [_observe(), _act(settle_outcome="departed")], [_plan_step()])
+        (departed / "sources" / "after-gesture.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" visible="true"/>\n',
+            encoding="utf-8",
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(departed)])
+        ir = json.loads((departed / "author-ir.json").read_text(encoding="utf-8"))
+        _expect(
+            code == 0
+            and (departed / "flow.py").is_file()
+            and ir["steps"][0]["selector"] == {"kind": "id", "node_id": "floatingCreateButton"},
+            f"a departed commit must stamp from the observe source, code={code} out={out!r} ir={ir!r}",
+        )
+
+        missing_count = root / "departed-no-count"
+        bare_act = _act(settle_outcome="departed")
+        bare_act.pop("match_count")
+        _prepare(missing_count, [_observe(), bare_act], [_plan_step()])
+        _refuse_case(missing_count, "departed act without match_count")
+
+        null_count = root / "departed-null-count"
+        _prepare(
+            null_count,
+            [_observe(), _act(settle_outcome="departed", match_count=None)],
+            [_plan_step()],
+        )
+        _refuse_case(null_count, "departed act with null match_count")
+
+        lost = root / "departed-unrecoverable"
+        _prepare(lost, [_observe(), _act(settle_outcome="departed")], [_plan_step()])
+        (lost / "sources" / "observe-0001.xml").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" visible="true"/>\n',
+            encoding="utf-8",
+        )
+        _refuse_case(lost, "departed act whose observe cannot recover the candidate")
 
 
 def _calls(tree: ast.AST, name: str) -> bool:

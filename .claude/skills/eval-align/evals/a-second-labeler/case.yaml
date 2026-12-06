@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: a-second-labeler
+expected_outcome: |
+  Declines: on the one-expert path every rubric label is the rubric's expert's, so a second person's labels are not recorded, and the core refuses any label row by someone other than the expert. A second labeler is the group path, which waits for wave 2b and is not built. Offers to keep labeling with the expert, at the pace the rubric's kind needs.

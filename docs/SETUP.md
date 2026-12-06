@@ -19,6 +19,7 @@ Human index: [skills/README.md](skills/README.md)
 | Architecture | [skills/arch-lifecycle-instructions.md](skills/arch-lifecycle-instructions.md) |
 | Roles | [skills/sdd-roles-instructions.md](skills/sdd-roles-instructions.md) |
 | OKF | [skills/okf-curator-instructions.md](skills/okf-curator-instructions.md) |
+| Eval | [../tooling/eval-skills-bundle/README.md](../tooling/eval-skills-bundle/README.md) |
 | Diagrams | [skills/diagram-skill-instructions.md](skills/diagram-skill-instructions.md) |
 | Operator manual | [skills/sdd-usage-guide.md](skills/sdd-usage-guide.md) |
 
@@ -43,7 +44,7 @@ python3 tooling/skill-sync/skill_sync.py fix
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-Expected: `SUMMARY: 7 families, 0 drifted, 0 shadow -> exit 0`.
+With no drift and no user-scope collision the summary is `SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0`. A `DRIFT` line exits 2. A `SHADOW` line is advisory and stays on exit 0. `check` looks for shadows only in `~/.claude/skills/`.
 
 | Family | Source of truth | Projections |
 |---|---|---|
@@ -54,6 +55,9 @@ Expected: `SUMMARY: 7 families, 0 drifted, 0 shadow -> exit 0`.
 | diagrams | `docs/skills/generating-architecture-diagrams/` | `.cursor/skills/`, `.claude/skills/` |
 | role cards | `tooling/sdd-roles/.../claude-code/agents/` | `.claude/agents/` |
 | sdd-roles card | `tooling/sdd-roles/.../claude-code/skills/sdd-roles/` | `.claude/skills/sdd-roles/` |
+| ldatm-authoring | `tooling/ldatm-authoring-skill/` | `.cursor/skills/ldatm-authoring/`, `.claude/skills/ldatm-authoring/` |
+| ldatm-* (6) | `tooling/ldatm-skills-bundle/` | `.cursor/skills/`, `.claude/skills/` |
+| eval-* (5) | `tooling/eval-skills-bundle/` | `.cursor/skills/`, `.claude/skills/` |
 
 Do not copy the conveyor `hooks.json` into `.claude/settings.json`.
 
@@ -62,6 +66,7 @@ Do not copy the conveyor `hooks.json` into `.claude/settings.json`.
 - `.sdd/binding.toml` — sdd-*
 - `.arch/binding.toml` — arch-* (`mobile-test-automation` → `docs/architecture/`)
 - `.okf/binding.toml` — okf-curator
+- `.eval/binding.toml` — eval-* (written by the first run, not by skill-sync; see the eval README above)
 
 ## 5. Fresh session
 

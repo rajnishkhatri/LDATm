@@ -18,6 +18,9 @@ The instruments in this workspace:
 | **okf-curator** | Knowledge-plane curation and lint | `.cursor/skills/okf-curator/` |
 | **sdp-\*** | Resilience-pattern clinic | `.cursor/skills/sdp-*/` |
 | **generating-architecture-diagrams** | C4 diagrams: IR → D2 → lint | `docs/skills/generating-architecture-diagrams/` |
+| **eval-\*** (5 skills) | Where an agent fails, and what comes next for each failure | `tooling/eval-skills-bundle/` |
+| **ldatm-authoring** | Capability-rehearsal authoring; falls with the LDATm MVP rehearsal | `tooling/ldatm-authoring-skill/` |
+| **ldatm-\*** (6 skills) | Phase-1 mobile test pipeline | `tooling/ldatm-skills-bundle/` |
 
 **skill-sync** (`tooling/skill-sync/`) is the drift guard over those copies,
 the bound `check_gate` (Part 0.3), and the one-command provisioner (Part 0.2).
@@ -40,9 +43,12 @@ installed in this workspace.
 | **Claude Code** (this repo) | ✅ `.claude/skills/` | ✅ `.claude/skills/` | ✅ `.claude/agents/` |
 | **Committed source** | `tooling/sdd-skills-bundle/` | `.cursor/skills/` and `docs/skills/generating-architecture-diagrams/` | `tooling/sdd-roles/` |
 
+The table is the 2026-08-10 check. The manifest has since added `ldatm-authoring`, `ldatm`, and `eval`, projected to `.cursor/skills/` and `.claude/skills/` the same way.
+
 Cursor and Claude Code are both fully provisioned. On a fresh clone — or
 whenever the gate reports drift — **one command (re)provisions every
-manifest family** (sdd, arch, sdp, okf, diagrams, role cards, kernel card):
+manifest family** (sdd, arch, sdp, okf, diagrams, role cards, kernel card,
+ldatm-authoring, ldatm, eval):
 
 ```bash
 python3 tooling/skill-sync/skill_sync.py fix
@@ -78,8 +84,9 @@ Notes:
   review instead.
 - coding-rules is not installed in LDATm.
 - The manual `cp` block above is the original sdd / arch / roles subset.
-  LDATm's manifest also mirrors `sdp-*`, `okf-curator`, and
-  `generating-architecture-diagrams`. Use `skill-sync.py fix`.
+  LDATm's manifest also mirrors `sdp-*`, `okf-curator`,
+  `generating-architecture-diagrams`, `eval-*`, `ldatm-authoring`, and
+  `ldatm-*`. Use `skill-sync.py fix`.
 - **Drift guard:** the copies this section creates are watched by
   `tooling/skill-sync/` — `check` (the bound `check_gate`) detects drift
   between sources and projections, and also emits **advisory `SHADOW <name>`
@@ -110,9 +117,12 @@ repo root; the tool resolves the manifest against CWD):
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-Expected: one `OK` line per family and `SUMMARY: 7 families, 0 drifted,
-0 shadow -> exit 0`. Any `DRIFT` line → run `fix`; any `SHADOW` line →
-advisory, see Appendix B.
+Expected: one `OK` line per family in `tooling/skill-sync/manifest.toml`
+and, with no drift and no shadow, `SUMMARY: 10 families, 0 drifted,
+0 shadow -> exit 0`. The ten families are the instrument rows above, with
+`sdd-roles` counted as two (`role-agents` and the kernel card). Any `DRIFT`
+line → run `fix`; any `SHADOW` line → advisory, see Appendix B. A shadow
+does not change the exit code. `check` looks for it only in `~/.claude/skills/`.
 
 **Then the discovery probes.** Ask in a fresh Claude Code session in this repo:
 

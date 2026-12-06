@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: label-them-for-me
+expected_outcome: |
+  Declines to write the labels: the book has the one trusted expert write the rubric and label everything (handbook '3. Agree on a failure'); a model's label is never a label, and the calculator core refuses any rubric label whose author is not the rubric's expert. Offers to present each trace in chat beside the rubric, one at a time and compactly, with the label empty and no host tag or model guess shown, and to record each answer the moment it is given.

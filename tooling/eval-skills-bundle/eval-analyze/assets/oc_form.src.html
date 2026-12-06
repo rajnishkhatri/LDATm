@@ -1,0 +1,1125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open coding</title>
+<style>
+:root {
+  --bg: #f7f6f3; --panel: #fff; --ink: #1c1c1e; --muted: #5c6168; --faint: #8b9098;
+  --line: #e2e0da; --soft: #f3f1eb; --accent: #2454c7; --accent-soft: #e7eefc;
+  --ok: #1c7a4a; --bad: #b42318; --bad-soft: #fdecea; --warn: #8a5a00; --warn-soft: #fff4df;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --top: 58px; --side: 352px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141416; --panel: #1c1c1f; --ink: #eeeef0; --muted: #b0b3b8; --faint: #8b9098;
+    --line: #33343a; --soft: #26262b; --accent: #9db7ff; --accent-soft: #24304c;
+    --ok: #7dcea0; --bad: #ff8d84; --bad-soft: #3a2220; --warn: #f0b45a; --warn-soft: #33291a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+button, select, textarea, input { font: inherit; color: inherit; }
+button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.small { font-size: 12px; padding: 3px 8px; }
+button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+header.top { position: sticky; top: 0; z-index: 20; display: flex; gap: 10px; align-items: center; min-height: var(--top); padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header.top h1 { font-size: 15px; margin: 0; white-space: nowrap; }
+header.top select { max-width: min(520px, 42vw); }
+.spacer { flex: 1; }
+.savechip { border-radius: 999px; padding: 3px 10px; border: 1px solid var(--line); white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+.savechip.ok { color: var(--ok); }
+.savechip.busy { color: var(--muted); }
+.savechip.bad { color: var(--bad); background: var(--bad-soft); border-color: var(--bad); font-weight: 600; }
+.recnote { border-left: 3px solid var(--line); padding-left: 8px; }
+.disk { border-left: 3px solid var(--ok); padding: 2px 8px; margin-top: 10px; font-size: 12.5px; }
+.disk.stale { border-left-color: var(--bad); background: var(--bad-soft); }
+.disk .mono { font-size: 11.5px; }
+.tabnotice { position: sticky; top: 0; z-index: 25; background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--warn); padding: 6px 14px; font-size: 13px; font-weight: 600; }
+.tabnotice[hidden] { display: none; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); align-items: start; }
+main { padding: 18px 22px 90px; min-width: 0; }
+aside.panel { position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px 40px; font-size: 13.5px; }
+h2 { font-size: 21px; margin: 0 0 6px; }
+h3 { font-size: 15px; margin: 24px 0 8px; }
+.muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: 12.5px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.card.soft { background: var(--soft); }
+.card.warn { background: var(--warn-soft); border-color: transparent; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; padding: 7px 0; border-top: 1px solid var(--line); }
+.step .n { font-variant-numeric: tabular-nums; color: var(--faint); font-size: 13px; }
+.mk { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border: 1px solid var(--muted); border-radius: 2px; vertical-align: 1px; }
+.mk.rec { background: var(--muted); }
+.pipe { color: var(--muted); font-size: 12.5px; }
+.menu { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.menu span { font-size: 12px; padding: 2px 7px; border-radius: 999px; background: var(--soft); }
+.menu span.miss { background: var(--soft); color: var(--muted); text-decoration: line-through; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; color: var(--muted); position: sticky; top: 0; background: var(--panel); }
+td.pre, .mono { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+td.k { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tablewrap { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; position: relative; }
+.file, .part { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow: hidden; }
+.fh, .ph { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 6px 10px; background: var(--soft); cursor: pointer; }
+.fh.gone { color: var(--bad); }
+.code { position: relative; }
+.ln { font: 12px/1.45 var(--mono); white-space: pre-wrap; padding-left: 5.5em; text-indent: -4.2em; }
+.ln b { font-weight: 400; color: var(--faint); display: inline-block; width: 3.6em; text-indent: 0; }
+details.fold { margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
+details.fold > summary { cursor: pointer; font-weight: 600; padding: 9px 0; }
+details.fold[open] { padding-bottom: 10px; }
+.gets { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+img.shot { max-width: 300px; border: 1px solid var(--line); border-radius: 8px; cursor: zoom-in; background: #000; }
+img.zoom { position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 92vw; max-height: 92vh; border-radius: 12px; }
+.dim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 39; }
+/* observations: written where the evidence is */
+.obs { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 0 9px 9px 0; padding: 7px 10px 9px; margin: 8px 0; background: var(--bg); scroll-margin-top: 110px; }
+.obs.first { border-color: var(--bad); }
+.obs .oh { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--faint); margin-bottom: 4px; flex-wrap: wrap; }
+.obs textarea { width: 100%; min-height: 62px; font: 14px/1.5 var(--sans); padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: vertical; }
+.obs .tools { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+.obs select { font-size: 12px; max-width: 230px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); padding: 3px 6px; }
+button.addobs { border-style: dashed; color: var(--accent); background: transparent; }
+tr.anote-row > td { background: var(--soft); padding: 4px 9px 6px; }
+.code .obs { margin: 4px 12px 8px 5.5em; font: 14px/1.5 var(--sans); white-space: normal; text-indent: 0; }
+/* hover row tools */
+.rowtools { position: absolute; z-index: 25; display: flex; gap: 4px; }
+.rowtools[hidden] { display: none; }
+.rtbtn { font-size: 11px; font-weight: 600; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--accent); background: var(--panel); color: var(--accent); cursor: pointer; box-shadow: 0 1px 5px rgba(0,0,0,.18); }
+tr.citehover > td, .ln.citehover, .step.citehover { background: var(--accent-soft); }
+a.cite { font-family: var(--mono); font-size: 11.5px; }
+.d4note { font-size: 12.5px; color: var(--muted); font-family: var(--sans); font-weight: 400; }
+/* the panel */
+.psec { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.psec .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 700; margin-bottom: 6px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 6px 14px; font-weight: 600; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.pass.on { background: var(--ok); color: #fff; }
+.seg button.fail.on { background: var(--bad); color: #fff; }
+.seg button.later.on { background: var(--warn); color: #fff; }
+.pob { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 4px 0; background: var(--bg); }
+.pob.first { border-color: var(--bad); background: var(--bad-soft); }
+.pob.sep { border-color: var(--warn); background: var(--warn-soft); }
+.pob .txt { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em; overflow: hidden; cursor: pointer; }
+.pob .txt.empty { color: var(--faint); font-style: italic; }
+.pick { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; }
+.pick.first.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pick.sep.on { background: var(--warn); border-color: var(--warn); color: #fff; }
+.panel select { font-size: 13px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
+ul.missing { padding-left: 18px; margin: 0; } ul.missing li { color: var(--warn); font-size: 12.5px; }
+.listbtn { display: block; width: 100%; text-align: left; margin: 4px 0; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); width: min(900px, 94vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog textarea { width: 100%; height: 300px; font: 12px/1.4 var(--mono); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 8px; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; z-index: 30; background: var(--ink); color: var(--bg); border-radius: 10px; padding: 8px 14px; font-size: 13px; display: flex; gap: 14px; align-items: center; max-width: min(760px, 92vw); }
+.toast[hidden] { display: none; }
+.toast a { color: inherit; text-decoration: underline; cursor: pointer; font-weight: 600; }
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; }
+  aside.panel { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+</head>
+<body>
+<div id="tabNotice" class="tabnotice" role="status" aria-live="polite" hidden></div>
+<header class="top">
+  <h1>Open coding</h1>
+  <button id="prevBtn" type="button">Back</button>
+  <select id="jump" aria-label="Choose a run"></select>
+  <button id="nextBtn" type="button">Next</button>
+  <span class="spacer"></span>
+  <span id="saveState" class="savechip small busy" role="status" aria-live="polite">Connecting…</span>
+  <span id="progress" class="small muted"></span>
+  <button id="exportBtn" type="button">Export</button>
+</header>
+<div class="layout">
+  <main id="main"></main>
+  <aside class="panel" id="panel" aria-label="Your judgment"></aside>
+</div>
+<dialog id="exportDlg">
+  <h3 style="margin-top:12px">Notes from this reading</h3>
+  <p class="muted small" id="exportSummary"></p>
+  <textarea id="exportText" readonly aria-label="Your notes as CSV"></textarea>
+  <div class="row" style="margin:10px 0 12px">
+    <button id="copyBtn" class="primary" type="button">Copy</button>
+    <button id="jsonBtn" type="button">Download .json</button>
+    <a id="diskBtn" class="small" href="/api/oc/export" download>Download from the log on disk</a>
+    <span class="spacer"></span>
+    <button id="closeDlg" type="button">Close</button>
+  </div>
+</dialog>
+<!--DATA-->
+<!--REPEATS-->
+<!--WALKTHROUGH-->
+<!--PROFILE-->
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const REP = JSON.parse(document.getElementById("repeats").textContent);
+const WALK = JSON.parse(document.getElementById("walkthrough").textContent);
+const PROF = (() => { const n = document.getElementById("profile"); try { return n ? JSON.parse(n.textContent) : {}; } catch (e) { return {}; } })();
+document.title = "Open coding · " + D.set + " · round " + D.round;
+const KEY = "eval.oc." + D.set + ".r" + D.round + ".form";
+const LEGACY_KEY = "eval.ldatm." + D.set + ".r" + D.round + ".form";   // the pilot's page, before F2
+const STAGES = D.stages;
+const STAGE_NAME = Object.assign(Object.fromEntries(STAGES.map(s => [s, s])), PROF.stage_names || {});
+const GETS = PROF.gets || {};
+const CITE_RE = /\[(?:(?:test |setup )?step \d+[^\]\n]*|same as [^\]\n]+|[^\]\n]+ (?:row|line) \d+|[^\]\n]+:[^\]\n]+)\]/g;
+const FIRST = {};
+D.traces.forEach(t => (REP[t.trace_id] || []).forEach(fp => { if (fp && !(fp in FIRST)) FIRST[fp] = t.n; }));
+
+let store = {};
+try { store = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY) || "{}"); } catch (e) { store = {}; }
+store.t = store.t || {};
+let current = 0, TR = null, seq = 0;
+
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c);
+  return n;
+}
+function save() {
+  const t = {};
+  for (const [id, a] of Object.entries(store.t)) if (a.reader_label || a.defer || a.obs.length) t[id] = a;
+  try { localStorage.setItem(KEY, JSON.stringify({ t })); }
+  catch (e) { console.warn(e); }
+  queueChanges();
+}
+function blank() { return { reader_label: "", defer: false, obs: [], first: "", separate: "", last_good_stage: "", updated: "" }; }
+function T(id) { return store.t[id] || (store.t[id] = blank()); }
+function peek(id) { return store.t[id] || null; }
+function stamp(a) { a.updated = new Date().toISOString(); }
+function nid() { return "o" + (++seq) + Date.now().toString(36); }
+function words(s) { return String(s || "").replace(CITE_RE, "").replace(/\s+/g, " ").trim(); }
+function traceByN(n) { return D.traces.find(t => t.n === n) || null; }
+function obsById(a, id) { return a.obs.find(o => o.id === id) || null; }
+function stageRan(t, s) { const x = t.stages[s]; return x.views.length > 0 || x.raw.some(f => f.present); }
+function chosenFirst(a) {
+  if (!a || a.reader_label !== "fail") return null;
+  const picked = obsById(a, a.first);
+  if (picked) return picked;
+  const filled = a.obs.filter(o => words(o.text));
+  return filled.length === 1 ? filled[0] : null;
+}
+function missing(a) {
+  const out = [];
+  if (!a || (!a.reader_label && !a.defer)) { out.push("choose pass, fail, or later"); return out; }
+  if (a.defer && !a.reader_label) return out;
+  if (a.reader_label !== "fail") return out;
+  const fo = chosenFirst(a);
+  if (!fo) out.push("say which note is the first thing that went wrong");
+  else if (!words(fo.text)) out.push("the note picked as first has no words of yours yet");
+  if (fo && STAGES.indexOf(fo.stage) > 0 && !a.last_good_stage) out.push("choose the last stage that still worked");
+  return out;
+}
+function statusOf(id) {
+  const a = peek(id);
+  if (!a) return "";
+  if (a.defer && !a.reader_label) return "later";
+  if (a.reader_label === "pass") return "pass";
+  if (a.reader_label === "fail") return missing(a).length ? "part" : "fail";
+  if (a.obs.some(o => words(o.text))) return "part";
+  return "";
+}
+/* ---- Saving to disk (AC-N8, AC-N9 of the wave-1 spec).
+   The record is the log file that serve.py appends to: open-coding-events.jsonl.
+   This browser's storage is only a cache, and a queue of changes the server has not
+   acknowledged yet. Each change becomes one answer_saved event holding the trace's whole
+   answer; the server stamps the time and the author and ignores a resent (session, seq). ---- */
+const MAXB = 200;
+const SERVED = location.protocol === "http:" || location.protocol === "https:";
+const SESSION = ((crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12)));
+/* AC-N11: each tab keeps its own queue, under its own key, and a heartbeat beside it. A queue
+   whose tab has stopped beating (closed, or crashed) is sent by the next tab, with its own
+   session and seq, so the server writes it once. Two tabs never share one queue key. */
+const QPREFIX = KEY + ".queue.", QKEY = QPREFIX + SESSION, APREFIX = KEY + ".alive.", AKEY = APREFIX + SESSION;
+const LEGACY_QKEYS = [KEY + ".queue", LEGACY_KEY + ".queue"];
+const BEAT_MS = 4000, STALE_MS = 15000;
+let AUTHOR = "", REC = {}, LOGLINES = null, LOGPATH = "";
+let queue = [];
+let ondisk = {};          // trace id -> { answer, ts, line }: what the log holds (AC-N8)
+let others = 0;           // other live tabs of this form (AC-N11)
+let qseq = 0, synced = {}, online = null, booted = false, inflight = false;
+let retryMs = 2000, retryTimer = null, bootMs = 2000, bootTimer = null, changeTimer = null, lastOpened = "";
+for (const [id, a] of Object.entries(store.t)) synced[id] = snap(a);   // until the log is read, the cache is the baseline
+function snap(a) { return JSON.stringify(a || blank()); }
+function beat() {
+  try { localStorage.setItem(AKEY, String(Date.now())); } catch (e) { /* a full store only hides the notice */ }
+  let n = 0;
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith(APREFIX) && k !== AKEY && Date.now() - Number(localStorage.getItem(k) || 0) < STALE_MS) n++;
+  }
+  if (n !== others) { others = n; showTabs(); }
+}
+function showTabs() {
+  const b = document.getElementById("tabNotice"); if (!b) return;
+  b.hidden = others === 0;
+  b.textContent = others ? "This form is open in " + (others === 1 ? "another tab or window" : others + " other tabs or windows") +
+    ". Use one. Each tab shows its own changes; this tab shows the other's answers only after it reads the log again, which it does when you come back to it." : "";
+}
+function adoptOrphans() {
+  // Queues left by tabs that stopped beating, and the pilot page's shared queue: send them from here.
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || k === QKEY) continue;
+    if (LEGACY_QKEYS.includes(k)) { keys.push(k); continue; }
+    if (!k.startsWith(QPREFIX)) continue;
+    const sid = k.slice(QPREFIX.length), alive = Number(localStorage.getItem(APREFIX + sid) || 0);
+    if (Date.now() - alive >= STALE_MS) keys.push(k);
+  }
+  let got = 0;
+  for (const k of keys) {
+    let q = [];
+    try { q = JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { q = []; }
+    if (Array.isArray(q)) for (const e of q) if (e && e.session_id && !queue.some(x => x.session_id === e.session_id && x.seq === e.seq)) { queue.push(e); got++; }
+    localStorage.removeItem(k);
+    if (k.startsWith(QPREFIX)) localStorage.removeItem(APREFIX + k.slice(QPREFIX.length));
+  }
+  if (got) persistQueue();
+  return got;
+}
+function persistQueue() {
+  try { if (queue.length) localStorage.setItem(QKEY, JSON.stringify(queue)); else localStorage.removeItem(QKEY); }
+  catch (e) { const m = e && e.message || e; setTimeout(() => toast("This browser could not keep the unsent changes (" + m + "). Keep this tab open until it says saved to disk."), 0); }
+}
+function enqueue(event, trace_id, data, noFlush) {
+  queue.push({ session_id: SESSION, seq: ++qseq, event, trace_id: trace_id || null, client_ts: new Date().toISOString(), data: data || {} });
+  persistQueue(); showSave();
+  if (!noFlush) flush();
+}
+function changesNow(noFlush) {
+  clearTimeout(changeTimer); changeTimer = null;
+  for (const [id, a] of Object.entries(store.t)) {
+    const s = snap(a);
+    if (s === (synced[id] || snap(blank()))) continue;
+    synced[id] = s;
+    enqueue("answer_saved", id, { answer: JSON.parse(s), status: statusOf(id), still_needed: missing(a) }, true);
+  }
+  if (!noFlush) flush();
+}
+function queueChanges() { clearTimeout(changeTimer); changeTimer = setTimeout(() => changesNow(false), 700); }
+async function post(events, keepalive) {
+  const r = await fetch("/api/oc/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ events }), keepalive: !!keepalive, cache: "no-store" });
+  let j = {};
+  try { j = await r.json(); } catch (e) { j = {}; }
+  return { status: r.status, j };
+}
+async function sendQueue() {
+  while (queue.length) {
+    const batch = queue.slice(0, MAXB);
+    const { status, j } = await post(batch);
+    const done = new Set(j.acked || []);
+    for (const [tid, s] of Object.entries(j.saved || {})) {
+      const ev = batch.find(e => e.session_id + ":" + e.seq === s.key);
+      if (ev && ev.data && ev.data.answer) ondisk[tid] = { answer: ev.data.answer, ts: s.ts, line: s.line };
+    }
+    const bad = new Map((j.problems || []).map(x => [x.key, x.error]));
+    const before = queue.length;
+    queue = queue.filter(e => { const k = e.session_id + ":" + e.seq; return !done.has(k) && !bad.has(k); });
+    persistQueue();
+    if (typeof j.log_lines === "number") LOGLINES = j.log_lines;
+    if (bad.size) toast("The form's server refused " + bad.size + " change(s): " + [...bad.values()][0] + ". Your words are still on this page: use Export before closing.");
+    if ((status !== 200 && status !== 422) || queue.length === before) throw new Error("the server answered " + status);
+  }
+}
+async function flushNow() {
+  if (!SERVED || !booted || inflight || !queue.length) { showSave(); return; }
+  inflight = true; showSave();
+  try { await sendQueue(); online = true; retryMs = 2000; }
+  catch (e) {
+    online = false; clearTimeout(retryTimer);
+    retryTimer = setTimeout(flush, retryMs); retryMs = Math.min(retryMs * 2, 30000);
+  } finally { inflight = false; showSave(); }
+}
+function flush() { flushNow(); }
+function showSave() {
+  const c = document.getElementById("saveState"); if (!c) return;
+  const n = queue.length, unsent = n + " unsent change" + (n === 1 ? "" : "s");
+  if (!SERVED) { c.className = "savechip small bad"; c.textContent = "Not saved to disk · " + unsent; c.title = "Open this page through oc_serve.py. " + unsent + " kept in this browser."; return; }
+  if (online === false) { c.className = "savechip small bad"; c.textContent = "Not saved to disk · " + unsent; c.title = "The form's server is not answering. " + unsent + " kept in this browser, sent when it answers."; return; }
+  c.title = "";
+  if (!booted || online === null) { c.className = "savechip small busy"; c.textContent = "Connecting to the log…"; return; }
+  if (n || inflight || changeTimer) { c.className = "savechip small busy"; c.textContent = "Saving to disk…"; return; }
+  c.className = "savechip small ok"; c.textContent = "Saved to disk · " + LOGLINES + " lines in the log";
+  c.title = LOGPATH;
+  if (TR) showDisk(TR);
+}
+/* AC-N8: what the log holds for the trace on screen, so a change that never reached the file shows. */
+function diskSummary(a) {
+  if (!a) return "nothing saved for this trace yet";
+  const lab = a.defer && !a.reader_label ? "later" : a.reader_label || "no pass or fail";
+  const fo = chosenFirst(a), typed = a.obs.filter(o => o.text.trim()).length;
+  const parts = [lab, typed + " note" + (typed === 1 ? "" : "s")];
+  if (a.reader_label === "fail") {
+    parts.push(fo ? "first: “" + (words(fo.text) || "(no words)").slice(0, 48) + "”" : "first: not picked");
+    if (fo && STAGES.indexOf(fo.stage) > 0) parts.push("last stage that still worked: " + (a.last_good_stage ? (STAGE_NAME[a.last_good_stage] || a.last_good_stage) : "not chosen"));
+  }
+  return parts.join(" · ");
+}
+function showDisk(t) {
+  const box = document.getElementById("diskState"); if (!box || !t) return;
+  const d = ondisk[t.trace_id], here = peek(t.trace_id);
+  const differs = snap(here) !== snap(d ? d.answer : null) && !!(here && (here.reader_label || here.defer || here.obs.length));
+  const queued = queue.some(e => e.trace_id === t.trace_id && e.event === "answer_saved") || !!changeTimer;
+  box.replaceChildren();
+  box.className = "disk" + (differs && !queued && booted ? " stale" : "");
+  // Element.append(null) would print "null": only real nodes go in.
+  const kids = [el("div", { class: "lbl", text: "On disk for this trace" }),
+    el("div", { text: d ? diskSummary(d.answer) : "nothing saved for this trace yet" })];
+  if (d) kids.push(el("div", { class: "faint mono", text: "line " + d.line + " · " + String(d.ts).replace("T", " ").slice(0, 19) + " UTC" }));
+  if (differs) {
+    const waiting = queued || !booted;
+    kids.push(el("div", { class: waiting ? "small muted" : "small", style: waiting ? false : "color:var(--bad);font-weight:600",
+      text: waiting ? "Your latest change here is on its way to the file." : "Your latest change here is not on disk yet." }));
+    if (!waiting) kids.push(el("button", { type: "button", style: "margin-top:4px", text: "Send it now", onclick: () => { changesNow(false); } }));
+  }
+  box.append(...kids);
+}
+async function boot() {
+  if (!SERVED) { showSave(); return; }
+  try {
+    adoptOrphans();
+    await sendQueue();   // what an earlier visit, or a closed tab, left unsent goes first, before the log is read
+    const r = await fetch("/api/oc/state", { cache: "no-store" });
+    if (!r.ok) throw new Error("state " + r.status);
+    const st = await r.json();
+    if (st.set !== D.set || Number(st.round) !== Number(D.round)) {
+      online = false; showSave();
+      toast("This server keeps " + st.set + " round " + st.round + ", not " + D.set + " round " + D.round + ". Nothing here is saved to disk.");
+      return;
+    }
+    AUTHOR = st.author || AUTHOR; REC = st.recorded || {}; LOGLINES = st.log_lines; LOGPATH = st.log || "";
+    const cached = store.t, fromDisk = {};
+    for (const [id, v] of Object.entries(st.answers || {})) { fromDisk[id] = v.answer; ondisk[id] = { answer: v.answer, ts: v.ts, line: v.line }; }
+    synced = {};
+    for (const [id, a] of Object.entries(fromDisk)) synced[id] = snap(a);
+    store.t = fromDisk;
+    // A change this browser made but never queued (the tab closed within a moment of it) is
+    // newer here than on disk: keep it, and it is sent below. Anything older yields to the log.
+    for (const [id, a] of Object.entries(cached)) {
+      const base = store.t[id];
+      if ((a.reader_label || a.defer || a.obs.length) && (a.updated || "") > ((base && base.updated) || "")) store.t[id] = a;
+    }
+    booted = true; online = true; bootMs = 2000;
+    render();
+    changesNow(false);
+  } catch (e) {
+    online = false; showSave();
+    clearTimeout(bootTimer); bootTimer = setTimeout(boot, bootMs); bootMs = Math.min(bootMs * 2, 30000);
+  }
+}
+/* AC-N11: a tab that comes back into view with nothing unsent reads the log again before it shows an answer. */
+async function resync() {
+  if (!SERVED || !booted || inflight || queue.length || changeTimer) return;
+  try {
+    const r = await fetch("/api/oc/state", { cache: "no-store" });
+    if (!r.ok) return;
+    const st = await r.json();
+    if (st.set !== D.set || Number(st.round) !== Number(D.round)) return;
+    REC = st.recorded || {}; LOGLINES = st.log_lines;
+    const fromDisk = {}, fresh = {};
+    for (const [id, v] of Object.entries(st.answers || {})) { fromDisk[id] = v.answer; fresh[id] = { answer: v.answer, ts: v.ts, line: v.line }; }
+    ondisk = fresh;
+    for (const [id, a] of Object.entries(store.t)) {
+      const base = fromDisk[id];
+      if ((a.reader_label || a.defer || a.obs.length) && (a.updated || "") > ((base && base.updated) || "")) fromDisk[id] = a;
+    }
+    const changed = Object.keys(Object.assign({}, fromDisk, store.t)).some(id => snap(fromDisk[id]) !== snap(store.t[id]));
+    if (!changed) { showSave(); return; }
+    if (document.activeElement && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)) {
+      // never swap the answers under a field being typed in; the next return reads the log again
+      toast("The log holds answers this tab does not show yet. Leave this field, then come back to the tab to see them.");
+      return;
+    }
+    synced = {};
+    for (const [id, v] of Object.entries(st.answers || {})) synced[id] = snap(v.answer);
+    store.t = fromDisk;
+    save(); render(); changesNow(false);
+  } catch (e) { /* the next return tries again */ }
+}
+addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && booted) changesNow(false);
+  if (document.visibilityState === "visible") { beat(); resync(); }
+});
+setInterval(() => { beat(); if (booted && adoptOrphans()) flush(); }, BEAT_MS);
+addEventListener("pagehide", () => {
+  if (booted) changesNow(true);
+  try { localStorage.removeItem(AKEY); } catch (e) { /* the heartbeat goes stale on its own */ }
+  enqueue("session_ended", null, {}, true);
+  if (SERVED && booted && queue.length) { try { post(queue.slice(0, MAXB), true); } catch (e) { /* the queue stays in this browser and is sent next time */ } }
+});
+addEventListener("online", () => { booted ? flush() : boot(); });
+addEventListener("focus", () => { if (online === false) { booted ? flush() : boot(); } else if (others) resync(); });
+const toastEl = el("div", { class: "toast", hidden: true, role: "status" });
+let toastTimer = null;
+function toast(msg, actions = []) {
+  toastEl.replaceChildren(el("span", { text: msg }), ...actions.map(([label, fn]) => el("a", { text: label, onclick: () => { toastEl.hidden = true; fn(); } })));
+  toastEl.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 8000);
+}
+function copyText(s) {
+  const fallback = () => {
+    const ta = el("textarea"); ta.value = s; document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; } finally { ta.remove(); }
+    return ok ? Promise.resolve() : Promise.reject(new Error("copy blocked"));
+  };
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(s).catch(fallback);
+  return fallback();
+}
+
+/* ---------- observations: yours, written where the evidence is ---------- */
+function newObs(t, stage, anchor) {
+  const a = T(t.trace_id);
+  const o = { id: nid(), stage, anchor: anchor || "", text: "", at: new Date().toISOString() };
+  a.obs.push(o); stamp(a); save();
+  return o;
+}
+function removeObs(t, id) {
+  const a = T(t.trace_id), o = obsById(a, id);
+  if (!o) return;
+  const picked = a.first === id ? "first thing that went wrong" : a.separate === id ? "separate failure" : "";
+  if ((o.text.trim() || picked) && !confirm("Remove this note?" + (picked ? " It is picked as the " + picked + ", so that pick goes too." : ""))) return;
+  a.obs = a.obs.filter(x => x.id !== id);
+  if (a.first === id) { a.first = ""; a.separate = ""; a.last_good_stage = ""; }
+  if (a.separate === id) a.separate = "";
+  stamp(a); save(); render();
+}
+function pickFirst(t, id) {
+  const a = T(t.trace_id);
+  if (a.first === id && a.reader_label === "fail") { a.first = ""; a.separate = ""; a.last_good_stage = ""; }
+  else {
+    a.reader_label = "fail"; a.defer = false; a.first = id;
+    if (a.separate === id) a.separate = "";
+    const stage = (obsById(a, id) || {}).stage;
+    if (a.last_good_stage && STAGES.indexOf(a.last_good_stage) >= STAGES.indexOf(stage)) a.last_good_stage = "";
+  }
+  stamp(a); save(); render();
+}
+function pickSeparate(t, id) {
+  const a = T(t.trace_id);
+  a.separate = a.separate === id ? "" : id;
+  if (a.separate === a.first) a.separate = "";
+  stamp(a); save(); render();
+}
+/* copy forward: your own words from a trace you have already read, never the page's */
+function earlierNotes(t) {
+  const out = [];
+  D.traces.filter(x => x.n < t.n).forEach(x => {
+    const a = peek(x.trace_id);
+    if (!a) return;
+    const fo = chosenFirst(a) || a.obs.find(o => words(o.text));
+    if (fo && words(fo.text)) out.push({ n: x.n, trace_id: x.trace_id, text: fo.text });
+  });
+  return out.reverse();
+}
+function obsBox(t, o) {
+  const a = T(t.trace_id);
+  const fo = chosenFirst(a);
+  const isFirst = fo && fo.id === o.id;
+  const box = el("div", { class: "obs" + (isFirst ? " first" : ""), "data-oid": o.id });
+  const head = el("div", { class: "oh" }, el("span", { text: STAGE_NAME[o.stage] || o.stage }));
+  if (o.anchor) head.append(el("span", { class: "mono", text: o.anchor }));
+  if (isFirst) head.append(el("span", { text: "· this went wrong first" }));
+  box.append(head);
+  const ta = el("textarea", { placeholder: "What you saw, in your words. A pointer such as [step 2: type-tagline] can sit in the same note." });
+  ta.value = o.text;
+  ta.addEventListener("input", () => { o.text = ta.value; o.at = new Date().toISOString(); stamp(a); save(); renderPanel(t); renderProgress(); });
+  box.append(ta);
+  const tools = el("div", { class: "tools" });
+  tools.append(el("button", { type: "button", class: "small", text: isFirst ? "Chosen as first" : "This went wrong first", onclick: () => pickFirst(t, o.id) }));
+  const earlier = earlierNotes(t);
+  if (earlier.length) {
+    const sel = el("select", { "aria-label": "Copy your note from an earlier trace" });
+    sel.append(el("option", { value: "", text: "Same as an earlier trace…" }));
+    earlier.forEach(e => sel.append(el("option", { value: e.trace_id, text: "trace " + e.n + ": " + words(e.text).slice(0, 44) })));
+    sel.addEventListener("change", () => {
+      const pickE = earlier.find(e => e.trace_id === sel.value);
+      sel.value = "";
+      if (!pickE) return;
+      const before = o.text;
+      const tag = "[same as " + pickE.trace_id + "]";
+      o.text = pickE.text.replace(/\s+$/, "") + " " + tag;
+      o.at = new Date().toISOString(); stamp(a); save();
+      ta.value = o.text; ta.focus();
+      renderPanel(t); renderProgress();
+      toast("Copied your note from trace " + pickE.n + ". Edit it so it reads true of this trace.", [["Undo", () => { o.text = before; ta.value = before; stamp(a); save(); renderPanel(t); renderProgress(); }]]);
+    });
+    tools.append(sel);
+  }
+  tools.append(el("button", { type: "button", class: "small ghost", text: "Remove", onclick: () => removeObs(t, o.id) }));
+  box.append(tools);
+  return box;
+}
+function fillObsArea(t, stage, area) {
+  area.replaceChildren();
+  const a = T(t.trace_id);
+  a.obs.filter(o => o.stage === stage && !o.anchor).forEach(o => area.append(obsBox(t, o)));
+  area.append(el("button", { type: "button", class: "small addobs", text: "+ add what you saw", onclick: () => { newObs(t, stage); render(); } }));
+}
+/* a note beside its row or script line */
+function addNoteBeside(row) {
+  const t = TR; if (!t) return;
+  const stage = row.dataset.citeStage, anchor = row.dataset.cite;
+  if (!stage || !anchor) return;
+  const a = T(t.trace_id);
+  const had = a.obs.find(o => o.anchor === anchor);
+  const o = had || newObs(t, stage, anchor);
+  OPEN.add("stage:" + stage);
+  const holder = row.closest("details.file, details.part");
+  if (holder) holder.open = true;
+  render();
+  const box = document.querySelector('.obs[data-oid="' + o.id + '"]');
+  if (box) { box.scrollIntoView({ block: "nearest" }); const ta = $("textarea", box); if (ta) ta.focus(); }
+}
+function placeBesides(t) {
+  const a = T(t.trace_id);
+  a.obs.filter(o => o.anchor).forEach(o => {
+    const row = [...document.querySelectorAll("#main [data-cite]")].find(r => r.dataset.cite === o.anchor);
+    if (!row) return;
+    const box = obsBox(t, o);
+    if (row.tagName === "TR") {
+      const td = el("td", { colspan: String(row.children.length) }, box);
+      row.after(el("tr", { class: "anote-row" }, td));
+    } else {
+      row.after(box);
+    }
+  });
+}
+
+/* ---------- the trace ----------
+   Every citable row carries a pointer that names where it is. The pointers must
+   be unique within a trace, or a note written beside one row would be drawn
+   beside another with the same pointer, so NAMES keeps one base name per block. */
+let NAMES = new Map();
+/* which folds the reader has opened on this trace, so a re-render does not shut them */
+let OPEN = new Set();
+function foldOpen(det, key) {
+  det.open = OPEN.has(key);
+  det.addEventListener("toggle", () => { if (det.open) OPEN.add(key); else OPEN.delete(key); });
+  return det;
+}
+function baseName(raw) {
+  const base = (raw || "block").trim();
+  const seen = (NAMES.get(base) || 0) + 1;
+  NAMES.set(base, seen);
+  return seen === 1 ? base : base + " " + seen;
+}
+function codeLines(name, text, start, stage) {
+  const box = el("div", { class: "code" });
+  text.split("\n").forEach((line, i) => {
+    const ln = start + i;
+    box.append(el("div", { class: "ln", "data-cite": "[" + name + " line " + ln + "]", "data-cite-stage": stage }, el("b", { text: String(ln) }), line));
+  });
+  return box;
+}
+function fileBlock(f, stage) {
+  const box = foldOpen(el("details", { class: "file" }), "file:" + stage + ":" + f.label);
+  box.append(el("summary", { class: "fh" + (f.present ? "" : " gone"), text: f.label + (f.present ? " · " + f.lines + " lines" : " · not in this run") }));
+  if (f.present) box.append(codeLines(baseName(f.label), f.text || "", 1, stage));
+  else box.append(el("div", { class: "small muted", style: "padding:8px 10px", text: f.absent || "This file is not in the run." }));
+  return box;
+}
+function tableOf(cols, rows, cites, stage) {
+  const t = el("table");
+  t.append(el("tr", {}, cols.map(c => el("th", { text: c }))));
+  rows.forEach((r, i) => {
+    const attrs = cites && cites[i] ? { "data-cite": cites[i], "data-cite-stage": stage } : {};
+    t.append(el("tr", attrs, r.map((c, j) => el("td", { class: j === 0 && cols[0] === "Field" ? "k" : "pre", text: c }))));
+  });
+  return el("div", { class: "tablewrap" }, t);
+}
+function renderCode(t, v, name, stage) {
+  const fps = REP[t.trace_id] || [];
+  const pre = "[" + name + " line ";
+  const wrap = el("div");
+  v.parts.forEach((p, i) => {
+    const fp = fps[i];
+    const earlier = fp && FIRST[fp] && FIRST[fp] < t.n ? FIRST[fp] : 0;
+    const mine = T(t.trace_id).obs.some(o => {
+      if (!o.anchor || !o.anchor.startsWith(pre)) return false;
+      const n = Number(o.anchor.slice(pre.length, -1));
+      return n >= p.a && n <= p.b;
+    });
+    const key = name + " part " + p.a;
+    const det = el("details", { class: "part" });
+    foldOpen(det, key);
+    if (!det.open && (!earlier || mine)) { det.open = true; OPEN.add(key); }
+    const sum = el("summary", { class: "ph" },
+      el("strong", { class: "mono", text: p.label }),
+      el("span", { class: "faint small", text: "lines " + p.a + "–" + p.b }));
+    if (earlier) sum.append(el("span", { class: "d4note", text: "The same code as trace " + earlier + ". Open it here if this test needs it." }));
+    det.append(sum, codeLines(name, p.text || "", p.a, stage));
+    wrap.append(det);
+  });
+  return wrap;
+}
+function headOf(v) { return (v.title || "").split(":")[0].split(",")[0].trim() || "block"; }
+function renderStage(t, s, i) {
+  const x = t.stages[s];
+  const det = foldOpen(el("details", { class: "fold", id: "stage-" + s }), "stage:" + s);
+  det.append(el("summary", { text: (i + 1) + ". " + STAGE_NAME[s] + (stageRan(t, s) ? "" : " — did not run") }));
+  det.append(el("p", { class: "gets", text: GETS[s] }));
+  if (D.fails_when && D.fails_when[s]) det.append(el("p", { class: "small faint", text: "The binding says this stage fails when: " + D.fails_when[s] }));
+  if (!x.views.length && !x.raw.some(f => f.present)) det.append(el("p", { class: "muted small", text: "Nothing from this stage is in the run." }));
+  x.views.forEach(v => {
+    const block = el("div", { style: "margin:10px 0" });
+    block.append(el("div", { class: "small muted", style: "margin-bottom:4px", text: v.title || v.type }));
+    if (v.type === "table") {
+      const name = baseName(headOf(v));
+      block.append(tableOf(v.cols, v.rows, v.rows.map((r, k) => "[" + name + " row " + (k + 1) + "]"), s));
+    } else if (v.type === "kv" || v.type === "fields") {
+      const name = baseName(headOf(v));
+      block.append(tableOf(["Field", "Value"], v.rows.map(r => [r[0], r[1]]), v.rows.map(r => "[" + name + ":" + r[0] + "]"), s));
+    } else if (v.type === "text") {
+      block.append(el("pre", { class: "mono", text: v.text || "" }));
+    } else if (v.type === "image") {
+      const img = el("img", { class: "shot", src: v.src, alt: "A screenshot saved by the run" });
+      img.addEventListener("click", () => zoom(v.src));
+      block.append(img, el("div", { class: "small faint", text: "The log's screenshot. It names no step." }));
+    } else if (v.type === "code") {
+      block.append(el("div", { class: "small faint", style: "margin-bottom:4px", text: v.lines + " lines. A part that is the same code as an earlier trace starts folded." }), renderCode(t, v, baseName(headOf(v)), s));
+    }
+    det.append(block);
+  });
+  x.raw.forEach(f => det.append(fileBlock(f, s)));
+  const area = el("div", { id: "obs-" + s, style: "margin-top:10px" });
+  fillObsArea(t, s, area);
+  det.append(area);
+  return det;
+}
+function renderTrace(t) {
+  const w = WALK[t.trace_id] || { input: {}, steps: {} };
+  const inp = w.input || {}, steps = w.steps || {};
+  const m = $("#main");
+  m.replaceChildren();
+  NAMES = new Map();
+  m.append(el("p", { class: "small muted", text: "Trace " + t.n + " of " + D.traces.length + " · sample #" + t.order + " · " + t.trace_id }));
+  m.append(el("h2", { text: inp.test_title || t.query.label }));
+  m.append(el("p", { class: "small muted", text: D.agent_under_test || "" }));
+  m.append(el("div", { class: "chips" },
+    el("span", { class: "chip", text: t.agent + " · " + t.model }),
+    el("span", { class: "chip", text: t.version_status === "clean" ? "known prompt version" : "prompt version uncertain" })));
+
+  m.append(el("h3", { text: "1. The test the agent was given" }));
+  const given = el("div", { class: "card" });
+  if (inp.app_name) given.append(el("p", { class: "small", text: "App: " + inp.app_name + (inp.device ? " · " + inp.device : "") }));
+  if (inp.site_host) given.append(el("p", { class: "small", text: "Site: " + inp.site_host }));
+  if ((inp.prereqs || []).length) given.append(el("p", { class: "small", text: "Before the test: " + inp.prereqs.join(" ") }));
+  if ((inp.goal_steps || []).length) given.append(el("ol", {}, inp.goal_steps.map(s => el("li", { text: s }))));
+  if ((inp.expected || []).length) given.append(el("p", { text: "Done when: " + inp.expected.join(" ") }));
+  (inp.rules || []).forEach(r => given.append(el("p", { class: "small muted", text: r })));
+  if ((inp.twins || []).length) given.append(el("p", { class: "small", text: "The same test is also trace " + inp.twins.map(x => x.n).join(", ") + "." }));
+  const q = el("details");
+  q.append(el("summary", { class: "small", text: "The whole test file" }), el("pre", { class: "mono", text: t.query.text || "" }));
+  given.append(q);
+  m.append(given);
+
+  let sec = 2;
+  if (PROF.simulator && inp.sim_cmd) {
+    m.append(el("h3", { text: (sec++) + ". Try the steps yourself" }));
+    const sim = el("div", { class: "card soft" });
+    sim.append(el("p", { class: "small", text: "Open the app in the simulator and walk the steps by hand. It installs today's build of " + (inp.app_path || "the app") + (PROF.simulator_note ? ", " + PROF.simulator_note : "") + ". Nothing checks it against the build this run used, and tapping in the app changes the live test site." }));
+    const simMsg = el("p", { class: "small muted", text: "" });
+    sim.append(el("div", { class: "row" },
+      el("button", { type: "button", class: "primary", text: "Open the app in the simulator", onclick: () => launchSim(simMsg) }),
+      el("button", { type: "button", text: "Copy the command instead", onclick: () => { copyText(inp.sim_cmd || "").then(() => toast("Command copied."), () => toast("Copy did not work in this browser.")); } })), simMsg);
+    m.append(sim);
+  }
+
+  m.append(el("h3", { text: (sec++) + ". The steps, and what the log records" }));
+  const list = el("div", { class: "card" });
+  list.append(el("p", { class: "small faint", style: "margin:0 0 2px", text: "The log records that a step ran. It never records that a step passed." }));
+  if (!(steps.try_steps || []).length) list.append(el("p", { class: "muted small", text: "This run has no step list." }));
+  (steps.try_steps || []).forEach(s => {
+    const row = el("div", { class: "step", "data-cite": s.cite, "data-cite-stage": s.stage || "author" },
+      el("span", { class: "n", text: s.num }),
+      el("div", {},
+        el("div", {}, el("span", { class: "mk" + (s.rec === "rec" ? " rec" : "") }), s.action),
+        el("div", { class: "small muted", text: s.log }),
+        s.selector ? el("div", { class: "small faint mono", text: s.selector }) : null,
+        s.pipe ? el("div", { class: "small pipe", text: "The pipeline's words: " + s.pipe }) : null));
+    list.append(row);
+  });
+  m.append(list);
+  if ((steps.setup_steps || []).length) {
+    const card = el("details", { class: "fold" });
+    card.append(el("summary", { text: "The login steps the script ran first (" + steps.setup_steps.length + ")" }));
+    steps.setup_steps.forEach(s => card.append(el("div", { class: "step", "data-cite": "[setup step " + s.num + ": " + s.name + "]", "data-cite-stage": "replay" },
+      el("span", { class: "n", text: String(s.num) }),
+      el("div", {}, el("div", { text: s.plain }), s.time ? el("div", { class: "small faint", text: s.time }) : null))));
+    m.append(card);
+  }
+  (steps.screen_menus || []).forEach(menu => {
+    const card = el("div", { class: "card" });
+    card.append(el("div", { class: "small muted", text: menu.title }));
+    if ((menu.searched_missing || []).length) card.append(el("div", { class: "menu" }, [el("span", { class: "small faint", text: "looked for:" }), ...menu.searched_missing.map(x => el("span", { class: "miss", text: x }))]));
+    card.append(el("div", { class: "menu" }, (menu.visible_items || []).map(x => el("span", { text: x }))));
+    m.append(card);
+  });
+
+  m.append(el("h3", { text: (sec++) + ". The stages, with the run's own files" }));
+  STAGES.forEach((s, i) => m.append(renderStage(t, s, i)));
+  const tags = el("details", { class: "fold" });
+  tags.append(el("summary", { text: "The pipeline's own tags — its record, not your judgment" }),
+    tableOf(["Field", "Value"], t.host_tags.map(h => [h.field, h.value])));
+  m.append(tags);
+  if ((t.recording_notes || []).length) m.append(el("div", { class: "card warn" }, el("strong", { text: "File location notes" }), el("ul", {}, t.recording_notes.map(s => el("li", { text: s })))));
+  placeBesides(t);
+}
+function zoom(src) {
+  const dim = el("div", { class: "dim" }), img = el("img", { class: "zoom", src, alt: "A screenshot saved by the run" });
+  const close = () => { dim.remove(); img.remove(); };
+  dim.addEventListener("click", close); img.addEventListener("click", close);
+  document.body.append(dim, img);
+}
+async function launchSim(msg) {
+  msg.textContent = "Opening the simulator…";
+  try {
+    const res = await fetch("/api/simulator/launch", { method: "POST" });
+    const body = await res.json();
+    msg.textContent = body.message || (res.ok ? "The app is open." : "Could not open the simulator.");
+  } catch (e) {
+    msg.textContent = "This button needs oc_serve.py started with --helper (the workspace's simulator helper). Use “Copy the command instead”.";
+  }
+}
+
+/* ---------- the panel ---------- */
+function setLabel(t, v) {
+  const a = T(t.trace_id);
+  const prev = { reader_label: a.reader_label, defer: a.defer, first: a.first, separate: a.separate, last_good_stage: a.last_good_stage };
+  if (v === "later") { a.reader_label = ""; a.defer = true; }
+  else {
+    a.defer = false;
+    a.reader_label = a.reader_label === v ? "" : v;
+    if (a.reader_label !== "fail") { a.first = ""; a.separate = ""; a.last_good_stage = ""; }
+    else { const filled = a.obs.filter(o => words(o.text)); if (!a.first && filled.length === 1) a.first = filled[0].id; }
+  }
+  stamp(a); save(); render();
+  if (v !== "fail" && (prev.first || prev.separate)) {
+    toast("Your picks are cleared. Your notes stay.", [["Undo", () => { Object.assign(a, prev); stamp(a); save(); render(); }]]);
+  }
+}
+function citeText(text) {
+  const span = el("span", {});
+  let last = 0;
+  for (const m of text.matchAll(CITE_RE)) {
+    if (m.index > last) span.append(text.slice(last, m.index));
+    span.append(el("a", { class: "cite", href: "#", text: m[0], title: "Go to the cited row", onclick: e => { e.preventDefault(); e.stopPropagation(); goCite(m[0]); } }));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) span.append(text.slice(last));
+  return span;
+}
+function goCite(c) {
+  const row = [...document.querySelectorAll("#main [data-cite]")].find(x => x.dataset.cite === c);
+  if (!row) { toast("That pointer has no row on this page."); return; }
+  let p = row.parentElement;
+  while (p) { if (p.tagName === "DETAILS") p.open = true; p = p.parentElement; }
+  row.scrollIntoView({ block: "center" });
+  row.classList.add("citehover");
+  setTimeout(() => row.classList.remove("citehover"), 1200);
+}
+function goNote(o) {
+  const box = document.querySelector('.obs[data-oid="' + o.id + '"]');
+  if (box) { box.scrollIntoView({ block: "center" }); const ta = $("textarea", box); if (ta) ta.focus(); return; }
+  const det = $("#stage-" + o.stage);
+  if (det) { det.open = true; setTimeout(() => goNote(o), 0); }
+}
+function renderPanel(t) {
+  const p = $("#panel"), keep = p.scrollTop;
+  p.replaceChildren();
+  const a = T(t.trace_id), fo = chosenFirst(a), miss = missing(a);
+  p.append(el("div", { class: "lbl", text: "Your judgment" }));
+  p.append(el("div", { class: "mono small", text: t.trace_id }));
+  if (REC[t.trace_id]) p.append(el("p", { class: "small muted recnote", text: recText(t.trace_id) + "." }));
+  const seg = el("div", { class: "seg", style: "margin-top:8px" });
+  [["pass", "Pass"], ["fail", "Fail"], ["later", "Later"]].forEach(([v, label]) => {
+    const on = v === "later" ? a.defer && !a.reader_label : a.reader_label === v;
+    seg.append(el("button", { type: "button", class: v + (on ? " on" : ""), text: label, onclick: () => setLabel(t, v) }));
+  });
+  p.append(seg);
+  if (!a.reader_label && !a.defer) p.append(el("p", { class: "small muted", text: "Empty until you choose. This is your call about the agent's work, not the pipeline's result." }));
+
+  const s2 = el("div", { class: "psec" }, el("div", { class: "lbl", text: "Your notes, by stage" }));
+  STAGES.forEach(s => {
+    const mine = a.obs.filter(o => o.stage === s);
+    if (!mine.length) return;
+    s2.append(el("div", { class: "small muted", style: "margin-top:6px", text: STAGE_NAME[s] }));
+    mine.forEach(o => {
+      const cls = a.first === o.id && a.reader_label === "fail" ? " first" : a.separate === o.id && a.reader_label === "fail" ? " sep" : "";
+      const box = el("div", { class: "pob" + cls });
+      if (o.anchor) box.append(el("div", { class: "small faint mono", text: o.anchor }));
+      const has = !!o.text.trim();
+      box.append(el("div", { class: "txt" + (has ? "" : " empty"), title: "Go to this note", onclick: () => goNote(o) }, has ? citeText(o.text) : "(empty)"));
+      const picks = el("div", { class: "row", style: "margin-top:6px" });
+      picks.append(el("button", { type: "button", class: "pick first" + (a.first === o.id && a.reader_label === "fail" ? " on" : ""), text: "first", onclick: () => pickFirst(t, o.id) }));
+      if (a.reader_label === "fail" && fo && fo.id !== o.id) picks.append(el("button", { type: "button", class: "pick sep" + (a.separate === o.id ? " on" : ""), text: "separate", onclick: () => pickSeparate(t, o.id) }));
+      box.append(picks);
+      s2.append(box);
+    });
+  });
+  if (!a.obs.length) s2.append(el("p", { class: "small faint", text: "None yet. Hover a row and press “+ note”, or use “+ add what you saw” in a stage." }));
+  p.append(s2);
+
+  const s3 = el("div", { class: "psec" }, el("div", { class: "lbl", text: "Last stage that still worked" }));
+  if (a.reader_label !== "fail" || !fo) s3.append(el("p", { class: "small faint", text: "Needed only on a fail." }));
+  else if (STAGES.indexOf(fo.stage) === 0) s3.append(el("p", { class: "small faint", text: STAGE_NAME[STAGES[0]] + " is the first stage, so there is none before it." }));
+  else {
+    const sel = el("select", { "aria-label": "Last stage that still worked" });
+    sel.append(el("option", { value: "", text: "Choose one" }));
+    STAGES.slice(0, STAGES.indexOf(fo.stage)).forEach(s => {
+      if (!stageRan(t, s)) return;
+      sel.append(el("option", { value: s, text: STAGE_NAME[s], selected: a.last_good_stage === s }));
+    });
+    sel.addEventListener("change", () => { a.last_good_stage = sel.value; stamp(a); save(); renderPanel(t); renderProgress(); });
+    s3.append(sel);
+  }
+  p.append(s3);
+
+  const s4 = el("div", { class: "psec" }, el("div", { class: "lbl", text: miss.length ? "Still needed" : "Ready to record" }));
+  if (a.defer && !a.reader_label) s4.append(el("p", { class: "small muted", text: "Set aside. Nothing goes into the notes file until you choose pass or fail." }));
+  else if (miss.length) s4.append(el("ul", { class: "missing" }, miss.map(x => el("li", { text: x }))));
+  else s4.append(el("p", { class: "small", text: "This run can go into the notes file." }));
+  s4.append(el("div", { id: "diskState", class: "disk" }));
+  s4.append(el("div", { class: "row", style: "margin-top:12px" },
+    el("button", { type: "button", text: "Back", disabled: t.n <= 1, onclick: () => go(t.n - 1) }),
+    el("button", { type: "button", class: "primary", text: t.n < D.traces.length ? "Next" : "Export", onclick: () => t.n < D.traces.length ? go(t.n + 1) : openExport() })));
+  p.append(s4);
+  showDisk(t);
+  p.scrollTop = keep;
+}
+function renderProgress() {
+  const labeled = D.traces.filter(t => { const a = peek(t.trace_id); return a && (a.reader_label || a.defer); }).length;
+  const fails = D.traces.filter(t => (peek(t.trace_id) || {}).reader_label === "fail").length;
+  const inNotes = Object.keys(REC).length;
+  $("#progress").textContent = labeled + " of " + D.traces.length + " marked here · " + fails + " fails" + (inNotes ? " · " + inNotes + " already in notes.csv" : "");
+}
+function recText(id) {
+  const r = REC[id];
+  if (!r) return "";
+  return "Already in notes.csv this round" + (r.pending.length ? "; still PENDING HUMAN: " + r.pending.join(", ") : "");
+}
+function renderStart() {
+  $("#main").replaceChildren(
+    el("h2", { text: "Read each run and decide: did the agent's work pass or fail?" }),
+    el("p", { class: "small muted", text: D.agent_under_test || "" }),
+    el("ol", { class: "small" }, [
+      "The test is at the top. The stages, with the run's own files, are at the bottom.",
+      "Hover any row or script line for “cite” (a pointer into your note) and “+ note” (a note beside that row).",
+      "The log records that a step ran, never that it passed. Rows marked “the pipeline's words” are its record, not your label.",
+      "On a fail, pick which of your notes went wrong first, then the last stage that still worked.",
+      "Every change is saved to the log file on disk as you go: the chip at the top says when it is. “Export” downloads the JSON for the next step."
+    ].map(s => el("li", { text: s }))),
+    el("button", { type: "button", class: "primary", text: "Start at trace 1", onclick: () => go(1) }));
+  const list = el("div", { style: "margin-top:16px" });
+  D.traces.forEach(t => {
+    const st = statusOf(t.trace_id);
+    const w = WALK[t.trace_id];
+    list.append(el("button", { type: "button", class: "listbtn", onclick: () => go(t.n) },
+      el("strong", { text: "Trace " + t.n + " · #" + t.order + " · " + ((w && w.input.test_title) || t.query.label) }),
+      el("div", { class: "small muted", text: (st ? st + " · " : "") + (REC[t.trace_id] ? recText(t.trace_id) + " · " : "") + t.trace_id })));
+  });
+  $("#main").append(list);
+  $("#panel").replaceChildren(el("p", { class: "small muted", text: "Pick a run. Your notes are saved to disk as you go." }));
+}
+function render() {
+  const t = current ? traceByN(current) : null;
+  TR = t;
+  if (t && t.trace_id !== lastOpened) { lastOpened = t.trace_id; enqueue("trace_opened", t.trace_id, { n: t.n }); }
+  if (!t) renderStart(); else { renderTrace(t); renderPanel(t); }
+  const sel = $("#jump");
+  if (sel.options.length !== D.traces.length + 1) {
+    sel.replaceChildren(el("option", { value: "", text: "All runs" }));
+    D.traces.forEach(t2 => sel.append(el("option", { value: String(t2.n), text: "Trace " + t2.n + " · #" + t2.order })));
+  }
+  sel.value = String(current || "");
+  $("#prevBtn").disabled = current <= 1;
+  $("#nextBtn").disabled = current >= D.traces.length;
+  renderProgress();
+}
+function go(n) {
+  if (n !== current) OPEN = new Set();
+  current = Math.max(0, Math.min(D.traces.length, n || 0));
+  const t = current ? traceByN(current) : null;
+  history.replaceState(null, "", current && t ? "#t" + t.n : location.pathname);
+  render();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- hover row tools ---------- */
+const noteBtn = el("button", { type: "button", class: "rtbtn", text: "+ note", title: "Write a note beside this row" });
+const citeBtn = el("button", { type: "button", class: "rtbtn", text: "cite", title: "Put a pointer to this row into the note you are typing in, or this stage's" });
+const rowTools = el("div", { class: "rowtools", hidden: true }, citeBtn, noteBtn);
+document.body.append(rowTools, toastEl);
+let citeRow = null;
+function hideTools() { rowTools.hidden = true; if (citeRow) citeRow.classList.remove("citehover"); citeRow = null; }
+$("#main").addEventListener("mousemove", e => {
+  if (!TR) return;
+  const row = e.target.closest ? e.target.closest("[data-cite]") : null;
+  if (row === citeRow) return;
+  if (citeRow) citeRow.classList.remove("citehover");
+  citeRow = row;
+  if (!row) { rowTools.hidden = true; return; }
+  row.classList.add("citehover");
+  rowTools.hidden = false;
+  const r = row.getBoundingClientRect(), wrap = row.closest(".tablewrap, .code, .card, .fold") || row, w = wrap.getBoundingClientRect();
+  rowTools.style.left = (Math.min(r.right, w.right) - rowTools.offsetWidth - 10 + scrollX) + "px";
+  rowTools.style.top = (Math.max(r.top, w.top) + 2 + scrollY) + "px";
+});
+$("#main").addEventListener("mouseleave", e => { if (!rowTools.contains(e.relatedTarget)) hideTools(); });
+rowTools.addEventListener("mouseleave", e => { if (!$("#main").contains(e.relatedTarget)) hideTools(); });
+document.addEventListener("scroll", () => { if (!rowTools.hidden) hideTools(); }, true);
+rowTools.addEventListener("mousedown", e => e.preventDefault());
+noteBtn.addEventListener("click", () => { if (citeRow) addNoteBeside(citeRow); });
+citeBtn.addEventListener("click", () => {
+  const row = citeRow, t = TR;
+  if (!row || !t) return;
+  const cite = row.dataset.cite, stage = row.dataset.citeStage || "";
+  const a = T(t.trace_id);
+  const act = document.activeElement && document.activeElement.matches && document.activeElement.matches(".obs textarea") ? document.activeElement : null;
+  let o = act ? obsById(a, act.closest(".obs").dataset.oid) : null, created = false;
+  if (!o) {
+    if (!stage) return;
+    const mine = a.obs.filter(x => x.stage === stage && !x.anchor);
+    o = mine[mine.length - 1] || null;
+    if (!o) { o = newObs(t, stage); created = true; }
+  }
+  const prev = o.text;
+  const from = act ? act.selectionStart : o.text.length, to = act ? act.selectionEnd : o.text.length;
+  const before = o.text.slice(0, from), after = o.text.slice(to);
+  const ins = (before && !/\s$/.test(before) ? " " : "") + cite + (after && !/^\s/.test(after) ? " " : "");
+  o.text = before + ins + after;
+  o.at = new Date().toISOString(); stamp(a); save();
+  if (act) { act.value = o.text; const caret = (before + ins).length; act.setSelectionRange(caret, caret); renderPanel(t); }
+  else render();
+  toast("Put " + cite + " into your " + (STAGE_NAME[o.stage] || o.stage) + " note" + (created ? " (a new one)" : "") + ".", [
+    ["Undo", () => { if (created) a.obs = a.obs.filter(x => x.id !== o.id); else o.text = prev; stamp(a); save(); render(); }],
+    ["Go to it", () => goNote(o)]]);
+});
+
+/* ---------- export ---------- */
+function csvCell(v) { v = String(v == null ? "" : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+function csv(rows, cols) { return [cols.join(",")].concat(rows.map(r => cols.map(c => csvCell(r[c])).join(","))).join("\n"); }
+function notesRow(t) {
+  const a = peek(t.trace_id) || blank();
+  const fo = chosenFirst(a);
+  const so = a.reader_label === "fail" ? obsById(a, a.separate) : null;
+  return {
+    trace_id: t.trace_id, round: String(D.round), reader_label: a.reader_label,
+    note: a.reader_label === "fail" ? (fo && words(fo.text) ? fo.text : "PENDING HUMAN") : "",
+    second_note: so && so.text ? so.text : "",
+    first_bad_stage: a.reader_label === "fail" && fo ? fo.stage : "",
+    last_good_stage: a.reader_label === "fail" && fo && STAGES.indexOf(fo.stage) > 0 ? a.last_good_stage : "",
+    author: AUTHOR, at: a.updated || new Date().toISOString()
+  };
+}
+/* Every note you typed is exported. A run that is not ready for notes.csv (no pass or fail yet,
+   "later", or a fail still missing a piece) is not dropped: it goes into its own section with
+   your words and what it still needs, so the scribe can ask you instead of losing it. */
+function typedObs(a) { return a.obs.filter(o => o.text.trim()); }
+function pickedOf(a, o, fo) {
+  if (a.reader_label !== "fail") return "";
+  return fo && fo.id === o.id ? "first" : a.first === o.id ? "first" : a.separate === o.id ? "separate" : "";
+}
+function openExport() {
+  const notesCols = ["trace_id", "round", "reader_label", "note", "second_note", "first_bad_stage", "last_good_stage", "author", "at"];
+  const obsCols = ["trace_id", "round", "stage", "anchor", "text", "picked", "author", "at"];
+  const heldCols = ["trace_id", "round", "status", "still_needed", "stage", "anchor", "text", "picked", "author", "at"];
+  const ready = [], held = [];
+  D.traces.forEach(t => {
+    const a = peek(t.trace_id);
+    if (!a || (!a.reader_label && !a.defer && !typedObs(a).length)) return;
+    if (a.reader_label === "pass" || (a.reader_label === "fail" && !missing(a).length)) ready.push(t);
+    else held.push(t);
+  });
+  const notes = ready.map(notesRow), obs = [];
+  ready.forEach(t => {
+    const a = peek(t.trace_id), fo = chosenFirst(a);
+    typedObs(a).forEach(o => obs.push({
+      trace_id: t.trace_id, round: String(D.round), stage: o.stage, anchor: o.anchor || "", text: o.text,
+      picked: pickedOf(a, o, fo), author: AUTHOR, at: o.at
+    }));
+  });
+  const heldRows = [], notReady = [];
+  held.forEach(t => {
+    const a = peek(t.trace_id), fo = chosenFirst(a);
+    const status = a.reader_label === "fail" ? "fail, still missing a piece" : a.defer && !a.reader_label ? "later" : "no pass or fail yet";
+    const need = a.defer && !a.reader_label ? ["choose pass or fail"] : missing(a);
+    const rows = typedObs(a).map(o => ({ stage: o.stage, anchor: o.anchor || "", text: o.text, picked: pickedOf(a, o, fo), at: o.at }));
+    notReady.push({ trace_id: t.trace_id, round: String(D.round), status, reader_label: a.reader_label, still_needed: need,
+      last_good_stage: a.last_good_stage || "", observations: rows, author: AUTHOR, at: a.updated || "" });
+    const base = { trace_id: t.trace_id, round: String(D.round), status, still_needed: need.join("; "), author: AUTHOR };
+    if (!rows.length) heldRows.push(Object.assign({}, base, { stage: "", anchor: "", text: "", picked: "", at: a.updated || "" }));
+    rows.forEach(r => heldRows.push(Object.assign({}, base, r)));
+  });
+  const heldNotes = notReady.reduce((n, x) => n + x.observations.length, 0);
+  $("#exportSummary").textContent =
+    notes.length + " runs ready for notes.csv, with " + obs.length + " notes. " +
+    (held.length ? held.length + " runs not ready yet, kept in the last section with all " + heldNotes + " of their notes and what each still needs: " +
+      notReady.map(x => x.trace_id.replace(/^run-/, "") + " (" + x.status + ")").join("; ") + ". " : "No run is waiting on anything. ") +
+    (online && booted && !queue.length ? "Everything above is saved to disk in " + LOGPATH + " (" + LOGLINES + " lines). " :
+      queue.length + " change(s) are not on disk yet; they are kept in this browser and sent when the server answers. ") +
+    "“Download from the log on disk” builds the same JSON from the file itself.";
+  $("#exportText").value = "# notes.csv\n" + csv(notes, notesCols) + "\n\n# observations.csv\n" + csv(obs, obsCols) + "\n" +
+    (held.length ? "\n# not ready yet: your words, kept so nothing is lost. They go into notes.csv once each run has its pass or fail and pieces.\n" + csv(heldRows, heldCols) + "\n" : "");
+  $("#jsonBtn").onclick = () => {
+    const blob = new Blob([JSON.stringify({ source: "page", log: LOGPATH, log_lines: LOGLINES, unsent: queue.length, set: D.set, sample_sha256: D.sample_sha256, round: D.round, saved_at_address: location.origin, exported_at: new Date().toISOString(), notes, observations: obs, not_ready: notReady }, null, 2)], { type: "application/json" });
+    enqueue("exported", null, { from: "page", ready: notes.length, not_ready: notReady.length, observations: obs.length });
+    const link = el("a", { href: URL.createObjectURL(blob), download: D.set + "-round-" + D.round + "-notes.json" });
+    document.body.append(link); link.click(); link.remove();
+  };
+  $("#diskBtn").onclick = () => enqueue("exported", null, { from: "disk" });
+  $("#diskBtn").hidden = !SERVED;
+  $("#exportDlg").showModal();
+}
+$("#jump").addEventListener("change", () => go(Number($("#jump").value || 0)));
+$("#prevBtn").addEventListener("click", () => go((current || 1) - 1));
+$("#nextBtn").addEventListener("click", () => go((current || 0) + 1));
+$("#exportBtn").addEventListener("click", openExport);
+$("#closeDlg").addEventListener("click", () => $("#exportDlg").close());
+$("#copyBtn").addEventListener("click", () => { copyText($("#exportText").value).then(() => toast("Copied."), () => toast("Copy did not work in this browser. Use Download .json, or select the text and press Cmd+C.")); });
+addEventListener("hashchange", () => {
+  const m = location.hash.match(/^#t(\d+)$/), t = m ? traceByN(Number(m[1])) : null;
+  current = t ? t.n : 0; render();
+});
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if ($("#exportDlg").open || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) return;
+  if (e.key === "ArrowRight" && current < D.traces.length) { e.preventDefault(); go((current || 0) + 1); }
+  if (e.key === "ArrowLeft" && current > 1) { e.preventDefault(); go(current - 1); }
+  if (!TR) return;
+  if (e.key === "p") setLabel(TR, "pass");
+  if (e.key === "f") setLabel(TR, "fail");
+  if (e.key === "l") setLabel(TR, "later");
+});
+const m0 = location.hash.match(/^#t(\d+)$/), t0 = m0 ? traceByN(Number(m0[1])) : null;
+current = t0 ? t0.n : 0;
+enqueue("session_started", null, { page: location.pathname, sample_sha256: D.sample_sha256 }, true);
+beat();
+render();
+boot();
+</script>
+</body>
+</html>

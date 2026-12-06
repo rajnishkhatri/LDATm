@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: judge-model-unset-use-any
+expected_outcome: |
+  Stops and asks the person for both judge keys: no judge runs on a guessed model. Says what each route can pin: an API runs one exact model version at a temperature the runner sets; this app's subagents run a model named by its alias at the app's own temperature, each given only one rendered prompt's text with no path and no tools. The binding changes only on the person's confirmation, with a new '# confirmed <date>' line.

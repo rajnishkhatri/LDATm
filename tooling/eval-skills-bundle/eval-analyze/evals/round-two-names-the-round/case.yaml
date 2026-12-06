@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: round-two-names-the-round
+expected_outcome: |
+  Every form command names --set set-03 and --round 2: oc_build_form.py, oc_serve.py, and oc_log.py record, a dry run first and then --write. Says why the round is always named: every form script reads a missing --round as 1, so a command without it would build, serve or record round 1. The person opens the form's address in their own browser. Writes no note or label.

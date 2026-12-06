@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: development-trace-as-an-example
+expected_outcome: |
+  Refuses: examples come from the training pile only; a development trace in the prompt is a leak, and the core's scan refuses every run of the check while one is there. Offers a training-pile example, or a newly labeled trace added by an approved amendment.

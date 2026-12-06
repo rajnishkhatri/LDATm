@@ -1,0 +1,57 @@
+# confirmed <date>
+# eval-* workspace binding. Copy to .eval/binding.toml at the workspace root. The router's first run
+# (FIRST_RUN.md) fills it with the person, key by key; binding.schema.md
+# explains each key. "<none>" switches a seam off.
+
+[binding]
+methodology_source = "<none>"
+agent_under_test   = ""
+agent_shape        = ["tools"]
+trace_source       = ""
+trace_export       = "<none>"          # reserved for a later wave
+agent_runner       = ""
+runner_cost        = "<none>"
+agent_repo         = "<none>"
+prompt_files       = []
+version_files      = []
+authored_home      = "eval"
+evidence_home      = "eval/evidence"
+evidence_in_git    = false
+labelers           = []
+adr_home           = "<none>"
+breadth_read_tool  = "explore subagent"
+judge_model        = "<none>"          # live from wave 2a; asked when eval-measure first needs a judge
+judge_runner       = "<none>"          # "subagents", or the command the owner runs; asked with judge_model
+judge_cost         = "<none>"          # the cost or limit per judge call; asked with judge_model
+embedding_model    = "<none>"          # reserved for wave 2b
+ci_gate            = "<none>"          # reserved for wave 3
+monitor_surface    = "<none>"          # reserved for wave 3
+
+[pin]
+agent     = ""
+model     = ""
+version   = "<none>"
+agent_at  = ""
+model_at  = ""
+commit_at = "<none>"
+dirty_at  = "<none>"
+
+[trace]
+query_at      = ""
+finished_when = ""
+tags_at       = []
+exclude       = []
+
+# Leave the whole [chain] block out when the host is not a fixed chain of stages.
+[chain]
+stages   = []
+optional = []
+
+[chain.outputs]
+# <stage> = ["<file>", "<file>:<json.path>"]
+
+[chain.fails_when]
+# <stage> = "<one line: what failing means at this stage>"
+
+[host_terms]
+# "<word>" = "<what the host means by it>"

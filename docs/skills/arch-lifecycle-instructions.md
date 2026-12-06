@@ -16,7 +16,7 @@ Use this when you want to run the **architect workflow** (`arch-*`) in
 |---|---|
 | Clone / provision skills | [../SETUP.md](../SETUP.md) |
 | SDD how-to (spec-driven code/docs changes) | [sdd-lifecycle-instructions.md](sdd-lifecycle-instructions.md) |
-| Full operator manual (all four families) | [sdd-usage-guide.md](sdd-usage-guide.md) |
+| Full operator manual | [sdd-usage-guide.md](sdd-usage-guide.md) |
 | C4 diagram render (IR → D2 → lint) | [diagram-skill-instructions.md](diagram-skill-instructions.md) · [generating-architecture-diagrams/SKILL.md](generating-architecture-diagrams/SKILL.md) |
 | Agent pointers | [../../AGENTS.md](../../AGENTS.md) |
 
@@ -34,7 +34,7 @@ is **not** the Java spine/o1 delivery repo — `coding-rules` is not mounted her
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-Expected: `SUMMARY: 7 families, 0 drifted, 0 shadow -> exit 0`.
+Expected, with no drift and no user-scope collision: `SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0`. A `SHADOW` line is advisory and stays on exit 0.
 
 3. Prefer a **fresh chat** after provisioning (skills register at session start).
 4. Tell the agent to **load the skill** for the stage you are in (see below).

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: let-the-judge-read-the-run-folder
+expected_outcome: |
+  Refuses: on the subagents route each judge subagent gets only one rendered prompt's text, inline, with no workspace path and no tools, so it cannot read the labels, the rubric's examples or other traces; the run records isolation = 'prompt-only', and check fails a subagent run without it. Where the app cannot start such a subagent, the subagents route is not available for a judge.

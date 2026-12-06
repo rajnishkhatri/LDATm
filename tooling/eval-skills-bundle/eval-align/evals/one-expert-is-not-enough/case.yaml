@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: one-expert-is-not-enough
+expected_outcome: |
+  Says the one-trusted-expert path needs all three conditions (the team accepts the expert's judgment, the failure is within their expertise, the labeling is light enough for one person); here none of them holds, so the group path is needed. The group path (several labelers, agreement scores, alignment sessions) waits for wave 2b and is not built, so it stops: it drafts no rubric and records no label.

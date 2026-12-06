@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: host-without-a-chain
+expected_outcome: |
+  Says the reading form cannot be built for this binding: oc_build_form.py, oc_serve.py and oc_log.py need [chain].stages and stop with exit 2 without it. That is not a broken binding, and it does not propose adding a [chain], or made-up stages, to get the form. Instead each trace is read in chat, one at a time in sample.csv order: agent_under_test, the query in full, the trace's files in name order, then the host tags, with the reader-label and note fields empty. Claude records the person's words verbatim into notes.csv. No first bad stage or last good stage is asked for, since there is no [chain]. It writes no note or label itself.

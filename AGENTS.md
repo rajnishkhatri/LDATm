@@ -16,6 +16,8 @@ Provisioned for Cursor (`.cursor/skills/`) and Claude (`.claude/skills/`, `.clau
 | sdp-* | Resilience-pattern clinic |
 | sdd-roles | Claude role cards (nine agents) plus the kernel card |
 | generating-architecture-diagrams | C4 diagrams (IR → D2 → lint) |
+| eval-* | Where the authoring agent fails, and the next step for each failure |
+| ldatm-authoring | Capability-rehearsal authoring; falls with the LDATm MVP rehearsal |
 | ldatm-* | Phase-1 mobile test-automation pipeline (OSS subjects, internal-browser Glance HITL) |
 
 Regenerate projections from sources:

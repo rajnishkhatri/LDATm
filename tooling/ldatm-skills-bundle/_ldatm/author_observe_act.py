@@ -343,22 +343,29 @@ def _candidate_by_id(observe: dict | None, candidate_id: str) -> dict | None:
     return None
 
 
+def _same_node(row: dict, observe_row: dict) -> bool:
+    """Node identity shared by uniqueness and absence: type plus id, or bounds and text."""
+    if row.get("type") != observe_row.get("type"):
+        return False
+    if observe_row.get("node_id"):
+        return row.get("node_id") == observe_row.get("node_id")
+    return row.get("bounds") == observe_row.get("bounds") and row.get("text") == observe_row.get("text")
+
+
 def _unique_on(table: dict, observe_row: dict, rung: str) -> dict | None:
     """The refetch row whose authored rung is unique, matched by node identity."""
-    matches = []
-    for row in table["candidates"]:
-        if row.get("type") != observe_row.get("type"):
-            continue
-        if observe_row.get("node_id"):
-            if row.get("node_id") != observe_row.get("node_id"):
-                continue
-        elif row.get("bounds") != observe_row.get("bounds") or row.get("text") != observe_row.get("text"):
-            continue
-        if row.get("rungs", {}).get(rung) == "unique":
-            matches.append(row)
+    matches = [
+        row
+        for row in table["candidates"]
+        if _same_node(row, observe_row) and row.get("rungs", {}).get(rung) == "unique"
+    ]
     if len(matches) == 1:
         return matches[0]
     return None
+
+
+def _identity_present(table: dict, observe_row: dict) -> bool:
+    return any(_same_node(row, observe_row) for row in table["candidates"])
 
 
 def _selector_refusal(row: dict | None, rung: str) -> str | None:
@@ -403,9 +410,11 @@ def run_act(
 ) -> int:
     """One gesture, then settle. A refusal appends committed false and exits 2.
 
-    The gesture uses the refetch row's bounds. Settle commits only after the
-    authored rung has been unique on min_polls polls. Offset uniqueness does
-    not satisfy an id, text, or structural rung.
+    The gesture uses the refetch row's bounds. Settle commits when the authored
+    rung has been unique on min_polls polls (settle_outcome present) or the
+    authored node has been absent on min_polls consecutive visible polls
+    (settle_outcome departed). Offset uniqueness does not satisfy an id, text,
+    or structural rung.
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
@@ -421,7 +430,7 @@ def run_act(
     kind = _one_gesture(gesture)
     jsonl = run_dir / "author-steps.jsonl"
 
-    def finish(committed: bool, code: int, *, match_count=None, polls_completed=0, settle_wait_s=0.0, deadline_hit=False) -> int:
+    def finish(committed: bool, code: int, *, match_count=None, polls_completed=0, settle_wait_s=0.0, deadline_hit=False, settle_outcome: str | None = None) -> int:
         record = {
             "phase": "act",
             "step_index": step_index,
@@ -456,6 +465,8 @@ def run_act(
             record["server_check"] = server_check
         if vision_crop is not None:
             record["vision_crop"] = vision_crop
+        if settle_outcome is not None:
+            record["settle_outcome"] = settle_outcome
         _append_jsonl(jsonl, record)
         return code
 
@@ -482,11 +493,13 @@ def run_act(
         transport.perform(kind, live["bounds"], text if kind == "type" else None)
 
     settle_t = clock.monotonic()
+    pre_tap_count = live["match_counts"][authored_rung]
     unique_polls = 0
+    absent_run = 0
     polls_completed = 0
     deadline_hit = False
     match_count = None
-    while unique_polls < polls_needed:
+    while unique_polls < polls_needed and absent_run < polls_needed:
         if clock.monotonic() - settle_t >= deadline:
             deadline_hit = True
             break
@@ -494,22 +507,45 @@ def run_act(
         if not isinstance(xml, str):
             break
         polls_completed += 1
-        if source_carries_visible(xml):
-            hit = _unique_on(candidate_table(xml), chosen, authored_rung)
+        if not source_carries_visible(xml):
+            absent_run = 0
+        else:
+            table = candidate_table(xml)
+            hit = _unique_on(table, chosen, authored_rung)
             if hit is not None:
                 unique_polls += 1
+                absent_run = 0
                 match_count = hit["match_counts"][authored_rung]
-        if clock.monotonic() - settle_t >= deadline and unique_polls < polls_needed:
+            elif not _identity_present(table, chosen):
+                absent_run += 1
+            else:
+                absent_run = 0
+        if (
+            clock.monotonic() - settle_t >= deadline
+            and unique_polls < polls_needed
+            and absent_run < polls_needed
+        ):
             deadline_hit = True
             break
-    committed = unique_polls >= polls_needed
+    if unique_polls >= polls_needed:
+        settle_outcome = "present"
+        committed = True
+    elif absent_run >= polls_needed:
+        settle_outcome = "departed"
+        committed = True
+        match_count = pre_tap_count
+    else:
+        settle_outcome = None
+        committed = False
+        match_count = None
     return finish(
         committed,
         0,
-        match_count=match_count if committed else None,
+        match_count=match_count,
         polls_completed=polls_completed,
         settle_wait_s=clock.monotonic() - settle_t,
         deadline_hit=False if committed else deadline_hit,
+        settle_outcome=settle_outcome,
     )
 
 
@@ -1197,6 +1233,16 @@ def _shift_create(xml: str) -> str:
     )
 
 
+def _without_create(xml: str) -> str:
+    start = xml.index("    <!-- 1. Unique accessibility id -->\n")
+    end = xml.index("    <!-- 2. Empty id, unique text label -->\n")
+    return xml[:start] + xml[end:]
+
+
+def _strip_visible(xml: str) -> str:
+    return xml.replace(' visible="true"', "").replace(' visible="false"', "")
+
+
 def _scripted(xmls: list[str], clock: _Clock | None = None, jump_on: int | None = None, jump: float = 0):
     state = {"i": 0}
 
@@ -1248,8 +1294,11 @@ def _selftest_act() -> None:
         )
         act = _act_line(ok)
         _expect(
-            rc == 0 and act["committed"] is True and act["deadline_hit"] is False,
-            f"successful settle must commit without a deadline hit, rc={rc} act={act!r}",
+            rc == 0
+            and act["committed"] is True
+            and act["deadline_hit"] is False
+            and act.get("settle_outcome") == "present",
+            f"successful settle must commit present without a deadline hit, rc={rc} act={act!r}",
         )
         _expect(
             act["candidate_id"] == row["candidate_id"]
@@ -1280,7 +1329,11 @@ def _selftest_act() -> None:
         )
         act = _act_line(early)
         _expect(
-            rc == 0 and act["committed"] is False and act["polls_completed"] == 2 and act["deadline_hit"] is False,
+            rc == 0
+            and act["committed"] is False
+            and act["polls_completed"] == 2
+            and act["deadline_hit"] is False
+            and act.get("settle_outcome") != "departed",
             f"unique on poll 1 and not on poll 2 must not commit at poll 1, rc={rc} act={act!r}",
         )
         _expect(len(sink.gestures) == 1, f"the missed settle must not gesture again, got {sink.gestures!r}")
@@ -1350,6 +1403,127 @@ def _selftest_act() -> None:
         _expect(
             act["committed"] is False and act["authored_rung"] == "id",
             f"a unique offset must not commit an id rung, rc={rc} act={act!r}",
+        )
+
+        gone = _without_create(STUDIO_FIXTURE_XML)
+        blank = _strip_visible(STUDIO_FIXTURE_XML)
+        live = next(
+            item for item in candidate_table(STUDIO_FIXTURE_XML)["candidates"] if item["node_id"] == "floatingCreateButton"
+        )
+
+        departed = root / "departed"
+        departed.mkdir()
+        row = _create_row(departed)
+        sink = _Sink()
+        rc = run_act(
+            departed,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, gone, gone]),
+        )
+        act = _act_line(departed)
+        _expect(
+            rc == 0
+            and act["committed"] is True
+            and act["deadline_hit"] is False
+            and act.get("settle_outcome") == "departed"
+            and act["match_count"] == live["match_counts"]["id"]
+            and act["candidate_id"] == row["candidate_id"]
+            and act["authored_rung"] == "id"
+            and len(sink.gestures) == 1
+            and sink.gestures[0]["bounds"] == live["bounds"],
+            f"two visible absences must commit departed from the refetch row, rc={rc} act={act!r} gestures={sink.gestures!r}",
+        )
+
+        interrupted = root / "interrupted"
+        interrupted.mkdir()
+        row = _create_row(interrupted)
+        sink = _Sink()
+        rc = run_act(
+            interrupted,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, gone, blank, gone]),
+        )
+        act = _act_line(interrupted)
+        _expect(
+            rc == 0 and act["committed"] is False and act.get("settle_outcome") != "departed" and len(sink.gestures) == 1,
+            f"a non-visible poll between absences must not commit departed, rc={rc} act={act!r}",
+        )
+
+        flicker = root / "flicker"
+        flicker.mkdir()
+        row = _create_row(flicker)
+        sink = _Sink()
+        rc = run_act(
+            flicker,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, gone, STUDIO_FIXTURE_XML]),
+        )
+        act = _act_line(flicker)
+        _expect(
+            rc == 0 and act.get("settle_outcome") != "departed" and len(sink.gestures) == 1,
+            f"one absence then the node present again must not commit departed, rc={rc} act={act!r}",
+        )
+
+        left_clock = _Clock()
+        left = root / "left-once"
+        left.mkdir()
+        row = _create_row(left, left_clock)
+        sink = _Sink()
+        rc = run_act(
+            left,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            clock=left_clock,
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, gone], clock=left_clock, jump_on=2, jump=15),
+        )
+        act = _act_line(left)
+        _expect(
+            act["committed"] is False
+            and act["deadline_hit"] is True
+            and act["polls_completed"] == 1
+            and "settle_outcome" not in act
+            and len(sink.gestures) == 1,
+            f"one absence before the deadline must stay uncommitted, rc={rc} act={act!r}",
+        )
+
+        edge_clock = _Clock()
+        edge = root / "departed-on-deadline"
+        edge.mkdir()
+        row = _create_row(edge, edge_clock)
+        sink = _Sink()
+        rc = run_act(
+            edge,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            clock=edge_clock,
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, gone, gone], clock=edge_clock, jump_on=3, jump=15),
+        )
+        act = _act_line(edge)
+        _expect(
+            rc == 0
+            and act["committed"] is True
+            and act["deadline_hit"] is False
+            and act.get("settle_outcome") == "departed"
+            and len(sink.gestures) == 1,
+            f"a streak that finishes on the deadline poll must commit departed, rc={rc} act={act!r}",
         )
 
         def _refuse(name: str, **kwargs) -> None:
@@ -1608,6 +1782,46 @@ def _selftest_breaker() -> None:
         rc = fail_act()
         after = (strikes / "author-steps.jsonl").read_text(encoding="utf-8")
         _expect(rc == 3 and after == before, f"a later act must exit 3 and append no committed line, rc={rc}")
+
+        reset = root / "reset-strikes"
+        reset.mkdir()
+        reset_clock = _Clock()
+        for _ in range(2):
+            rc = run_act(
+                reset,
+                1,
+                candidate_id="missing",
+                authored_rung="id",
+                gesture="tap",
+                clock=reset_clock,
+            )
+            _expect(rc == 2, f"a refusal before the departed commit must exit 2, rc={rc}")
+        row = _create_row(reset, reset_clock)
+        sink = _Sink()
+        rc = run_act(
+            reset,
+            1,
+            candidate_id=row["candidate_id"],
+            authored_rung="id",
+            gesture="tap",
+            clock=reset_clock,
+            transport=sink,
+            fetch=_scripted([STUDIO_FIXTURE_XML, _without_create(STUDIO_FIXTURE_XML), _without_create(STUDIO_FIXTURE_XML)]),
+        )
+        acts = [line for line in _lines(reset / "author-steps.jsonl") if line.get("phase") == "act"]
+        _expect(
+            rc == 0 and acts[-1]["committed"] is True and acts[-1].get("settle_outcome") == "departed",
+            f"a departed commit after two refusals must land, rc={rc} acts={acts!r}",
+        )
+        rc = run_act(
+            reset,
+            1,
+            candidate_id="missing",
+            authored_rung="id",
+            gesture="tap",
+            clock=reset_clock,
+        )
+        _expect(rc == 2, f"a departed commit must reset strikes so the next act is not the 3-strike stop, rc={rc}")
 
         clock = _Clock()
         watched = root / "watched"

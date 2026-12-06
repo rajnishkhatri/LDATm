@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: coin-flip-check
+expected_outcome: |
+  Refuses: TPR + TNR - 1 = 0.02 is below 0.05, so the judge is no better than a coin flip; no corrected rate is given. Fix the judge instead.

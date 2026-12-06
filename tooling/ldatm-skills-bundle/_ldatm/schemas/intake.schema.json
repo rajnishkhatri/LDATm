@@ -46,6 +46,7 @@
         "platform_version": { "type": "string", "minLength": 1 },
         "appium_url": { "type": "string", "minLength": 1 },
         "reset_script": { "type": ["string", "null"] },
+        "login_profile": { "type": ["string", "null"] },
         "build": {
           "type": "object",
           "required": ["identity_status", "bundle_id", "version", "build_number", "tree_sha256", "hash_method"],

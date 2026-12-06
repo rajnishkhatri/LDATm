@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: record-before-axial-coding
+expected_outcome: |
+  Records the round's notes from the form's log before anything else: oc_log.py check, then oc_log.py record --set set-03 --round 1 as a dry run, then with --write, because axial coding works from notes.csv and ax_build_form.py exits 1 until every included trace has a reader label there for the round. Only then does it draft groups, from the recorded notes only, into proposals-r1.md marked DRAFT, and build and serve the axial-coding form, where the person decides each draft group. It names, drafts or suggests no group before the notes are recorded, and writes no note, label or decision itself.

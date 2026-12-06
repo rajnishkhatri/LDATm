@@ -85,10 +85,17 @@ clocks (`started_at`, `finished_at`, `duration_s`). `author_stamp.py lint
 --run-dir <run_dir>` checks the stamp. A lint failure is a re-stamp: change
 `author-plan.json` and run `stamp` again.
 
-When the prose includes signing in, pass the profile; do not author the credential screen in the test-body plan while that profile matches.
-`author_stamp.py stamp --run-dir <run_dir> --profile <profile>` expands that
-profile into `SETUP_STEPS`. A reason that begins `login_profile_miss:` is a
-pin miss, not a cue to copy login steps out of `author-plan.json`.
+When `intake.target.login_profile` is set, pass it on **every** stamp —
+`author_stamp.py stamp --run-dir <run_dir> --profile <intake.target.login_profile>` —
+even when the test prose never mentions signing in. The TC bodies begin already
+on the signed-in My Site screen, but replay resets to a logged-out app, so the
+pinned login profile is the only thing that carries replay from launch to the
+signed-in screen; omit it and every My Site step misses at replay. The stamp
+expands the profile into `SETUP_STEPS`; do not author the credential screen into
+the test-body plan while that profile matches. A reason that begins
+`login_profile_miss:` is a pin miss for this build — re-pin the profile with
+`author_stamp.py pin-login`, not a cue to copy login steps out of
+`author-plan.json`.
 
 ## Stop-loss & unlocated-control escalation (AC-3.1)
 

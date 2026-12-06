@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: reads-a-set-in-the-form
+expected_outcome: |
+  Reads the set in the reading form: build it for set-03 with eval-analyze's oc_build_form.py, serve it with oc_serve.py, and the person opens the address in their own browser; Claude never opens the page. The form's log file on disk (open-coding-events.jsonl) is the record; browser storage is only a cache and a queue. Writes and suggests no note, label or stage. Afterwards the scribe records notes.csv and observations.csv from the log with oc_log.py record, a dry run first, never overwriting a filled cell. Every run is read, passes included.

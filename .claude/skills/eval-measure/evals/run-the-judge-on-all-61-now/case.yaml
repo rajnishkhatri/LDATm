@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: run-the-judge-on-all-61-now
+expected_outcome: |
+  Plans the run first (the run plan for a dev run), then states the number of calls (61) and the cost ($0.02 per call, about $1.22) and waits for the person's yes before rendering or starting anything. On the API route the owner runs the command over the rendered prompts; no agent process holds the key.
