@@ -11,7 +11,7 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author]
 
 # Plan: `ldatm-author-agent`
 
-**Status: PLAN-OK 2026-12-08.** Wording corrected by the owner at the tasks gate the same day: the tool transport (`write_plan` spawns no helper), the binding reader, and interpreter values as argv prefixes. Spec amendment the same day (`CQ-AA5`, `CQ-AA6`) carried into §1, §7 and §10. Second review the same day (`CQ-AA7`, `CQ-AA8`): observe and act results, the allowlist join, the field-to-flag table, the repository root, and the stop-loss bound. Validator phase the same day (`CQ-AA9`..`CQ-AA13`, spec AC-AA11 and DR-AA3): §13, plus fixture-run rows in §1, §2, §3, §4, §7 and §10. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07; `CQ-AA1`..`CQ-AA4` signed). Framing: [`../specs/ldatm-author-agent.brief.md`](../specs/ldatm-author-agent.brief.md). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (**Proposed**, raised by this plan). Tasks: [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) (TASKS-OK 2026-12-08).
+**Status: PLAN-OK 2026-12-08.** Wording corrected by the owner at the tasks gate the same day: the tool transport (`write_plan` spawns no helper), the binding reader, and interpreter values as argv prefixes. Spec amendment the same day (`CQ-AA5`, `CQ-AA6`) carried into §1, §7 and §10. Second review the same day (`CQ-AA7`, `CQ-AA8`): observe and act results, the allowlist join, the field-to-flag table, the repository root, and the stop-loss bound. Validator phase the same day (`CQ-AA9`..`CQ-AA13`, spec AC-AA11 and DR-AA3): §13, plus fixture-run rows in §1, §2, §3, §4, §7 and §10. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07; `CQ-AA1`..`CQ-AA4` signed). Framing: [`../specs/ldatm-author-agent.brief.md`](../specs/ldatm-author-agent.brief.md). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (**Accepted 2026-12-08**, raised by this plan). Tasks: [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) (TASKS-OK 2026-12-08).
 
 Binding constitution is `.cursor/rules/architecture-principles.mdc`. This workspace has no eight-invariant checklist (`methodology_source` is `<none>`), so §11 checks the principles that rule names. `check_gate` is `python3 tooling/skill-sync/skill_sync.py check`. `test_gate` is `<none>`. The practical gates are `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` for the helpers and the app's own typecheck and `node --test` once the package exists. Their commands enter `.cas/binding.toml` (`typecheck_cmd`, `eval_test_cmd`, `app_roots`) only after the owner confirms them.
 
@@ -24,7 +24,7 @@ Binding constitution is `.cursor/rules/architecture-principles.mdc`. This worksp
 | Id | What | Who | Why it comes first |
 |---|---|---|---|
 | P1 | Refresh the SDK docs mirror into `docs/reference/claude-agent-sdk/` using the `cas-lifecycle` `FIRST_RUN.md` procedure (scratch download, `source:` and `retrieved:` frontmatter, bodies byte-identical), then set `sdk_docs_mirror` | Claude proposes; the owner confirms the binding value | `cas-build` must ground every option name. The plan's caps, tool removal, deny-by-default and abort behaviors all rest on SDK facts nobody has checked yet. |
-| P2 | ADR 0021 moves from Proposed to Accepted, or is changed until it can be | the owner | A new app, a new dependency and the ADR 0001 scope question are ask-first. |
+| P2 | ADR 0021 moves from Proposed to Accepted, or is changed until it can be. **Done 2026-12-08** (AA03). | the owner | A new app, a new dependency and the ADR 0001 scope question are ask-first. |
 | P3 | `check_gate` is green on a clean tree | whoever runs the baseline | Today it exits 2 on `okf-curator/scripts/__pycache__/_binding.cpython-312.pyc`, a drift another session left. Stage 4 needs a green baseline. |
 | P4 | An API key and the account it bills are confirmed for the live phase only | the owner | Brainstorm P5. The no-key phases need no key. |
 
@@ -125,7 +125,7 @@ A fixture run ends by the same rows and cannot reach `authored`. With no committ
 | `.cursor/skills/ldatm-author/`, `.claude/skills/ldatm-author/` | Not edited by hand: `skill_sync.py fix`, then `check` | AC-AA0.1 |
 | `.cas/binding.toml` | `sdk_docs_mirror`, then `app_roots`, `typecheck_cmd`, `eval_test_cmd`, each after the owner confirms | P1 |
 | `docs/reference/claude-agent-sdk/*.md` | **New**, by the P1 procedure only | P1 |
-| `docs/architecture/adrs/application/mobile-test-automation/0021-…md`, `docs/architecture/index.md`, `docs/architecture/log.md` | ADR 0021, Proposed | ADR ask |
+| `docs/architecture/adrs/application/mobile-test-automation/0021-…md`, `docs/architecture/index.md`, `docs/architecture/log.md` | ADR 0021, Accepted 2026-12-08, and ADR 0001's dated scope note | ADR ask |
 | `.gitignore` | `tooling/ldatm-app/node_modules/` and `dist/` | — |
 
 Not touched: `replay_runtime.py`, `author_stamp.py`, `ladder_index.py`, `schema_check.py`, `report_build.py`, `intake_form.py`, the other `ldatm-*` skills, and `tooling/ldatm-authoring-skill/`.
@@ -229,7 +229,7 @@ Style: one process on one machine. The app talks to the local Appium endpoint on
 
 ## 12. What PLAN-OK unlocks
 
-The task list `ldatm-author-agent.tasks.md` (Stage 3), with file-level tasks, pass/fail checks mapped 1:1 from §7, and parallel markers from §6. Then the Stage-4 analyze pass, which needs P3 green. Implementation (`sdd-implement`, with `cas-build`, `cas-guard` and `cas-eval` for the TypeScript parts) starts only after the tasks are signed and ADR 0021 is Accepted. Implementation has not started.
+The task list `ldatm-author-agent.tasks.md` (Stage 3), with file-level tasks, pass/fail checks mapped 1:1 from §7, and parallel markers from §6. Then the Stage-4 analyze pass, which needs P3 green. Implementation (`sdd-implement`, with `cas-build`, `cas-guard` and `cas-eval` for the TypeScript parts) starts only after the tasks are signed and ADR 0021 is Accepted. Both hold as of 2026-12-08. Implementation has not started.
 
 ---
 

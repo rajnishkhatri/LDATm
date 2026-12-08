@@ -11,6 +11,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide]
 
 Accepted
 
+**Scope note — 2026-12-08.** LDATm MVP tooling on allowlisted open-source subjects may call models outside the Invoke Models seam. That covers the `ldatm-*` skill path and the `tooling/ldatm-app/` Author app. The exception is recorded in [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md), accepted 2026-12-08. Anything promoted from that tooling into the programme's production design calls models through this seam. The decision below is unchanged.
+
 ## Context
 
 **Decision-context load (skill step 3):** these are the first ADRs for the
@@ -176,7 +178,8 @@ Author: arch-decide stage 4 (agent draft)
 Date: 2026-07-26
 Approved by / date: Rajnish Khatri / 2026-07-26
 Superseded date: —
-Last modified / by / what: 2026-07-31 / ADR 0014 acceptance (combined SPEC-OK
+Last modified / by / what: 2026-12-08 / ADR 0021 acceptance (owner) / added the dated scope note for LDATm MVP tooling on allowlisted open-source subjects, linking ADR 0021; decision unchanged
+Prior modification: 2026-07-31 / ADR 0014 acceptance (combined SPEC-OK
 gate, owner) / seam-vocabulary amendment — `ObservationPacket` and
 `CandidateActionSet` (ASH-Capture proposer I/O; locator reuses
 `LocatorCandidate`) added to the crossing vocabulary; spine-side vocabulary

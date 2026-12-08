@@ -10,7 +10,7 @@ tags: [sdd, tasks, mobile-test-automation, ldatm, agent-sdk, author]
 
 # Tasks: `ldatm-author-agent`
 
-**Status: TASKS-OK 2026-12-08**, given by the owner after the Stage-4 analyze below and the Wave 4b validator phase (`CQ-AA9`..`CQ-AA13`). Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07). Plan: [`ldatm-author-agent.plan.md`](ldatm-author-agent.plan.md) (PLAN-OK 2026-12-08). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (Proposed). Ids `AA01`–`AA99` are disjoint from `OA`, `SA`, `P`, `H`, `MB`, `T`, `A` and `R`. Implementation has not started.
+**Status: TASKS-OK 2026-12-08**, given by the owner after the Stage-4 analyze below and the Wave 4b validator phase (`CQ-AA9`..`CQ-AA13`). Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07). Plan: [`ldatm-author-agent.plan.md`](ldatm-author-agent.plan.md) (PLAN-OK 2026-12-08). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (Accepted 2026-12-08, AA03 done). Ids `AA01`–`AA99` are disjoint from `OA`, `SA`, `P`, `H`, `MB`, `T`, `A` and `R`. Implementation has not started.
 
 **Working rules:**
 - Paths are repository-relative unless noted. App paths are under `tooling/ldatm-app/`.
@@ -230,4 +230,4 @@ A read-only check of the spec, plan and this task list against the binding const
 | DR-AA1, DR-AA2 | AA70 |
 | DR-AA3 | AA86, AA91–AA98, AA99 |
 
-One finding stays open: the baseline gate is red until AA01 passes. It isn't CRITICAL, because AA01 is first on the board and edits no tracked file. Implementation starts at AA01, then AA10 and AA20 in parallel, once ADR 0021 is accepted (AA03).
+One finding stays open: the baseline gate is red until AA01 passes. It isn't CRITICAL, because AA01 is first on the board and edits no tracked file. Implementation starts at AA01, then AA10 and AA20 in parallel. ADR 0021 was accepted on 2026-12-08 (AA03).

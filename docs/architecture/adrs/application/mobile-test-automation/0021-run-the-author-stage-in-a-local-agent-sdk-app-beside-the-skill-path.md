@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: ADR 0021 — Run the LDATm Author stage in a local TypeScript Agent SDK app beside the skill path
-description: 'Proposed (2026-12-07), agent-drafted from the ldatm-author-agent plan. Adds a local TypeScript CLI under tooling/ldatm-app/ that runs the Author stage as one Claude Agent SDK loop whose only tools are six handlers, five over the existing Python helper CLIs and one (write_plan) that writes the plan file after a schema check, on open-source subjects only, as a third measured arm beside the Cursor and Claude Code skill paths. Records the new dependency, the package root, and the open question of ADR 0001 scope for MVP tooling.'
+description: 'Accepted 2026-12-08 by the owner; agent-drafted 2026-12-07 from the ldatm-author-agent plan. Adds a local TypeScript CLI under tooling/ldatm-app/ that runs the Author stage as one Claude Agent SDK loop whose only tools are six handlers, five over the existing Python helper CLIs and one (write_plan) that writes the plan file after a schema check, on open-source subjects only, as a third measured arm beside the Cursor and Claude Code skill paths. Records the new dependency, the package root, and a scope exception to ADR 0001 for LDATm MVP tooling on allowlisted open-source subjects.'
 tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, agent-sdk, author]
 ---
 
@@ -9,11 +9,11 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, agent-sdk,
 
 ## Status
 
-**Proposed — 2026-12-07. Agent-drafted from the [`ldatm-author-agent` plan](../../../../sdd/plans/ldatm-author-agent.plan.md). Not accepted. Builds nothing until accepted.**
+**Accepted — 2026-12-08, by the owner (task AA03 of the [`ldatm-author-agent` tasks](../../../../sdd/plans/ldatm-author-agent.tasks.md)).** Agent-drafted 2026-12-07 from the [`ldatm-author-agent` plan](../../../../sdd/plans/ldatm-author-agent.plan.md) and filed Proposed that day.
 
 - Raised by the plan for the SPEC-OK spec [`ldatm-author-agent.spec.md`](../../../../sdd/specs/ldatm-author-agent.spec.md) (2026-12-07), from the Stage-1 gate in the [port brainstorm](../../../../research/mobile-test-automation-ldatm-agent-sdk-port-brainstorm.md) §9.
-- LDATm MVP tooling on open-source subjects. It is not ADR 0018 spike evidence, and it changes no Accepted ADR.
-- **[OWNER TO DECIDE at acceptance: accept the scope exception to ADR 0001 for LDATm MVP tooling on allowlisted open-source subjects (Decision), or require one of the other readings in Context.]** See Context.
+- LDATm MVP tooling on open-source subjects. It is not ADR 0018 spike evidence. It changes no Accepted ADR's decision; ADR 0001 gains only a dated scope note.
+- **Owner decision at acceptance, 2026-12-08:** reading (a) in Context, the scope exception to ADR 0001 for LDATm MVP tooling on allowlisted open-source subjects, as the Decision states. [ADR 0001](0001-route-every-model-call-through-invoke-models.md) carries the dated scope note that links here.
 
 ## Context
 
@@ -37,19 +37,19 @@ Options considered:
 - (b) It is inside, so this app and the skill path both owe ADR 0001 an exception.
 - (c) ADR 0001 needs an amendment that names MVP tooling explicitly.
 
-This ADR proposes (a), as an explicit scope exception that takes effect only on acceptance, and leaves the call to the owner. Until then ADR 0001 governs as written.
+This ADR proposed (a), as an explicit scope exception that took effect only on acceptance, and left the call to the owner. The owner chose (a) on 2026-12-08. Before that date ADR 0001 governed as written.
 
 ## Decision
 
 We will add a local TypeScript command-line app at `tooling/ldatm-app/` that runs the Author stage for one approved run folder as one Claude Agent SDK loop, alongside the unchanged skill path.
 
-- **Process.** One local CLI process per test (`ldatm-author-agent --run-dir --subjects-root --model`). No server, no daemon, no hosting.
+- **Process.** One local CLI process per test (`ldatm-author-agent --run-dir --subjects-root --model`). No server, no daemon, no hosting. An optional `--fixture-source` shows the loop one recorded page source with no simulator, for the negative gates; in that mode `act` spawns nothing and the runner records the row the agent tried (spec AC-AA11).
 - **Tools.** Exactly six in-process tools (`observe`, `act`, `write_plan`, `stamp`, `lint`, `finalize`). Five of them (`observe`, `act`, `stamp`, `lint`, `finalize`) spawn a Python helper through `execFile` with an argument array, while `write_plan` writes `author-plan.json` directly after a schema check and spawns no helper. The handlers bind the run folder, the login profile, the agent label (`ldatm-app`) and the model id. Every other tool is denied without asking. On success the helpers print nothing, so `observe` and `act` also return the jsonl line their call appended, which the handler reads.
 - **Subjects.** Only subjects on the committed allowlist `.ldatm/subjects-allowlist.txt` (first entry: the open-source iOS bundle already in the subjects workspace). A missing list refuses before any model call. No APP-1 data reaches a model before ADR 0018 gate 1.
 - **Caps.** Turn cap 150, spend cap `stop_loss_usd − 1` above $2 and half the stop-loss otherwise (never $0; a $0 stop-loss is refused before any model call), and a wall-clock abort at `stop_loss_minutes` + 2, all enforced by the runner.
 - **Dependencies.** `@anthropic-ai/claude-agent-sdk` and the schema library its tool API needs; dev-only `typescript` and `@types/node`. Versions are pinned by the lockfile. Runtime: Node 22, declared in `package.json` `engines` as `>=22.14 <23`; the SDK's own minimum Node version is checked against the docs mirror before the SDK is installed. No other runtime dependency.
 - **Helpers.** One helper change: `act --text` for non-secret typed text. The helpers stay Python and stay the single writers of the script and the measurement fields (ADR 0014's "the LLM only proposes").
-- **ADR 0001.** We will record a scope exception to ADR 0001: LDATm MVP tooling on allowlisted open-source subjects, this app and the existing skill path alike, may call models outside the Invoke Models seam. The exception takes effect only when this ADR is accepted. On acceptance, ADR 0001 gains a dated scope note that links here, and this ADR links back. Anything promoted from this tool into the programme's production design calls models through the seam.
+- **ADR 0001.** We will record a scope exception to ADR 0001: LDATm MVP tooling on allowlisted open-source subjects, this app and the existing skill path alike, may call models outside the Invoke Models seam. The exception took effect when this ADR was accepted, on 2026-12-08. ADR 0001 carries a scope note of that date that links here, and this ADR links back. Anything promoted from this tool into the programme's production design calls models through the seam.
 
 **Technical justification:**
 - The runner turns four prose rules into code: the spend cap, the bound flags, the closed tool list and the subject refusal.
@@ -94,13 +94,14 @@ We will add a local TypeScript command-line app at `tooling/ldatm-app/` that run
   - the gate refuses with zero model calls, no tool-handler spawn, and at most its own one `schema_check` spawn;
   - `finalize` always gets `--agent ldatm-app`.
 - **Automated:** the helper selftests (`run_selftests.py`) and `skill_sync.py check` stay green, and `tooling/ldatm-authoring-skill/` has no diff.
-- **Manual, once at acceptance:** ADR 0001 carries a dated scope note that links to this ADR, and this ADR links back.
+- **Manual, once at acceptance (done 2026-12-08):** ADR 0001 carries a dated scope note that links to this ADR, and this ADR links back.
 - **Manual:** the owner reviews any edit to `.ldatm/subjects-allowlist.txt` in its commit, and reviews the arm-C pilot against DR-AA1 before any further LDATm app work (UI, batch runner).
 - **Manual, at each SDK bump:** `cas-eval`'s behavior check on the seed tasks under an approved cost cap.
 
 ## Notes
 
 Author: agent-drafted (sdd-spec plan pass, 2026-12-07).
-Approved by / date: [OWNER TO DECIDE]
+Approved by / date: the owner / 2026-12-08 (task AA03), choosing reading (a): the ADR 0001 scope exception for LDATm MVP tooling on allowlisted open-source subjects.
 Superseded date: —
-Last modified / by / what: 2026-12-07 / agent / filed Proposed.
+Last modified / by / what: 2026-12-08 / agent, at the owner's acceptance / status Accepted; ADR 0001 scope note added and linked; the Process bullet names `--fixture-source` from the spec's third amendment (AC-AA11). Decision otherwise unchanged.
+Prior modification: 2026-12-07 / agent / filed Proposed.
