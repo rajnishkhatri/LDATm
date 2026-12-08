@@ -105,7 +105,7 @@ Notes:
 | `.sdd/binding.toml` | sdd-\* skills | constitution `.cursor/rules/architecture-principles.mdc` · spec home `docs/sdd/specs/` · plan home `docs/sdd/plans/` · ADR home `docs/architecture/adrs/application/mobile-test-automation/` · `adr_home_sdd_roles = <none>` · decision log `docs/architecture/log.md` · test gate `<none>` · check gate `python3 tooling/skill-sync/skill_sync.py check` (drift guard over the skill-surface copies, bound 2026-08-10) |
 | `.arch/binding.toml` | arch-\* skills | worksheets `.arch/worksheets/` · components `.arch/components/` · ADRs `.arch/adrs/` · risk `.arch/risk/` · mermaid diagrams · **per-target override:** target `mobile-test-automation` roots under `docs/architecture/` instead |
 | `.okf/binding.toml` | okf-curator | conventions `docs/CONVENTIONS.md` · docs home `docs/` · declared bundle `docs/architecture` |
-| `.cas/binding.toml` | cas-\* skills | not written yet. `cas-lifecycle` proposes it on first run. Do not copy `tooling/cas-skills-bundle/_cas/binding.reference.toml` |
+| `.cas/binding.toml` | cas-\* skills | `sdk_docs_mirror = <none>` (no Agent SDK docs mirror yet) · index `https://code.claude.com/docs/llms.txt` · mirror max age `30` days · `app_roots`, `typecheck_cmd`, `pilot_apps`, and `eval_test_cmd` are `<none>` · brief home `docs/sdd/specs/` · `sdd_skills` and `eval_skills` are `.claude/skills` · do not copy `tooling/cas-skills-bundle/_cas/binding.reference.toml` |
 
 Role cards need no binding for interactive use. The conveyor's configs live
 at `tooling/sdd-roles/configs/` (Appendix A).
