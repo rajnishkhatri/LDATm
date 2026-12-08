@@ -14,7 +14,7 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions]
 
 **Status:** provisional, for two reasons:
 - No live `query()` has run, because AA04's API key is not approved yet. So nothing has shown the CLI turning a guard throw into a block, or a deny reaching the model. The offline probe and the no-key tests pass.
-- The approved `text_env` guard on `act` is not built. See [Approval](#approval).
+- The approved `text_env` guard on `act` (AC-AA8.4, task AA45) is not built. See [Approval](#approval).
 
 **What the code enforces.** The model can call only the six `mcp__ldatm__*` tools; every other tool is removed or denied in every mode. Inside `act`, an instruction in observed page text can still steer any tap, type or scroll on the subject app. Until the approved guard is built, that includes typing a listed secret into a field the agent picks (the `act` and secrets rows).
 
@@ -25,7 +25,7 @@ Scope: `tooling/ldatm-app`, `@anthropic-ai/claude-agent-sdk` 0.3.337 (bundled Cl
 | Capability | Decision | Mechanism | Guarantee | Gap / note | Mirror |
 |---|---|---|---|---|---|
 | `mcp__ldatm__observe`: spawn `author_observe_act.py observe` for one `step_index`, append one `author-steps.jsonl` line, return that record | allow | `allowedTools` entry under `dontAsk`; the guard passes the name; the handler accepts only `step_index` | runs without asking; any other field is refused before a spawn | its result carries page-source text, the untrusted channel | permissions.md#dont-ask-mode-dontask |
-| `mcp__ldatm__act`: one tap, type or scroll on a candidate at a rung | allow | as above; the handler checks fields, rung, gesture, that `text` and `text_env` are not both set, and that `text_env` is in `credentials.keys_present`; the helper refuses literal text that is, or contains, a credentials value | one gesture per call; a secret value never passes through the model or argv | approved, not built: `text_env` only on a secure text field. Nothing narrows a destructive tap; `destructiveHint: true` is advisory only | custom-tools.md#create-a-custom-tool |
+| `mcp__ldatm__act`: one tap, type or scroll on a candidate at a rung | allow | as above; the handler checks fields, rung, gesture, that `text` and `text_env` are not both set, and that `text_env` is in `credentials.keys_present`; the helper refuses literal text that is, or contains, a credentials value | one gesture per call; a secret value never passes through the model or argv | approved, not built: `text_env` only on a secure text field (AC-AA8.4, task AA45). Nothing narrows a destructive tap; `destructiveHint: true` is advisory only | custom-tools.md#create-a-custom-tool |
 | `mcp__ldatm__write_plan`: write the plan file in the run folder | allow | as above; `writePlan` checks the strict step shape, no selector, and no credential-screen step while a login profile is set; spawns nothing | writes only the run folder's plan | the plan's content is the model's | permissions.md#dont-ask-mode-dontask |
 | `mcp__ldatm__stamp`: spawn `author_stamp.py stamp`, with the intake's login profile | allow | as above; takes no fields | writes the replay script from the written plan | inherits whatever the plan says | permissions.md#dont-ask-mode-dontask |
 | `mcp__ldatm__lint`: spawn `author_stamp.py lint` | allow | as above; takes no fields | reads the stamped plan; `readOnlyHint: true` | none | permissions.md#dont-ask-mode-dontask |
@@ -54,7 +54,7 @@ The code today narrows the second part (the model never sees a value) and remove
 | Tool | Exposure: what an instruction in observed text could make the agent do | Decision (approved 2026-12-08) |
 |---|---|---|
 | `mcp__ldatm__observe` | It is the channel. It can't write or send by itself. | allow. The narrowing belongs on `act`. |
-| `mcp__ldatm__act` | Type a listed secret (`text_env`) into a field that sends it to the subject app's server or shows it on screen; or tap something that posts, deletes or changes account data in the subject app. | allow, narrowed by the handler and helper checks above, plus a guard on `act` that accepts `text_env` only on a candidate the observe record marks as a secure text field (option 1, approved; not built yet). Destructive taps stay allowed. |
+| `mcp__ldatm__act` | Type a listed secret (`text_env`) into a field that sends it to the subject app's server or shows it on screen; or tap something that posts, deletes or changes account data in the subject app. | allow, narrowed by the handler and helper checks above, plus a guard on `act` that accepts `text_env` only on a candidate the observe record marks as a secure text field (option 1, approved; AC-AA8.4, task AA45, not built yet). Destructive taps stay allowed. |
 | `mcp__ldatm__write_plan` | Shape the plan's steps (wrong targets, extra steps) so the replay script does something other than the test prose. Integrity, not exfiltration: the plan holds no secret value and no selector. | allow, narrowed by the plan schema. Replay and the report grade the outcome. |
 | `mcp__ldatm__stamp` | Nothing of its own: it takes no fields and stamps whatever plan was written, so it carries `write_plan`'s exposure. | allow. |
 | `mcp__ldatm__lint` | Nothing: read-only, no fields. | allow. |
@@ -77,4 +77,4 @@ The owner answered:
 
 > approve with option 1
 
-**Building option 1.** Each observe row already carries the element's `type` (`ladder_index.candidate_table`). On iOS, `act` can look up the candidate in the latest observe record and require `XCUIElementTypeSecureTextField`, with app code only. An Android password field has no type of its own; it is marked by the `password` attribute, which observe rows don't carry. Adding it changes `ladder_index.py`, which AA90 keeps byte-unchanged. So the guard needs a board task through `sdd-replan` before it is built.
+**Building option 1.** The owner-approved replan of 2026-12-08 made option 1 spec criterion AC-AA8.4 (`CQ-AA14`) and board task AA45. Each observe row already carries the element's `type` (`ladder_index.candidate_table`). So `act` looks up the candidate in the latest observe row for the step, the row the helper itself uses, and requires `XCUIElementTypeSecureTextField`. That is app code only. Android needs nothing, because the gate refuses every platform but iOS before a tool runs (AC-AA1.2, AC-AA1.4). An earlier version of this section said Android needed a `ladder_index.py` change; that was wrong. AA45 runs after AA90, and AA85 and AA60, the first live run that types a secret, wait on it.
