@@ -8,17 +8,11 @@ import type {
 import { TOOL_NAMES } from "./tools.js";
 
 /**
- * AA43 permission approval.
- * Date: 2026-12-08.
- * Approver: the owner.
+ * The AA43 permission policy table, repository-relative. It holds one row per capability,
+ * each tool's prompt-injection exposure and its decision, and whether the owner approved it.
+ * This module enforces the table; it does not record the approval.
  */
-export const PERMISSION_APPROVAL = {
-  date: "2026-12-08",
-  approver: "the owner",
-} as const;
-
-/** Workspace method: observe results carry page-source text. That text is untrusted. */
-export const OBSERVE_INJECTION_EXPOSURE = "observe results carry page-source text";
+export const PERMISSION_POLICY_DOC = "docs/sdd/plans/ldatm-author-agent.permission-policy.md";
 
 /**
  * Bare names removed from context (mirror:permissions.md#allow-and-deny-rules).
@@ -75,11 +69,18 @@ export const closedSetGuard: HookCallback = async (input, _toolUseID, _hookOptio
   };
 };
 
-export async function invokeClosedSetGuard(
+/** The PreToolUse callbacks `options` registers, in order: the ones the SDK will call. */
+export function registeredPreToolUseHooks(options: Options): HookCallback[] {
+  return (options.hooks?.PreToolUse ?? []).flatMap((matcher) => matcher.hooks);
+}
+
+/** Calls one PreToolUse callback with the arguments the SDK passes: input, tool_use_id, { signal }. */
+export async function invokePreToolUseHook(
+  hook: HookCallback,
   input: PreToolUseHookInput,
   signal: AbortSignal,
 ): Promise<SyncHookJSONOutput> {
-  const output = await closedSetGuard(input, input.tool_use_id, { signal });
+  const output = await hook(input, input.tool_use_id, { signal });
   if ("async" in output) {
     throw new Error("PreToolUse guard returned an async hook output; a closed-set decision must be sync");
   }

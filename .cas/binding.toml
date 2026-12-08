@@ -2,7 +2,7 @@
 sdk_docs_mirror     = "docs/reference/claude-agent-sdk"
 sdk_docs_index_url  = "https://code.claude.com/docs/llms.txt"
 mirror_max_age_days = "30"
-app_roots           = "tooling/ldatm-app"
+app_roots           = ["tooling/ldatm-app"]
 typecheck_cmd       = "npm --prefix tooling/ldatm-app run typecheck"
 pilot_apps          = "<none>"
 brief_home          = "docs/sdd/specs/"

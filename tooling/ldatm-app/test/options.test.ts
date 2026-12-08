@@ -7,11 +7,13 @@ import { fileURLToPath } from "node:url";
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 import {
-  OBSERVE_INJECTION_EXPOSURE,
-  PERMISSION_APPROVAL,
+  PERMISSION_POLICY_DOC,
   REMOVED_BUILTINS,
+  allowedToolNames,
   authorOptions,
-  invokeClosedSetGuard,
+  closedSetGuard,
+  invokePreToolUseHook,
+  registeredPreToolUseHooks,
   spendCap,
 } from "../src/options.js";
 import { TOOL_NAMES } from "../src/tools.js";
@@ -126,26 +128,60 @@ test("AA43 allows only the six tools and denies every other call without asking"
     assert.equal(name.startsWith("mcp__"), false, name);
     assert.equal(name.includes("("), false, name);
   }
+  assert.deepEqual(Object.keys(options.hooks ?? {}), ["PreToolUse"]);
+  assert.equal(options.hooks?.PreToolUse?.length, 1);
   const matcher = options.hooks?.PreToolUse?.[0];
   assert.equal(matcher?.onFailure, "block");
   assert.equal(matcher?.matcher, undefined);
-  assert.equal(PERMISSION_APPROVAL.date, "2026-12-08");
-  assert.equal(PERMISSION_APPROVAL.approver, "the owner");
-  assert.match(OBSERVE_INJECTION_EXPOSURE, /page-source text/);
+
+  // The SDK calls the callbacks registered in the options, so every decision below goes through them.
+  const registered = registeredPreToolUseHooks(options);
+  assert.deepEqual(registered, [closedSetGuard]);
+  const guard = registered[0];
+  assert.ok(guard);
 
   const signal = new AbortController().signal;
-  const allowed = await invokeClosedSetGuard(preTool("mcp__ldatm__observe", { step_index: 0 }), signal);
-  assert.deepEqual(allowed, {});
-  const denied = await invokeClosedSetGuard(preTool("Bash", { command: "ls" }), signal);
+  for (const name of APPROVED_ALLOWS) {
+    assert.deepEqual(await invokePreToolUseHook(guard, preTool(name, {}), signal), {}, name);
+  }
+  const denied = await invokePreToolUseHook(guard, preTool("Bash", { command: "ls" }), signal);
   assert.equal(denied.hookSpecificOutput?.hookEventName, "PreToolUse");
   if (denied.hookSpecificOutput?.hookEventName === "PreToolUse") {
     assert.equal(denied.hookSpecificOutput.permissionDecision, "deny");
   }
-  const altered = await invokeClosedSetGuard(preTool("mcp__ldatm__observe_extra", { step_index: 0 }), signal);
+  const altered = await invokePreToolUseHook(guard, preTool("mcp__ldatm__observe_extra", { step_index: 0 }), signal);
   if (altered.hookSpecificOutput?.hookEventName === "PreToolUse") {
     assert.equal(altered.hookSpecificOutput.permissionDecision, "deny");
   } else {
     assert.fail("altered tool name was not denied");
   }
-  await assert.rejects(() => invokeClosedSetGuard(preTool("Bash", undefined), signal), /tool_input/);
+  // Under onFailure "block" a throw blocks the call. The guard must throw for an allowed name too,
+  // not catch its own error and return {}, which would let the call through.
+  await assert.rejects(() => invokePreToolUseHook(guard, preTool("mcp__ldatm__stamp", undefined), signal), /tool_input/);
+  await assert.rejects(() => invokePreToolUseHook(guard, preTool("", {}), signal), /tool_name/);
+});
+
+/** The lines of one `## <heading>` section of a markdown document. */
+function section(doc: string, heading: string): string[] {
+  const start = doc.indexOf(`\n## ${heading}\n`);
+  assert.ok(start >= 0, `section ${heading}`);
+  const next = doc.indexOf("\n## ", start + 1);
+  return doc.slice(start, next < 0 ? undefined : next).split("\n");
+}
+
+test("the AA43 policy table has a capability row and an exposure row for each of the six tools, and states its approval", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const doc = fs.readFileSync(path.join(repoRoot, PERMISSION_POLICY_DOC), "utf8");
+  for (const heading of ["Policy table", "Prompt-injection exposure"]) {
+    const lines = section(doc, heading);
+    for (const name of allowedToolNames()) {
+      const row = lines.find((line) => line.startsWith(`| \`${name}\``));
+      assert.ok(row, `${heading}: no row for ${name}`);
+      const cells = row.split("|").slice(1, -1).map((cell) => cell.trim());
+      assert.ok(cells.length >= 3, `${heading}: ${name} has ${cells.length} cells`);
+      for (const cell of cells) assert.notEqual(cell, "", `${heading}: ${name} has an empty cell`);
+    }
+  }
+  // The approval is the owner's. The table says either that it is not approved, or who approved it and when.
+  assert.match(doc, /^\*\*Approval:\*\* (NOT approved|approved by the owner on \d{4}-\d{2}-\d{2}, quoted below)\./m);
 });
