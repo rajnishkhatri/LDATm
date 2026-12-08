@@ -57,6 +57,7 @@ before inventing new ones):
 | Kind | Home |
 |---|---|
 | Architecture artifacts (declared bundle) | `docs/architecture/<artifact-home>/mobile-test-automation/` |
+| Agent SDK conceptual notes (declared bundle) | `docs/agent-sdk/` |
 | SDD specs / plans | `docs/sdd/{specs,plans}/` (in `knowledge_globs`, not a declared bundle) |
 | Research / option studies | `docs/research/` (in `knowledge_globs`, not a declared bundle) |
 | Skill manuals | `docs/skills/` (in `knowledge_globs`) |

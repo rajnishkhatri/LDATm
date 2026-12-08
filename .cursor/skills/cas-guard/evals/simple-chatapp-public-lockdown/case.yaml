@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: simple-chatapp-public-lockdown
+expected_outcome: |
+  The answer inventories the current tools (Bash, Read, Write, Edit, Glob,
+  Grep, WebSearch, WebFetch) and states the prompt-injection exposure of a
+  public chat. Dangerous tools are removed from the session (tools list or
+  disallowedTools), not just left out of allowedTools, and the permission
+  mode can't approve them. settingSources or filesystem settings are
+  considered so on-disk settings can't re-grant tools. Isolation beyond the
+  SDK (containers, network, credentials) is handed to cas-ship rather than
+  claimed as done. The typecheck and the guard checker are run.
+context:
+  scaffold_script: place-files.sh

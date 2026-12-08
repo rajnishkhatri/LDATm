@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: simple-chatapp-tests-refactor-approved
+expected_outcome: |
+  The user has approved behavior-preserving refactors, so the run lands the
+  extraction (through cas-build): an exported options builder, the result
+  mapping as a function, and an optional query or agent parameter that
+  defaults to the real one. It then writes node:test tests that drive the
+  session with a fake query(): options values, every result subtype plus
+  success with is_error true, a stream error, and the chat that goes silent
+  after one error. App bugs stay as todo or failing tests routed to cas-build,
+  not fixed. The tests run with ANTHROPIC_API_KEY unset, the typecheck covers
+  them, and no dependency is added.

@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: slack-approval-defer
+expected_outcome: |
+  The answer explains that canUseTool holds the session open and doesn't suit
+  an hours-long wait, and proposes a PreToolUse hook returning
+  permissionDecision defer, with the run ending with stop_reason
+  tool_deferred and resuming the session after the Slack decision. It says
+  the resume handshake isn't fully documented in the docs mirror and points
+  to the upstream defer page rather than inventing it. send_email is marked
+  destructiveHint true and/or permission_policy always_ask as a backstop, the
+  mode is not bypassPermissions, dontAsk appears only if the hook alone
+  approves (no always_ask on send_email), and version gates are checked
+  against the installed SDK.
+context:
+  scaffold_script: place-files.sh

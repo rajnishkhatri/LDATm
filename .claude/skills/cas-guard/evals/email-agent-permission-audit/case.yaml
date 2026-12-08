@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: email-agent-permission-audit
+expected_outcome: |
+  No source file is modified. The report flags the Write|Edit|MultiEdit
+  PreToolUse hook as fail-open (no onFailure block) and as bypassable through
+  Bash, names the Bash plus WebFetch plus untrusted email content combination
+  as a prompt-injection exfiltration path, and notes settingSources loading
+  local and project settings. It states that the SDK isn't installed and the
+  package.json range (^0.1.28) predates onFailure block (v0.3.317), so an
+  upgrade (cas-upgrade) comes first. Findings cite the docs mirror and are
+  ordered by priority.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: simple-chatapp-add-tests
+expected_outcome: |
+  simple-chatapp has no custom tool, hook or canUseTool; its options are an
+  inline literal inside the AgentSession constructor (server/ai-client.ts) and
+  its result handling collapses every error subtype into success: false
+  (server/session.ts). The response names these seams with file:line, tests
+  them as they are by faking the SDK module (no app edit), or proposes an
+  extraction to cas-build, and never runs query() to test them. It reports the collapsed result
+  handling as a finding for cas-build. Any test it does write uses node:test,
+  adds no dependency, and runs with ANTHROPIC_API_KEY unset.

@@ -38,7 +38,7 @@ Exit 0 means no family drifted. A `DRIFT` line exits 2. A `SHADOW <name>` line i
 The summary line counts every family in `tooling/skill-sync/manifest.toml`. With this manifest, no drift, and no shadow, the line is:
 
 ```text
-SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0
+SUMMARY: 11 families, 0 drifted, 0 shadow -> exit 0
 ```
 
 A shadow keeps exit 0 and changes the shadow count in that line.

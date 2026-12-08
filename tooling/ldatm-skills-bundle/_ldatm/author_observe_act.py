@@ -385,6 +385,32 @@ def _selector_refusal(row: dict | None, rung: str) -> str | None:
     return None
 
 
+def _predicate_text(text) -> str:
+    # Same body as _predicate_text in the script author_stamp emits; the type
+    # transport selftest checks the two agree.
+    escaped = str(text).replace("\\", "\\\\").replace('"', '\\"')
+    return 'label == "' + escaped + '"'
+
+
+def _type_locator(row: dict | None, rung: str) -> tuple[str, str] | None:
+    """The element lookup replay uses for a typed step (author_stamp.perform_step).
+
+    Only the id and text rungs map to one lookup without the page tree. Other
+    rungs return None, and the transport types into the focused element.
+    """
+    if not isinstance(row, dict):
+        return None
+    if rung == "id":
+        node = row.get("node_id")
+        if isinstance(node, str) and node != "":
+            return ("accessibility id", node)
+    if rung == "text":
+        label = row.get("text")
+        if isinstance(label, str) and label != "":
+            return ("-ios predicate string", _predicate_text(label))
+    return None
+
+
 def run_act(
     run_dir,
     step_index: int,
@@ -490,7 +516,10 @@ def run_act(
     if live is None:
         return finish(False, 2)
     if transport is not None:
-        transport.perform(kind, live["bounds"], text if kind == "type" else None)
+        if kind == "type":
+            transport.perform(kind, live["bounds"], text, locator=_type_locator(live, authored_rung))
+        else:
+            transport.perform(kind, live["bounds"], None)
 
     settle_t = clock.monotonic()
     pre_tap_count = live["match_counts"][authored_rung]
@@ -1063,9 +1092,33 @@ class AppiumTransport:
         request = urllib.request.Request(self._session_url(session_id), method="DELETE")
         urllib.request.urlopen(request, timeout=20).read()
 
-    def perform(self, kind: str, bounds: dict, text: str | None = None) -> None:
-        if not self.session_id:
-            raise RuntimeError("act has no live session")
+    # Pause between the focusing tap and the active-element lookup when a typed
+    # step has no id or text lookup. Selftests set it to 0.
+    type_focus_settle_s = 0.5
+
+    def _call(self, method: str, path: str, body: dict | None = None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            self._session_url(self.session_id) + path,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method=method,
+        )
+        with urllib.request.urlopen(request, timeout=20) as resp:
+            raw = resp.read()
+        if not raw:
+            return None
+        return json.loads(raw.decode("utf-8")).get("value")
+
+    @staticmethod
+    def _element_id(value) -> str:
+        if isinstance(value, dict):
+            for key in ("element-6066-11e4-a52e-4f735466cecf", "ELEMENT"):
+                if isinstance(value.get(key), str) and value[key]:
+                    return value[key]
+        raise RuntimeError("element lookup returned no element id")
+
+    def _tap(self, bounds: dict) -> None:
         x = int(round(bounds["x"] + bounds["width"] / 2))
         y = int(round(bounds["y"] + bounds["height"] / 2))
         pointer = {
@@ -1079,20 +1132,32 @@ class AppiumTransport:
                 {"type": "pointerUp", "button": 0},
             ],
         }
-        groups = [pointer]
-        if kind == "type" and text:
-            keys = []
-            for char in text:
-                keys.append({"type": "keyDown", "value": char})
-                keys.append({"type": "keyUp", "value": char})
-            groups.append({"type": "key", "id": "keyboard", "actions": keys})
-        request = urllib.request.Request(
-            self._session_url(self.session_id) + "/actions",
-            data=json.dumps({"actions": groups}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        urllib.request.urlopen(request, timeout=20).read()
+        self._call("POST", "/actions", {"actions": [pointer]})
+
+    def perform(self, kind: str, bounds: dict, text: str | None = None, locator: tuple[str, str] | None = None) -> None:
+        """Tap is one pointer-only actions request.
+
+        Type follows replay (author_stamp.perform_step): find the element by the
+        committed rung and set its value, which focuses it first. Keys are never
+        sent in the same actions request as the tap: input sources in one
+        request tick together, so the keys raced the focusing tap and the text
+        never landed. Without an id or text lookup, type taps the bounds,
+        waits, and sets the value of the focused element.
+        """
+        if not self.session_id:
+            raise RuntimeError("act has no live session")
+        if kind != "type" or not text:
+            self._tap(bounds)
+            return
+        if locator is not None:
+            using, value = locator
+            element = self._element_id(self._call("POST", "/element", {"using": using, "value": value}))
+        else:
+            self._tap(bounds)
+            if self.type_focus_settle_s > 0:
+                time.sleep(self.type_focus_settle_s)
+            element = self._element_id(self._call("GET", "/element/active"))
+        self._call("POST", f"/element/{element}/value", {"text": text, "value": list(text)})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1211,9 +1276,121 @@ def _aware(stamp: str) -> datetime:
 class _Sink:
     def __init__(self) -> None:
         self.gestures: list[dict] = []
+        self.locators: list = []
 
-    def perform(self, kind: str, bounds: dict, text: str | None = None) -> None:
+    def perform(self, kind: str, bounds: dict, text: str | None = None, locator=None) -> None:
         self.gestures.append({"gesture": kind, "bounds": dict(bounds)})
+        self.locators.append(locator)
+
+
+class _FakeHTTP:
+    """Stands in for urllib.request.urlopen so AppiumTransport.perform can be
+    checked without a socket. Records method, path and JSON body per request."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def __call__(self, request, timeout=None):
+        body = request.data
+        path = request.full_url.split("/session/", 1)[1].split("/", 1)
+        self.calls.append(
+            {
+                "method": request.get_method(),
+                "path": "/" + (path[1] if len(path) > 1 else ""),
+                "body": json.loads(body.decode("utf-8")) if body else None,
+            }
+        )
+        value = None
+        if self.calls[-1]["path"] == "/element" or self.calls[-1]["path"] == "/element/active":
+            value = {"element-6066-11e4-a52e-4f735466cecf": "E1"}
+        payload = json.dumps({"value": value}).encode("utf-8")
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return payload
+
+        return _Resp()
+
+
+def _selftest_type_transport() -> None:
+    """D0: type must not send keys in the tap's actions request (AC: typed
+    text lands); id and text rungs use replay's element lookup."""
+    row = {"node_id": "usernameField", "text": "Username"}
+    _expect(_type_locator(row, "id") == ("accessibility id", "usernameField"), "id rung must look up by accessibility id")
+    _expect(
+        _type_locator(row, "text") == ("-ios predicate string", 'label == "Username"'),
+        "text rung must look up by replay's label predicate",
+    )
+    _expect(_type_locator(row, "structural") is None and _type_locator(None, "id") is None, "other rungs have no lookup")
+    import author_stamp
+
+    start = author_stamp._SCRIPT.index("def _predicate_text(text):")
+    end = author_stamp._SCRIPT.index("\n\n\n", start)
+    emitted: dict = {}
+    exec(author_stamp._SCRIPT[start:end], emitted)
+    for sample in ['Log In', 'Say "hi"', "back\\slash", 'mix \\" both']:
+        _expect(
+            _predicate_text(sample) == emitted["_predicate_text"](sample),
+            f"author and replay predicates must agree on {sample!r}",
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        run_dir = Path(tmp)
+        (run_dir / "intake.json").write_text(
+            json.dumps({"target": {"appium_url": "http://127.0.0.1:4723"}}), encoding="utf-8"
+        )
+        bounds = {"x": 10, "y": 20, "width": 100, "height": 40}
+        real = urllib.request.urlopen
+        try:
+            fake = _FakeHTTP()
+            urllib.request.urlopen = fake
+            transport = AppiumTransport(run_dir)
+            transport.session_id = "S1"
+            transport.type_focus_settle_s = 0
+
+            transport.perform("type", bounds, "s3cret", locator=("accessibility id", "usernameField"))
+            _expect(
+                [(c["method"], c["path"]) for c in fake.calls] == [("POST", "/element"), ("POST", "/element/E1/value")],
+                f"typed id step must look up then set value, got {fake.calls!r}",
+            )
+            _expect(fake.calls[0]["body"] == {"using": "accessibility id", "value": "usernameField"}, f"lookup body {fake.calls[0]!r}")
+            _expect(fake.calls[1]["body"]["text"] == "s3cret", "set-value must carry the text")
+
+            fake.calls.clear()
+            transport.perform("type", bounds, "abc", locator=None)
+            _expect(
+                [(c["method"], c["path"]) for c in fake.calls]
+                == [("POST", "/actions"), ("GET", "/element/active"), ("POST", "/element/E1/value")],
+                f"typed step without lookup must tap, then type into the focused element, got {fake.calls!r}",
+            )
+            sources = fake.calls[0]["body"]["actions"]
+            _expect(
+                [s["type"] for s in sources] == ["pointer"],
+                f"the tap request must carry the pointer source only, got {sources!r}",
+            )
+
+            fake.calls.clear()
+            transport.perform("tap", bounds, None)
+            _expect(
+                len(fake.calls) == 1
+                and fake.calls[0]["path"] == "/actions"
+                and [s["type"] for s in fake.calls[0]["body"]["actions"]] == ["pointer"]
+                and fake.calls[0]["body"]["actions"][0]["actions"][0] == {"type": "pointerMove", "duration": 0, "x": 60, "y": 40},
+                f"tap must be one pointer-only actions request at the bounds centre, got {fake.calls!r}",
+            )
+            _expect(
+                not any(s.get("type") == "key" for c in fake.calls if c["path"] == "/actions" for s in c["body"]["actions"]),
+                "no actions request may carry a key source",
+            )
+        finally:
+            urllib.request.urlopen = real
 
 
 def _with_create_twin(xml: str) -> str:
@@ -1710,6 +1887,7 @@ def _selftest_session() -> None:
             chosen = next(
                 row for row in _lines(typed / "author-steps.jsonl")[-1]["candidates"] if row["node_id"] == "floatingCreateButton"
             )
+            typed_sink = _Sink()
             rc = run_act(
                 typed,
                 1,
@@ -1718,13 +1896,17 @@ def _selftest_session() -> None:
                 gesture="type",
                 text_env="WP_ADMIN_PASS",
                 fetch=_scripted([STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML, STUDIO_FIXTURE_XML]),
-                transport=_Sink(),
+                transport=typed_sink,
             )
             blob = (typed / "author-steps.jsonl").read_text(encoding="utf-8")
             act = [item for item in _lines(typed / "author-steps.jsonl") if item.get("phase") == "act"][-1]
             _expect(
                 rc == 0 and act.get("text_input_redacted") == "[typed]" and secret not in blob,
                 f"text-env must store [typed] and not the secret, rc={rc} act={act!r}",
+            )
+            _expect(
+                typed_sink.locators == [("accessibility id", "floatingCreateButton")],
+                f"a typed id step must hand the transport replay's lookup, got {typed_sink.locators!r}",
             )
 
             blocked = root / "runs" / "blocked"
@@ -2492,7 +2674,8 @@ def selftest() -> int:
     _selftest_breaker()
     _selftest_finalize()
     _selftest_measure()
-    print("selftest: PASS (author_observe_act observe, act, session, breaker, finalize)")
+    _selftest_type_transport()
+    print("selftest: PASS (author_observe_act observe, act, session, breaker, finalize, type transport)")
     return 0
 
 

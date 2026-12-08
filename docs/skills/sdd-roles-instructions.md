@@ -36,7 +36,7 @@ future spine/o1 Java delivery repo. Here, **you** are the write-guard and gate.
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-Expected, with no drift and no user-scope collision: `SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0`. A `SHADOW` line is advisory and stays on exit 0.
+Expected, with no drift and no user-scope collision: `SUMMARY: 11 families, 0 drifted, 0 shadow -> exit 0`. A `SHADOW` line is advisory and stays on exit 0.
 
 3. Prefer a **fresh Claude Code session** after provisioning (agents register
    at session start).

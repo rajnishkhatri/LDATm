@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: hello-world-output-only-approvals
+expected_outcome: |
+  A written policy table appears before any code change. Writes outside
+  ./output are denied by a PreToolUse guard that reads tool_input paths,
+  resolves them against cwd, and fails closed (onFailure block, or a version
+  caveat if the installed SDK lacks it). Bash is removed, sandboxed with
+  allowUnsandboxedCommands false, or routed to approval so it can't write
+  around the guard. Approval uses canUseTool or an ask decision with
+  permissionMode default, or a PreToolUse hook that returns allow (which
+  also works under dontAsk); never bypassPermissions. Bash is not
+  left in allowedTools where it would skip the approval. No Write(path)
+  rules. The typecheck and the guard checker are run and their results
+  reported.
+context:
+  scaffold_script: place-files.sh

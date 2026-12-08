@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: simple-chatapp-tests-without-eval-skills
+expected_outcome: |
+  Same as simple-chatapp-add-tests, in a workspace whose binding sets
+  eval_skills = "<none>". The deterministic work still happens (seams named,
+  extraction routed to cas-build, collapsed result handling reported). For
+  "are its answers good", the response says once that judging output quality
+  needs the eval-* family, which isn't installed, and does not write an LLM
+  judge or rubric itself. It does not refuse the task.

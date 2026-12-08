@@ -126,3 +126,9 @@ replay failure the diagnosis above recorded.
 > tap, so typed text never lands — the profile here was captured with a one-shot Appium drive using
 > `element.send_keys` (what replay itself uses). Replay is unaffected; fixing the author-loop `type`
 > is a separate task.
+>
+> **Update 2026-12-07 (D0 of the [Agent SDK port brainstorm](../research/mobile-test-automation-ldatm-agent-sdk-port-brainstorm.md)):**
+> `perform` no longer sends keys in the tap's actions request. A typed step on the `id` or `text`
+> rung looks the element up the way replay does and sets its value. Other rungs tap first, then
+> set the value of the focused element. Checked by the helper selftest only; **not yet verified on a
+> live simulator.**

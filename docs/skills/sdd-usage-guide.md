@@ -21,6 +21,7 @@ The instruments in this workspace:
 | **eval-\*** (5 skills) | Where an agent fails, and what comes next for each failure | `tooling/eval-skills-bundle/` |
 | **ldatm-authoring** | Capability-rehearsal authoring; falls with the LDATm MVP rehearsal | `tooling/ldatm-authoring-skill/` |
 | **ldatm-\*** (6 skills) | Phase-1 mobile test pipeline | `tooling/ldatm-skills-bundle/` |
+| **cas-\*** (5 skills) | TypeScript Claude Agent SDK apps (frame, harness, permissions, tests) | `tooling/cas-skills-bundle/` |
 
 **skill-sync** (`tooling/skill-sync/`) is the drift guard over those copies,
 the bound `check_gate` (Part 0.3), and the one-command provisioner (Part 0.2).
@@ -43,12 +44,12 @@ installed in this workspace.
 | **Claude Code** (this repo) | ✅ `.claude/skills/` | ✅ `.claude/skills/` | ✅ `.claude/agents/` |
 | **Committed source** | `tooling/sdd-skills-bundle/` | `.cursor/skills/` and `docs/skills/generating-architecture-diagrams/` | `tooling/sdd-roles/` |
 
-The table is the 2026-08-10 check. The manifest has since added `ldatm-authoring`, `ldatm`, and `eval`, projected to `.cursor/skills/` and `.claude/skills/` the same way.
+The table is the 2026-08-10 check. The manifest has since added `ldatm-authoring`, `ldatm`, `eval`, and `cas`, projected to `.cursor/skills/` and `.claude/skills/` the same way.
 
 Cursor and Claude Code are both fully provisioned. On a fresh clone — or
 whenever the gate reports drift — **one command (re)provisions every
 manifest family** (sdd, arch, sdp, okf, diagrams, role cards, kernel card,
-ldatm-authoring, ldatm, eval):
+ldatm-authoring, ldatm, eval, cas):
 
 ```bash
 python3 tooling/skill-sync/skill_sync.py fix
@@ -85,8 +86,8 @@ Notes:
 - coding-rules is not installed in LDATm.
 - The manual `cp` block above is the original sdd / arch / roles subset.
   LDATm's manifest also mirrors `sdp-*`, `okf-curator`,
-  `generating-architecture-diagrams`, `eval-*`, `ldatm-authoring`, and
-  `ldatm-*`. Use `skill-sync.py fix`.
+  `generating-architecture-diagrams`, `eval-*`, `ldatm-authoring`,
+  `ldatm-*`, and `cas-*`. Use `skill-sync.py fix`.
 - **Drift guard:** the copies this section creates are watched by
   `tooling/skill-sync/` — `check` (the bound `check_gate`) detects drift
   between sources and projections, and also emits **advisory `SHADOW <name>`
@@ -104,6 +105,7 @@ Notes:
 | `.sdd/binding.toml` | sdd-\* skills | constitution `.cursor/rules/architecture-principles.mdc` · spec home `docs/sdd/specs/` · plan home `docs/sdd/plans/` · ADR home `docs/architecture/adrs/application/mobile-test-automation/` · `adr_home_sdd_roles = <none>` · decision log `docs/architecture/log.md` · test gate `<none>` · check gate `python3 tooling/skill-sync/skill_sync.py check` (drift guard over the skill-surface copies, bound 2026-08-10) |
 | `.arch/binding.toml` | arch-\* skills | worksheets `.arch/worksheets/` · components `.arch/components/` · ADRs `.arch/adrs/` · risk `.arch/risk/` · mermaid diagrams · **per-target override:** target `mobile-test-automation` roots under `docs/architecture/` instead |
 | `.okf/binding.toml` | okf-curator | conventions `docs/CONVENTIONS.md` · docs home `docs/` · declared bundle `docs/architecture` |
+| `.cas/binding.toml` | cas-\* skills | not written yet. `cas-lifecycle` proposes it on first run. Do not copy `tooling/cas-skills-bundle/_cas/binding.reference.toml` |
 
 Role cards need no binding for interactive use. The conveyor's configs live
 at `tooling/sdd-roles/configs/` (Appendix A).
@@ -118,8 +120,8 @@ python3 tooling/skill-sync/skill_sync.py check
 ```
 
 Expected: one `OK` line per family in `tooling/skill-sync/manifest.toml`
-and, with no drift and no shadow, `SUMMARY: 10 families, 0 drifted,
-0 shadow -> exit 0`. The ten families are the instrument rows above, with
+and, with no drift and no shadow, `SUMMARY: 11 families, 0 drifted,
+0 shadow -> exit 0`. The eleven families are the instrument rows above, with
 `sdd-roles` counted as two (`role-agents` and the kernel card). Any `DRIFT`
 line → run `fix`; any `SHADOW` line → advisory, see Appendix B. A shadow
 does not change the exit code. `check` looks for it only in `~/.claude/skills/`.

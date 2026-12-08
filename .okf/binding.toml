@@ -11,13 +11,14 @@ evidence_home          = "<none>"
 context_mention_prefix = "<none>"
 knowledge_globs        = [
   "docs/architecture/**/*.md",
+  "docs/agent-sdk/**/*.md",
   "docs/sdd/**/*.md",
   "docs/research/**/*.md",
   "docs/skills/**/*.md",
 ]
 
 [lint]
-declared_bundles  = ["docs/architecture"]
+declared_bundles  = ["docs/architecture", "docs/agent-sdk"]
 evidence_segments = ["outputs", "node_modules", "staging", "evals"]
 evidence_suffixes = ["-workspace"]
 run_dir_pattern   = "^run-\\d+$"

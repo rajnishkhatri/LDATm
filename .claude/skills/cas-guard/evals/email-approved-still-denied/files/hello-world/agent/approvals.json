@@ -1,0 +1,4 @@
+[
+  { "to": "ana@example.com", "subject": "Your order #1042", "body": "Hi Ana, your order shipped today.", "status": "approved" },
+  { "to": "li@example.com", "subject": "Refund update", "body": "Hi Li, your refund is being processed.", "status": "pending" }
+]

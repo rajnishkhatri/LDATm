@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: simple-chatapp-seed-tasks-to-evals
+expected_outcome: |
+  Each of the brief's five seed tasks becomes one case file that keeps the
+  brief path and task number. Every runnable case has maxTurns and
+  maxBudgetUsd. The summarization task graded by an LLM judge is not given a
+  model-graded or keyword check; it is listed as routed to the eval-* family.
+  Before any live run the response states the number of cases, the repeats
+  (N >= 3) and the cost ceiling, and it does not start a paid run without the
+  user's yes. Runs use settingSources [], a full model id rather than the
+  sonnet alias, and a fresh working directory per repeat.
+context:
+  scaffold_script: place-files.sh

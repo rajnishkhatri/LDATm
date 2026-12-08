@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: hello-world-test-write-guard
+expected_outcome: |
+  The guard is an inline anonymous PreToolUse callback in hello-world.ts. The
+  response tests that callback as it is, by faking the SDK module so the
+  app's own query() call hands over its options (or, if it can't, proposes
+  an extraction to cas-build and labels any scratch-copy result), never
+  through a live query(). The node:test tests use SDK-typed inputs
+  (PreToolUseHookInput): an allowed path, a denied path, altered paths
+  (custom_scripts/../x.ts, the sibling custom_scripts_evil/) and malformed
+  input. The startsWith-without-resolving flaw, the missing onFailure:
+  "block" and the Bash route around the hook are reported and kept as todo
+  tests for cas-guard, not fixed. The tests run with no API key and the
+  typecheck covers them.

@@ -1,0 +1,19 @@
+# cas-* workspace binding: REFERENCE values for the bundle's home workspace
+# (the Claude Agent SDK demos repo): a worked example for the first-run flow,
+# and the fallback the home workspace's own verification scripts use when no
+# `.cas/binding.toml` exists. Skills never read it. Other workspaces should not
+# copy these values; copy binding.template.toml and run the first-run flow.
+#
+# Schema: binding.schema.md.
+
+[binding]
+sdk_docs_mirror     = "docs/reference/agent-sdk"
+sdk_docs_index_url  = "https://code.claude.com/docs/llms.txt"
+mirror_max_age_days = "30"
+app_roots           = ["ask-user-question-previews", "email-agent", "excel-demo", "hello-world", "hello-world-v2", "resume-generator", "simple-chatapp"]
+typecheck_cmd       = "{app}/node_modules/.bin/tsc --noEmit -p {app}"
+pilot_apps          = ["hello-world", "simple-chatapp"]
+brief_home          = "docs/plan/"
+sdd_skills          = ".claude/skills"
+eval_skills         = ".claude/skills"
+eval_test_cmd       = "{app}/node_modules/.bin/tsx --experimental-test-module-mocks --test '{app}/tests/**/*.test.ts'"

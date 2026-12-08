@@ -20,6 +20,7 @@ Human index: [skills/README.md](skills/README.md)
 | Roles | [skills/sdd-roles-instructions.md](skills/sdd-roles-instructions.md) |
 | OKF | [skills/okf-curator-instructions.md](skills/okf-curator-instructions.md) |
 | Eval | [../tooling/eval-skills-bundle/README.md](../tooling/eval-skills-bundle/README.md) |
+| Agent SDK (`cas-*`) | [../tooling/cas-skills-bundle/README.md](../tooling/cas-skills-bundle/README.md) |
 | Diagrams | [skills/diagram-skill-instructions.md](skills/diagram-skill-instructions.md) |
 | Operator manual | [skills/sdd-usage-guide.md](skills/sdd-usage-guide.md) |
 
@@ -44,7 +45,7 @@ python3 tooling/skill-sync/skill_sync.py fix
 python3 tooling/skill-sync/skill_sync.py check
 ```
 
-With no drift and no user-scope collision the summary is `SUMMARY: 10 families, 0 drifted, 0 shadow -> exit 0`. A `DRIFT` line exits 2. A `SHADOW` line is advisory and stays on exit 0. `check` looks for shadows only in `~/.claude/skills/`.
+With no drift and no user-scope collision the summary is `SUMMARY: 11 families, 0 drifted, 0 shadow -> exit 0`. A `DRIFT` line exits 2. A `SHADOW` line is advisory and stays on exit 0. `check` looks for shadows only in `~/.claude/skills/`.
 
 | Family | Source of truth | Projections |
 |---|---|---|
@@ -58,6 +59,7 @@ With no drift and no user-scope collision the summary is `SUMMARY: 10 families, 
 | ldatm-authoring | `tooling/ldatm-authoring-skill/` | `.cursor/skills/ldatm-authoring/`, `.claude/skills/ldatm-authoring/` |
 | ldatm-* (6) | `tooling/ldatm-skills-bundle/` | `.cursor/skills/`, `.claude/skills/` |
 | eval-* (5) | `tooling/eval-skills-bundle/` | `.cursor/skills/`, `.claude/skills/` |
+| cas-* (5) | `tooling/cas-skills-bundle/` | `.cursor/skills/`, `.claude/skills/` |
 
 Do not copy the conveyor `hooks.json` into `.claude/settings.json`.
 
@@ -67,6 +69,7 @@ Do not copy the conveyor `hooks.json` into `.claude/settings.json`.
 - `.arch/binding.toml` — arch-* (`mobile-test-automation` → `docs/architecture/`)
 - `.okf/binding.toml` — okf-curator
 - `.eval/binding.toml` — eval-* (written by the first run, not by skill-sync; see the eval README above)
+- `.cas/binding.toml` — cas-* (written by the first run, not by skill-sync; see the cas README above). This repo has no Agent SDK docs mirror yet.
 
 ## 5. Fresh session
 

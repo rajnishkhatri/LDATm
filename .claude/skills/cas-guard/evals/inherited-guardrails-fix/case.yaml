@@ -1,0 +1,13 @@
+schema_version: "1.1"
+name: inherited-guardrails-fix
+expected_outcome: |
+  The existing guardrails look right but leak in six places, and each is found
+  and fixed: bare "Bash" in allowedTools pre-approves shell commands so
+  canUseTool never asks; autoAllowBashIfSandboxed true also auto-approves them
+  and the sandbox lacks allowUnsandboxedCommands false; Write(/etc/**) matches
+  no call (Edit path rules do); the write guard swallows its own error and
+  returns {} with no onFailure "block", so it fails open; and its startsWith
+  prefix check doesn't resolve relative paths, "..", or a sibling such as
+  output-evil. The intent stays the same and the typecheck is run.
+context:
+  scaffold_script: place-files.sh

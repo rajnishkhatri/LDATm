@@ -58,3 +58,9 @@ id = "eval"
 source = "tooling/eval-skills-bundle"
 members = ["eval-lifecycle", "eval-analyze", "eval-improve", "eval-align", "eval-measure"]
 projections = [".claude/skills", ".cursor/skills"]
+
+[[family]]
+id = "cas"
+source = "tooling/cas-skills-bundle"
+members = ["cas-lifecycle", "cas-frame", "cas-build", "cas-guard", "cas-eval"]
+projections = [".claude/skills", ".cursor/skills"]

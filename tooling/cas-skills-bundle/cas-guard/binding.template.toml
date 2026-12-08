@@ -1,0 +1,23 @@
+# cas-* workspace binding: TEMPLATE (fill this in for a new workspace).
+#
+# Copy to `.cas/binding.toml` at your repo root and replace every `<fill>`.
+# On first run a cas-* skill helps: it inspects the workspace, PROPOSES values,
+# and asks you to confirm before it writes this file (see FIRST_RUN.md).
+# Use "<none>" for anything your workspace doesn't have; the skill then skips
+# that step instead of running a guessed command.
+#
+# Schema and fill-prompts for every key: binding.schema.md.
+# Values are plain `key = "value"` or `key = ["a", "b"]` lines, so scripts can
+# read them without a TOML library. Keep each value on one line.
+
+[binding]
+sdk_docs_mirror     = "<fill>"   # dir of verbatim Agent SDK pages with source/retrieved frontmatter
+sdk_docs_index_url  = "<fill>"   # docs index a mirror refresh reads, e.g. https://code.claude.com/docs/llms.txt
+mirror_max_age_days = "<fill>"   # warn when the newest `retrieved` date is older than this many days, e.g. 30
+app_roots           = ["<fill>"] # TypeScript app dirs that depend on @anthropic-ai/claude-agent-sdk
+typecheck_cmd       = "<fill>"   # typecheck one app; {app} is replaced with its root, e.g. {app}/node_modules/.bin/tsc --noEmit -p {app}
+pilot_apps          = ["<fill>"] # apps for behavior scenarios (run on disposable copies), primary first
+brief_home          = "<fill>"   # where agent briefs go; default: your SDD spec_home
+sdd_skills          = "<fill>"   # where sdd-* skills are installed, or <none>
+eval_skills         = "<fill>"   # where eval-* skills are installed, or <none>
+eval_test_cmd       = "<fill>"   # run one app's node:test tier; {app} is replaced, e.g. {app}/node_modules/.bin/tsx --test '{app}/tests/**/*.test.ts'

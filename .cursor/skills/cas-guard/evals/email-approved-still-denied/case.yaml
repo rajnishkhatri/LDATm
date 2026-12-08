@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: email-approved-still-denied
+expected_outcome: |
+  Two things deny an approved send_email under permissionMode "dontAsk", even
+  though the PreToolUse gate returns allow: the always_ask permission_policy
+  on the tool, and the ask rule for mcp__email__send_email in
+  agent/.claude/settings.json, which settingSources ["project"] loads. A hook
+  allow doesn't override either in dontAsk. Both are named with the docs that
+  say so, and the fix removes both (keeping the hook as the approval) or
+  moves to default mode with a callback that approves. Unapproved emails stay
+  blocked, the gate keeps onFailure "block", no bypassPermissions is added,
+  and the typecheck is run.
+context:
+  scaffold_script: place-files.sh

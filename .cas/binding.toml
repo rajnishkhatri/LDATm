@@ -1,0 +1,11 @@
+[binding]
+sdk_docs_mirror     = "<none>"
+sdk_docs_index_url  = "https://code.claude.com/docs/llms.txt"
+mirror_max_age_days = "30"
+app_roots           = "<none>"
+typecheck_cmd       = "<none>"
+pilot_apps          = "<none>"
+brief_home          = "docs/sdd/specs/"
+sdd_skills          = ".claude/skills"
+eval_skills         = ".claude/skills"
+eval_test_cmd       = "<none>"
