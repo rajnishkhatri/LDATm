@@ -122,7 +122,8 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
   for (const [key, flag] of ACT_VALUES) {
     if (!(key in input)) continue;
     const value = input[key];
-    if (typeof value === "string" || typeof value === "number") flags.push(flag, String(value));
+    // One argv item, `--flag=value`: argparse reads a separate item that starts with "-" as an option.
+    if (typeof value === "string" || typeof value === "number") flags.push(`${flag}=${String(value)}`);
   }
   for (const key of ACT_BOOLS) {
     if (!(key in input)) continue;

@@ -24,30 +24,43 @@ const stepShape = {
   server_check: z.string().optional(),
 };
 
-/** Strict copies of the tool inputs. A field outside plan §3 fails safeParse. */
+/**
+ * The input shape each tool registers, one per tool (plan §3). These objects are the single source:
+ * `tool()` takes a raw shape, and the SDK wraps it in a plain object schema
+ * (mirror:custom-tools.md#create-a-custom-tool), so a field outside the shape is dropped
+ * before the handler runs and never reaches a helper's argv.
+ */
+export const toolShapes = {
+  observe: { step_index: z.number().int().nonnegative() },
+  act: {
+    step_index: z.number().int().nonnegative(),
+    candidate_id: z.string().min(1),
+    rung: z.enum(rungs),
+    gesture: z.enum(gestures),
+    text: z.string().optional(),
+    text_env: z.string().optional(),
+    completion_claim: z.boolean().optional(),
+    finished_query: z.string().optional(),
+    in_progress_query: z.string().optional(),
+    expected_count: z.number().int().nonnegative().optional(),
+    end_state_block_query: z.string().optional(),
+    write_claim: z.boolean().optional(),
+    server_check: z.string().optional(),
+  },
+  write_plan: { steps: z.array(z.object(stepShape).strict()) },
+  stamp: {},
+  lint: {},
+  finalize: {},
+} satisfies Record<(typeof TOOL_NAMES)[number], z.ZodRawShape>;
+
+/** Strict schemas built from the registered shapes. A field outside plan §3 fails safeParse. */
 export const authorSchemas = {
-  observe: z.object({ step_index: z.number().int().nonnegative() }).strict(),
-  act: z
-    .object({
-      step_index: z.number().int().nonnegative(),
-      candidate_id: z.string().min(1),
-      rung: z.enum(rungs),
-      gesture: z.enum(gestures),
-      text: z.string().optional(),
-      text_env: z.string().optional(),
-      completion_claim: z.boolean().optional(),
-      finished_query: z.string().optional(),
-      in_progress_query: z.string().optional(),
-      expected_count: z.number().int().nonnegative().optional(),
-      end_state_block_query: z.string().optional(),
-      write_claim: z.boolean().optional(),
-      server_check: z.string().optional(),
-    })
-    .strict(),
-  write_plan: z.object({ steps: z.array(z.object(stepShape).strict()) }).strict(),
-  stamp: z.object({}).strict(),
-  lint: z.object({}).strict(),
-  finalize: z.object({}).strict(),
+  observe: z.object(toolShapes.observe).strict(),
+  act: z.object(toolShapes.act).strict(),
+  write_plan: z.object(toolShapes.write_plan).strict(),
+  stamp: z.object(toolShapes.stamp).strict(),
+  lint: z.object(toolShapes.lint).strict(),
+  finalize: z.object(toolShapes.finalize).strict(),
 };
 
 /**
@@ -80,39 +93,15 @@ function defineTool(name: (typeof TOOL_NAMES)[number], host: ToolHost): SdkMcpTo
   const description = TOOL_DESCRIPTIONS[name];
   const annotations = annotationsFor(name);
   if (name === "observe") {
-    return tool(name, description, { step_index: z.number().int().nonnegative() }, (args) => run(name, args, host), {
-      annotations,
-    });
+    return tool(name, description, toolShapes.observe, (args) => run(name, args, host), { annotations });
   }
   if (name === "act") {
-    return tool(
-      name,
-      description,
-      {
-        step_index: z.number().int().nonnegative(),
-        candidate_id: z.string().min(1),
-        rung: z.enum(rungs),
-        gesture: z.enum(gestures),
-        text: z.string().optional(),
-        text_env: z.string().optional(),
-        completion_claim: z.boolean().optional(),
-        finished_query: z.string().optional(),
-        in_progress_query: z.string().optional(),
-        expected_count: z.number().int().nonnegative().optional(),
-        end_state_block_query: z.string().optional(),
-        write_claim: z.boolean().optional(),
-        server_check: z.string().optional(),
-      },
-      (args) => run(name, args, host),
-      { annotations },
-    );
+    return tool(name, description, toolShapes.act, (args) => run(name, args, host), { annotations });
   }
   if (name === "write_plan") {
-    return tool(name, description, { steps: z.array(z.object(stepShape).strict()) }, (args) => run(name, args, host), {
-      annotations,
-    });
+    return tool(name, description, toolShapes.write_plan, (args) => run(name, args, host), { annotations });
   }
-  return tool(name, description, {}, (args) => run(name, args, host), { annotations });
+  return tool(name, description, toolShapes[name], (args) => run(name, args, host), { annotations });
 }
 
 function annotationsFor(name: (typeof TOOL_NAMES)[number]): {

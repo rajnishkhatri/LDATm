@@ -447,8 +447,16 @@ def run_act(
     stopped = enforce_breaker(run_dir, step_index, clock.now())
     if stopped:
         return stopped
+    literal = text_env is None and text is not None
     if text_env:
         text = _env_value(run_dir, text_env)
+    # Argument refusals: nothing is typed and no act line is written. The reason never echoes the text.
+    if text is not None and text == "":
+        print(json.dumps({"refused": "text is empty; type at least one character, or tap instead"}))
+        return 2
+    if literal and _matches_env_value(run_dir, text):
+        print(json.dumps({"refused": "text matches a credentials value; pass its key name in text_env instead"}))
+        return 2
     polls_needed = DEFAULT_MIN_POLLS if min_polls is None else min_polls
     deadline = DEFAULT_DEADLINE_S if deadline_s is None else deadline_s
     started_at = _stamp(clock.now())
@@ -473,7 +481,7 @@ def run_act(
             "min_polls": polls_needed,
             "deadline_s": deadline,
         }
-        if kind == "type" and text is not None:
+        if kind == "type" and text:
             record["text_input_redacted"] = "[typed]"
         if completion_claim:
             record["completion_claim"] = True
@@ -516,10 +524,15 @@ def run_act(
     if live is None:
         return finish(False, 2)
     if transport is not None:
-        if kind == "type":
-            transport.perform(kind, live["bounds"], text, locator=_type_locator(live, authored_rung))
-        else:
-            transport.perform(kind, live["bounds"], None)
+        try:
+            if kind == "type":
+                transport.perform(kind, live["bounds"], text, locator=_type_locator(live, authored_rung))
+            else:
+                transport.perform(kind, live["bounds"], None)
+        except Exception as exc:  # noqa: BLE001 - any transport failure is one failed act, counted by the breaker
+            # Only the class name: a transport message can carry request details.
+            print(json.dumps({"refused": f"the gesture failed: {type(exc).__name__}"}))
+            return finish(False, 2)
 
     settle_t = clock.monotonic()
     pre_tap_count = live["match_counts"][authored_rung]
@@ -619,6 +632,34 @@ def _env_value(run_dir: Path, key: str) -> str:
         if line.startswith(prefix):
             return line[len(prefix):]
     raise KeyError(key)
+
+
+# A credentials value this long or longer is also refused inside a longer literal text.
+_ENV_VALUE_SUBSTRING_MIN = 6
+
+
+def _matches_env_value(run_dir: Path, text: str) -> bool:
+    """True when literal text is, or contains, a value from credentials.env_path.
+
+    The values are read in this process and never printed. No env file, or an
+    unreadable one, means there is nothing to compare against.
+    """
+    try:
+        intake = json.loads((Path(run_dir) / "intake.json").read_text(encoding="utf-8"))
+        env_path = Path(intake["credentials"]["env_path"])
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    stripped = text.strip()
+    for line in lines:
+        if line.startswith("#") or "=" not in line:
+            continue
+        value = line.split("=", 1)[1]
+        if value == "":
+            continue
+        if stripped == value or (len(value) >= _ENV_VALUE_SUBSTRING_MIN and value in text):
+            return True
+    return False
 
 
 def prepare_session(run_dir, transport):
@@ -1163,6 +1204,8 @@ class AppiumTransport:
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if any(_looks_secret(item) for item in raw):
+        # The reason names no argument, so the value is not echoed.
+        print(json.dumps({"refused": "an argument looks like a secret; pass a key name in text_env instead"}))
         return 2
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -2648,6 +2691,8 @@ def _selftest_text_flag() -> None:
                 rc == 0 and act.get("text_input_redacted") == "[typed]" and literal not in blob,
                 f"literal --text must log [typed] and not the characters, rc={rc} act={act!r}",
             )
+            typed_literal = [text for transport in _CliTransport.created for text in transport.typed]
+            _expect(typed_literal == [literal], f"literal --text must reach perform once, got {typed_literal!r}")
 
             secret_run = root / "secret-text"
             secret_run.mkdir()
@@ -2707,6 +2752,122 @@ def _selftest_text_flag() -> None:
                 and typed == []
                 and "not allowed with argument" in err,
                 f"both --text and --text-env must exit 2 and type nothing, rc={rc} err={err!r} acts={acts!r}",
+            )
+    finally:
+        AppiumTransport = old_transport
+
+
+def _call_main_out(argv: list[str]) -> tuple[int, str]:
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(io.StringIO()):
+        try:
+            rc = main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 2
+    return rc, out.getvalue()
+
+
+def _selftest_text_guards() -> None:
+    """Empty text, a literal that is a credentials value, a dash-leading literal, and a gesture that fails."""
+    secret = "Hunter2!xyz"
+
+    class _GuardTransport:
+        created: list["_GuardTransport"] = []
+        fail = False
+
+        def __init__(self, run_dir) -> None:
+            self.typed: list[str | None] = []
+            _GuardTransport.created.append(self)
+
+        def answers(self, session_id: str) -> bool:
+            return False
+
+        def boot(self, caps: dict, script: str) -> str:
+            return "guard-1"
+
+        def fetch_source(self, session_id: str) -> str:
+            return STUDIO_FIXTURE_XML
+
+        def quit(self, session_id: str) -> None:
+            return None
+
+        def perform(self, kind: str, bounds: dict, text: str | None = None, locator=None) -> None:
+            if _GuardTransport.fail:
+                raise RuntimeError(f"element lookup failed while typing {text}")
+            self.typed.append(text)
+
+    def act_argv(run: Path, candidate: str, *extra: str) -> list[str]:
+        return [
+            "act", "--run-dir", str(run), "--step-index", "1", "--candidate-id", candidate,
+            "--rung", "id", "--gesture", "type", "--min-polls", "1", "--deadline-s", "5", *extra,
+        ]
+
+    def acts(run: Path) -> list[dict]:
+        path = run / "author-steps.jsonl"
+        return [item for item in _lines(path) if item.get("phase") == "act"] if path.exists() else []
+
+    def typed() -> list[str | None]:
+        return [text for transport in _GuardTransport.created for text in transport.typed]
+
+    global AppiumTransport
+    old_transport = AppiumTransport
+    AppiumTransport = _GuardTransport
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_path = root / "credentials.env"
+            env_path.write_text(f"# fixture\nWP_ADMIN_PASS={secret}\nEMPTY=\n", encoding="utf-8")
+
+            def prepared(name: str) -> tuple[Path, str]:
+                run = root / name
+                run.mkdir()
+                _write_intake(run, env_path=str(env_path))
+                _expect(run_observe(run, 1, xml_text=STUDIO_FIXTURE_XML) == 0, f"{name} setup observe failed")
+                row = next(
+                    item
+                    for item in _lines(run / "author-steps.jsonl")[-1]["candidates"]
+                    if item["node_id"] == "floatingCreateButton"
+                )
+                return run, row["candidate_id"]
+
+            cases = [
+                ("empty literal", ["--text", ""]),
+                ("empty env value", ["--text-env", "EMPTY"]),
+                ("literal equal to a credentials value", ["--text", secret]),
+                ("literal containing a credentials value", [f"--text=my {secret} now"]),
+            ]
+            for name, extra in cases:
+                run, candidate = prepared(name.replace(" ", "-"))
+                _GuardTransport.created.clear()
+                rc, out = _call_main_out(act_argv(run, candidate, *extra))
+                _expect(
+                    rc == 2 and acts(run) == [] and typed() == [] and '"refused"' in out and secret not in out,
+                    f"{name} must exit 2, type nothing, write no act line and name no value: rc={rc} out={out!r}",
+                )
+
+            run, candidate = prepared("dash-literal")
+            _GuardTransport.created.clear()
+            rc, _out = _call_main_out(act_argv(run, candidate, "--text=-10%"))
+            _expect(rc == 0 and typed() == ["-10%"], f"--text=-10% must type -10%, rc={rc} typed={typed()!r}")
+
+            run, candidate = prepared("gesture-fails")
+            _GuardTransport.created.clear()
+            _GuardTransport.fail = True
+            try:
+                rc, out = _call_main_out(act_argv(run, candidate, "--text", "hello-guard"))
+            finally:
+                _GuardTransport.fail = False
+            failed = acts(run)
+            _expect(
+                rc == 2
+                and len(failed) == 1
+                and failed[0].get("committed") is False
+                and "the gesture failed: RuntimeError" in out
+                and "hello-guard" not in out,
+                f"a failing gesture must write one uncommitted act and exit 2, rc={rc} acts={failed!r} out={out!r}",
             )
     finally:
         AppiumTransport = old_transport
@@ -2831,9 +2992,11 @@ def selftest() -> int:
     _selftest_measure()
     _selftest_type_transport()
     _selftest_text_flag()
+    _selftest_text_guards()
     print(
         "selftest: PASS (author_observe_act observe, act, session, breaker, finalize, type transport,"
-        " literal --text, secret-like --text, both --text and --text-env)"
+        " literal --text, secret-like --text, both --text and --text-env,"
+        " empty and credential-valued text, dash-leading text, failed gesture)"
     )
     return 0
 

@@ -158,7 +158,15 @@ test("path, field, and schema refusals spawn at most schema_check and an allowed
   const box = world();
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "aa-gate-out-"));
   try {
-    const cases: Array<{ name: string; prepare: () => { runDir: string; subjects: string; code: number } }> = [];
+    const standard = "# Only a git commit changes this file.\nbinaries/ios/WordPress.app\n";
+    const cases: Array<{
+      name: string;
+      body: Record<string, unknown>;
+      reason: RegExp;
+      run?: string;
+      code?: number;
+      allow?: string;
+    }> = [];
 
     const other = path.join(box.subjects, "binaries", "ios", "Other.app");
     fs.mkdirSync(other, { recursive: true });
@@ -168,59 +176,74 @@ test("path, field, and schema refusals spawn at most schema_check and an allowed
     fs.mkdirSync(escaped, { recursive: true });
     const link = path.join(box.subjects, "binaries", "ios", "linked.app");
     fs.symlinkSync(escaped, link);
-    fs.writeFileSync(box.allow, "# Only a git commit changes this file.\nbinaries/ios/WordPress.app\n");
 
     const outsideRun = path.join(outside, "run-out");
     fs.mkdirSync(outsideRun, { recursive: true });
     const outsideProse = path.join(outside, "prose.md");
     fs.writeFileSync(outsideProse, "outside\n");
 
-    function stage(name: string, body: Record<string, unknown>, run = box.run, code = 0): void {
-      cases.push({
-        name,
-        prepare: () => {
-          writeIntake(run, body);
-          return { runDir: run, subjects: box.subjects, code };
-        },
-      });
-    }
-
-    stage("app outside the prefix", intake({ appPath: other, prosePath: box.prose }));
-    stage("WordPress.app.evil", intake({ appPath: evil, prosePath: box.prose }));
-    cases.push({
-      name: "symlink escapes the root",
-      prepare: () => {
-        fs.writeFileSync(box.allow, "# Only a git commit changes this file.\nbinaries/ios/linked.app\n");
-        writeIntake(box.run, intake({ appPath: link, prosePath: box.prose }));
-        return { runDir: box.run, subjects: box.subjects, code: 0 };
+    const good = { appPath: box.app, prosePath: box.prose };
+    cases.push(
+      { name: "app outside the prefix", body: intake({ ...good, appPath: other }), reason: /^app_path is outside the allowlist$/ },
+      { name: "WordPress.app.evil", body: intake({ ...good, appPath: evil }), reason: /^app_path is outside the allowlist$/ },
+      {
+        name: "app symlink escapes the root",
+        body: intake({ ...good, appPath: link }),
+        reason: /^app_path is outside the subjects root$/,
+        allow: "binaries/ios/linked.app\n",
       },
-    });
-    cases.push({
-      name: "run folder outside the root",
-      prepare: () => {
-        writeIntake(outsideRun, intake({ appPath: box.app, prosePath: box.prose }));
-        return { runDir: outsideRun, subjects: box.subjects, code: 0 };
+      {
+        name: "run folder outside the root",
+        body: intake(good),
+        run: outsideRun,
+        reason: /^run folder is outside the subjects root$/,
       },
-    });
-    stage("prose outside the root", intake({ appPath: box.app, prosePath: outsideProse }));
-    stage("approved_by not hitl", intake({ appPath: box.app, prosePath: box.prose, approvedBy: "agent" }));
-    stage("provision pending", intake({ appPath: box.app, prosePath: box.prose, provision: "pending" }));
-    stage("platform android", intake({ appPath: box.app, prosePath: box.prose, platform: "android" }));
-    stage("stop_loss_usd 0", intake({ appPath: box.app, prosePath: box.prose, stopLoss: 0 }));
-    stage("invalid intake", intake({ appPath: box.app, prosePath: box.prose }), box.run, 2);
+      {
+        name: "prose outside the root",
+        body: intake({ ...good, prosePath: outsideProse }),
+        reason: /^test_source\.path is outside the subjects root$/,
+      },
+      { name: "approved_by not hitl", body: intake({ ...good, approvedBy: "agent" }), reason: /^approval\.approved_by is not hitl$/ },
+      { name: "provision pending", body: intake({ ...good, provision: "pending" }), reason: /^provision\.status is not ready$/ },
+      { name: "platform android", body: intake({ ...good, platform: "android" }), reason: /^target\.platform is not ios$/ },
+      { name: "stop_loss_usd 0", body: intake({ ...good, stopLoss: 0 }), reason: /^policies\.stop_loss_usd is not above 0$/ },
+      { name: "invalid intake", body: intake(good), code: 2, reason: /^schema_check refused intake \(exit 2\)$/ },
+      {
+        name: "absolute allowlist entry",
+        body: intake(good),
+        allow: `${box.app}\n`,
+        reason: /^allowlist entry is not a subjects-root-relative prefix: /,
+      },
+      {
+        name: "allowlist entry with ..",
+        body: intake(good),
+        allow: "binaries/../../outside\n",
+        reason: /^allowlist entry is not a subjects-root-relative prefix: /,
+      },
+      {
+        name: "allowlist prefix that resolves outside the root",
+        body: intake(good),
+        allow: "binaries/ios/linked.app\nbinaries/ios/WordPress.app\n",
+        reason: /^allowlist prefix binaries\/ios\/linked\.app resolves outside the subjects root$/,
+      },
+    );
 
     for (const item of cases) {
-      const prepared = item.prepare();
-      const seen = spy(prepared.code ?? 0);
+      // Each case writes its own allowlist, so no case inherits another case's file.
+      fs.writeFileSync(box.allow, item.allow ?? standard);
+      const runDir = item.run ?? box.run;
+      writeIntake(runDir, item.body);
+      const seen = spy(item.code ?? 0);
       const decision = await decide({
-        runDir: prepared.runDir,
-        subjectsRoot: prepared.subjects,
+        runDir,
+        subjectsRoot: box.subjects,
         allowlistPath: box.allow,
         pythonCmd: "python3 -B",
         helpersDir: "/helpers",
         execFile: seen.execFile,
       });
       assert.equal(decision.decision, "refuse", item.name);
+      assert.match(decision.reason, item.reason, item.name);
       assert.ok(seen.calls.length <= 1, item.name);
       if (seen.calls.length === 1) {
         assert.ok(seen.calls[0].args.some((arg) => arg.endsWith("schema_check.py")), item.name);
@@ -229,6 +252,7 @@ test("path, field, and schema refusals spawn at most schema_check and an allowed
     }
 
     const badPython = spy();
+    fs.writeFileSync(box.allow, standard);
     writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose }));
     const bad = await decide({
       runDir: box.run,
@@ -239,9 +263,10 @@ test("path, field, and schema refusals spawn at most schema_check and an allowed
       execFile: badPython.execFile,
     });
     assert.equal(bad.decision, "refuse");
+    assert.match(bad.reason, /shell metacharacter/);
     assert.equal(badPython.calls.length, 0);
 
-    fs.writeFileSync(box.allow, "# Only a git commit changes this file.\nbinaries/ios/WordPress.app\n");
+    fs.writeFileSync(box.allow, standard);
     writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose }));
     const allowed = spy(0);
     const yes = await decide({

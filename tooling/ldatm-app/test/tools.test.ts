@@ -36,6 +36,8 @@ function runDir(): string {
 }
 
 function flagValue(args: readonly string[], flag: string): string | undefined {
+  const joined = args.find((arg) => arg.startsWith(`${flag}=`));
+  if (joined !== undefined) return joined.slice(flag.length + 1);
   const index = args.indexOf(flag);
   return index === -1 ? undefined : args[index + 1];
 }
@@ -180,6 +182,25 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     assert.equal(args[args.indexOf("--completion-claim") + 1]?.startsWith("--") ?? true, true);
     assert.equal(args.includes("--write-claim"), false);
     assert.equal(args.filter((arg) => arg === "--run-dir").length, 1);
+    // Each act value is one argv item, so a value that starts with "-" cannot read as an option.
+    assert.equal(args.includes("--text=hello"), true);
+    assert.equal(args.includes("--text"), false);
+
+    const dashed = harness(run);
+    await callTool(
+      "act",
+      { step_index: 0, candidate_id: "-c1", rung: "id", gesture: "type", text: "--draft -10%", finished_query: "-x" },
+      dashed.ctx,
+    );
+    const dashedArgs = dashed.calls[0].args;
+    assert.equal(dashedArgs.includes("--candidate-id=-c1"), true);
+    assert.equal(dashedArgs.includes("--text=--draft -10%"), true);
+    assert.equal(dashedArgs.includes("--finished-query=-x"), true);
+
+    const keyed = harness(run);
+    await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS" }, keyed.ctx);
+    assert.equal(flagValue(keyed.calls[0].args, "--text-env"), "WP_ADMIN_PASS");
+    assert.equal(flagValue(keyed.calls[0].args, "--text"), undefined);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }
