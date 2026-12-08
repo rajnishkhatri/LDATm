@@ -1179,7 +1179,9 @@ def main(argv: list[str] | None = None) -> int:
     act.add_argument("--candidate-id", required=True)
     act.add_argument("--rung", required=True)
     act.add_argument("--gesture", action="append", required=True)
-    act.add_argument("--text-env", default=None)
+    text_source = act.add_mutually_exclusive_group()
+    text_source.add_argument("--text", default=None)
+    text_source.add_argument("--text-env", default=None)
     act.add_argument("--min-polls", type=int, default=None)
     act.add_argument("--deadline-s", type=float, default=None)
     act.add_argument("--vision-crop", default=None)
@@ -1214,6 +1216,7 @@ def main(argv: list[str] | None = None) -> int:
             candidate_id=args.candidate_id,
             authored_rung=args.rung,
             gesture=gestures[0] if len(gestures) == 1 else gestures,
+            text=args.text,
             text_env=args.text_env,
             min_polls=args.min_polls,
             deadline_s=args.deadline_s,
@@ -2557,6 +2560,158 @@ def _selftest_measure() -> None:
         )
 
 
+def _call_main(argv: list[str]) -> tuple[int, str]:
+    import io
+    from contextlib import redirect_stderr
+
+    err = io.StringIO()
+    with redirect_stderr(err):
+        try:
+            rc = main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 2
+    return rc, err.getvalue()
+
+
+def _selftest_text_flag() -> None:
+    """AC-AA10: literal --text, secret-like --text, and both flags together."""
+    literal = "hello-literal"
+    secret_text = "password=hunter2"
+
+    class _CliTransport:
+        created: list[_CliTransport] = []
+
+        def __init__(self, run_dir) -> None:
+            self.run_dir = run_dir
+            self.session_id = None
+            self.typed: list[str | None] = []
+            _CliTransport.created.append(self)
+
+        def answers(self, session_id: str) -> bool:
+            return False
+
+        def boot(self, caps: dict, script: str) -> str:
+            self.session_id = "cli-text-1"
+            return self.session_id
+
+        def fetch_source(self, session_id: str) -> str:
+            return STUDIO_FIXTURE_XML
+
+        def quit(self, session_id: str) -> None:
+            return None
+
+        def perform(self, kind: str, bounds: dict, text: str | None = None, locator=None) -> None:
+            self.typed.append(text)
+
+    global AppiumTransport
+    old_transport = AppiumTransport
+    AppiumTransport = _CliTransport
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            literal_run = root / "literal-text"
+            literal_run.mkdir()
+            _write_intake(literal_run)
+            rc_obs = run_observe(literal_run, 1, xml_text=STUDIO_FIXTURE_XML)
+            _expect(rc_obs == 0, f"literal --text setup observe failed rc={rc_obs}")
+            chosen = next(
+                row
+                for row in _lines(literal_run / "author-steps.jsonl")[-1]["candidates"]
+                if row["node_id"] == "floatingCreateButton"
+            )
+            _CliTransport.created.clear()
+            rc, _err = _call_main(
+                [
+                    "act",
+                    "--run-dir",
+                    str(literal_run),
+                    "--step-index",
+                    "1",
+                    "--candidate-id",
+                    chosen["candidate_id"],
+                    "--rung",
+                    "id",
+                    "--gesture",
+                    "type",
+                    "--text",
+                    literal,
+                    "--min-polls",
+                    "1",
+                    "--deadline-s",
+                    "5",
+                ]
+            )
+            blob = (literal_run / "author-steps.jsonl").read_text(encoding="utf-8")
+            act = [item for item in _lines(literal_run / "author-steps.jsonl") if item.get("phase") == "act"][-1]
+            _expect(
+                rc == 0 and act.get("text_input_redacted") == "[typed]" and literal not in blob,
+                f"literal --text must log [typed] and not the characters, rc={rc} act={act!r}",
+            )
+
+            secret_run = root / "secret-text"
+            secret_run.mkdir()
+            before = list(secret_run.iterdir())
+            rc, _err = _call_main(
+                [
+                    "act",
+                    "--run-dir",
+                    str(secret_run),
+                    "--step-index",
+                    "1",
+                    "--candidate-id",
+                    "c1",
+                    "--rung",
+                    "id",
+                    "--gesture",
+                    "type",
+                    "--text",
+                    secret_text,
+                ]
+            )
+            _expect(
+                rc == 2 and not (secret_run / "author-steps.jsonl").exists() and list(secret_run.iterdir()) == before,
+                f"secret-like --text must exit 2 and create no jsonl line, rc={rc}",
+            )
+
+            both = root / "both-flags"
+            both.mkdir()
+            _write_intake(both)
+            rc_obs = run_observe(both, 1, xml_text=STUDIO_FIXTURE_XML)
+            _expect(rc_obs == 0, f"both --text and --text-env setup observe failed rc={rc_obs}")
+            _CliTransport.created.clear()
+            rc, err = _call_main(
+                [
+                    "act",
+                    "--run-dir",
+                    str(both),
+                    "--step-index",
+                    "1",
+                    "--candidate-id",
+                    chosen["candidate_id"],
+                    "--rung",
+                    "id",
+                    "--gesture",
+                    "type",
+                    "--text",
+                    literal,
+                    "--text-env",
+                    "WP_ADMIN_PASS",
+                ]
+            )
+            acts = [item for item in _lines(both / "author-steps.jsonl") if item.get("phase") == "act"]
+            typed = [text for transport in _CliTransport.created for text in transport.typed]
+            _expect(
+                rc == 2
+                and acts == []
+                and typed == []
+                and "not allowed with argument" in err,
+                f"both --text and --text-env must exit 2 and type nothing, rc={rc} err={err!r} acts={acts!r}",
+            )
+    finally:
+        AppiumTransport = old_transport
+
+
 def selftest() -> int:
     table = candidate_table(STUDIO_FIXTURE_XML)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2675,7 +2830,11 @@ def selftest() -> int:
     _selftest_finalize()
     _selftest_measure()
     _selftest_type_transport()
-    print("selftest: PASS (author_observe_act observe, act, session, breaker, finalize, type transport)")
+    _selftest_text_flag()
+    print(
+        "selftest: PASS (author_observe_act observe, act, session, breaker, finalize, type transport,"
+        " literal --text, secret-like --text, both --text and --text-env)"
+    )
     return 0
 
 

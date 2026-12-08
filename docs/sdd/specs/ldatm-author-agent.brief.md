@@ -7,9 +7,9 @@ tags: [agent-brief, cas, agent-sdk, ldatm, author]
 
 # Agent brief: ldatm-author-agent
 
-**Status:** Draft (cas-frame). **Owner:** the workspace owner. **Date:** 2026-12-07.
-**Spec draft:** [`ldatm-author-agent.spec.md`](ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07).
-**Target app:** new app (TypeScript, `@anthropic-ai/claude-agent-sdk`; app root not chosen yet, `.cas/binding.toml` `app_roots = "<none>"`). **Installed SDK:** not installed yet.
+**Status:** Draft (cas-frame), kept as framing. **Owner:** the workspace owner. **Date:** 2026-12-07. Since 2026-12-08 the SPEC-OK spec and the TASKS-OK [task list](../plans/ldatm-author-agent.tasks.md) are the law. Where this brief differs, for example in its open risks on `--text`, the arm label, the allowlist or the DR-AA1 threshold, the spec's `CQ-AA1`..`CQ-AA13` decide. This brief remains the seed-task book for Wave 5.
+**Spec:** [`ldatm-author-agent.spec.md`](ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07).
+**Target app:** new app (TypeScript, `@anthropic-ai/claude-agent-sdk`; app root `tooling/ldatm-app/`, chosen by ADR 0021, Accepted 2026-12-08; `.cas/binding.toml` `app_roots` is set at task AA44). **Installed SDK:** not installed yet.
 
 **Source of the decision:** the Stage-1 gate in [the port brainstorm](../../research/mobile-test-automation-ldatm-agent-sdk-port-brainstorm.md) §9 (picks A1 D2, B1, C1, U1; language settled as TypeScript on 2026-12-07).
 

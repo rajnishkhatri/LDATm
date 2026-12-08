@@ -26,7 +26,7 @@ Binding constitution is `.cursor/rules/architecture-principles.mdc`. This worksp
 | P1 | Refresh the SDK docs mirror into `docs/reference/claude-agent-sdk/` using the `cas-lifecycle` `FIRST_RUN.md` procedure (scratch download, `source:` and `retrieved:` frontmatter, bodies byte-identical), then set `sdk_docs_mirror` | Claude proposes; the owner confirms the binding value | `cas-build` must ground every option name. The plan's caps, tool removal, deny-by-default and abort behaviors all rest on SDK facts nobody has checked yet. |
 | P2 | ADR 0021 moves from Proposed to Accepted, or is changed until it can be. **Done 2026-12-08** (AA03). | the owner | A new app, a new dependency and the ADR 0001 scope question are ask-first. |
 | P3 | `check_gate` is green on a clean tree | whoever runs the baseline | Today it exits 2 on `okf-curator/scripts/__pycache__/_binding.cpython-312.pyc`, a drift another session left. Stage 4 needs a green baseline. |
-| P4 | An API key and the account it bills are confirmed for the live phase only | the owner | Brainstorm P5. The no-key phases need no key. |
+| P4 | An API key and the account it bills are confirmed for the runs that call the model: the Wave 4b fixture gates and the live phase | the owner | Brainstorm P5. The no-key phases need no key. |
 
 ---
 

@@ -4,7 +4,7 @@
 
 Governance: OSS / synthetic subjects in `~/Documents/LDATm-subjects/` only. No ADR 0018 spike, no APP-1 / bank data. Every OSS number is **indicative — never ADR 0018 gate-2 evidence**. Do not print `.env`, credential values or the API key, and never put a secret on argv. Do not write run artifacts, page source, transcripts, `agent-session.json` or captures into this Git repository. `tooling/ldatm-authoring-skill/` stays byte-frozen. Never approve a Glance on the human's behalf.
 
-`HEAD` before the acceptance commit: `4f62629`. Commit `71a5963` landed the spec, brief, plan, tasks, this handoff, ADR 0021 (then Proposed), the port brainstorm, the `cas-*` skills, `.cas/binding.toml`, and the D0 typing change in `author_observe_act.py`. The owner accepted ADR 0021 on 2026-12-08. That acceptance, ADR 0001's scope note, the index and log, and the plan and task status lines are in the commit that follows `4f62629`.
+`HEAD` before the acceptance commit: `4f62629`. Commit `71a5963` landed the spec, brief, plan, tasks, this handoff, ADR 0021 (then Proposed), the port brainstorm, the `cas-*` skills, `.cas/binding.toml`, and the D0 typing change in `author_observe_act.py`. The owner accepted ADR 0021 on 2026-12-08. That acceptance, ADR 0001's scope note, the index and log, and the plan and task status lines are in `203a679`.
 
 ## Read first, in this order
 
@@ -34,15 +34,33 @@ Governance: OSS / synthetic subjects in `~/Documents/LDATm-subjects/` only. No A
 | AA10, then AA11 | AA01 | agent. Serial: both touch the helper or the skill. No ADR needed. |
 | AA02 | nothing | agent proposes the mirror; **owner confirms** the `sdk_docs_mirror` value |
 | AA03 | — | **done 2026-12-08** (owner accepted ADR 0021) |
-| AA04 | — | **owner** confirms the API key and the account it bills (Wave 4b and Wave 5 only) |
+| AA04 | — | **owner** confirms the API key and the account it bills, for every run that calls the model (Wave 4b gates and Wave 5) |
 | AA20–AA28 (Wave 2) | AA03 (done) | agent. Unblocked. May run beside Wave 1; different files. |
 | AA40–AA44 (Wave 3) | AA02 (AA03 done) | agent, with **owner** approval of the AA43 permission table and the AA44 binding values |
 | AA90 | AA11, AA28, AA43, AA44 | agent. The repo gate; no device. |
 | AA85, AA86 | AA90 | agent. AA86 writes only in `~/Documents/LDATm-subjects/measurers/`. |
 | AA91–AA98, AA99 | AA85, AA86, AA04 | **owner asks** for each run. The owner makes each fixture run folder and byte-copies its `intake.json`. Each run can bill up to $24. |
-| AA60–AA62, AA70 (Wave 5) | AA90, AA04 | **owner asks.** Boots the one simulator; one run at a time. |
+| AA60, AA61 (Wave 5) | AA90, AA04 | **owner asks.** Boots the one simulator; one run at a time. |
+| AA62 (Wave 5) | AA11, AA28 | **owner asks.** The eval-pin edit in the subjects workspace; no key and no simulator. |
+| AA70 (Wave 5) | AA61, AA62, AA86, AA04 | **owner asks.** The arm-C pilot; boots the simulator and bills. |
 
-**A first session can do:** AA01 → AA10 → AA11, with Wave 2 (AA20–AA28) beside it, since ADR 0021 is Accepted. Then AA02's proposal, and stop for the owner's AA02 confirmation before Wave 3.
+**The first session goes through AA90 (owner, 2026-12-08).** See "Owner answers" below. It stops at AA43 for the permission table and at AA90 for review.
+
+## Owner answers to the first implementation session (2026-12-08)
+
+The first implementation session asked nine questions before writing code. Some of them read the handoff as committed in `71a5963`, before the acceptance commit `203a679`. The owner's answers are below. A session may quote this section as the owner's confirmation where a task asks for one.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Where does the first session stop? | **Through AA90.** AA01 → AA10 → AA11 runs serially, with Wave 2 (AA20–AA28) beside it in the same checkout. Then AA02, then Wave 3 (AA40–AA44), stopping at AA43 for the owner. Then AA90, and stop for review. No AA85, no AA86, no Wave 4b gate and no Wave 5 task. |
+| 2 | The AA02 value | **Pre-confirmed:** `sdk_docs_mirror = "docs/reference/claude-agent-sdk"`. Write it only once each page body equals its downloaded copy, and both `cas_check.mjs` and `cas_ap_check.mjs` exit `0` or their STALE lines are listed in the session. |
+| 3 | What AA04 covers | **Every run that calls the model:** the Wave 4b gates (AA91–AA98) and Wave 5. The task row and plan P4 now say so. It is not needed in the first session. |
+| 4 | Worktrees, and committing first | **One branch, no second worktree,** as the board says. Nothing needs committing first: `203a679` holds the spec, brief, plan, tasks, ADR 0021 (Accepted) and this handoff. Commit only when the owner asks. |
+| 5 | How far "implement" goes | Through AA90 (answer 1). DR-AA1, DR-AA2 and DR-AA3 are not merge gates. AA85, AA86, the Wave 4b gates and Wave 5 wait for the owner. |
+| 6 | AA62's dependencies | **The task row stands:** AA11, AA28 and the owner asking. AA62 edits the eval pin in the subjects workspace and needs no key or simulator. The "who unblocks what" table now matches. |
+| 7 | AA43 and AA44 approvals | **AA43 stops** for the owner to approve the permission table, quoted in the session. **AA44 is pre-confirmed:** `app_roots = "tooling/ldatm-app"`, `typecheck_cmd = "npm --prefix tooling/ldatm-app run typecheck"`, `eval_test_cmd = "npm --prefix tooling/ldatm-app test"`. Write them only once both commands exit `0` from the repository root. The brief now names the app root. |
+| 8 | Law versus the brief | **The SPEC-OK spec and the TASKS-OK board are the law.** The brief is framing and the Wave 5 seed-task book, and its status line now says so. |
+| 9 | Other dirty files | **None at `203a679`:** the working tree was clean. The rule stands: touch no file outside the board's tasks. |
 
 ## Skills to load (CLAUDE.md rule: load before reading files or running commands)
 
@@ -70,7 +88,7 @@ The line numbers in the tasks' grounding table were read before commit `71a5963`
 9. Node is `v22.14.0` and npm `10.9.2`. `engines.node` is `>=22.14 <23`.
 10. Every SDK option name stays unverified until the AA02 mirror exists, with a `mirror:<page>.md#<slug>` citation in a code comment.
 
-## Working tree (uncommitted, 2026-12-08)
+## Commit state (2026-12-08)
 
 | What | State | Note |
 |---|---|---|
@@ -114,4 +132,4 @@ npm --prefix tooling/ldatm-app test
 
 ## Fresh session start
 
-Open `docs/sdd/plans/ldatm-author-agent-implement.handoff.md`, then run `/sdd-implement` on `docs/sdd/plans/ldatm-author-agent.tasks.md`. Do AA01, AA10 and AA11, each to its pass/fail cell, and Wave 2 if time allows, and report what waits on AA02 and AA04.
+Open `docs/sdd/plans/ldatm-author-agent-implement.handoff.md`, then run `/sdd-implement` on `docs/sdd/plans/ldatm-author-agent.tasks.md`. Work the board through AA90 as "Owner answers" says, each task to its pass/fail cell. Stop at AA43 for the permission table, and at AA90 for review.

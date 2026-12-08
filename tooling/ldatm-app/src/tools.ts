@@ -1,0 +1,223 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { argvPrefix } from "./binding.js";
+import { writePlan, type PlanIntake, RUNGS } from "./plan-schema.js";
+
+export type ExecFileFn = (
+  file: string,
+  args: readonly string[],
+  options: { shell: false },
+) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+export interface ToolIntake extends PlanIntake {
+  target?: { login_profile?: string | null };
+  credentials?: { keys_present?: string[] };
+}
+
+export interface ToolContext {
+  runDir: string;
+  helpersDir: string;
+  pythonCmd: string;
+  appiumPython: string;
+  modelId: string;
+  intake: ToolIntake;
+  execFile: ExecFileFn;
+}
+
+export interface ToolResult {
+  exit_code: number;
+  stdout: string;
+  record?: unknown;
+  error?: string;
+}
+
+export const TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize"] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
+
+export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
+  observe:
+    "Read the current screen for one step_index (integer >= 0). The result is the candidate table from that observe. Commit a candidate_id whose state at strongest_unique is unique.",
+  act:
+    "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
+  write_plan:
+    "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
+  stamp: "Stamp the plan into the replay script. Pass no fields.",
+  lint: "Lint the stamped plan. Pass no fields.",
+  finalize: "Finish the run and write the measurement clocks. Pass no fields.",
+};
+
+const GESTURES = ["tap", "type", "scroll"] as const;
+const STDOUT_LIMIT = 64 * 1024;
+
+const ACT_VALUES: Array<[string, string]> = [
+  ["step_index", "--step-index"],
+  ["candidate_id", "--candidate-id"],
+  ["rung", "--rung"],
+  ["gesture", "--gesture"],
+  ["text", "--text"],
+  ["text_env", "--text-env"],
+  ["finished_query", "--finished-query"],
+  ["in_progress_query", "--in-progress-query"],
+  ["expected_count", "--expected-count"],
+  ["end_state_block_query", "--end-state-block-query"],
+  ["server_check", "--server-check"],
+];
+
+const ACT_BOOLS = ["completion_claim", "write_claim"] as const;
+const ACT_KEYS = new Set<string>([...ACT_VALUES.map(([key]) => key), ...ACT_BOOLS]);
+
+export async function callTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  if (!isRecord(input)) return refused(`${name} refused: input is not an object`);
+  if (name === "observe") return observe(input, ctx);
+  if (name === "act") return act(input, ctx);
+  if (name === "write_plan") return plan(input, ctx);
+  if (name === "stamp") return empty("stamp", "author_stamp.py", "python", input, ctx, profileFlag(ctx));
+  if (name === "lint") return empty("lint", "author_stamp.py", "python", input, ctx, []);
+  if (name === "finalize") {
+    return empty("finalize", "author_observe_act.py", "appium", input, ctx, ["--agent", "ldatm-app", "--model", ctx.modelId]);
+  }
+  return refused(`${name} refused: not one of the six tools`);
+}
+
+async function observe(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const extra = Object.keys(input).filter((key) => key !== "step_index");
+  if (extra.length > 0) return refused(`observe refused: field ${extra[0]} is not allowed`);
+  if (!Number.isInteger(input.step_index) || (input.step_index as number) < 0) {
+    return refused("observe refused: step_index must be an integer >= 0");
+  }
+  return runLogged("author_observe_act.py", "appium", ["observe", "--run-dir", ctx.runDir, "--step-index", String(input.step_index)], ctx);
+}
+
+async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const extra = Object.keys(input).filter((key) => !ACT_KEYS.has(key));
+  if (extra.length > 0) return refused(`act refused: field ${extra[0]} is not allowed`);
+  if ("text" in input && "text_env" in input) {
+    return refused("act refused: both text and text_env were set; pass only one");
+  }
+  if (!Number.isInteger(input.step_index) || (input.step_index as number) < 0) {
+    return refused("act refused: step_index must be an integer >= 0");
+  }
+  if (typeof input.candidate_id !== "string" || input.candidate_id === "") {
+    return refused("act refused: candidate_id is required");
+  }
+  if (typeof input.rung !== "string" || !RUNGS.includes(input.rung as (typeof RUNGS)[number])) {
+    return refused("act refused: rung is not one of the five rungs");
+  }
+  if (typeof input.gesture !== "string" || !GESTURES.includes(input.gesture as (typeof GESTURES)[number])) {
+    return refused("act refused: exactly one gesture (tap, type, or scroll) is required");
+  }
+  if ("text_env" in input) {
+    if (typeof input.text_env !== "string" || input.text_env === "") {
+      return refused("act refused: text_env must be a key name");
+    }
+    const keys = ctx.intake.credentials?.keys_present ?? [];
+    if (!keys.includes(input.text_env)) {
+      return refused(`act refused: text_env ${input.text_env} is not in credentials.keys_present; no helper was spawned`);
+    }
+  }
+  const flags: string[] = [];
+  for (const [key, flag] of ACT_VALUES) {
+    if (!(key in input)) continue;
+    const value = input[key];
+    if (typeof value === "string" || typeof value === "number") flags.push(flag, String(value));
+  }
+  for (const key of ACT_BOOLS) {
+    if (!(key in input)) continue;
+    if (input[key] === true) flags.push(key === "completion_claim" ? "--completion-claim" : "--write-claim");
+    else if (input[key] !== false) return refused(`act refused: ${key} must be boolean`);
+  }
+  return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx);
+}
+
+async function plan(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  try {
+    writePlan(ctx.runDir, input, ctx.intake);
+  } catch (err) {
+    return refused(err instanceof Error ? err.message : "write_plan refused");
+  }
+  return { exit_code: 0, stdout: "" };
+}
+
+async function empty(
+  name: string,
+  script: string,
+  python: "python" | "appium",
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+  flags: string[],
+): Promise<ToolResult> {
+  if (Object.keys(input).length > 0) return refused(`${name} refused: it takes no fields`);
+  const ran = await spawn(script, python, [name, "--run-dir", ctx.runDir, ...flags], ctx);
+  return { exit_code: ran.code, stdout: capStdout(ran.stdout) };
+}
+
+function profileFlag(ctx: ToolContext): string[] {
+  const profile = ctx.intake.target?.login_profile;
+  if (typeof profile === "string" && profile !== "") return ["--profile", profile];
+  return [];
+}
+
+async function runLogged(script: string, python: "python" | "appium", args: string[], ctx: ToolContext): Promise<ToolResult> {
+  const file = path.join(ctx.runDir, "author-steps.jsonl");
+  const before = jsonlLines(file).length;
+  const ran = await spawn(script, python, args, ctx);
+  const stdout = capStdout(ran.stdout);
+  const lines = jsonlLines(file);
+  if (lines.length === before) return { exit_code: ran.code, stdout };
+  if (lines.length !== before + 1) {
+    return {
+      exit_code: ran.code === 0 ? 2 : ran.code,
+      stdout,
+      error: `expected one appended author-steps.jsonl line and found ${lines.length - before}; no line was guessed`,
+    };
+  }
+  const line = lines[lines.length - 1] ?? "";
+  if (Buffer.byteLength(line) > STDOUT_LIMIT) {
+    return {
+      exit_code: 2,
+      stdout,
+      error: `author-steps.jsonl line is ${Buffer.byteLength(line)} bytes, over the 64 KiB limit; the line was not returned and was not cut`,
+    };
+  }
+  try {
+    return { exit_code: ran.code, stdout, record: JSON.parse(line) as unknown };
+  } catch (err) {
+    return {
+      exit_code: 2,
+      stdout,
+      error: `appended author-steps.jsonl line is not JSON (${err instanceof Error ? err.message : "parse failed"})`,
+    };
+  }
+}
+
+async function spawn(
+  scriptName: string,
+  which: "python" | "appium",
+  args: string[],
+  ctx: ToolContext,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const prefix = argvPrefix(which === "appium" ? ctx.appiumPython : ctx.pythonCmd);
+  return ctx.execFile(prefix[0], [...prefix.slice(1), path.join(ctx.helpersDir, scriptName), ...args], { shell: false });
+}
+
+function jsonlLines(file: string): string[] {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.length > 0);
+}
+
+function capStdout(stdout: string): string {
+  const bytes = Buffer.from(stdout);
+  if (bytes.length <= STDOUT_LIMIT) return stdout;
+  return bytes.subarray(0, STDOUT_LIMIT).toString("utf8");
+}
+
+function refused(error: string): ToolResult {
+  return { exit_code: 2, stdout: "", error };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

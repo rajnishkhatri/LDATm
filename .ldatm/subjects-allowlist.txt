@@ -1,0 +1,2 @@
+# Only a git commit changes this file.
+binaries/ios/WordPress.app

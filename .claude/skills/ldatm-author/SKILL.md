@@ -57,6 +57,7 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
 2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll`.
    One gesture. A typed secret is `--text-env KEY`, read from
    `credentials.env_path` inside the process. Never put the secret on argv.
+   Non-secret text uses `act --text`; a secret uses `--text-env` with a key name, never the value.
    The jsonl stores `text_input_redacted` `[typed]`.
 3. When the prose step completes an operation, set `completion_claim` and name
    the finished-state pair from that observe: `--finished-query` is a unique

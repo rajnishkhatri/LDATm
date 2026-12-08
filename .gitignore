@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 .pytest_cache/
 pipeline/
+tooling/ldatm-app/node_modules/
+tooling/ldatm-app/dist/
