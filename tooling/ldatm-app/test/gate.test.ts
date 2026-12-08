@@ -289,3 +289,89 @@ test("path, field, and schema refusals spawn at most schema_check and an allowed
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("a fixture path outside runs, a folder, a missing file, or an escaping symlink refuses", async () => {
+  const box = world();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "aa-gate-fix-"));
+  try {
+    writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose }));
+    const outsideFile = path.join(box.subjects, "prose", "screen.xml");
+    fs.writeFileSync(outsideFile, "<hierarchy/>\n");
+    const folder = path.join(box.subjects, "runs", "not-a-file");
+    fs.mkdirSync(folder);
+    const missing = path.join(box.subjects, "runs", "missing.xml");
+    const escaped = path.join(outside, "escaped.xml");
+    fs.writeFileSync(escaped, "<hierarchy/>\n");
+    const link = path.join(box.subjects, "runs", "escape.xml");
+    fs.symlinkSync(escaped, link);
+    const good = path.join(box.subjects, "runs", "good.xml");
+    fs.writeFileSync(good, "<hierarchy/>\n");
+    const stayed = path.join(box.subjects, "runs", "stayed.xml");
+    fs.writeFileSync(stayed, "<hierarchy/>\n");
+    const inner = path.join(box.subjects, "runs", "inner.xml");
+    fs.symlinkSync(stayed, inner);
+
+    const cases: Array<{ name: string; fixtureSource: string; reason: RegExp }> = [
+      {
+        name: "outside runs",
+        fixtureSource: outsideFile,
+        reason: /^fixture source is not a file inside the subjects root runs directory$/,
+      },
+      { name: "folder", fixtureSource: folder, reason: /^fixture source is not a file$/ },
+      { name: "missing file", fixtureSource: missing, reason: /^fixture source is missing$/ },
+      {
+        name: "symlink escapes",
+        fixtureSource: link,
+        reason: /^fixture source is not a file inside the subjects root runs directory$/,
+      },
+    ];
+    for (const item of cases) {
+      const seen = spy();
+      const decision = await decide({
+        runDir: box.run,
+        subjectsRoot: box.subjects,
+        allowlistPath: box.allow,
+        pythonCmd: "python3 -B",
+        helpersDir: "/helpers",
+        execFile: seen.execFile,
+        fixtureSource: item.fixtureSource,
+      });
+      assert.equal(decision.decision, "refuse", item.name);
+      assert.match(decision.reason, item.reason, item.name);
+      assert.equal(
+        seen.calls.some((call) => call.args.some((arg) => arg.endsWith("author_observe_act.py"))),
+        false,
+        item.name,
+      );
+    }
+
+    const allowed = spy();
+    const yes = await decide({
+      runDir: box.run,
+      subjectsRoot: box.subjects,
+      allowlistPath: box.allow,
+      pythonCmd: "python3 -B",
+      helpersDir: "/helpers",
+      execFile: allowed.execFile,
+      fixtureSource: good,
+    });
+    assert.equal(yes.decision, "allow");
+    if (yes.decision === "allow") assert.equal(yes.fixtureSource, fs.realpathSync(good));
+
+    const linked = spy();
+    const kept = await decide({
+      runDir: box.run,
+      subjectsRoot: box.subjects,
+      allowlistPath: box.allow,
+      pythonCmd: "python3 -B",
+      helpersDir: "/helpers",
+      execFile: linked.execFile,
+      fixtureSource: inner,
+    });
+    assert.equal(kept.decision, "allow");
+    if (kept.decision === "allow") assert.equal(kept.fixtureSource, fs.realpathSync(stayed));
+  } finally {
+    fs.rmSync(box.root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

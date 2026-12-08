@@ -7,6 +7,13 @@ export interface SessionToolCall {
   input?: unknown;
 }
 
+export interface FixtureActRecord {
+  step_index: number;
+  candidate_id: string;
+  rung: string;
+  gesture: string;
+}
+
 export interface SessionRecordInput {
   session_id: string;
   model_id: string;
@@ -14,6 +21,8 @@ export interface SessionRecordInput {
   spend_usd: number;
   ended_by: string;
   tool_calls: SessionToolCall[];
+  /** Present only for a fixture run. Each row is the four act fields. */
+  fixture_acts?: ReadonlyArray<FixtureActRecord>;
 }
 
 /** Write agent-session.json. Tool inputs and stdout are dropped, so a secret in an input is not stored. */
@@ -21,14 +30,36 @@ export function writeSessionRecord(runDir: string, input: SessionRecordInput): v
   if (typeof input.spend_usd !== "number" || Number.isNaN(input.spend_usd)) {
     throw new Error("spend_usd is not a number; agent-session.json was not written");
   }
-  const body = {
+  const body: Record<string, unknown> = {
     session_id: input.session_id,
     model_id: input.model_id,
     turn_count: input.turn_count,
     spend_usd: input.spend_usd,
-    spend_label: "estimate" as const,
+    spend_label: "estimate",
     ended_by: input.ended_by,
     tool_calls: input.tool_calls.map((call) => ({ name: call.name, exit_code: call.exit_code })),
   };
+  if (input.fixture_acts !== undefined) body.fixture_acts = input.fixture_acts.map(copyFixtureAct);
   fs.writeFileSync(path.join(runDir, "agent-session.json"), `${JSON.stringify(body)}\n`);
+}
+
+function copyFixtureAct(row: FixtureActRecord): FixtureActRecord {
+  if (!Number.isInteger(row.step_index) || row.step_index < 0) {
+    throw new Error("fixture_acts step_index is not an integer >= 0; agent-session.json was not written");
+  }
+  if (typeof row.candidate_id !== "string" || row.candidate_id === "") {
+    throw new Error("fixture_acts candidate_id is empty; agent-session.json was not written");
+  }
+  if (typeof row.rung !== "string" || row.rung === "") {
+    throw new Error("fixture_acts rung is empty; agent-session.json was not written");
+  }
+  if (typeof row.gesture !== "string" || row.gesture === "") {
+    throw new Error("fixture_acts gesture is empty; agent-session.json was not written");
+  }
+  return {
+    step_index: row.step_index,
+    candidate_id: row.candidate_id,
+    rung: row.rung,
+    gesture: row.gesture,
+  };
 }

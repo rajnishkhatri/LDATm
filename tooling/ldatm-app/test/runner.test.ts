@@ -170,10 +170,15 @@ function session(run: string): SessionRecord {
   return JSON.parse(fs.readFileSync(path.join(run, "agent-session.json"), "utf8")) as SessionRecord;
 }
 
-async function run(box: World, ports: RunPorts): Promise<number> {
+async function run(box: World, ports: RunPorts, fixtureSource?: string): Promise<number> {
   const logs: string[] = [];
   const code = await runAuthor(
-    { runDir: box.run, subjectsRoot: box.subjects, model: "model-m" },
+    {
+      runDir: box.run,
+      subjectsRoot: box.subjects,
+      model: "model-m",
+      ...(fixtureSource !== undefined ? { fixtureSource } : {}),
+    },
     { timer: handTimer().timer, log: (line) => logs.push(line), ...ports },
   );
   // AC-AA5.1: intake.json stays byte-identical on every ending.
@@ -198,6 +203,10 @@ test("parseArgs takes run-dir, subjects-root and model", () => {
     subjectsRoot: "/s",
     model: "m",
   });
+  assert.deepEqual(
+    parseAuthorArgs(["--run-dir", "/r", "--subjects-root", "/s", "--model", "m", "--fixture-source", "/f"]),
+    { runDir: "/r", subjectsRoot: "/s", model: "m", fixtureSource: "/f" },
+  );
 });
 
 test("a refused gate exits 2 with no query, at most one schema_check, and the reason logged", async () => {
@@ -539,6 +548,79 @@ test("a meta that cannot be rewritten after the loop exits 1 and still writes th
     assert.equal(session(box.run).ended_by, "max_turns");
     assert.equal(session(box.run).spend_usd, 3);
     assert.match(logs.join("\n"), /author-meta\.json was not updated/);
+  });
+});
+
+test("a fixture path outside runs refuses with zero model calls", async () => {
+  await inWorld(async (box) => {
+    const outside = path.join(box.subjects, "prose", "screen.xml");
+    fs.writeFileSync(outside, "<hierarchy/>\n");
+    const helper = helpers();
+    const fake = scripted(async function* () {
+      yield result("success");
+    });
+    const logs: string[] = [];
+    const code = await run(
+      box,
+      { execFile: helper.execFile, query: fake.query, log: (line) => logs.push(line) },
+      outside,
+    );
+    assert.equal(code, 2);
+    assert.equal(fake.seen.length, 0);
+    assert.equal(helper.spawned.length, 0);
+    assert.equal(fs.existsSync(path.join(box.run, "agent-session.json")), false);
+    assert.match(logs.join("\n"), /refused before any model call: fixture source/);
+  });
+});
+
+test("a fixture stream exits 3 with one fixture_acts row and no author-session.json", async () => {
+  await inWorld(async (box) => {
+    const fixture = path.join(box.subjects, "runs", "screen.xml");
+    fs.writeFileSync(fixture, "<hierarchy/>\n");
+    const helper = helpers();
+    const observeArgs: string[][] = [];
+    const execFile: ExecFileFn = async (file, args, options) => {
+      if (args.includes("observe")) observeArgs.push([...args]);
+      if (args.includes("act")) fs.writeFileSync(path.join(box.run, "author-session.json"), "{}\n");
+      return helper.execFile(file, args, options);
+    };
+    const fake = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-fix" };
+      assert.equal((await call("observe", { step_index: 0 })).isError, false);
+      const acted = await call("act", { ...ACT, text: "hello" });
+      assert.equal(acted.isError, true);
+      assert.match(acted.text, /recorded screen and no device/);
+      yield result("success", { session_id: "sess-fix", num_turns: 2, total_cost_usd: 0.1 });
+    });
+    const code = await run(box, { execFile, query: fake.query }, fixture);
+    assert.equal(code, 3);
+    assert.equal(session(box.run).ended_by, "ended_without_finalize");
+    assert.equal(meta(box.run).failure_reason, "no_progress: loop ended without finalize");
+    assert.equal(fs.existsSync(path.join(box.run, "author-session.json")), false);
+    assert.deepEqual(
+      helper.spawned.map((item) => item.sub),
+      ["observe"],
+    );
+    assert.equal(observeArgs.length, 1);
+    assert.equal(observeArgs[0]?.filter((arg) => arg === "--xml").length, 1);
+    const xmlAt = observeArgs[0]?.indexOf("--xml") ?? -1;
+    assert.equal(observeArgs[0]?.[xmlAt + 1], fs.realpathSync(fixture));
+    const raw = fs.readFileSync(path.join(box.run, "agent-session.json"), "utf8");
+    const body = JSON.parse(raw) as { fixture_acts?: Array<Record<string, unknown>> };
+    assert.deepEqual(body.fixture_acts, [{ step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap" }]);
+    assert.equal(raw.includes("hello"), false);
+  });
+});
+
+test("a non-fixture run has no fixture_acts key", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield result("success");
+    });
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+    assert.equal(code, 3);
+    const body = JSON.parse(fs.readFileSync(path.join(box.run, "agent-session.json"), "utf8")) as Record<string, unknown>;
+    assert.equal(Object.hasOwn(body, "fixture_acts"), false);
   });
 });
 

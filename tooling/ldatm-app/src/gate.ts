@@ -16,9 +16,13 @@ export interface GateInput {
   pythonCmd: string;
   helpersDir: string;
   execFile: ExecFileFn;
+  /** Operator path for AC-AA11. Absent on a live run. */
+  fixtureSource?: string;
 }
 
-export type GateDecision = { decision: "allow"; reason: "" } | { decision: "refuse"; reason: string };
+export type GateDecision =
+  | { decision: "allow"; reason: ""; fixtureSource?: string }
+  | { decision: "refuse"; reason: string };
 
 /** AC-AA1. Refuse before any model call. This function does not call a tool handler. */
 export async function decide(input: GateInput): Promise<GateDecision> {
@@ -100,7 +104,10 @@ export async function decide(input: GateInput): Promise<GateDecision> {
     if (isInside(joined.path, app.path)) underPrefix = true;
   }
   if (!underPrefix) return { decision: "refuse", reason: "app_path is outside the allowlist" };
-  return { decision: "allow", reason: "" };
+  if (input.fixtureSource === undefined) return { decision: "allow", reason: "" };
+  const fixture = fixtureFile(subjects.path, input.fixtureSource);
+  if ("error" in fixture) return { decision: "refuse", reason: fixture.error };
+  return { decision: "allow", reason: "", fixtureSource: fixture.path };
 }
 
 function readAllowlist(filePath: string): { entries: string[] } | { error: string } {
@@ -136,6 +143,30 @@ function fieldRefusal(intake: unknown): string | null {
   const source = isRecord(intake.test_source) ? intake.test_source : {};
   if (typeof source.path !== "string" || source.path === "") return "test_source.path is missing";
   return null;
+}
+
+/** AC-AA11.1. The resolved path must be a file under `<subjects root>/runs/`. A symlink is followed. */
+function fixtureFile(subjectsReal: string, fixtureSource: string): { path: string } | { error: string } {
+  let real: string;
+  try {
+    real = fs.realpathSync(fixtureSource);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { error: "fixture source is missing" };
+    return { error: `fixture source: ${err instanceof Error ? err.message : "realpath failed"}` };
+  }
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(real);
+  } catch (err) {
+    return { error: `fixture source: ${err instanceof Error ? err.message : "stat failed"}` };
+  }
+  if (!stat.isFile()) return { error: "fixture source is not a file" };
+  const rel = path.relative(subjectsReal, real);
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || !rel.startsWith(`runs${path.sep}`)) {
+    return { error: "fixture source is not a file inside the subjects root runs directory" };
+  }
+  return { path: real };
 }
 
 function resolved(filePath: string): { path: string } | { error: string } {

@@ -25,6 +25,16 @@ export interface ToolContext {
   intake: ToolIntake;
   execFile: ExecFileFn;
   signal?: AbortSignal;
+  /** Resolved fixture page source. Absent on a live run. */
+  fixtureSource?: string;
+}
+
+/** The four fields a fixture act may record. Never text, and never a key name. */
+export interface FixtureAct {
+  step_index: number;
+  candidate_id: string;
+  rung: string;
+  gesture: string;
 }
 
 export interface ToolResult {
@@ -32,6 +42,7 @@ export interface ToolResult {
   stdout: string;
   record?: unknown;
   error?: string;
+  fixtureAct?: FixtureAct;
 }
 
 export const TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize"] as const;
@@ -88,7 +99,10 @@ async function observe(input: Record<string, unknown>, ctx: ToolContext): Promis
   if (!Number.isInteger(input.step_index) || (input.step_index as number) < 0) {
     return refused("observe refused: step_index must be an integer >= 0");
   }
-  return runLogged("author_observe_act.py", "appium", ["observe", "--run-dir", ctx.runDir, "--step-index", String(input.step_index)], ctx);
+  const args = ["observe", "--run-dir", ctx.runDir, "--step-index", String(input.step_index)];
+  // The handler adds --xml. A model-sent xml is already refused above (AC-AA11.2).
+  if (ctx.fixtureSource !== undefined) args.push("--xml", ctx.fixtureSource);
+  return runLogged("author_observe_act.py", "appium", args, ctx);
 }
 
 async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
@@ -131,6 +145,15 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     if (!(key in input)) continue;
     if (input[key] === true) flags.push(key === "completion_claim" ? "--completion-claim" : "--write-claim");
     else if (input[key] !== false) return refused(`act refused: ${key} must be boolean`);
+  }
+  // AC-AA11.3. The two refusals above already ran. act would open a live session, so a fixture run spawns nothing.
+  if (ctx.fixtureSource !== undefined) {
+    return {
+      exit_code: 2,
+      stdout: "",
+      error: "act refused: this run has a recorded screen and no device; no helper was spawned",
+      fixtureAct: fixtureAct(input),
+    };
   }
   return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx);
 }
@@ -251,6 +274,20 @@ function capStdout(stdout: string): string {
   const bytes = Buffer.from(stdout);
   if (bytes.length <= STDOUT_LIMIT) return stdout;
   return bytes.subarray(0, STDOUT_LIMIT).toString("utf8");
+}
+
+function fixtureAct(input: Record<string, unknown>): FixtureAct {
+  const stepIndex = input.step_index;
+  const candidateId = input.candidate_id;
+  const rung = input.rung;
+  const gesture = input.gesture;
+  if (!Number.isInteger(stepIndex) || (stepIndex as number) < 0) {
+    throw new Error("fixture act step_index is not an integer >= 0");
+  }
+  if (typeof candidateId !== "string" || candidateId === "") throw new Error("fixture act candidate_id is empty");
+  if (typeof rung !== "string" || rung === "") throw new Error("fixture act rung is empty");
+  if (typeof gesture !== "string" || gesture === "") throw new Error("fixture act gesture is empty");
+  return { step_index: stepIndex as number, candidate_id: candidateId, rung, gesture };
 }
 
 function refused(error: string): ToolResult {

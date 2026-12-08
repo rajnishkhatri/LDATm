@@ -12,7 +12,7 @@ import { AUTHOR_SERVER, authorOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
 import { buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
-import type { ExecFileFn, ToolContext } from "./tools.js";
+import type { ExecFileFn, FixtureAct, ToolContext } from "./tools.js";
 import { userPrompt, type PromptIntake } from "./user-prompt.js";
 
 export type ResultSubtype = SDKResultMessage["subtype"];
@@ -48,6 +48,8 @@ export interface AuthorArgs {
   runDir: string;
   subjectsRoot: string;
   model: string;
+  /** Operator path. Absent on a live run. */
+  fixtureSource?: string;
 }
 
 export interface RunPorts {
@@ -85,6 +87,7 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
       "run-dir": { type: "string" },
       "subjects-root": { type: "string" },
       model: { type: "string" },
+      "fixture-source": { type: "string" },
     },
     strict: true,
   });
@@ -92,9 +95,12 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const subjectsRoot = values["subjects-root"];
   const model = values.model;
   if (typeof runDir !== "string" || typeof subjectsRoot !== "string" || typeof model !== "string") {
-    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id>");
+    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path>]");
   }
-  return { runDir, subjectsRoot, model };
+  const parsed: AuthorArgs = { runDir, subjectsRoot, model };
+  const fixtureSource = values["fixture-source"];
+  if (typeof fixtureSource === "string") parsed.fixtureSource = fixtureSource;
+  return parsed;
 }
 
 /**
@@ -114,6 +120,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     pythonCmd: binding.python_cmd,
     helpersDir: binding.helpers_dir,
     execFile: exec,
+    ...(args.fixtureSource !== undefined ? { fixtureSource: args.fixtureSource } : {}),
   });
   if (gate.decision === "refuse") {
     log(`refused before any model call: ${gate.reason}`);
@@ -139,6 +146,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   const started = now();
   const abort = new AbortController();
   const toolCalls: Array<{ name: string; exit_code: number }> = [];
+  const fixtureActs: FixtureAct[] = [];
   const captured = { sessionId: "", turns: 0, spend: 0 };
   const state: { ending?: Ending; sawFinalize: boolean } = { sawFinalize: false };
 
@@ -151,10 +159,11 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   };
 
   const host: ToolHost = {
-    ctx: toolContext(args, binding, exec, intake, abort.signal),
+    ctx: toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource),
     stopped: () => state.ending !== undefined,
     onResult: (name, result) => {
       toolCalls.push({ name, exit_code: result.exit_code });
+      if (result.fixtureAct) fixtureActs.push(result.fixtureAct);
       if (name === "finalize" && result.exit_code === 0) state.sawFinalize = true;
       const reasonInMeta = metaReason(args.runDir);
       const prefix = terminalReason(name, result.exit_code, result.stdout, reasonInMeta);
@@ -227,6 +236,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       spend_usd: captured.spend,
       ended_by: endedBy(ending),
       tool_calls: toolCalls,
+      ...(args.fixtureSource !== undefined ? { fixture_acts: fixtureActs } : {}),
     });
   } catch (err) {
     log(`agent-session.json was not written: ${err instanceof Error ? err.message : "write failed"}`);
@@ -335,6 +345,7 @@ function toolContext(
   exec: ExecFileFn,
   intake: RunIntake,
   signal: AbortSignal,
+  fixtureSource?: string,
 ): ToolContext {
   return {
     runDir: args.runDir,
@@ -345,6 +356,7 @@ function toolContext(
     intake,
     execFile: exec,
     signal,
+    ...(fixtureSource !== undefined ? { fixtureSource } : {}),
   };
 }
 

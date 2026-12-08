@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { readBinding } from "../src/binding.js";
+import { writeSessionRecord } from "../src/session-record.js";
 import { callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
 
 type Call = { file: string; args: readonly string[]; options: { shell: boolean } };
@@ -322,6 +323,78 @@ test("observe and act return the appended jsonl line, none, or an error over 64 
     assert.equal("record" in oversized, false);
     assert.match(oversized.error ?? "", /64 KiB/);
     assert.equal(JSON.stringify(oversized).includes(marker), false);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a fixture observe passes one xml path and a fixture act records four keys without spawning", async () => {
+  const run = runDir();
+  const fixture = path.join(run, "screen.xml");
+  fs.writeFileSync(fixture, "<hierarchy/>\n");
+  const actInput = { step_index: 3, candidate_id: "c-named", rung: "text", gesture: "tap" as const };
+  try {
+    const observe = harness(run);
+    observe.ctx.fixtureSource = fixture;
+    await callTool("observe", { step_index: 0 }, observe.ctx);
+    const xmls = observe.calls[0].args.filter((arg) => arg === "--xml" || arg.startsWith("--xml="));
+    assert.equal(xmls.length, 1);
+    assert.equal(flagValue(observe.calls[0].args, "--xml"), fixture);
+
+    const sent = harness(run);
+    sent.ctx.fixtureSource = fixture;
+    const modelXml = await callTool("observe", { step_index: 0, xml: fixture }, sent.ctx);
+    assert.equal(sent.calls.length, 0);
+    assert.notEqual(modelXml.exit_code, 0);
+
+    const literal = harness(run);
+    literal.ctx.fixtureSource = fixture;
+    const typed = await callTool("act", { ...actInput, text: "hello" }, literal.ctx);
+    assert.equal(literal.calls.length, 0);
+    assert.notEqual(typed.exit_code, 0);
+    assert.match(typed.error ?? "", /recorded screen and no device/);
+    assert.deepEqual(typed.fixtureAct, actInput);
+    assert.deepEqual(Object.keys(typed.fixtureAct ?? {}).sort(), ["candidate_id", "gesture", "rung", "step_index"]);
+    assert.equal(JSON.stringify(typed).includes("hello"), false);
+
+    // AC-AA8.4 runs before the fixture record (AC-AA11.3): a key name needs a secure field in the latest observe of its step.
+    writeObserve(run, 3, [
+      { candidate_id: "c-named", type: SECURE },
+      { candidate_id: "c-plain", type: "XCUIElementTypeTextField" },
+    ]);
+    const keyed = harness(run);
+    keyed.ctx.fixtureSource = fixture;
+    const secret = await callTool("act", { ...actInput, text_env: "WP_ADMIN_PASS" }, keyed.ctx);
+    assert.equal(keyed.calls.length, 0);
+    assert.deepEqual(secret.fixtureAct, actInput);
+    assert.equal(JSON.stringify(secret).includes("WP_ADMIN_PASS"), false);
+
+    writeSessionRecord(run, {
+      session_id: "sess-fix",
+      model_id: "model-m",
+      turn_count: 1,
+      spend_usd: 0,
+      ended_by: "ended_without_finalize",
+      tool_calls: [{ name: "act", exit_code: 2, input: { text: "hello", text_env: "WP_ADMIN_PASS" } }],
+      fixture_acts: [typed.fixtureAct ?? actInput, secret.fixtureAct ?? actInput],
+    });
+    const raw = fs.readFileSync(path.join(run, "agent-session.json"), "utf8");
+    assert.equal(raw.includes("hello"), false);
+    assert.equal(raw.includes("WP_ADMIN_PASS"), false);
+    const body = JSON.parse(raw) as { fixture_acts?: unknown };
+    assert.deepEqual(body.fixture_acts, [actInput, actInput]);
+
+    for (const input of [
+      { ...actInput, text: "hello", text_env: "WP_ADMIN_PASS" },
+      { ...actInput, text_env: "NOT_A_KEY" },
+      { ...actInput, candidate_id: "c-plain", text_env: "WP_ADMIN_PASS" },
+    ]) {
+      const refused = harness(run);
+      refused.ctx.fixtureSource = fixture;
+      const result = await callTool("act", input, refused.ctx);
+      assert.equal(refused.calls.length, 0);
+      assert.equal(result.fixtureAct, undefined);
+    }
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }

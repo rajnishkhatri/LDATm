@@ -5,3 +5,5 @@ __pycache__/
 pipeline/
 tooling/ldatm-app/node_modules/
 tooling/ldatm-app/dist/
+.env
+.env.*
