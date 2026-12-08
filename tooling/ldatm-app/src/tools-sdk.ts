@@ -50,22 +50,29 @@ export const authorSchemas = {
   finalize: z.object({}).strict(),
 };
 
+/**
+ * The runner's view of each tool call. Exactly one callback fires per call:
+ * `onResult` when the handler ran, `onRefused` when the run had already ended,
+ * `onFault` when the handler threw (a spawn failure, for example).
+ */
 export interface ToolHost {
   ctx: ToolContext;
   stopped?: () => boolean;
   onResult?: (name: string, result: ToolResult) => void;
+  onRefused?: (name: string) => void;
+  onFault?: (name: string, err: unknown) => void;
 }
 
 export function buildAuthorTools(host: ToolHost): Array<SdkMcpToolDefinition<any>> {
   return TOOL_NAMES.map((name) => defineTool(name, host));
 }
 
-export function createAuthorServer(host: ToolHost) {
+export function createAuthorServer(host: ToolHost, tools: Array<SdkMcpToolDefinition<any>> = buildAuthorTools(host)) {
   // mirror:custom-tools.md#call-a-custom-tool
   return createSdkMcpServer({
     name: AUTHOR_SERVER,
     version: "0.0.0",
-    tools: buildAuthorTools(host),
+    tools,
   });
 }
 
@@ -127,34 +134,34 @@ async function run(
   host: ToolHost,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   if (host.stopped?.()) {
+    host.onRefused?.(name);
     return {
       content: [{ type: "text", text: `${name} was not run: the run already ended. Do not call another tool.` }],
       isError: true,
     };
   }
+  let result: ToolResult;
   try {
-    const result = await callTool(name, args, host.ctx);
-    host.onResult?.(name, result);
-    const failed = result.exit_code !== 0 || result.error !== undefined;
-    const text = failed
-      ? `${name} failed: ${result.error ?? `the helper exited ${result.exit_code}`}. ${JSON.stringify({
-          exit_code: result.exit_code,
-          stdout: result.stdout,
-          record: result.record ?? null,
-        })} Try a different candidate, or stop; do not repeat this refused call.`
-      : JSON.stringify({ exit_code: result.exit_code, stdout: result.stdout, record: result.record ?? null });
-    return { content: [{ type: "text", text }], isError: failed };
+    result = await callTool(name, args, host.ctx);
   } catch (err) {
+    // A throw here is a runner fault, not a bad argument: callTool returns refusals as results.
+    // The host ends the run; the model is told not to retry.
+    host.onFault?.(name, err);
     // mirror:custom-tools.md#handle-errors
     const message = err instanceof Error ? err.message : "unknown failure";
     return {
-      content: [
-        {
-          type: "text",
-          text: `${name} failed: ${message}. Check the arguments against the tool schema and try again.`,
-        },
-      ],
+      content: [{ type: "text", text: `${name} failed: ${message}. The helper could not run, so the run ends here. Do not call another tool.` }],
       isError: true,
     };
   }
+  host.onResult?.(name, result);
+  const failed = result.exit_code !== 0 || result.error !== undefined;
+  const text = failed
+    ? `${name} failed: ${result.error ?? `the helper exited ${result.exit_code}`}. ${JSON.stringify({
+        exit_code: result.exit_code,
+        stdout: result.stdout,
+        record: result.record ?? null,
+      })} Try a different candidate, or stop; do not repeat this refused call.`
+    : JSON.stringify({ exit_code: result.exit_code, stdout: result.stdout, record: result.record ?? null });
+  return { content: [{ type: "text", text }], isError: failed };
 }

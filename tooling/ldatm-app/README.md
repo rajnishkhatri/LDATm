@@ -13,7 +13,7 @@ npm test
 One authoring run, once the CLI is wired:
 
 ```bash
-node dist/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id>
+node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id>
 ```
 
 ## Exit codes

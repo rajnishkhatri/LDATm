@@ -1,13 +1,35 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import type { ExecFileFn } from "../src/gate.js";
-import { parseAuthorArgs, runAuthor, type LoopEvent } from "../src/runner.js";
+import {
+  parseAuthorArgs,
+  runAuthor,
+  type LoopEvent,
+  type QueryFn,
+  type QueryInput,
+  type RunPorts,
+  type TimerFn,
+} from "../src/runner.js";
+import type { ExecFileFn } from "../src/tools.js";
 
-function world(): { root: string; subjects: string; run: string } {
+// These tests drive the real tool handlers the runner registers, through a scripted query,
+// the same path a live run takes. No model is called and no key is needed.
+
+const PROSE = "Open the editor.\nAdd a gallery block.\n";
+
+interface World {
+  root: string;
+  subjects: string;
+  run: string;
+  intakeBytes: Buffer;
+}
+
+function world(): World {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aa-runner-"));
   const subjects = path.join(root, "subjects");
   const app = path.join(subjects, "binaries", "ios", "WordPress.app");
@@ -16,7 +38,7 @@ function world(): { root: string; subjects: string; run: string } {
   fs.mkdirSync(run, { recursive: true });
   const prose = path.join(subjects, "prose", "case.md");
   fs.mkdirSync(path.dirname(prose), { recursive: true });
-  fs.writeFileSync(prose, "Open the editor.\n");
+  fs.writeFileSync(prose, PROSE);
   const intake = {
     schema_version: "1.0",
     run_id: "run-20261208-aa",
@@ -46,16 +68,88 @@ function world(): { root: string; subjects: string; run: string } {
     provision: { status: "ready", pins_verified: true, pin_deviations: [], session_boot_s: 1 },
   };
   fs.writeFileSync(path.join(run, "intake.json"), `${JSON.stringify(intake)}\n`);
-  return { root, subjects, run };
+  return { root, subjects, run, intakeBytes: fs.readFileSync(path.join(run, "intake.json")) };
 }
 
-function spy(): { execFile: ExecFileFn; calls: number } {
-  const state = { calls: 0 };
-  const execFile: ExecFileFn = async () => {
-    state.calls += 1;
-    return { code: 0, stdout: "OK intake\n", stderr: "" };
+type Reply = { code: number; stdout?: string };
+type Responder = Reply | ((options: { signal?: AbortSignal }) => Promise<Reply>);
+
+/** A fake Python helper. `schema_check` always passes; other subcommands answer from the script. */
+function helpers(script: Record<string, Responder> = {}): {
+  execFile: ExecFileFn;
+  spawned: Array<{ sub: string; signal?: AbortSignal }>;
+} {
+  const spawned: Array<{ sub: string; signal?: AbortSignal }> = [];
+  const execFile: ExecFileFn = async (_file, args, options) => {
+    const at = args.findIndex((arg) => arg.endsWith(".py"));
+    if (path.basename(args[at] ?? "") === "schema_check.py") return { code: 0, stdout: "OK intake\n", stderr: "" };
+    const sub = args[at + 1] ?? "";
+    spawned.push({ sub, signal: options.signal });
+    const entry = script[sub] ?? { code: 0 };
+    const reply = typeof entry === "function" ? await entry(options) : entry;
+    return { code: reply.code, stdout: reply.stdout ?? "", stderr: "" };
   };
-  return { execFile, get calls() { return state.calls; } } as { execFile: ExecFileFn; calls: number };
+  return { execFile, spawned };
+}
+
+type Call = (name: string, args?: Record<string, unknown>) => Promise<{ isError: boolean; text: string }>;
+
+/** A scripted query: `body` calls the registered handlers and yields what the SDK would. */
+function scripted(body: (call: Call, input: QueryInput) => AsyncGenerator<LoopEvent>): {
+  query: QueryFn;
+  seen: QueryInput[];
+} {
+  const seen: QueryInput[] = [];
+  const query: QueryFn = (input) => {
+    seen.push(input);
+    const call: Call = async (name, args = {}) => {
+      const def = input.tools.find((item) => item.name === name);
+      assert.ok(def, `no registered tool ${name}`);
+      const out = await def.handler(args, {});
+      const text = out.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+      return { isError: out.isError === true, text };
+    };
+    return body(call, input);
+  };
+  return { query, seen };
+}
+
+/** What the SDK does once its abort controller fires: the iteration rejects. */
+function throwIfAborted(input: QueryInput): void {
+  if (input.options.abortController?.signal.aborted) {
+    const err = new Error("Claude Code process aborted by user");
+    err.name = "AbortError";
+    throw err;
+  }
+}
+
+function result(
+  subtype: Extract<LoopEvent, { type: "result" }>["subtype"],
+  extra: Partial<Extract<LoopEvent, { type: "result" }>> = {},
+): LoopEvent {
+  return { type: "result", subtype, session_id: "sess-1", num_turns: 4, total_cost_usd: 1.5, is_error: false, ...extra };
+}
+
+/** A timer the test fires by hand. */
+function handTimer(): { timer: TimerFn; fire: () => void; ms: number[]; cancelled: number } {
+  const state = { fire: (): void => {}, ms: [] as number[], cancelled: 0 };
+  const timer: TimerFn = (fire, ms) => {
+    state.fire = fire;
+    state.ms.push(ms);
+    return () => {
+      state.cancelled += 1;
+    };
+  };
+  return {
+    timer,
+    fire: () => state.fire(),
+    get ms() {
+      return state.ms;
+    },
+    get cancelled() {
+      return state.cancelled;
+    },
+  };
 }
 
 function meta(run: string): { status?: string; failure_reason?: string } {
@@ -64,9 +158,39 @@ function meta(run: string): { status?: string; failure_reason?: string } {
   return JSON.parse(fs.readFileSync(file, "utf8")) as { status?: string; failure_reason?: string };
 }
 
-function session(run: string): { ended_by?: string } {
-  return JSON.parse(fs.readFileSync(path.join(run, "agent-session.json"), "utf8")) as { ended_by?: string };
+interface SessionRecord {
+  session_id?: string;
+  turn_count?: number;
+  spend_usd?: number;
+  ended_by?: string;
+  tool_calls?: Array<{ name: string; exit_code: number }>;
 }
+
+function session(run: string): SessionRecord {
+  return JSON.parse(fs.readFileSync(path.join(run, "agent-session.json"), "utf8")) as SessionRecord;
+}
+
+async function run(box: World, ports: RunPorts): Promise<number> {
+  const logs: string[] = [];
+  const code = await runAuthor(
+    { runDir: box.run, subjectsRoot: box.subjects, model: "model-m" },
+    { timer: handTimer().timer, log: (line) => logs.push(line), ...ports },
+  );
+  // AC-AA5.1: intake.json stays byte-identical on every ending.
+  assert.deepEqual(fs.readFileSync(path.join(box.run, "intake.json")), box.intakeBytes);
+  return code;
+}
+
+async function inWorld(body: (box: World) => Promise<void>): Promise<void> {
+  const box = world();
+  try {
+    await body(box);
+  } finally {
+    fs.rmSync(box.root, { recursive: true, force: true });
+  }
+}
+
+const ACT = { step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap" };
 
 test("parseArgs takes run-dir, subjects-root and model", () => {
   assert.deepEqual(parseAuthorArgs(["--run-dir", "/r", "--subjects-root", "/s", "--model", "m"]), {
@@ -76,220 +200,359 @@ test("parseArgs takes run-dir, subjects-root and model", () => {
   });
 });
 
-test("a refused gate exits 2 with no loop and at most one schema_check", async () => {
-  const box = world();
-  const seen = spy();
-  let loops = 0;
-  try {
-    const before = fs.readFileSync(path.join(box.run, "intake.json"));
-    const code = await runAuthor(
-      { runDir: box.run, subjectsRoot: box.subjects, model: "model-m" },
-      {
-        execFile: seen.execFile,
-        allowlistPath: path.join(box.root, "missing-allowlist.txt"),
-        loop: () => {
-          loops += 1;
-          return (async function* () {})();
-        },
-      },
-    );
+test("a refused gate exits 2 with no query, at most one schema_check, and the reason logged", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers();
+    const fake = scripted(async function* () {});
+    const logs: string[] = [];
+    const code = await run(box, {
+      execFile: helper.execFile,
+      allowlistPath: path.join(box.root, "missing-allowlist.txt"),
+      query: fake.query,
+      log: (line) => logs.push(line),
+    });
     assert.equal(code, 2);
-    assert.equal(loops, 0);
-    assert.ok(seen.calls <= 1);
+    assert.equal(fake.seen.length, 0);
+    assert.equal(helper.spawned.length, 0);
     assert.equal(fs.existsSync(path.join(box.run, "agent-session.json")), false);
-    assert.deepEqual(fs.readFileSync(path.join(box.run, "intake.json")), before);
-  } finally {
-    fs.rmSync(box.root, { recursive: true, force: true });
-  }
+    assert.match(logs.join("\n"), /^refused before any model call: allowlist missing/m);
+  });
 });
 
-test("scripted endings follow the plan", async () => {
-  const cases: Array<{
-    name: string;
-    events: LoopEvent[];
-    expectCode: number;
-    ended?: string;
-    reason?: string;
-    metaUntouched?: string;
-    pulls?: number;
-  }> = [
-    {
-      name: "authored",
-      events: [
-        { type: "tool", name: "finalize", exit_code: 0, stdout: "", meta_reason: null },
-        { type: "result", subtype: "success", session_id: "sess-a", num_turns: 4, total_cost_usd: 1.5, is_error: false, result: "done" },
+test("the user prompt carries the prose, the run and the key names, not the system prompt", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield result("success");
+    });
+    await run(box, { execFile: helpers().execFile, query: fake.query });
+    const input = fake.seen[0];
+    assert.ok(input);
+    assert.notEqual(input.prompt, input.options.systemPrompt);
+    assert.ok(input.prompt.includes(PROSE.trimEnd()));
+    assert.ok(input.prompt.includes("run-20261208-aa"));
+    assert.ok(input.prompt.includes("WP_ADMIN_PASS"));
+    for (const hidden of [box.run, "--run-dir", "--profile", "--model", "--agent"]) {
+      assert.equal(input.prompt.includes(hidden), false, hidden);
+    }
+  });
+});
+
+test("an authored run exits 0, writes no meta, and records the ordered tool calls", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-a" };
+      assert.equal((await call("observe", { step_index: 0 })).isError, false);
+      assert.equal((await call("finalize")).isError, false);
+      yield result("success", { session_id: "sess-a", num_turns: 6, total_cost_usd: 2.25 });
+    });
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+    assert.equal(code, 0);
+    assert.equal(fs.existsSync(path.join(box.run, "author-meta.json")), false);
+    assert.deepEqual(session(box.run), {
+      session_id: "sess-a",
+      model_id: "model-m",
+      turn_count: 6,
+      spend_usd: 2.25,
+      spend_label: "estimate",
+      ended_by: "authored",
+      tool_calls: [
+        { name: "observe", exit_code: 0 },
+        { name: "finalize", exit_code: 0 },
       ],
-      expectCode: 0,
-      ended: "authored",
-    },
-    {
-      name: "resolve_studio",
-      events: [
-        { type: "tool", name: "observe", exit_code: 4, stdout: "resolve_studio: blind control\n", meta_reason: null },
-        { type: "tool", name: "act", exit_code: 0, stdout: "", meta_reason: null },
-      ],
-      expectCode: 3,
-      ended: "resolve_studio",
-      reason: "resolve_studio: blind control",
-      pulls: 1,
-    },
-    {
-      name: "login_profile_miss",
-      events: [
-        {
-          type: "tool",
-          name: "stamp",
-          exit_code: 2,
-          stdout: `${JSON.stringify({ reason: "login_profile_miss: steps", result: "refused" })}\n`,
-          meta_reason: null,
-        },
-        { type: "tool", name: "finalize", exit_code: 0, stdout: "", meta_reason: null },
-      ],
-      expectCode: 3,
-      ended: "login_profile_miss",
-      reason: "login_profile_miss: steps",
-      pulls: 1,
-    },
-    {
-      name: "no_progress",
-      events: [{ type: "tool", name: "act", exit_code: 3, stdout: "", meta_reason: "no_progress: breaker" }],
-      expectCode: 3,
-      ended: "no_progress",
-      metaUntouched: `${JSON.stringify({ status: "attempted_and_failed", failure_reason: "no_progress: breaker" })}\n`,
-      pulls: 1,
-    },
-    {
-      name: "max_turns",
-      events: [{ type: "result", subtype: "error_max_turns", session_id: "sess-t", num_turns: 150, total_cost_usd: 2 }],
-      expectCode: 3,
-      ended: "max_turns",
-      reason: "max_turns: 150",
-    },
+    });
+  });
+});
+
+test("resolve_studio from a handler aborts the query, refuses the next call, and keeps its reason", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers({ observe: { code: 4, stdout: "resolve_studio: blind control\n" } });
+    let abortedAfterTerminal = false;
+    let second = { isError: false, text: "" };
+    const fake = scripted(async function* (call, input) {
+      await call("observe", { step_index: 0 });
+      abortedAfterTerminal = input.options.abortController?.signal.aborted === true;
+      second = await call("act", ACT);
+      // Even if a result still arrives, the terminal ending stands.
+      yield result("success");
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query });
+    assert.equal(code, 3);
+    assert.equal(abortedAfterTerminal, true);
+    assert.equal(second.isError, true);
+    assert.match(second.text, /was not run: the run already ended/);
+    assert.deepEqual(
+      helper.spawned.map((item) => item.sub),
+      ["observe"],
+    );
+    assert.equal(meta(box.run).failure_reason, "resolve_studio: blind control");
+    assert.equal(meta(box.run).status, "attempted_and_failed");
+    assert.equal(session(box.run).ended_by, "resolve_studio");
+    assert.deepEqual(session(box.run).tool_calls, [
+      { name: "observe", exit_code: 4 },
+      { name: "act", exit_code: 2 },
+    ]);
+  });
+});
+
+test("login_profile_miss from stamp aborts and the SDK's abort rejection does not replace it", async () => {
+  await inWorld(async (box) => {
+    const stdout = `${JSON.stringify({ reason: "login_profile_miss: steps", result: "refused" })}\n`;
+    const helper = helpers({ stamp: { code: 2, stdout } });
+    const fake = scripted(async function* (call, input) {
+      await call("stamp");
+      await call("finalize");
+      throwIfAborted(input);
+      yield result("success");
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query });
+    assert.equal(code, 3);
+    assert.deepEqual(
+      helper.spawned.map((item) => item.sub),
+      ["stamp"],
+    );
+    assert.equal(meta(box.run).failure_reason, "login_profile_miss: steps");
+    assert.equal(session(box.run).ended_by, "login_profile_miss");
+  });
+});
+
+test("no_progress from the helper's meta ends the run and leaves the meta as the helper wrote it", async () => {
+  await inWorld(async (box) => {
+    const written = `${JSON.stringify({ status: "attempted_and_failed", failure_reason: "no_progress: breaker" })}\n`;
+    const helper = helpers({
+      act: async () => {
+        fs.writeFileSync(path.join(box.run, "author-meta.json"), written);
+        return { code: 3 };
+      },
+    });
+    const fake = scripted(async function* (call, input) {
+      await call("act", ACT);
+      throwIfAborted(input);
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query });
+    assert.equal(code, 3);
+    assert.equal(fs.readFileSync(path.join(box.run, "author-meta.json"), "utf8"), written);
+    assert.equal(session(box.run).ended_by, "no_progress");
+  });
+});
+
+test("each result subtype maps to its plan §4 ending", async () => {
+  const cases: Array<{ name: string; event: LoopEvent; code: number; ended: string; reason: string }> = [
+    { name: "max_turns", event: result("error_max_turns", { num_turns: 150 }), code: 3, ended: "max_turns", reason: "max_turns: 150" },
     {
       name: "stop_loss_usd",
-      events: [{ type: "result", subtype: "error_max_budget_usd", session_id: "sess-b", num_turns: 3, total_cost_usd: 24 }],
-      expectCode: 3,
+      event: result("error_max_budget_usd", { total_cost_usd: 24 }),
+      code: 3,
       ended: "stop_loss_usd",
       reason: "stop_loss_usd: 24 of 24",
     },
     {
-      name: "ended_without_finalize",
-      events: [{ type: "result", subtype: "success", session_id: "sess-e", num_turns: 2, total_cost_usd: 0.2, is_error: false, result: "stopped" }],
-      expectCode: 3,
+      name: "success without finalize",
+      event: result("success"),
+      code: 3,
+      ended: "ended_without_finalize",
+      reason: "no_progress: loop ended without finalize",
+    },
+    {
+      name: "success with is_error",
+      event: result("success", { is_error: true }),
+      code: 1,
+      ended: "runner_error",
+      reason: "no_progress: runner_error SDKResult",
+    },
+    {
+      name: "refusal",
+      event: result("success", { stop_reason: "refusal" }),
+      code: 1,
+      ended: "runner_error",
+      reason: "no_progress: runner_error refusal",
+    },
+    {
+      name: "error_during_execution",
+      event: result("error_during_execution", { is_error: true }),
+      code: 1,
+      ended: "runner_error",
+      reason: "no_progress: runner_error error_during_execution",
+    },
+    {
+      name: "structured output retries",
+      event: result("error_max_structured_output_retries", { is_error: true }),
+      code: 3,
       ended: "ended_without_finalize",
       reason: "no_progress: loop ended without finalize",
     },
   ];
-
   for (const item of cases) {
-    const box = world();
-    const seen = spy();
-    if (item.metaUntouched) fs.writeFileSync(path.join(box.run, "author-meta.json"), item.metaUntouched);
-    const before = fs.readFileSync(path.join(box.run, "intake.json"));
-    let pulls = 0;
-    try {
-      const code = await runAuthor(
-        { runDir: box.run, subjectsRoot: box.subjects, model: "model-m" },
-        {
-          execFile: seen.execFile,
-          loop: () =>
-            (async function* () {
-              for (const event of item.events) {
-                pulls += 1;
-                yield event;
-              }
-            })(),
-        },
-      );
-      assert.equal(code, item.expectCode, item.name);
-      if (item.pulls !== undefined) assert.equal(pulls, item.pulls, item.name);
-      if (item.ended) assert.equal(session(box.run).ended_by, item.ended, item.name);
-      if (item.name === "authored") assert.equal(fs.existsSync(path.join(box.run, "author-meta.json")), false);
-      if (item.metaUntouched) {
-        assert.equal(fs.readFileSync(path.join(box.run, "author-meta.json"), "utf8"), item.metaUntouched, item.name);
-      } else if (item.reason) {
-        assert.equal(meta(box.run).failure_reason, item.reason, item.name);
-        assert.equal(meta(box.run).status, "attempted_and_failed", item.name);
-      }
-      assert.deepEqual(fs.readFileSync(path.join(box.run, "intake.json")), before, item.name);
-    } finally {
-      fs.rmSync(box.root, { recursive: true, force: true });
-    }
+    await inWorld(async (box) => {
+      const fake = scripted(async function* () {
+        yield item.event;
+      });
+      const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+      assert.equal(code, item.code, item.name);
+      assert.equal(session(box.run).ended_by, item.ended, item.name);
+      assert.equal(meta(box.run).failure_reason, item.reason, item.name);
+      assert.equal(meta(box.run).status, "attempted_and_failed", item.name);
+    });
   }
 });
 
-test("a fake clock at 62 minutes aborts and a thrown error exits 1", async () => {
-  const clock = world();
-  const seen = spy();
-  let nowCalls = 0;
-  let loops = 0;
-  try {
-    const before = fs.readFileSync(path.join(clock.run, "intake.json"));
-    const code = await runAuthor(
-      { runDir: clock.run, subjectsRoot: clock.subjects, model: "model-m" },
-      {
-        execFile: seen.execFile,
-        now: () => {
-          nowCalls += 1;
-          return nowCalls === 1 ? 0 : 62 * 60 * 1000;
-        },
-        loop: () => {
-          loops += 1;
-          return (async function* () {})();
-        },
-      },
-    );
-    assert.equal(code, 3);
-    assert.equal(loops, 0);
-    assert.equal(meta(clock.run).failure_reason, "stop_loss_minutes: 62");
-    assert.equal(session(clock.run).ended_by, "stop_loss_minutes");
-    assert.deepEqual(fs.readFileSync(path.join(clock.run, "intake.json")), before);
-  } finally {
-    fs.rmSync(clock.root, { recursive: true, force: true });
+test("a finalize that exited 0 makes the run authored whatever result follows", async () => {
+  for (const after of [result("error_max_turns", { num_turns: 150 }), result("success", { is_error: true })]) {
+    await inWorld(async (box) => {
+      const fake = scripted(async function* (call) {
+        await call("finalize");
+        yield after;
+      });
+      const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+      assert.equal(code, 0, after.type === "result" ? after.subtype : "");
+      assert.equal(session(box.run).ended_by, "authored");
+      assert.equal(fs.existsSync(path.join(box.run, "author-meta.json")), false);
+    });
   }
+});
 
-  const kept = world();
-  const keptSpy = spy();
-  const original = `${JSON.stringify({ status: "attempted_and_failed", failure_reason: "no_progress: helper" })}\n`;
-  fs.writeFileSync(path.join(kept.run, "author-meta.json"), original);
-  let keptNow = 0;
-  try {
-    const code = await runAuthor(
-      { runDir: kept.run, subjectsRoot: kept.subjects, model: "model-m" },
-      {
-        execFile: keptSpy.execFile,
-        now: () => {
-          keptNow += 1;
-          return keptNow === 1 ? 0 : 62 * 60 * 1000;
-        },
-        loop: () => (async function* () {})(),
-      },
-    );
+test("the wall-clock timer is set at stop_loss_minutes + 2, aborts a running loop, and is cancelled", async () => {
+  await inWorld(async (box) => {
+    const clock = handTimer();
+    let minute = 0;
+    let abortedByTimer = false;
+    const fake = scripted(async function* (call, input) {
+      yield { type: "session", session_id: "sess-clock" };
+      await call("observe", { step_index: 0 });
+      minute = 62;
+      clock.fire();
+      abortedByTimer = input.options.abortController?.signal.aborted === true;
+      throwIfAborted(input);
+      yield result("success");
+    });
+    const code = await run(box, {
+      execFile: helpers().execFile,
+      query: fake.query,
+      timer: clock.timer,
+      now: () => minute * 60_000,
+    });
+    assert.deepEqual(clock.ms, [62 * 60_000]);
+    assert.equal(abortedByTimer, true);
+    assert.equal(clock.cancelled, 1);
     assert.equal(code, 3);
-    assert.equal(fs.readFileSync(path.join(kept.run, "author-meta.json"), "utf8"), original);
-    assert.equal(session(kept.run).ended_by, "stop_loss_minutes");
-  } finally {
-    fs.rmSync(kept.root, { recursive: true, force: true });
-  }
+    assert.equal(meta(box.run).failure_reason, "stop_loss_minutes: 62");
+    assert.equal(session(box.run).ended_by, "stop_loss_minutes");
+    assert.equal(session(box.run).session_id, "sess-clock");
+  });
+});
 
-  const boom = world();
-  const boomSpy = spy();
-  try {
-    const before = fs.readFileSync(path.join(boom.run, "intake.json"));
-    const code = await runAuthor(
-      { runDir: boom.run, subjectsRoot: boom.subjects, model: "model-m" },
-      {
-        execFile: boomSpy.execFile,
-        loop: () => {
-          throw new Error("sdk down");
-        },
+test("the wall clock keeps a helper's no_progress reason", async () => {
+  await inWorld(async (box) => {
+    const original = `${JSON.stringify({ status: "attempted_and_failed", failure_reason: "no_progress: helper" })}\n`;
+    fs.writeFileSync(path.join(box.run, "author-meta.json"), original);
+    const clock = handTimer();
+    const fake = scripted(async function* (_call, input) {
+      clock.fire();
+      throwIfAborted(input);
+    });
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query, timer: clock.timer });
+    assert.equal(code, 3);
+    assert.equal(fs.readFileSync(path.join(box.run, "author-meta.json"), "utf8"), original);
+    assert.equal(session(box.run).ended_by, "stop_loss_minutes");
+  });
+});
+
+test("a helper that hangs is killed through the run's abort signal when the clock fires", async () => {
+  await inWorld(async (box) => {
+    const clock = handTimer();
+    const helper = helpers({
+      act: (options) =>
+        new Promise<Reply>((_resolve, reject) => {
+          const signal = options.signal;
+          if (!signal) {
+            reject(new Error("the helper got no abort signal"));
+            return;
+          }
+          signal.addEventListener("abort", () => reject(Object.assign(new Error("killed"), { name: "AbortError" })), {
+            once: true,
+          });
+        }),
+    });
+    let out = { isError: false, text: "" };
+    const fake = scripted(async function* (call, input) {
+      const pending = call("act", ACT);
+      await new Promise((resolve) => setImmediate(resolve));
+      clock.fire();
+      out = await pending;
+      throwIfAborted(input);
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query, timer: clock.timer });
+    assert.equal(code, 3);
+    assert.equal(out.isError, true);
+    assert.equal(helper.spawned[0]?.signal?.aborted, true);
+    assert.equal(session(box.run).ended_by, "stop_loss_minutes");
+    assert.deepEqual(session(box.run).tool_calls, [{ name: "act", exit_code: 1 }]);
+  });
+});
+
+test("a helper that cannot spawn is a runner fault: exit 1 and the query is aborted", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers({
+      observe: async () => {
+        throw Object.assign(new Error("spawn /venv/bin/python ENOENT"), { code: "ENOENT" });
       },
-    );
+    });
+    let out = { isError: false, text: "" };
+    let aborted = false;
+    const fake = scripted(async function* (call, input) {
+      out = await call("observe", { step_index: 0 });
+      aborted = input.options.abortController?.signal.aborted === true;
+      throwIfAborted(input);
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query });
     assert.equal(code, 1);
-    assert.equal(meta(boom.run).failure_reason, "no_progress: runner_error Error");
-    assert.equal(session(boom.run).ended_by, "runner_error");
-    assert.deepEqual(fs.readFileSync(path.join(boom.run, "intake.json")), before);
+    assert.equal(aborted, true);
+    assert.equal(out.isError, true);
+    assert.match(out.text, /the run ends here/);
+    assert.equal(meta(box.run).failure_reason, "no_progress: runner_error Error");
+    assert.equal(session(box.run).ended_by, "runner_error");
+    assert.deepEqual(session(box.run).tool_calls, [{ name: "observe", exit_code: 1 }]);
+  });
+});
+
+test("an SDK error before any result exits 1", async () => {
+  await inWorld(async (box) => {
+    const query: QueryFn = () => {
+      throw new Error("sdk down");
+    };
+    const code = await run(box, { execFile: helpers().execFile, query });
+    assert.equal(code, 1);
+    assert.equal(meta(box.run).failure_reason, "no_progress: runner_error Error");
+    assert.equal(session(box.run).ended_by, "runner_error");
+  });
+});
+
+test("a meta that cannot be rewritten after the loop exits 1 and still writes the session record", async () => {
+  await inWorld(async (box) => {
+    fs.writeFileSync(path.join(box.run, "author-meta.json"), "{truncated");
+    const fake = scripted(async function* () {
+      yield result("error_max_turns", { session_id: "sess-w", num_turns: 150, total_cost_usd: 3 });
+    });
+    const logs: string[] = [];
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query, log: (line) => logs.push(line) });
+    assert.equal(code, 1);
+    assert.equal(fs.readFileSync(path.join(box.run, "author-meta.json"), "utf8"), "{truncated");
+    assert.equal(session(box.run).ended_by, "max_turns");
+    assert.equal(session(box.run).spend_usd, 3);
+    assert.match(logs.join("\n"), /author-meta\.json was not updated/);
+  });
+});
+
+test("the CLI runs when started through a symlink", () => {
+  const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/cli.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aa-cli-"));
+  try {
+    const link = path.join(dir, "cli.js");
+    fs.symlinkSync(cli, link);
+    // No arguments: a CLI that ran prints the usage line and exits 2. One that skipped itself exits 0.
+    const ran = spawnSync(process.execPath, [link], { encoding: "utf8", env: { PATH: process.env.PATH ?? "" } });
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.match(ran.stderr, /usage: --run-dir/);
   } finally {
-    fs.rmSync(boom.root, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

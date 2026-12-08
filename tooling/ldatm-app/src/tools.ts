@@ -4,10 +4,11 @@ import path from "node:path";
 import { argvPrefix } from "./binding.js";
 import { writePlan, type PlanIntake, RUNGS } from "./plan-schema.js";
 
+/** `signal` is the run's abort signal: aborting it kills a helper that is still running. */
 export type ExecFileFn = (
   file: string,
   args: readonly string[],
-  options: { shell: false },
+  options: { shell: false; signal?: AbortSignal },
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export interface ToolIntake extends PlanIntake {
@@ -23,6 +24,7 @@ export interface ToolContext {
   modelId: string;
   intake: ToolIntake;
   execFile: ExecFileFn;
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {
@@ -198,7 +200,8 @@ async function spawn(
   ctx: ToolContext,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const prefix = argvPrefix(which === "appium" ? ctx.appiumPython : ctx.pythonCmd);
-  return ctx.execFile(prefix[0], [...prefix.slice(1), path.join(ctx.helpersDir, scriptName), ...args], { shell: false });
+  const options = ctx.signal ? { shell: false as const, signal: ctx.signal } : { shell: false as const };
+  return ctx.execFile(prefix[0], [...prefix.slice(1), path.join(ctx.helpersDir, scriptName), ...args], options);
 }
 
 function jsonlLines(file: string): string[] {

@@ -3,21 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { query, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKResultMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
 import { readBinding, repositoryRoot } from "./binding.js";
-import { decide, type ExecFileFn } from "./gate.js";
+import { decide } from "./gate.js";
 import { writeFailure } from "./meta.js";
 import { AUTHOR_SERVER, authorOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
-import { createAuthorServer, type ToolHost } from "./tools-sdk.js";
-import type { ToolContext } from "./tools.js";
+import { buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
+import type { ExecFileFn, ToolContext } from "./tools.js";
+import { userPrompt, type PromptIntake } from "./user-prompt.js";
 
 export type ResultSubtype = SDKResultMessage["subtype"];
 
+/** What the runner reads from the SDK stream. Tool results reach the runner through the tool host, never here. */
 export type LoopEvent =
-  | { type: "tool"; name: string; exit_code: number; stdout: string; meta_reason: string | null }
+  | { type: "session"; session_id: string }
   | {
       type: "result";
       subtype: ResultSubtype;
@@ -30,6 +32,18 @@ export type LoopEvent =
       errors?: string[];
     };
 
+export interface QueryInput {
+  prompt: string;
+  options: Options;
+  /** The tool definitions the in-process server holds, so a scripted query can call the real handlers. */
+  tools: ReadonlyArray<SdkMcpToolDefinition<any>>;
+}
+
+export type QueryFn = (input: QueryInput) => AsyncIterable<LoopEvent>;
+
+/** Start the wall-clock timer and return its cancel. */
+export type TimerFn = (fire: () => void, ms: number) => () => void;
+
 export interface AuthorArgs {
   runDir: string;
   subjectsRoot: string;
@@ -41,17 +55,28 @@ export interface RunPorts {
   allowlistPath?: string;
   appDir?: string;
   now?: () => number;
-  loop?: () => AsyncIterable<LoopEvent>;
+  query?: QueryFn;
+  timer?: TimerFn;
+  log?: (line: string) => void;
 }
 
 type Ending =
   | { kind: "authored" }
   | { kind: "terminal"; prefix: TerminalPrefix; reason: string }
   | { kind: "max_turns"; turns: number }
-  | { kind: "stop_loss_usd"; spent: number; cap: number }
+  | { kind: "stop_loss_usd"; spent: number }
   | { kind: "stop_loss_minutes"; minutes: number }
   | { kind: "ended_without_finalize" }
   | { kind: "runner_error"; className: string };
+
+type RunIntake = ToolContext["intake"] &
+  PromptIntake & {
+    test_source?: { path?: unknown };
+    policies?: { stop_loss_usd?: unknown; stop_loss_minutes?: unknown };
+  };
+
+/** setTimeout fires at once above this many milliseconds, so the limit is clamped to it. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const { values } = parseArgs({
@@ -72,7 +97,12 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   return { runDir, subjectsRoot, model };
 }
 
+/**
+ * One Author run. A throw from here means no model call was made (exit 2).
+ * Once the loop has started, every fault is mapped to an exit code instead.
+ */
 export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise<number> {
+  const log = ports.log ?? ((line: string) => console.error(line));
   const appDir = ports.appDir ?? appDirFromHere();
   const binding = readBinding(appDir);
   const exec = ports.execFile ?? defaultExecFile;
@@ -85,117 +115,137 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     helpersDir: binding.helpers_dir,
     execFile: exec,
   });
-  if (gate.decision === "refuse") return 2;
+  if (gate.decision === "refuse") {
+    log(`refused before any model call: ${gate.reason}`);
+    return 2;
+  }
 
-  const intake = JSON.parse(fs.readFileSync(path.join(args.runDir, "intake.json"), "utf8")) as {
-    policies?: { stop_loss_usd?: unknown; stop_loss_minutes?: unknown };
-  };
+  const intake = JSON.parse(fs.readFileSync(path.join(args.runDir, "intake.json"), "utf8")) as RunIntake;
   const stopLossUsd = intake.policies?.stop_loss_usd;
   const stopLossMinutes = intake.policies?.stop_loss_minutes;
   if (typeof stopLossUsd !== "number" || typeof stopLossMinutes !== "number") {
     throw new Error("intake policies.stop_loss_usd and stop_loss_minutes must be numbers");
   }
+  const prosePath = intake.test_source?.path;
+  if (typeof prosePath !== "string" || prosePath === "") {
+    throw new Error("intake test_source.path is missing");
+  }
   const cap = spendCap(stopLossUsd);
-  const started = ports.now?.() ?? Date.now();
-  let elapsedMinutes = 0;
-  const past = (): boolean => {
-    const elapsed = (ports.now?.() ?? Date.now()) - started;
-    if (elapsed >= (stopLossMinutes + 2) * 60_000) {
-      elapsedMinutes = Math.floor(elapsed / 60_000);
-      return true;
-    }
-    return false;
-  };
+  // The gate has already realpath-checked test_source.path inside the subjects root.
+  const prompt = userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
+  const systemPrompt = fs.readFileSync(promptPath(), "utf8");
 
+  const now = ports.now ?? Date.now;
+  const started = now();
+  const abort = new AbortController();
   const toolCalls: Array<{ name: string; exit_code: number }> = [];
-  let sawFinalize = false;
-  let ending: Ending | undefined;
-  let thrown: unknown;
   const captured = { sessionId: "", turns: 0, spend: 0 };
+  const state: { ending?: Ending; sawFinalize: boolean } = { sawFinalize: false };
+
+  // The first ending wins. Every ending that is not the SDK's own result aborts the query,
+  // which also kills a helper that is still running (AC-AA5.1, AC-AA6.3).
+  const stop = (ending: Ending): void => {
+    if (state.ending) return;
+    state.ending = ending;
+    abort.abort();
+  };
 
   const host: ToolHost = {
-    ctx: toolContext(args, binding, exec),
-    stopped: () => ending?.kind === "terminal",
+    ctx: toolContext(args, binding, exec, intake, abort.signal),
+    stopped: () => state.ending !== undefined,
     onResult: (name, result) => {
       toolCalls.push({ name, exit_code: result.exit_code });
-      if (name === "finalize" && result.exit_code === 0) sawFinalize = true;
-      const prefix = terminalReason(name, result.exit_code, result.stdout, metaReason(args.runDir));
-      if (prefix) ending = { kind: "terminal", prefix, reason: copiedReason(prefix, result.stdout, metaReason(args.runDir)) };
+      if (name === "finalize" && result.exit_code === 0) state.sawFinalize = true;
+      const reasonInMeta = metaReason(args.runDir);
+      const prefix = terminalReason(name, result.exit_code, result.stdout, reasonInMeta);
+      if (prefix) stop({ kind: "terminal", prefix, reason: copiedReason(prefix, result.stdout, reasonInMeta) });
+    },
+    // A call made after the run ended is refused without a spawn; it is still in the ordered list.
+    onRefused: (name) => {
+      toolCalls.push({ name, exit_code: 2 });
+    },
+    // A handler that throws could not run its helper: a runner fault, plan §4.
+    onFault: (name, err) => {
+      toolCalls.push({ name, exit_code: 1 });
+      stop({ kind: "runner_error", className: errorClass(err) });
     },
   };
-  const prompt = fs.readFileSync(promptPath(), "utf8");
-  const abort = new AbortController();
+  const tools = buildAuthorTools(host);
   const options = authorOptions({
     model: args.model,
     cwd: args.runDir,
     stopLossUsd,
-    systemPrompt: prompt,
+    systemPrompt,
     abortController: abort,
-    mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host) },
+    mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host, tools) },
   });
 
+  const limitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
+  const cancelTimer = (ports.timer ?? realTimer)(() => {
+    stop({ kind: "stop_loss_minutes", minutes: Math.floor((now() - started) / 60_000) });
+  }, limitMs);
+
+  let failed = false;
+  let thrown: unknown;
   try {
-    if (past()) {
-      ending = { kind: "stop_loss_minutes", minutes: elapsedMinutes };
-    } else {
-      const events = ports.loop ? ports.loop() : liveLoop(prompt, options);
-      for await (const event of events) {
-        if (past()) {
-          ending = { kind: "stop_loss_minutes", minutes: elapsedMinutes };
-          abort.abort();
-          break;
-        }
-        if (event.type === "tool") {
-          toolCalls.push({ name: event.name, exit_code: event.exit_code });
-          if (event.name === "finalize" && event.exit_code === 0) sawFinalize = true;
-          const prefix = terminalReason(event.name, event.exit_code, event.stdout, event.meta_reason);
-          if (prefix) {
-            ending = { kind: "terminal", prefix, reason: copiedReason(prefix, event.stdout, event.meta_reason) };
-            abort.abort();
-            break;
-          }
-        } else {
-          captured.sessionId = event.session_id;
-          captured.turns = event.num_turns;
-          captured.spend = event.total_cost_usd;
-          ending = classifyResult(event, sawFinalize);
-        }
-      }
+    const events = (ports.query ?? liveQuery)({ prompt, options, tools });
+    for await (const event of events) {
+      captured.sessionId = event.session_id;
+      if (event.type === "session") continue;
+      // Record the result's figures first, whatever ended the run.
+      captured.turns = event.num_turns;
+      captured.spend = event.total_cost_usd;
+      if (!state.ending) state.ending = classifyResult(event);
     }
   } catch (err) {
-    if (!ending) thrown = err;
+    // After an abort the SDK rejects the iteration; the ending that aborted it stands.
+    if (!state.ending) {
+      failed = true;
+      thrown = err;
+    }
+  } finally {
+    cancelTimer();
   }
 
-  if (!ending) {
-    ending = thrown
-      ? { kind: "runner_error", className: thrown instanceof Error ? thrown.constructor.name : "Error" }
-      : { kind: "ended_without_finalize" };
-  }
+  // finalize exit 0 has set `status: authored`, which no later write changes, so the run is authored.
+  const ending: Ending = state.sawFinalize
+    ? { kind: "authored" }
+    : (state.ending ?? (failed ? { kind: "runner_error", className: errorClass(thrown) } : { kind: "ended_without_finalize" }));
 
-  const endedBy = applyEnding(args.runDir, ending, cap);
-  writeSessionRecord(args.runDir, {
-    session_id: captured.sessionId,
-    model_id: args.model,
-    turn_count: captured.turns,
-    spend_usd: captured.spend,
-    ended_by: endedBy,
-    tool_calls: toolCalls,
-  });
-  return exitCode(ending);
+  let code = exitCode(ending);
+  try {
+    writeEndingMeta(args.runDir, ending, cap);
+  } catch (err) {
+    log(`author-meta.json was not updated: ${err instanceof Error ? err.message : "write failed"}`);
+    code = 1;
+  }
+  try {
+    writeSessionRecord(args.runDir, {
+      session_id: captured.sessionId,
+      model_id: args.model,
+      turn_count: captured.turns,
+      spend_usd: captured.spend,
+      ended_by: endedBy(ending),
+      tool_calls: toolCalls,
+    });
+  } catch (err) {
+    log(`agent-session.json was not written: ${err instanceof Error ? err.message : "write failed"}`);
+    code = 1;
+  }
+  return code;
 }
 
-function classifyResult(event: Extract<LoopEvent, { type: "result" }>, sawFinalize: boolean): Ending {
-  // session_id is already stored on `captured` by the caller before this branch.
+function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
   switch (event.subtype) {
     case "success":
       if (event.is_error) return { kind: "runner_error", className: "SDKResult" };
       if (event.stop_reason === "refusal") return { kind: "runner_error", className: "refusal" };
-      if (sawFinalize) return { kind: "authored" };
+      // A finalize that exited 0 is checked by the caller; a success without one ended without finalize.
       return { kind: "ended_without_finalize" };
     case "error_max_turns":
       return { kind: "max_turns", turns: event.num_turns };
     case "error_max_budget_usd":
-      return { kind: "stop_loss_usd", spent: event.total_cost_usd, cap: 0 };
+      return { kind: "stop_loss_usd", spent: event.total_cost_usd };
     case "error_during_execution":
       return { kind: "runner_error", className: "error_during_execution" };
     case "error_max_structured_output_retries":
@@ -207,28 +257,28 @@ function classifyResult(event: Extract<LoopEvent, { type: "result" }>, sawFinali
   }
 }
 
-function applyEnding(runDir: string, ending: Ending, cap: number): string {
+function writeEndingMeta(runDir: string, ending: Ending, cap: number): void {
   switch (ending.kind) {
     case "authored":
-      return "authored";
+      return;
     case "terminal":
       if (ending.prefix !== "no_progress:") writeFailure(runDir, ending.reason);
-      return ending.prefix.slice(0, -1);
+      return;
     case "max_turns":
       writeFailure(runDir, `max_turns: ${ending.turns}`);
-      return "max_turns";
+      return;
     case "stop_loss_usd":
       writeFailure(runDir, `stop_loss_usd: ${ending.spent} of ${cap}`);
-      return "stop_loss_usd";
+      return;
     case "stop_loss_minutes":
       if (!existingNoProgress(runDir)) writeFailure(runDir, `stop_loss_minutes: ${ending.minutes}`);
-      return "stop_loss_minutes";
+      return;
     case "ended_without_finalize":
       writeFailure(runDir, "no_progress: loop ended without finalize");
-      return "ended_without_finalize";
+      return;
     case "runner_error":
       writeFailure(runDir, `no_progress: runner_error ${ending.className}`);
-      return "runner_error";
+      return;
     default: {
       const unhandled: never = ending;
       throw new Error(`unhandled ending ${String(unhandled)}`);
@@ -236,10 +286,19 @@ function applyEnding(runDir: string, ending: Ending, cap: number): string {
   }
 }
 
+function endedBy(ending: Ending): string {
+  if (ending.kind === "terminal") return ending.prefix.slice(0, -1);
+  return ending.kind;
+}
+
 function exitCode(ending: Ending): number {
   if (ending.kind === "authored") return 0;
   if (ending.kind === "runner_error") return 1;
   return 3;
+}
+
+function errorClass(err: unknown): string {
+  return err instanceof Error ? err.constructor.name : "Error";
 }
 
 function copiedReason(prefix: TerminalPrefix, stdout: string, metaReasonText: string | null): string {
@@ -274,8 +333,9 @@ function toolContext(
   args: AuthorArgs,
   binding: { python_cmd: string; appium_python: string; helpers_dir: string },
   exec: ExecFileFn,
+  intake: RunIntake,
+  signal: AbortSignal,
 ): ToolContext {
-  const intake = JSON.parse(fs.readFileSync(path.join(args.runDir, "intake.json"), "utf8")) as ToolContext["intake"];
   return {
     runDir: args.runDir,
     helpersDir: binding.helpers_dir,
@@ -284,14 +344,27 @@ function toolContext(
     modelId: args.model,
     intake,
     execFile: exec,
+    signal,
   };
 }
 
-async function* liveLoop(prompt: string, options: ReturnType<typeof authorOptions>): AsyncIterable<LoopEvent> {
+const realTimer: TimerFn = (fire, ms) => {
+  const handle = setTimeout(fire, ms);
+  return () => clearTimeout(handle);
+};
+
+const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
+
+async function* liveLoop(prompt: string, options: Options): AsyncIterable<LoopEvent> {
   // mirror:agent-loop.md#handle-the-result
+  let announced = false;
   for await (const message of query({ prompt, options })) {
-    if (message.type !== "result") continue;
-    yield sdkResult(message);
+    // Keep the session id from the first message, so an aborted run still records it.
+    if (!announced && "session_id" in message && typeof message.session_id === "string" && message.session_id !== "") {
+      announced = true;
+      yield { type: "session", session_id: message.session_id };
+    }
+    if (message.type === "result") yield sdkResult(message);
   }
 }
 
@@ -320,6 +393,7 @@ function appDirFromHere(): string {
 const defaultExecFile: ExecFileFn = (file, args, options) =>
   new Promise((resolve, reject) => {
     execFileCb(file, args, { ...options, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      // A numeric code is the helper's own exit. Anything else (spawn failure, abort, signal) rejects.
       const code = err && typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : undefined;
       if (code !== undefined) {
         resolve({ code, stdout: stdout ?? "", stderr: stderr ?? "" });
