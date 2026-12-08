@@ -10,11 +10,13 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions]
 
 # Permission policy: `ldatm-author-agent` (AA43)
 
-**Approval:** NOT approved. The owner has not approved this table. No session record quotes an approval, and the `PERMISSION_APPROVAL` constant that `65cdb30` put in `src/options.ts` asserted one nobody quoted, so it was removed. To approve, replace this line with "approved by the owner on <date>, quoted below." and quote the approval under [Approval](#approval). `options.test` accepts only those two forms.
+**Approval:** approved by the owner on 2026-12-08, quoted below. The approval chose option 1 for `act`: a `text_env` secret is typed only into a secure text field. This line is the record. The `PERMISSION_APPROVAL` constant that `65cdb30` put in `src/options.ts` asserted an approval nobody quoted, so it was removed. `options.test` accepts only "NOT approved" or this form.
 
-**Status:** provisional. The offline probe and the no-key tests pass. No live `query()` has run, because AA04's API key is not approved yet. So nothing has shown the CLI turning a guard throw into a block, or a deny reaching the model.
+**Status:** provisional, for two reasons:
+- No live `query()` has run, because AA04's API key is not approved yet. So nothing has shown the CLI turning a guard throw into a block, or a deny reaching the model. The offline probe and the no-key tests pass.
+- The approved `text_env` guard on `act` is not built. See [Approval](#approval).
 
-**What the code enforces.** The model can call only the six `mcp__ldatm__*` tools; every other tool is removed or denied in every mode. Inside `act`, though, an instruction in observed page text can steer any tap, type or scroll on the subject app, including typing a listed secret into a field the agent picks (the `act` and secrets rows).
+**What the code enforces.** The model can call only the six `mcp__ldatm__*` tools; every other tool is removed or denied in every mode. Inside `act`, an instruction in observed page text can still steer any tap, type or scroll on the subject app. Until the approved guard is built, that includes typing a listed secret into a field the agent picks (the `act` and secrets rows).
 
 Scope: `tooling/ldatm-app`, `@anthropic-ai/claude-agent-sdk` 0.3.337 (bundled Claude Code 2.1.337), options built by `authorOptions` in `src/options.ts`. Mirror pages are under `docs/reference/claude-agent-sdk/`. Written 2026-12-08 after the code review of `65cdb30`.
 
@@ -23,7 +25,7 @@ Scope: `tooling/ldatm-app`, `@anthropic-ai/claude-agent-sdk` 0.3.337 (bundled Cl
 | Capability | Decision | Mechanism | Guarantee | Gap / note | Mirror |
 |---|---|---|---|---|---|
 | `mcp__ldatm__observe`: spawn `author_observe_act.py observe` for one `step_index`, append one `author-steps.jsonl` line, return that record | allow | `allowedTools` entry under `dontAsk`; the guard passes the name; the handler accepts only `step_index` | runs without asking; any other field is refused before a spawn | its result carries page-source text, the untrusted channel | permissions.md#dont-ask-mode-dontask |
-| `mcp__ldatm__act`: one tap, type or scroll on a candidate at a rung | allow | as above; the handler checks fields, rung, gesture, that `text` and `text_env` are not both set, and that `text_env` is in `credentials.keys_present`; the helper refuses literal text that is, or contains, a credentials value | one gesture per call; a secret value never passes through the model or argv | nothing narrows which candidate gets a secret or a destructive tap; `destructiveHint: true` is advisory only | custom-tools.md#create-a-custom-tool |
+| `mcp__ldatm__act`: one tap, type or scroll on a candidate at a rung | allow | as above; the handler checks fields, rung, gesture, that `text` and `text_env` are not both set, and that `text_env` is in `credentials.keys_present`; the helper refuses literal text that is, or contains, a credentials value | one gesture per call; a secret value never passes through the model or argv | approved, not built: `text_env` only on a secure text field. Nothing narrows a destructive tap; `destructiveHint: true` is advisory only | custom-tools.md#create-a-custom-tool |
 | `mcp__ldatm__write_plan`: write the plan file in the run folder | allow | as above; `writePlan` checks the strict step shape, no selector, and no credential-screen step while a login profile is set; spawns nothing | writes only the run folder's plan | the plan's content is the model's | permissions.md#dont-ask-mode-dontask |
 | `mcp__ldatm__stamp`: spawn `author_stamp.py stamp`, with the intake's login profile | allow | as above; takes no fields | writes the replay script from the written plan | inherits whatever the plan says | permissions.md#dont-ask-mode-dontask |
 | `mcp__ldatm__lint`: spawn `author_stamp.py lint` | allow | as above; takes no fields | reads the stamped plan; `readOnlyHint: true` | none | permissions.md#dont-ask-mode-dontask |
@@ -34,7 +36,7 @@ Scope: `tooling/ldatm-app`, `@anthropic-ai/claude-agent-sdk` 0.3.337 (bundled Cl
 | Subagents | deny | `Agent` removed; no `agents` option | none can start | none | permissions.md#allow-and-deny-rules |
 | Shell sandbox | none | not set | no shell exists, since Bash is removed | the helpers the handlers spawn (Python, Appium) run on the host, unsandboxed, with the host's environment; isolating them is `cas-ship`'s | typescript.md#sandboxsettings |
 | Tool search | off | `tools: []` removes `ToolSearch`, so the six schemas load upfront | the six are visible from the first turn | if `tools: []` is relaxed, tool search defers the six and the guard denies `ToolSearch`; the server sets no `alwaysLoad` | tool-search.md#configure-tool-search |
-| Secrets (AC-AA8) | allow, by key name only | `text_env` must be in `credentials.keys_present`; the helper reads the value from `credentials.env_path` in its own process | the model never sees a secret value; no secret goes on argv | the value lands in whatever field `act` names; if that field echoes it, the next observe returns it to the model and the transcript | secure-deployment.md#the-proxy-pattern |
+| Secrets (AC-AA8) | allow, by key name only | `text_env` must be in `credentials.keys_present`; the helper reads the value from `credentials.env_path` in its own process | the model never sees a secret value; no secret goes on argv | until the approved secure-field guard is built, the value lands in whatever field `act` names; if that field echoes it, the next observe returns it to the model and the transcript | secure-deployment.md#the-proxy-pattern |
 | Rules from settings files | none loaded | `settingSources: []`, `strictMcpConfig: true`, `plugins: []`, `skills: []` | no project, user or local allow rules, hooks, MCP servers or plugins | endpoint-managed settings and `~/.claude.json` still load; a managed `allowManagedPermissionRulesOnly` drops the six allow rules, so every call is denied (fails closed) | claude-code-features.md#control-filesystem-settings-with-settingsources, claude-code-features.md#what-settingsources-does-not-control |
 | Host environment | inherited | `env` spreads `process.env` and sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | the model can't read it, since no tool reads the environment | the CLI and the helpers see every host variable; an inherited `CLAUDE_AGENT_SDK_MCP_NO_PREFIX` renames the six, so every call is denied (fails closed) | claude-code-features.md#what-settingsources-does-not-control |
 
@@ -47,12 +49,12 @@ The untrusted channel is the subject app's screen: observe returns page-source t
 - it can use something valuable: the listed secrets, by key name, and the subject app's test accounts;
 - it has a way out: typing into a field of the subject app, which may send the value to the app's server, or show it on screen, where the next observe hands it to the model and the transcript.
 
-The policy today narrows the second part (the model never sees a value) and removes none of the three.
+The code today narrows the second part (the model never sees a value) and removes none of the three. Once built, the approved guard narrows the third part for secrets: a secure text field masks what is typed, so neither the screen nor the next observe shows it back. Destructive taps stay open.
 
-| Tool | Exposure: what an instruction in observed text could make the agent do | Decision (proposed; the owner decides) |
+| Tool | Exposure: what an instruction in observed text could make the agent do | Decision (approved 2026-12-08) |
 |---|---|---|
 | `mcp__ldatm__observe` | It is the channel. It can't write or send by itself. | allow. The narrowing belongs on `act`. |
-| `mcp__ldatm__act` | Type a listed secret (`text_env`) into a field that sends it to the subject app's server or shows it on screen; or tap something that posts, deletes or changes account data in the subject app. | allow, narrowed by the handler and helper checks above. Open: nothing ties `text_env` to a credential field. Proposed: a guard on `act` that accepts `text_env` only on a candidate the observe record marks as a secure text field, or an observe that redacts credentials values from page source before returning it. |
+| `mcp__ldatm__act` | Type a listed secret (`text_env`) into a field that sends it to the subject app's server or shows it on screen; or tap something that posts, deletes or changes account data in the subject app. | allow, narrowed by the handler and helper checks above, plus a guard on `act` that accepts `text_env` only on a candidate the observe record marks as a secure text field (option 1, approved; not built yet). Destructive taps stay allowed. |
 | `mcp__ldatm__write_plan` | Shape the plan's steps (wrong targets, extra steps) so the replay script does something other than the test prose. Integrity, not exfiltration: the plan holds no secret value and no selector. | allow, narrowed by the plan schema. Replay and the report grade the outcome. |
 | `mcp__ldatm__stamp` | Nothing of its own: it takes no fields and stamps whatever plan was written, so it carries `write_plan`'s exposure. | allow. |
 | `mcp__ldatm__lint` | Nothing: read-only, no fields. | allow. |
@@ -66,4 +68,13 @@ The policy today narrows the second part (the model never sees a value) and remo
 
 ## Approval
 
-Not given. The owner approves by quoting the approval here with its date and changing the **Approval** line at the top.
+Approved by the owner on 2026-12-08, in the code-review session for `65cdb30`. The owner had been shown this table and three choices for `act`:
+1. a guard that accepts `text_env` only on a secure text field;
+2. an observe that redacts credentials values from page source;
+3. accepting the gap for the MVP.
+
+The owner answered:
+
+> approve with option 1
+
+**Building option 1.** Each observe row already carries the element's `type` (`ladder_index.candidate_table`). On iOS, `act` can look up the candidate in the latest observe record and require `XCUIElementTypeSecureTextField`, with app code only. An Android password field has no type of its own; it is marked by the `password` attribute, which observe rows don't carry. Adding it changes `ladder_index.py`, which AA90 keeps byte-unchanged. So the guard needs a board task through `sdd-replan` before it is built.
