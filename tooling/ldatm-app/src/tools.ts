@@ -117,6 +117,8 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     if (!keys.includes(input.text_env)) {
       return refused(`act refused: text_env ${input.text_env} is not in credentials.keys_present; no helper was spawned`);
     }
+    const notSecure = secureFieldRefusal(ctx.runDir, input.step_index as number, input.candidate_id);
+    if (notSecure !== undefined) return refused(notSecure);
   }
   const flags: string[] = [];
   for (const [key, flag] of ACT_VALUES) {
@@ -131,6 +133,39 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     else if (input[key] !== false) return refused(`act refused: ${key} must be boolean`);
   }
   return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx);
+}
+
+const SECURE_TEXT_FIELD = "XCUIElementTypeSecureTextField";
+
+/**
+ * AC-AA8.4: a key name is typed only into a candidate that the latest observe row of the step lists as a
+ * secure text field. That is the row the helper resolves the candidate from (`_latest_observe`, then the
+ * first `_candidate_by_id` match). A line that is not JSON refuses rather than being skipped, so an earlier
+ * secure row can't stand in for an unreadable later one. Returns the refusal, or undefined to go on.
+ */
+function secureFieldRefusal(runDir: string, stepIndex: number, candidateId: string): string | undefined {
+  let latest: Record<string, unknown> | undefined;
+  for (const line of jsonlLines(path.join(runDir, "author-steps.jsonl"))) {
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return "act refused: author-steps.jsonl has a line that is not JSON, so the field type can't be checked; no helper was spawned";
+    }
+    if (isRecord(row) && row.phase === "observe" && row.step_index === stepIndex) latest = row;
+  }
+  if (latest === undefined) {
+    return `act refused: text_env needs an observe of step ${stepIndex} first; no helper was spawned`;
+  }
+  const candidates = Array.isArray(latest.candidates) ? latest.candidates : [];
+  const candidate = candidates.find((row) => isRecord(row) && row.candidate_id === candidateId);
+  if (!isRecord(candidate)) {
+    return `act refused: ${candidateId} is not in the latest observe of step ${stepIndex}; no helper was spawned`;
+  }
+  if (candidate.type !== SECURE_TEXT_FIELD) {
+    return `act refused: text_env types only into a ${SECURE_TEXT_FIELD}, and ${candidateId} is ${String(candidate.type)}; no helper was spawned`;
+  }
+  return undefined;
 }
 
 async function plan(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {

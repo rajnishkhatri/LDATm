@@ -35,6 +35,16 @@ function runDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "aa-tools-"));
 }
 
+const SECURE = "XCUIElementTypeSecureTextField";
+
+/** Appends one observe row, the shape `ladder_index.candidate_table` gives each candidate (only the fields AC-AA8.4 reads). */
+function writeObserve(run: string, stepIndex: number, candidates: Array<{ candidate_id: string; type: string }>): void {
+  fs.appendFileSync(
+    path.join(run, "author-steps.jsonl"),
+    `${JSON.stringify({ phase: "observe", step_index: stepIndex, candidates })}\n`,
+  );
+}
+
 function flagValue(args: readonly string[], flag: string): string | undefined {
   const joined = args.find((arg) => arg.startsWith(`${flag}=`));
   if (joined !== undefined) return joined.slice(flag.length + 1);
@@ -99,6 +109,64 @@ test("observe xml, an unknown key, and both text fields refuse with zero spawns"
       assert.equal(box.calls.length, 0, name);
       assert.notEqual(result.exit_code, 0);
     }
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("AC-AA8.4: a key name is typed only into a secure text field from the latest observe of its step", async () => {
+  const keyed = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS" } as const;
+  const refusedCases: Array<[string, (run: string) => void]> = [
+    ["a plain text field", (run) => writeObserve(run, 1, [{ candidate_id: "c1", type: "XCUIElementTypeTextField" }])],
+    ["a candidate missing from that observe", (run) => writeObserve(run, 1, [{ candidate_id: "c2", type: SECURE }])],
+    ["no observe of that step", (run) => writeObserve(run, 0, [{ candidate_id: "c1", type: SECURE }])],
+    ["no author-steps.jsonl at all", () => {}],
+    [
+      "an earlier secure row and a later plain row for the step",
+      (run) => {
+        writeObserve(run, 1, [{ candidate_id: "c1", type: SECURE }]);
+        writeObserve(run, 1, [{ candidate_id: "c1", type: "XCUIElementTypeTextField" }]);
+      },
+    ],
+    [
+      "a line that is not JSON",
+      (run) => {
+        writeObserve(run, 1, [{ candidate_id: "c1", type: SECURE }]);
+        fs.appendFileSync(path.join(run, "author-steps.jsonl"), "{not json\n");
+      },
+    ],
+  ];
+  for (const [label, setup] of refusedCases) {
+    const run = runDir();
+    try {
+      setup(run);
+      const box = harness(run);
+      const result = await callTool("act", keyed, box.ctx);
+      assert.equal(box.calls.length, 0, label);
+      assert.notEqual(result.exit_code, 0, label);
+      assert.match(result.error ?? "", /no helper was spawned/, label);
+    } finally {
+      fs.rmSync(run, { recursive: true, force: true });
+    }
+  }
+
+  const run = runDir();
+  try {
+    writeObserve(run, 1, [{ candidate_id: "c1", type: "XCUIElementTypeTextField" }]);
+    writeObserve(run, 1, [
+      { candidate_id: "c0", type: "XCUIElementTypeTextField" },
+      { candidate_id: "c1", type: SECURE },
+    ]);
+    const secure = harness(run);
+    await callTool("act", keyed, secure.ctx);
+    assert.equal(secure.calls.length, 1);
+    assert.equal(flagValue(secure.calls[0].args, "--text-env"), "WP_ADMIN_PASS");
+
+    // Non-secret text on a plain field is not affected.
+    const plain = harness(run);
+    await callTool("act", { step_index: 1, candidate_id: "c0", rung: "id", gesture: "type", text: "hello" }, plain.ctx);
+    assert.equal(plain.calls.length, 1);
+    assert.equal(flagValue(plain.calls[0].args, "--text"), "hello");
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }
@@ -197,6 +265,8 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     assert.equal(dashedArgs.includes("--text=--draft -10%"), true);
     assert.equal(dashedArgs.includes("--finished-query=-x"), true);
 
+    // AC-AA8.4: a key name needs the candidate to be a secure text field in the latest observe of its step.
+    writeObserve(run, 0, [{ candidate_id: "c1", type: SECURE }]);
     const keyed = harness(run);
     await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS" }, keyed.ctx);
     assert.equal(flagValue(keyed.calls[0].args, "--text-env"), "WP_ADMIN_PASS");
