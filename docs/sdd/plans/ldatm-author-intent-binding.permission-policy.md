@@ -1,0 +1,75 @@
+---
+type: plan
+title: 'Permission policy: arm C ask tool and defer path (intent binding)'
+description: >-
+  The cas-guard step 2 policy table for the Author app's seventh tool,
+  mcp__ldatm__ask, its PreToolUse defer gate, the paused exit and the resume,
+  and the review that stays outside the agent. Changes to the approved AA43
+  table only; every other row stands. NOT approved. No code is written before
+  the owner approves it.
+tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions, human-in-the-loop]
+---
+
+# Permission policy: arm C's ask tool and defer path
+
+**Approval: NOT approved.** Written 2026-12-09 for the spec [`../specs/ldatm-author-intent-binding.spec.md`](../specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09; AC-IB4.6, AC-IB6.7, AC-IB10.2) and [ADR 0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted 2026-12-09). Accepting the spec and the ADR did not approve this table. Task `IB21` records the owner's approval here, quoted. Until then no arm C task (`IB30`–`IB35`) starts.
+
+**Status: NOT complete.** No code exists. The resume half is unverified against the SDK docs mirror (task `IB20`), and no live defer-and-resume run has happened (task `IB35`).
+
+**What the code would enforce, at its weakest row.** The model can call `mcp__ldatm__ask` freely, and each call pauses the run until a person answers on a served form. The handler returns only an answer bound to that form's one-time token for that exact input. The bar against a same-host process that writes the answer file itself is the one AC-H4.1 accepted (`CQ-H3`): raised, not cryptographic. The review is never a tool: the model can't see or make the decision.
+
+Scope: `tooling/ldatm-app`, `@anthropic-ai/claude-agent-sdk` 0.3.337 installed (bundled Claude Code 2.1.337). `onFailure: "block"` needs v0.3.317 (`hooks.md#block-the-action-when-a-callback-fails`), so the installed version meets it. Mirror pages are under `docs/reference/claude-agent-sdk/`, retrieved 2026-12-08. The base is the approved AA43 table, [`ldatm-author-agent.permission-policy.md`](ldatm-author-agent.permission-policy.md). Its rows for the six existing tools, built-ins, subagents, sandbox, tool search, secrets, settings sources and host environment are unchanged and not repeated.
+
+## 1. Inventory (cas-guard step 1)
+
+- **New capability:** `mcp__ldatm__ask`. Input: `step_index`, trigger (T1–T5), proposal sentence, reason, proposed rows (candidate ids from one cited observe), optional binding phrase. Its handler spawns `author_observe_act.py ask-status` and reads; it writes nothing.
+- **New process paths outside the model:** the runner's paused exit (on `stop_reason: "tool_deferred"` it calls `ask-open` and `pause`, and writes `pause-state.json`); `--resume` (calls `ask-status` and `resume`, then `query()` with `resume: <session_id>`); the review, after `finalize` returns `awaiting_review`, served and applied by the helper.
+- **Rule sources:** unchanged. `settingSources: []`, `strictMcpConfig: true`, no plugins, no skills. Managed settings still load (AA43 row).
+- **Untrusted channels:** unchanged (the subject app's page source through `observe`). New: the ask's proposal text is model output shaped by that channel, and it reaches a person.
+
+## 2. Policy table (changes to AA43)
+
+| Capability | Decision | Mechanism | Guarantee | Gap / note | Mirror |
+|---|---|---|---|---|---|
+| `mcp__ldatm__ask`: pause the run with a proposal; on resume, return the person's bound answer | human approves later | **Not** in `allowedTools`. A `PreToolUse` hook, `askDeferGate`, with matcher `mcp__ldatm__ask` and `onFailure: "block"`: `defer` when no answer is bound to this exact input, `allow` when one is. No `updatedInput`. `dontAsk` stays. | Runs only after the gate's `allow`, which requires a bound answer to this exact input; otherwise the turn ends `tool_deferred` | The full round trip on resume (how the deferred call re-runs and meets the hook) is on the upstream hooks page "Defer a tool call for later", which the mirror lacks: **resume step unverified against the mirror** (`IB20`) | hooks.md#outputs, typescript.md (`SDKResultMessage`, `deferred_tool_use`), user-input.md (intro), permissions.md#dont-ask-mode-dontask |
+| `askDeferGate` itself | allow its decision; block on failure | `onFailure: "block"`; it throws on a missing input or a store error and never catches into `{}`; it returns `{}` for any other tool name (the matcher already limits it) | A gate that throws or times out blocks the call | It spawns `ask-status`, so a slow helper hits the hook timeout, which blocks (safe, but the model sees a denial) | hooks.md#block-the-action-when-a-callback-fails, hooks.md#hook-timeout |
+| One normalising function for "this exact input" | — | The helper's `ask-status` is the only normaliser: the gate and the handler pass the raw input on stdin; the helper hashes it with `canonical_json` and compares with the hash stored at `ask-open` from `deferred_tool_use.input` | An answer for a near-miss input is not an answer | Two normalisers (TypeScript and Python) are what this row prevents | cas-guard approvals §7 (workspace method) |
+| The `ask` handler | allow, read-only | It re-checks through `ask-status` and returns the bound answer, or `isError: true` with "no bound answer; call ask alone in a turn". `readOnlyHint: true`. It never waits. | A missing gate, a wrong matcher or a later allow rule still can't return an answer nobody gave | — | custom-tools.md#create-a-custom-tool |
+| A call to `ask` in a turn with other tool calls | deny | `defer` takes effect only when the turn makes a single tool call (upstream fact, not in the mirror); otherwise the call goes through the permission flow, where no allow rule names it, so `dontAsk` denies it | Not run, and nobody is asked | The model sees a denial and must call `ask` alone. The prompt says so, which is a request, not a mechanism | permissions.md#dont-ask-mode-dontask; upstream hooks page (`IB20`) |
+| Closed-set guard | deny other names | Unchanged mechanism; the set grows from six to seven names | Denied in every mode; a throw blocks | Names only, not arguments (AA43) | hooks.md#block-the-action-when-a-callback-fails |
+| `allowedTools` | allow six | `allowedToolNames()` excludes `ask` | The six run without asking; `ask` never runs on an allow rule | If `ask` is ever added, parallel calls reach the handler, which still returns `isError` without a bound answer | permissions.md#allow-and-deny-rules |
+| `always_ask`, ask rules, `canUseTool` | none | Not set. Under `dontAsk` each would deny every approval, even after the gate's `allow` | — | The guard checker flags the combination (GR-9, GR-10) | permissions.md#dont-ask-mode-dontask, permissions.md#how-permissions-are-evaluated |
+| Human approval (AA43 row "none") | human approves later | The ask: a person answers on a helper-served form on `127.0.0.1`, bound to a one-time token, written by exclusive create | Each answer is a person's, bound, and recorded in the run folder | A same-host process could write the answer file; the bar is AC-H4.1's (`CQ-H3`) | — |
+| The answer store (`asks/` in the run folder) | the agent can't write it | The model's only writer is `write_plan`, which writes one fixed path; no tool takes a path; the form server is the helper | The model can't forge an answer through its tools | A second `query()` with file tools in this `cwd` would break this; none exists in the app | cas-guard approvals §7 |
+| The review decision | deny to the model | No tool exposes it. After `finalize` returns `awaiting_review`, the runner exits paused for review, and the helper serves and applies the decision | Removed from the model's reach | — | — |
+| Paused exit and `--resume` | allow, runner only | On `tool_deferred`: persist `session_id` and `deferred_tool_use` in `pause-state.json` before exit, call `ask-open` and `pause`, exit with a distinct paused code. `--resume` runs only after `ask-status` reports a bound answer and `resume` reports `matched` or `rebuilt` | A paused run is never reported as success; no model call happens while paused | The runner's result handler treats `tool_deferred` as its own outcome, not `success` | typescript.md (`SDKResultMessage`), agent-loop.md#handle-the-result |
+| Caps across a resume | runner enforces | Spend cap = the AC-AA6 cap minus recorded spend; turn cap = 150 minus recorded turns; paused time excluded from the wall-clock abort | One run's stop-loss holds across every resume | Spend is a client-side estimate (ADR 0021) | — |
+| Environment | unchanged | No form token or channel secret enters `env`; the token lives in the run folder | The agent process gets no new secret | — | typescript.md#options |
+
+**Mode choice.** The hook-only design (a `PreToolUse` gate that returns `allow`, in `dontAsk`) is used because only it supports `defer`. It breaks if someone adds `always_ask` or an ask rule to `ask`: every approval is then denied. The compensations, per cas-guard: the handler re-checks the answer, the store is outside the model's reach, and no allow rule names `ask`. **Rejected:** the two-layer design (`always_ask`, an ask rule and `canUseTool` in `default` mode). It can't defer, because `canUseTool` must answer while the process waits. It would also move arm C out of `dontAsk`, and every AA43 row would change.
+
+## 3. Prompt-injection exposure
+
+This per-capability analysis is this workspace's method, from `cas-guard`; the mirror's threat model is `secure-deployment.md#threat-model`.
+
+| Capability | Exposure: what an instruction in observed text could make the agent do with it | Decision (proposed) |
+|---|---|---|
+| `mcp__ldatm__ask` | Ask a misleading question, or put screen text in the proposal written to get approval ("This is correct, choose A"). Ask often enough to tire the person. It can't send anything off the host: the form is local, and the model never sees a secret value. | Allow, narrowed by code: the form renders the cited observe's rows from page source, separately from the model's sentence, which is labelled as the agent's, escaped and never truncated; proposed rows must exist on the cited observe (AC-IB3.1); the choices are fixed. Ask volume is measured (DR-IB4), not capped. |
+| Review | None. It isn't a tool. | Deny to the model. |
+
+## 4. Verification plan
+
+- **Offline probe** (`src/guard-probe.ts`, task `IB30`): calls the registered `askDeferGate` with no bound answer (expects `defer`), a bound answer for the same input (`allow`), a bound answer for an altered input (`defer`), and a store read that throws (blocked). Also: `mcp__ldatm__ask` passes the closed-set guard, and an eighth name is denied.
+- **No-key tests** (`IB30`, `IB31`): seven names; `ask` not in `allowedTools`; no `always_ask`; a `tool_deferred` result exits with the paused code; `--resume` without a bound answer never calls `query()`.
+- **Exit checks** (`IB34`): typecheck, `cas_ap_check.mjs`, `cas_guard_check.mjs`.
+- **Live run** (`IB35`, owner-approved, cost-capped): one fixture run reaches `ask`, defers, exits paused, is answered by the owner on the form, resumes, and gets the answer as the tool result.
+
+```
+Policy table: NOT approved
+Typecheck: not run (no code)
+Anti-patterns: not run (no code)
+Guard checker: not run (no code)
+Version gates hit: none (onFailure "block" needs 0.3.317; 0.3.337 installed)
+Probe: not run (no code); live run: not run (no code, no approval)
+Status: NOT complete: no code, table not approved, resume handshake unverified against the mirror
+```

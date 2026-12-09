@@ -15,6 +15,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, agent-sdk,
 - LDATm MVP tooling on open-source subjects. It is not ADR 0018 spike evidence. It changes no Accepted ADR's decision; ADR 0001 gains only a dated scope note.
 - **Owner decision at acceptance, 2026-12-08:** reading (a) in Context, the scope exception to ADR 0001 for LDATm MVP tooling on allowlisted open-source subjects, as the Decision states. [ADR 0001](0001-route-every-model-call-through-invoke-models.md) carries the dated scope note that links here.
 
+**Amendment note — 2026-12-09.** [ADR 0022](0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md), accepted 2026-12-09, adds a seventh tool, `mcp__ldatm__ask`, which pauses the run with a `PreToolUse` defer until a person answers. The Tools bullet's "exactly six in-process tools" becomes seven only when two things hold: that tool's permission policy is approved (task `IB21` of the [intent-binding tasks](../../../../sdd/plans/ldatm-author-intent-binding.tasks.md)), and the tool is built (`IB30`). Until then the app has six tools. The rest of this decision is unchanged.
+
 ## Context
 
 LDATm's Phase-1 pipeline runs as skills that a coding agent (Cursor with grok-4.7, or Claude Code) reads and executes through a shell. Only the Author stage uses a model. Four forces push Author into its own process:
@@ -105,3 +107,4 @@ Approved by / date: the owner / 2026-12-08 (task AA03), choosing reading (a): th
 Superseded date: —
 Last modified / by / what: 2026-12-08 / agent, at the owner's acceptance / status Accepted; ADR 0001 scope note added and linked; the Process bullet names `--fixture-source` from the spec's third amendment (AC-AA11). Decision otherwise unchanged.
 Prior modification: 2026-12-07 / agent / filed Proposed.
+Amendment note: 2026-12-09 / agent, at ADR 0022's acceptance by the owner / dated note linking ADR 0022 (seventh tool, `ask`); decision otherwise unchanged.
