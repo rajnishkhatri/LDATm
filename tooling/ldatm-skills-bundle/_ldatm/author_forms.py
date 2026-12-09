@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from author_stamp import page_rows
+from replay_runtime import ASSIST_DECISION, assist_item
 
 ASK_ID = re.compile(r"ask-[0-9]{4,}")
 # AC-IB3.5: A accept, B another row on the right screen, C wrong screen (stop), D free text (binds nothing).
@@ -223,13 +224,23 @@ def review_answer_reason(request: dict, answer: dict) -> str | None:
         return "reviewer"
     if not _nonempty(answer.get("justification")):
         return "justification"
-    ids = [item.get("id") for item in request.get("items") or []]
+    items = [item for item in request.get("items") or [] if isinstance(item, dict)]
+    ids = [item.get("id") for item in items]
     decisions = answer.get("decisions")
     if not isinstance(decisions, dict) or sorted(decisions) != sorted(ids):
         return "decisions"
-    if any(decisions[item] != "keep" for item in ids):
+    # AC-IB6.4, AC-IB9.1: an approval keeps every item; a dismiss or skip helper step with a checked trigger may
+    # be kept as an assist (IB56).
+    if any(decisions[item.get("id")] != "keep"
+           and not (decisions[item.get("id")] == ASSIST_DECISION and assist_offered(item)) for item in items):
         return "decisions"
     return None
+
+
+def assist_offered(item) -> bool:
+    """IB56: "approved assist" only where stamp can make one: a dismiss or skip helper item whose stamped step
+    carries the trigger stamp checked (AC-IB9.2). Without it the re-stamp could only refuse."""
+    return assist_item(item) and isinstance(item.get("assist_trigger"), dict)
 
 
 def _review_fields(answer: dict) -> dict:
@@ -312,6 +323,13 @@ def render_ask_html(request: dict, rows: list[dict], token: str) -> str:
 <button type="submit">Send answer</button></form><pre id="out"></pre>{_SUBMIT_JS}</body></html>"""
 
 
+def _item_choices(item: dict) -> tuple[str, ...]:
+    """AC-IB6.4: "approved assist" is offered only for a helper step that replay may assist (AC-IB9.2, IB56)."""
+    if assist_offered(item):
+        return ("keep", ASSIST_DECISION, "prevent_in_setup", "reject")
+    return ITEM_DECISIONS if item.get("helper") else ("keep", "reject")
+
+
 def render_review_html(request: dict, token: str) -> str:
     """AC-IB6.6: every authored step beside its prose step, unchanged ones included, each trigger item
     highlighted with its rows before and after, its anchor, the agent's reason, and any ask and answer."""
@@ -348,8 +366,8 @@ def render_review_html(request: dict, token: str) -> str:
                       for ref in request.get("prose_unnamed") or [])
     selects = "".join(
         f'<p>{_esc(item.get("id"))} {_esc(item.get("trigger"))}: <select name="item:{_esc(item.get("id"))}">'
-        + "".join(f'<option value="{choice}">{choice}</option>'
-                  for choice in (ITEM_DECISIONS if item.get("helper") else ("keep", "reject")))
+        + "".join(f'<option value="{choice}">{choice.replace("_", " ")}</option>'
+                  for choice in _item_choices(item))
         + "</select></p>"
         for item in items
     )
@@ -361,7 +379,7 @@ def render_review_html(request: dict, token: str) -> str:
 <form id="f"><input type="hidden" name="token" value="{_esc(token)}">
 <fieldset><legend>Decision</legend>
 <label>Reviewer <input name="reviewer"></label><br>{selects}
-<label><input type="radio" name="decision" value="approve"> Approve (every item kept; justification required)</label><br>
+<label><input type="radio" name="decision" value="approve"> Approve (every item kept, a dismiss or skip helper step perhaps as an approved assist; justification required)</label><br>
 <label><input type="radio" name="decision" value="reject"> Reject the test (reason required)</label><br>
 <label><input type="radio" name="decision" value="prevent_in_setup"> Prevent in setup (note required)</label><br>
 <label>Justification<br><textarea name="justification" rows="3" cols="80"></textarea></label><br>
@@ -647,6 +665,46 @@ def _selftest_review(run: Path) -> None:
             "AC-IB6.2: prevent in setup carries a note")
 
 
+def _selftest_review_assist() -> None:
+    """AC-IB6.4, AC-IB9.1: "approved assist" is offered, and accepted, only for a helper step of an assist kind."""
+    request = {
+        "run_id": "run-1",
+        "items": [
+            {"id": "R2-1", "trigger": "R2", "step_index": 2, "summary": "helper step (dismiss)", "helper": True,
+             "helper_kind": "dismiss", "assist_trigger": {"type": "XCUIElementTypeAlert", "label": "Tip"}},
+            {"id": "R2-2", "trigger": "R2", "step_index": 2, "summary": "probe act on c4 (step 2)", "helper": True},
+            {"id": "R2-3", "trigger": "R2", "step_index": 3, "summary": "helper step (wait)", "helper": True,
+             "helper_kind": "wait"},
+            {"id": "R2-4", "trigger": "R2", "step_index": 4, "summary": "helper step (dismiss)", "helper": True,
+             "helper_kind": "dismiss"},
+            {"id": "R4-1", "trigger": "R4", "step_index": 3, "summary": "the agent marked this step low_confidence"},
+        ],
+        "steps": [
+            {"step_index": 2, "prose": [], "authored": {"gesture": "tap", "helper_kind": "dismiss"},
+             "arrival_query": None, "rows_before": [], "rows_after": []},
+            {"step_index": 3, "prose": [], "authored": {"gesture": "tap", "helper_kind": "wait"},
+             "arrival_query": None, "rows_before": [], "rows_after": []},
+        ],
+        "prose_unnamed": [],
+    }
+    page = render_review_html(request, "token-value")
+    selects = {chunk.split('"', 1)[0]: chunk.split("</select>", 1)[0] for chunk in page.split('<select name="item:')[1:]}
+    offered = sorted(item for item, body in selects.items() if 'value="approved_assist"' in body)
+    _expect(sorted(selects) == ["R2-1", "R2-2", "R2-3", "R2-4", "R4-1"] and offered == ["R2-1"],
+            f"AC-IB6.4, IB56: approved assist is offered only for the dismiss helper step with a checked trigger, "
+            f"offered={offered!r}")
+    approve = {"decision": "approve", "reviewer": "owner", "justification": "The notice is harmless.",
+               "decisions": {"R2-1": "approved_assist", "R2-2": "keep", "R2-3": "keep", "R2-4": "keep", "R4-1": "keep"}}
+    _expect(review_answer_reason(request, approve) is None, "AC-IB6.4: an approval may keep a helper step as an assist")
+    for item in ("R2-2", "R2-3", "R2-4", "R4-1"):
+        decisions = dict(approve["decisions"], **{item: "approved_assist"})
+        _expect(review_answer_reason(request, dict(approve, decisions=decisions)) == "decisions",
+                f"AC-IB9.1, IB56: approved assist on {item}, not a dismiss or skip helper step with a trigger, "
+                f"is rejected")
+    _expect(review_answer_reason(request, dict(approve, decisions=dict(approve["decisions"], **{"R2-1": "assist"})))
+            == "decisions", "an unknown item decision is rejected")
+
+
 def _selftest() -> None:
     from author_stamp import AA60_SITE_XML
 
@@ -658,6 +716,7 @@ def _selftest() -> None:
         _selftest_ask_form(run)
         _selftest_detached(run)
         _selftest_review(run)
+    _selftest_review_assist()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -674,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
         _selftest()
-        print("selftest: PASS (author_forms token, exclusive answer, escape, whole text, review view, detached serve)")
+        print("selftest: PASS (author_forms token, exclusive answer, escape, whole text, review view, approved assist, detached serve)")
         return 0
     if args.cmd == "serve":
         return cmd_serve(args)

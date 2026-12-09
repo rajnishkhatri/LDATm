@@ -39,6 +39,10 @@ Contract (spec `ldatm-pipeline-hardening`):
                      `seal-manifest.json`, whose sha256 goes onto a hash-chained
                      ledger outside the run folder; replay verifies both before its
                      first gesture. The ledger detects change; it is not anchored.
+  * `fire_assist`/`assist_approval_reason` — AC-IB9 (Wave C): an approved assist
+                     reads the page once and taps its exact target only when its exact
+                     trigger is there (`assist_fired`, else `assist_skipped`); replay
+                     refuses an assist the sealed review did not approve.
 
 Run `python3 -B replay_runtime.py selftest` for the red->green gate.
 """
@@ -693,6 +697,93 @@ def verify_seal(run_dir, ledger) -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# Replay-time assists (AC-IB9, Wave C). An assist is a helper step a reviewer kept as an "approved assist":
+# replay reads the page once and taps its exact target only when its exact trigger is on screen. No model runs.
+# --------------------------------------------------------------------------- #
+ASSIST_DECISION = "approved_assist"
+# helper_kind -> assist. AC-IB9.2: dismiss or skip only; an extra wait is never an assist.
+ASSIST_KINDS = {"dismiss": "dismiss", "unplanned_screen": "skip"}
+MAX_ASSISTS = 3
+
+
+def assist_item(item) -> bool:
+    """A review item a reviewer may keep as an approved assist: an R2 helper step of an assist kind."""
+    return (isinstance(item, dict) and item.get("trigger") == "R2" and item.get("helper") is True
+            and item.get("helper_kind") in ASSIST_KINDS)
+
+
+def approved_assist_steps(review) -> set:
+    """AC-IB9.1: the step indexes whose helper-step item the review's decisions keep as an approved assist."""
+    if not isinstance(review, dict):
+        return set()
+    decisions = review.get("decisions")
+    items = review.get("items")
+    if not isinstance(decisions, dict) or not isinstance(items, list):
+        return set()
+    return {item.get("step_index") for item in items
+            if assist_item(item) and decisions.get(item.get("id")) == ASSIST_DECISION}
+
+
+def assist_approval_reason(run_dir, steps) -> str | None:
+    """AC-IB9.1: replay refuses an assist step the sealed review did not keep as an approved assist.
+
+    The script calls this after ``verify_seal``, so the manifest it reads is the sealed one. A run with no
+    manifest has no review, so any assist in it refuses.
+    """
+    assists = [step for step in steps or [] if isinstance(step, dict) and step.get("kind") == "assist"]
+    if not assists:
+        return None
+    manifest = _json_object(Path(run_dir) / SEAL_MANIFEST)
+    approved = approved_assist_steps(manifest.get("review") if manifest is not None else None)
+    for step in assists:
+        if step.get("step_index") not in approved:
+            return f"assist_unapproved: step {step.get('step_index')}"
+    return "assist_limits" if len(assists) > MAX_ASSISTS else None
+
+
+def trigger_present(page_xml, trigger) -> bool:
+    """AC-IB9.3: the exact trigger, element type and label, is one visible row with a positive size."""
+    if not isinstance(trigger, dict) or not isinstance(page_xml, str):
+        return False
+    kind, label = trigger.get("type"), trigger.get("label")
+    if not isinstance(kind, str) or not isinstance(label, str) or kind == "" or label == "":
+        return False
+    try:
+        root = ET.fromstring(page_xml)
+    except ET.ParseError:
+        return False
+    count = 0
+    for elem in root.iter():
+        if elem.tag.rsplit("}", 1)[-1] != kind or elem.attrib.get("label") != label:
+            continue
+        if elem.attrib.get("visible", "true").lower() == "false":
+            continue
+        try:
+            if float(elem.attrib["width"]) <= 0 or float(elem.attrib["height"]) <= 0:
+                continue
+        except (KeyError, ValueError):
+            continue
+        count += 1
+    return count == 1
+
+
+def fire_assist(driver, step, *, tap, read=None) -> dict:
+    """AC-IB9.3: read the page once. If the exact trigger is on it, tap the exact target and log
+    ``assist_fired``; otherwise log ``assist_skipped``. No model runs and nothing retries.
+
+    ``tap(driver, step)`` is the script's own gesture and returns whether it hit. A trigger whose target it
+    could not tap logs ``assist_skipped`` with ``target_missing``, which the script counts as a locator miss.
+    """
+    page = (read or _read_page_source)(driver)
+    record = {"step_index": step.get("step_index"), "before_step": step.get("before_step"), "assist": step.get("assist")}
+    if not trigger_present(page, step.get("trigger")):
+        return dict(record, event="assist_skipped", reason="trigger_absent")
+    if not tap(driver, step):
+        return dict(record, event="assist_skipped", reason="target_missing")
+    return dict(record, event="assist_fired")
+
+
+# --------------------------------------------------------------------------- #
 # DB helper — secret via child env, never argv (AC-H5.1)
 # --------------------------------------------------------------------------- #
 def build_docker_sql_cmd(container, db_user, db_name, sql, pwd_var="MYSQL_PWD"):
@@ -952,8 +1043,9 @@ def selftest() -> int:
     _selftest_wait()
     _selftest_must_fail()
     _selftest_seal()
+    _selftest_assist()
 
-    print("selftest: PASS (replay_runtime oracle, taxonomy, review-gate, redact, argv-safe sql, arrival wait, seal)")
+    print("selftest: PASS (replay_runtime oracle, taxonomy, review-gate, redact, argv-safe sql, arrival wait, seal, assists)")
     return 0
 
 
@@ -1294,6 +1386,81 @@ def _selftest_wait() -> None:
     stdlib = {"__future__", "ast", "base64", "fcntl", "hashlib", "json", "os", "re", "subprocess", "sys",
               "time", "urllib", "xml", "datetime", "pathlib", "tempfile"}
     _expect(imported <= stdlib, f"AC-IB0.2: replay_runtime must import the standard library only, got {sorted(imported - stdlib)}")
+
+
+# A synthetic notice over a plain screen, shaped like IB82's recorded interstitial. Not copied from a run.
+_ASSIST_TRIGGER = {"type": "XCUIElementTypeOther", "label": "Update Available. Get the newest version."}
+_ASSIST_PLAIN = (
+    '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="WordPress" x="0" y="0" width="393"'
+    ' height="852" visible="true"><XCUIElementTypeWindow type="XCUIElementTypeWindow" x="0" y="0" width="393"'
+    ' height="852" visible="true"><XCUIElementTypeButton type="XCUIElementTypeButton" name="floatingCreateButton"'
+    ' label="Create" x="320" y="745" width="56" height="56" visible="true"/>{notice}</XCUIElementTypeWindow>'
+    '</XCUIElementTypeApplication>'
+)
+_ASSIST_NOTICE = (
+    '<XCUIElementTypeOther type="XCUIElementTypeOther" name="app_notice" label="{label}" x="9" y="687"'
+    ' width="375" height="70" visible="{visible}"/><XCUIElementTypeButton type="XCUIElementTypeButton"'
+    ' name="noticeDismiss" label="Not now" x="15" y="763" width="176" height="34" visible="true"/>'
+)
+
+
+def _assist_page(label: str | None = _ASSIST_TRIGGER["label"], visible: str = "true") -> str:
+    notice = _ASSIST_NOTICE.format(label=label, visible=visible) if label is not None else ""
+    return _ASSIST_PLAIN.format(notice=notice)
+
+
+def _selftest_assist() -> None:
+    """AC-IB9.1, AC-IB9.3: an assist reads once, taps only on its exact trigger, and replay refuses one no
+    sealed review approved."""
+    import tempfile
+
+    step = {"step_index": 1, "kind": "assist", "assist": "dismiss", "trigger": dict(_ASSIST_TRIGGER),
+            "before_step": 2, "max_firings": 1, "selector": {"kind": "id", "node_id": "noticeDismiss"}}
+
+    def fire(page: str, tapped: bool = True) -> tuple[dict, int, list]:
+        reads, taps = [], []
+
+        def read(_driver):
+            reads.append(1)
+            return page
+
+        def tap(_driver, assist):
+            taps.append(assist.get("step_index"))
+            return tapped
+
+        return fire_assist(object(), step, tap=tap, read=read), len(reads), taps
+
+    base = {"step_index": 1, "before_step": 2, "assist": "dismiss"}
+    record, reads, taps = fire(_assist_page())
+    _expect(record == dict(base, event="assist_fired") and reads == 1 and taps == [1],
+            f"AC-IB9.3: the exact trigger on screen fires once and logs it, got {record!r} reads={reads} taps={taps}")
+    for label, page in (("no notice", _assist_page(None)),
+                        ("a hidden notice", _assist_page(visible="false")),
+                        ("a label that is not exact", _assist_page("Update Available."))):
+        record, reads, taps = fire(page)
+        _expect(record == dict(base, event="assist_skipped", reason="trigger_absent") and reads == 1 and taps == [],
+                f"AC-IB9.3: {label} logs assist_skipped and taps nothing, got {record!r} reads={reads} taps={taps}")
+    record, _reads, taps = fire(_assist_page(), tapped=False)
+    _expect(record == dict(base, event="assist_skipped", reason="target_missing") and taps == [1],
+            f"AC-IB9.3: a trigger whose target can't be tapped logs target_missing, got {record!r}")
+
+    approve = {"decisions": {"R2-1": ASSIST_DECISION}, "justification": "harmless",
+               "items": [{"id": "R2-1", "trigger": "R2", "step_index": 1, "helper": True, "helper_kind": "dismiss"}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        plain = [{"step_index": 2, "gesture": "tap"}]
+        _expect(assist_approval_reason(run, plain) is None, "AC-IB9.1: a script with no assist needs no approval")
+        _expect(assist_approval_reason(run, [step] + plain) == "assist_unapproved: step 1",
+                "AC-IB9.1: replay refuses an assist in a run with no seal manifest")
+        for label, review in (("review none", "none"),
+                              ("a review that kept it", dict(approve, decisions={"R2-1": "keep"})),
+                              ("a review of another step", dict(approve, items=[dict(approve["items"][0], step_index=3)]))):
+            (run / SEAL_MANIFEST).write_bytes(canonical_json({"run_id": "r", "files": [], "review": review}))
+            _expect(assist_approval_reason(run, [step] + plain) == "assist_unapproved: step 1",
+                    f"AC-IB9.1: replay refuses an assist the sealed review did not approve ({label})")
+        (run / SEAL_MANIFEST).write_bytes(canonical_json({"run_id": "r", "files": [], "review": approve}))
+        _expect(assist_approval_reason(run, [step] + plain) is None,
+                "AC-IB9.1: an assist the sealed review approved replays")
 
 
 if __name__ == "__main__":

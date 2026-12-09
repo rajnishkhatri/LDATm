@@ -76,3 +76,17 @@ test("the prompt states the target, binding and ask rules, and that a helper ref
   assert.match(refusals, /ask or stop/);
   assert.match(refusals, /never work around/i);
 });
+
+test("the prompt states the assist trigger rule, and that a person, not the agent, makes an assist (IB54, AC-IB9.2)", () => {
+  const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+  const text = fs.readFileSync(prompt, "utf8");
+  const rule = text.split("\n\n").find((part) => part.includes("assist_trigger"));
+  assert.ok(rule, "an assist trigger rule must exist");
+  assert.match(rule, /dismiss or unplanned_screen/);
+  assert.match(rule, /own observe/);
+  assert.match(rule, /copied exactly/);
+  assert.match(rule, /error/);
+  assert.match(rule, /person/);
+  assert.match(rule, /you never make a step an assist/i);
+  for (const field of ["assist_max_firings", "kind: assist", '"kind"']) assert.equal(text.includes(field), false, field);
+});

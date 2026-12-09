@@ -41,7 +41,15 @@ from author_stamp import (
 )
 from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256, xcuitest_session_capabilities
 from ladder_index import STUDIO_FIXTURE_XML, candidate_table
-from replay_runtime import SEAL_MANIFEST, canonical_json, ledger_append, query_count, seal_manifest, verify_seal
+from replay_runtime import (
+    ASSIST_DECISION,
+    SEAL_MANIFEST,
+    canonical_json,
+    ledger_append,
+    query_count,
+    seal_manifest,
+    verify_seal,
+)
 from schema_check import _looks_secret
 
 UNSAFE_SNAPSHOT_KEYS = ("useFirstMatch", "snapshotMaxDepth", "snapshotMaxChildren")
@@ -1863,7 +1871,12 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         index = step.get("step_index")
         refs = step.get("prose_ref")
         if step.get("helper_kind"):
-            found.append(("R2", index, f"helper step ({step['helper_kind']})", True))
+            # AC-IB6.4: the item names its helper kind, so the form offers "approved assist" only where it applies;
+            # IB56: and the trigger stamp checked, without which no assist can stamp.
+            extra = {"helper_kind": step["helper_kind"]}
+            if isinstance(step.get("assist_trigger"), dict):
+                extra["assist_trigger"] = step["assist_trigger"]
+            found.append(("R2", index, f"helper step ({step['helper_kind']})", True, extra))
         elif not refs:
             found.append(("R1", index, "a plan step no prose step names (added)", False))
         if step.get("low_confidence") is True:
@@ -1900,10 +1913,13 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         found.append(("R5", None, "intake.json was edited after the Glance approved it", False))
     counts: dict[str, int] = {}
     items = []
-    for trigger, index, summary, helper in sorted(found, key=lambda entry: entry[0]):
+    for trigger, index, summary, helper, *extra in sorted(found, key=lambda entry: entry[0]):
         counts[trigger] = counts.get(trigger, 0) + 1
-        items.append({"id": f"{trigger}-{counts[trigger]}", "trigger": trigger, "step_index": index,
-                      "summary": summary, "helper": helper})
+        item = {"id": f"{trigger}-{counts[trigger]}", "trigger": trigger, "step_index": index,
+                "summary": summary, "helper": helper}
+        if extra:
+            item.update(extra[0])
+        items.append(item)
     return items
 
 
@@ -1963,6 +1979,34 @@ def review_open(run_dir, *, start=None) -> int:
     return 0
 
 
+def _ir_has_assist(run_dir: Path) -> bool:
+    ir = _load_meta(run_dir / "author-ir.json")[0] or {}
+    steps = ir.get("steps") if isinstance(ir.get("steps"), list) else []
+    return any(isinstance(step, dict) and step.get("kind") == "assist" for step in steps)
+
+
+def _restamp(run_dir: Path) -> str | None:
+    """Run ``author_stamp.stamp`` again, with the intake's login profile, now that a bound approval keeps a
+    helper step as an assist. Returns its refusal reason, or None. On a refusal stamp writes nothing."""
+    import contextlib
+    import io
+
+    from author_stamp import stamp
+
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = stamp(run_dir, profile=target.get("login_profile") or None)
+    if code == 0:
+        return None
+    lines = buf.getvalue().strip().splitlines()
+    try:
+        return json.loads(lines[-1]).get("reason") or "stamp"
+    except (IndexError, json.JSONDecodeError, AttributeError):
+        return "stamp"
+
+
 def review_status(run_dir, *, ledger=None, clock=None) -> int:
     """AC-IB6.2-AC-IB6.4: apply a bound review decision. The model never sees or makes it (AC-IB6.7).
 
@@ -1995,6 +2039,17 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
     decision = answer["decision"]
     if decision == "approve" and (ledger is None or str(ledger) == ""):
         return _refused("ledger_missing", status="awaiting_review")
+    if decision == "approve" and (ASSIST_DECISION in (answer.get("decisions") or {}).values() or _ir_has_assist(run_dir)):
+        # AC-IB6.4, AC-IB9.1: stamp the approved assists before the seal, so what replays is what was reviewed.
+        # An IR that already holds an assist is stamped again too: an earlier stamp may have read an answer
+        # this one replaced.
+        reason = _restamp(run_dir)
+        if reason:
+            set_aside(paths)
+            return _refused(reason, status="awaiting_review")
+        meta, unreadable = _load_meta(meta_path)
+        if unreadable:
+            return _refused("meta_unreadable", status="awaiting_review")
     clock = clock or _SystemClock()
     record = {"phase": "review_decision", "decision": decision, "reviewer": answer.get("reviewer"),
               "decided_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
@@ -4529,6 +4584,98 @@ def _selftest_review_gate() -> None:
         _expect(rc == 2 and out.get("reason") == "not_awaiting_review", f"no review to apply on a sealed run, out={out!r}")
 
 
+def _selftest_review_assist() -> None:
+    """AC-IB6.4, AC-IB9.1: a helper step the reviewer keeps as an approved assist is stamped as one before
+    the seal, so what replays is what was reviewed; a kept assist outside its limits seals nothing."""
+    import contextlib
+    import io
+
+    from author_forms import form_paths, form_token, write_answer
+    from author_stamp import stamp
+
+    screen = _alert_xml("Tip", ("OK",))
+    ok = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == "OK")
+    create = next(row["candidate_id"] for row in page_rows(STUDIO_FIXTURE_XML) if row["name"] == "floatingCreateButton")
+
+    def held(run: Path, trigger: dict | None) -> list[dict]:
+        run.mkdir()
+        act = {"gesture": "tap", "min_polls": 2, "deadline_s": 15}
+        records = [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(1, candidate_id=create, **act),
+                   _observed(run, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok, **act),
+                   _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"), _committed(3, candidate_id=create, **act)]
+        helper = {"step_index": 2, "candidate_id": ok, "authored_rung": "id", "prose_ref": [], "helper_kind": "dismiss"}
+        if trigger is not None:
+            helper["assist_trigger"] = trigger
+        steps = [{"step_index": 1, "candidate_id": create, "authored_rung": "id", "prose_ref": [1]}, helper,
+                 {"step_index": 3, "candidate_id": create, "authored_rung": "id", "prose_ref": [2]}]
+        _sealable(run, records, [], prose="1. Tap Create.\n2. Tap Create again.\n")
+        (run / "author-plan.json").write_text(json.dumps({"steps": steps}) + "\n", encoding="utf-8")
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        meta["steps_sha256"] = hashlib.sha256((run / "author-steps.jsonl").read_bytes()).hexdigest()
+        (run / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _expect(stamp(run) == 0, f"the review-assist fixture {run.name} must stamp")
+        rc, out = _finalize_out(run, ledger=ledger)
+        _expect(rc == PAUSED_EXIT and [item["trigger"] for item in out.get("items", [])] == ["R2"],
+                f"the dismiss helper step holds {run.name} for review, rc={rc} out={out!r}")
+        return out["items"]
+
+    def approve(run: Path, items: list[dict]) -> tuple[int, dict]:
+        paths = form_paths(run, "review")
+        answer = {"decision": "approve", "reviewer": "owner", "decisions": {item["id"]: "approved_assist" for item in items},
+                  "justification": "The tip alert is the app's own and harmless; replay may dismiss it."}
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the approval")
+        return _out_of(review_status, run, ledger=ledger)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "ledger" / "authored.jsonl"
+        run = root / "kept-as-assist"
+        items = held(run, {"type": "XCUIElementTypeAlert", "label": "Tip"})
+        _expect(items[0].get("helper_kind") == "dismiss",
+                f"AC-IB6.4: the helper step's review item names its helper kind, items={items!r}")
+        _expect(items[0].get("assist_trigger") == {"type": "XCUIElementTypeAlert", "label": "Tip"},
+                f"IB56: the helper step's review item carries the trigger stamp checked, items={items!r}")
+        rc, out = approve(run, items)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        seal = json.loads((run / "seal-manifest.json").read_text(encoding="utf-8")) if (run / "seal-manifest.json").exists() else {}
+        _expect(rc == 0 and _status_of(run) == "authored" and [step.get("kind") for step in ir["steps"]] == [None, "assist", None]
+                and ir["steps"][1].get("before_step") == 3 and verify_seal(run, ledger).get("seal") == "sealed"
+                and (seal.get("review") or {}).get("decisions") == {items[0]["id"]: "approved_assist"},
+                f"AC-IB9.1: an approved assist is stamped before the seal and the seal verifies, rc={rc} out={out!r} "
+                f"ir={ir['steps']!r}")
+
+        run = root / "kept-after-an-assist-stamp"
+        items = held(run, {"type": "XCUIElementTypeAlert", "label": "Tip"})
+        paths = form_paths(run, "review")
+        answer = {"decision": "approve", "reviewer": "owner", "decisions": {items[0]["id"]: "approved_assist"},
+                  "justification": "first answer"}
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the first approval")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _expect(stamp(run) == 0, "a stamp while the first approval is bound")
+        paths["answer"].unlink()
+        answer = dict(answer, decisions={items[0]["id"]: "keep"}, justification="Keep the dismissal as a regular step.")
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the second approval")
+        rc, out = _out_of(review_status, run, ledger=ledger)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and [step.get("kind") for step in ir["steps"]] == [None, None, None]
+                and verify_seal(run, ledger).get("seal") == "sealed",
+                f"AC-IB9.1: an approval that keeps the step seals no assist left by an earlier stamp, rc={rc} out={out!r} "
+                f"ir={ir['steps']!r}")
+
+        run = root / "no-trigger"
+        items = held(run, None)
+        before = (run / "author-ir.json").read_bytes()
+        rc, out = approve(run, items)
+        # IB56: with no trigger the form never offers "approved assist", so an answer that sets it is rejected
+        # as a bad decision before any stamp runs (it was refused later, at the stamp, as assist_limits).
+        _expect("assist_trigger" not in items[0] and rc == 2 and out.get("reason") == "decisions"
+                and _status_of(run) == "awaiting_review"
+                and not (run / "seal-manifest.json").exists() and (run / "author-ir.json").read_bytes() == before
+                and not form_paths(run, "review")["answer"].exists(),
+                f"AC-IB9.2: a kept assist with no exact trigger seals nothing and the decision is set aside, out={out!r}")
+
+
 def _selftest_measure() -> None:
     import hashlib
 
@@ -5154,6 +5301,7 @@ def selftest() -> int:
     _selftest_ask_input()
     _selftest_pause_resume()
     _selftest_review_gate()
+    _selftest_review_assist()
     _selftest_measure()
     _selftest_type_transport()
     _selftest_text_flag()

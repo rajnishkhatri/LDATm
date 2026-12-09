@@ -235,6 +235,36 @@ def _wait_timeouts(rows: list[dict]) -> dict:
     return counts
 
 
+def _assists(run_dir: Path, rows: list[dict]) -> tuple[int, list[dict]]:
+    """AC-IB9.4 (CQ-IB1): firings across the replay runs, and each approved assist that fired in none of them.
+
+    The assists are the IR's ``kind: assist`` steps and any the replay rows logged. With no replay run there
+    is nothing to report as never fired.
+    """
+    seen: dict = {}
+    ir_path = run_dir / "author-ir.json"
+    try:
+        ir = json.loads(ir_path.read_text(encoding="utf-8")) if ir_path.is_file() else {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        ir = {}
+    steps = ir.get("steps") if isinstance(ir, dict) and isinstance(ir.get("steps"), list) else []
+    for step in steps:
+        if isinstance(step, dict) and step.get("kind") == "assist":
+            seen.setdefault(step.get("step_index"), {"before_step": step.get("before_step"), "fired": 0})
+    fired = 0
+    for row in rows:
+        for event in row.get("assists") if isinstance(row.get("assists"), list) else []:
+            if not isinstance(event, dict):
+                continue
+            entry = seen.setdefault(event.get("step_index"), {"before_step": event.get("before_step"), "fired": 0})
+            if event.get("event") == "assist_fired":
+                entry["fired"] += 1
+                fired += 1
+    never = [{"step_index": index, "before_step": entry["before_step"], "replays": len(rows)}
+             for index, entry in seen.items() if entry["fired"] == 0] if rows else []
+    return fired, never
+
+
 def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     t0 = time.perf_counter()
     started_at = utc_now()
@@ -367,6 +397,7 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         else:
             verdict_str = "FAIL"
     seal = _seal_projection(rows)
+    assists_fired, assists_never_fired = _assists(run_dir, rows)
     # AC-IB7.1: a run whose seal does not verify is never a pass.
     if seal["seal"] == "mismatch":
         verdict_str = "FAIL"
@@ -410,6 +441,8 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         "cause_breakdown": causes,
         "evidence_gaps": sorted(overridden_gaps),
         "wait_timeouts": _wait_timeouts(rows),
+        "assists_fired": assists_fired,
+        "assists_never_fired": assists_never_fired,
         "rung_breakdown": rungs,
         "stage_durations_s": {
             "intake": intake_dur,
@@ -627,6 +660,13 @@ def _wait_line(v: dict) -> str:
     return f"arrival_timeout {w.get('arrival_timeout')} · finished_timeout {w.get('finished_timeout')}"
 
 
+def _assist_line(v: dict) -> str:
+    never = v.get("assists_never_fired") if isinstance(v.get("assists_never_fired"), list) else []
+    unfired = "; ".join(f"never fired in {item.get('replays')} replays: step {item.get('step_index')} "
+                        f"(before step {item.get('before_step')})" for item in never if isinstance(item, dict))
+    return f"assists_fired {v.get('assists_fired')} · {unfired or 'no approved assist went unfired'}"
+
+
 def _review_md(v: dict) -> str:
     r = v.get("review")
     if not isinstance(r, dict):
@@ -655,6 +695,7 @@ def render_markdown(v: dict, intake: dict, not_authored=None) -> str:
 - **Three Consecutive Green:** `{v['three_consecutive_green']}`{_review_md(v)}
 - **Provenance:** {_provenance_line(v)}
 - **Runs that hit a wait bound:** {_wait_line(v)}
+- **Approved assists:** {_assist_line(v)}
 - **Observed authoring window:** {_fmt_window(v)}
 
 ## Stage Durations
@@ -723,6 +764,7 @@ def render_html(v: dict, intake: dict, not_authored=None) -> str:
     <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Pass+Deviation: <strong>{v.get('pass_with_deviation_count', 0)}</strong> · Amber: <strong>{v['amber_count']} ({v['amber_rate_pct']}%)</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
     <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>{authored_html}
     <p style="margin:8px 0 0;">Runs that hit a wait bound: {html.escape(_wait_line(v))}</p>
+    <p style="margin:8px 0 0;">Approved assists: {html.escape(_assist_line(v))}</p>
     <p style="margin:8px 0 0;">Observed authoring window: {html.escape(_fmt_window(v))}</p>
   </div>
   <div class="card">
@@ -809,6 +851,60 @@ def _selftest_seal_projection(expect) -> None:
                        f"AC-IB7.6: {label}: {name} must not claim a signature")
                 expect(f"arrival_timeout {timeouts[0]} · finished_timeout {timeouts[1]}" in doc,
                        f"AC-IB1.4: {label}: {name} must show the wait timeouts")
+
+
+def _selftest_assists(expect) -> None:
+    """AC-IB9.4 (CQ-IB1): a firing is counted and the run can still pass; an approved assist that fired in
+    none of k replays is reported."""
+    from schema_check import sample_intake, validate_payload
+
+    def green(run: int, assists: list | None) -> dict:
+        row = {
+            "run": run, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+            "terminal_signal_defined": True, "success_signal_observed": True, "evidence_gaps": [],
+            "provenance": {"seal": "sealed", "manifest_sha256": "e" * 64, "reason": None},
+            "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+        }
+        if assists is not None:
+            row["assists"] = assists
+        return row
+
+    fired = {"step_index": 1, "before_step": 2, "assist": "dismiss", "event": "assist_fired"}
+    skipped = dict(fired, event="assist_skipped", reason="trigger_absent")
+    ir = {"setup_steps": [], "steps": [{"step_index": 1, "kind": "assist", "before_step": 2}, {"step_index": 2}]}
+    never = [{"step_index": 1, "before_step": 2, "replays": 3}]
+    cases = {
+        "a run whose only event is a firing": ("single", [green(1, [fired])], ir, "PASS", 1, []),
+        "skipped in each of three replays": ("rehearsal", [green(n, [skipped]) for n in (1, 2, 3)], ir, "PASS", 0, never),
+        "never reached in three replays": ("rehearsal", [green(n, []) for n in (1, 2, 3)], ir, "PASS", 0, never),
+        "fired once in three replays": (
+            "rehearsal", [green(1, [skipped]), green(2, [fired]), green(3, [skipped])], ir, "PASS", 1, []),
+        "no assist, a legacy row": ("single", [green(1, None)], None, "PASS", 0, []),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (profile, rows, ir_doc, verdict, count, unfired)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"assist-{number}"
+            run_dir.mkdir()
+            intake = sample_intake()
+            intake["run_profile"] = profile
+            (run_dir / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": "authored", "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            if ir_doc is not None:
+                (run_dir / "author-ir.json").write_text(json.dumps(ir_doc), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"AC-IB9.4: {label}: build_verdict raised {exc!r}")
+                continue
+            got = (v.get("verdict"), v.get("assists_fired"), v.get("assists_never_fired"))
+            expect(got == (verdict, count, unfired),
+                   f"AC-IB9.4: {label}: want verdict/assists_fired/never_fired {(verdict, count, unfired)!r}, got {got!r}")
+            expect(validate_payload("verdict", v) == [], f"AC-IB9.4: {label}: {validate_payload('verdict', v)}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                expect(f"assists_fired {count}" in doc, f"AC-IB9.4: {label}: {name} must show assists_fired {count}")
+                expect(("never fired in 3 replays: step 1 (before step 2)" in doc) == bool(unfired),
+                       f"AC-IB9.4: {label}: {name} must {'' if unfired else 'not '}report a never-fired assist")
 
 
 def _selftest_not_authored(expect) -> None:
@@ -1584,6 +1680,7 @@ def run_selftest() -> int:
 
     _selftest_seal_projection(expect)
     _selftest_not_authored(expect)
+    _selftest_assists(expect)
 
     if failures:
         for f in failures:

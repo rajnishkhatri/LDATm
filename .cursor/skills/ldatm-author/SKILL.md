@@ -143,6 +143,30 @@ is a step, from 1, and an "Expected" block is step `E`. On each plan step in
 - A helper step is one no prose step names: `prose_ref` is empty and
   `helper_kind` is `dismiss`, `unplanned_screen` or `wait`. It raises review
   trigger R2.
+- `assist_trigger`, on a `dismiss` or `unplanned_screen` helper step, names the
+  element that shows the notice or screen the step handled, as
+  `{"type": ..., "label": ...}`: the element type and `label` of one visible
+  element on the step's own observe, copied exactly, such as the alert or the
+  notice's title row. With it, the reviewer may keep the step as an approved
+  assist, which replay taps only when that trigger is on screen (AC-IB9). Leave
+  it out when no single element shows the notice. Its rules (AC-IB9.2):
+  - never an element whose text reports an error: an error fails the run, and
+    no assist dismisses it;
+  - the tap target is the notice's harmless action (Cancel, Close, Not now),
+    committed at rung `id` or `text`, a tap with no `text` or `text_env`; never
+    a label that deletes, publishes, sends, buys, saves or updates;
+  - never write `kind` or `assist`: only the person's review makes a step an
+    assist, and `stamp` refuses `assist_unapproved` for a plan that declares
+    one;
+  - leave out `assist_max_firings`: an assist fires at most once, the default,
+    and any other value refuses;
+  - a test keeps at most three assists, each before a later step whose
+    `deadline_s` is not shorter than its own.
+
+  `stamp` checks a trigger and its tap on every stamp, reviewed or not, and
+  refuses `assist_limits` when one breaks a rule: fix the trigger or the tap, or
+  drop `assist_trigger`. The count and deadline rules apply to the steps the
+  reviewer keeps as assists.
 - `setup_covers` (on the plan, not a step) names the prose steps a set login
   profile already covers. It raises R5.
 
@@ -226,7 +250,13 @@ the review form's URL instead of sealing:
 
 `awaiting_review` ends your part. A person reviews every authored step beside
 its prose step on the form; you never see, make, change or relay the decision
-(AC-IB6.7). Give the person the URL and end your turn. On the person's next
+(AC-IB6.7). For each helper step the person chooses one of four (AC-IB6.4):
+keep it as a regular step; keep it as an approved assist, offered only for a
+`dismiss` or `unplanned_screen` helper step whose `assist_trigger` stamp
+checked; prevent it in setup; or reject the test. When an approval keeps an
+assist, `review-status` stamps the run again before it seals; if that stamp
+refuses (for example `assist_limits`), the decision is set aside and the run
+stays `awaiting_review` for the person to decide again. Give the person the URL and end your turn. On the person's next
 message, run `review-status --run-dir <run_dir> --ledger {{subjects_root}}/ledger/authored.jsonl`:
 the helper applies the person's decision. `pending` (exit 0) means no decision
 yet, so the run stays paused. An approval seals the run with the review; a

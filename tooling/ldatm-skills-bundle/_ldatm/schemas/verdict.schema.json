@@ -23,6 +23,8 @@
     "cause_breakdown",
     "evidence_gaps",
     "wait_timeouts",
+    "assists_fired",
+    "assists_never_fired",
     "rung_breakdown",
     "stage_durations_s",
     "provenance",
@@ -73,6 +75,20 @@
       "properties": {
         "arrival_timeout": { "type": "integer", "minimum": 0 },
         "finished_timeout": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "assists_fired": { "type": "integer", "minimum": 0 },
+    "assists_never_fired": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step_index", "before_step", "replays"],
+        "additionalProperties": false,
+        "properties": {
+          "step_index": { "type": ["integer", "string"] },
+          "before_step": { "type": ["integer", "string", "null"] },
+          "replays": { "type": "integer", "minimum": 1 }
+        }
       }
     },
     "rung_breakdown": {

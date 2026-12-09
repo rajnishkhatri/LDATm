@@ -83,7 +83,19 @@ description: >-
    the step's `arrival_query`, then for a claimed `finished_query`, each bounded by
    the step's `deadline_s` and read at least `min_polls` times. A wait never passes
    at its bound: it fails the run with `arrival_timeout` or `finished_timeout`.
-8. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
+8. **Approved assists (AC-IB9.1, AC-IB9.3, AC-IB9.4):** an `assist` step is a
+   helper step the person's sealed review kept as an approved assist; it runs
+   before the step it precedes (`before_step`). The script reads the page once:
+   when the exact trigger (element type and label) is on screen it taps the
+   exact target and logs `assist_fired`; otherwise it logs `assist_skipped`
+   (`trigger_absent`) and taps nothing. A trigger whose target can't be tapped
+   logs `assist_skipped` (`target_missing`) and fails the run as a locator miss.
+   No model runs. The script refuses an assist no sealed review approved
+   (`assist_unapproved: step N`) before any gesture. The verdict counts
+   `assists_fired`, and a run whose assist fired can still pass, with the count;
+   it lists in `assists_never_fired` each approved assist that fired in none of
+   the replays.
+9. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
    replay. Log the run honestly in `<run_dir>/replay-log.jsonl` and advance to
    `ldatm-report`.
 
@@ -95,7 +107,8 @@ Each line records: `run`, `replay: true`, `started_at`, `finished_at`, `duration
 `setup_steps[]` and `steps[]` (`name`, `authored_rung`, `resolving_rung`, `amber`,
 `skipped`, `latency_s`, `page_source_s`, `screenshot_s`), `terminal_signal_defined`,
 `success_signal_observed`, `evidence_gaps` when that list is non-empty, `provenance`
-(the seal check: `seal`, `manifest_sha256`, `reason`),
+(the seal check: `seal`, `manifest_sha256`, `reason`), `assists` (each assist
+event: `step_index`, `before_step`, `assist`, `event`, and `reason` when skipped),
 `failure_source_path` (null when the session is dead), and an optional `review`
 object (`reviewed`, `reviewer`, `justification`, `token`) when a deviation was
 reviewed. Outcome fields that were never evaluated (`post_created`, `confirmed`,

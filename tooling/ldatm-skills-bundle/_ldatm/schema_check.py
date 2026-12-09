@@ -259,6 +259,8 @@ def sample_verdict() -> dict:
                             "infra": 0, "app": 0, "session_crash": 0},
         "evidence_gaps": [],
         "wait_timeouts": {"arrival_timeout": 0, "finished_timeout": 0},
+        "assists_fired": 0,
+        "assists_never_fired": [],
         "rung_breakdown": {"id": 8, "text": 2, "structural": 1, "offset+under-tap": 0, "vision_crop": 0},
         "stage_durations_s": {
             "intake": 12.0,
@@ -340,6 +342,17 @@ def run_selftest() -> int:
     no_waits = copy.deepcopy(sample_verdict())
     no_waits.pop("wait_timeouts", None)
     expect(bool(validate_payload("verdict", no_waits)), "AC-IB1.4: a verdict with no wait_timeouts was accepted")
+    # AC-IB9.4 (CQ-IB1): the verdict counts firings and names each approved assist that never fired.
+    fired = copy.deepcopy(sample_verdict())
+    fired.update(assists_fired=2, assists_never_fired=[{"step_index": 3, "before_step": 4, "replays": 20}])
+    expect(validate_payload("verdict", fired) == [], f"AC-IB9.4: an assist count was rejected: {validate_payload('verdict', fired)}")
+    for key in ("assists_fired", "assists_never_fired"):
+        missing = copy.deepcopy(sample_verdict())
+        missing.pop(key, None)
+        expect(bool(validate_payload("verdict", missing)), f"AC-IB9.4: a verdict with no {key} was accepted")
+    negative = copy.deepcopy(sample_verdict())
+    negative["assists_fired"] = -1
+    expect(bool(validate_payload("verdict", negative)), "AC-IB9.4: a negative assists_fired was accepted")
 
     bad_approver = copy.deepcopy(sample_intake())
     bad_approver["approval"]["approved_by"] = "agent"

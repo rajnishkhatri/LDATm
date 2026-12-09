@@ -209,6 +209,51 @@ test("a plan or step that declares certainty, or carries any unknown field, is r
   }
 });
 
+// IB54: an assist's trigger (AC-IB9.2). Only a person's review makes a step an assist (AC-IB6.7, AC-IB9.1).
+
+const TRIGGER = { type: "XCUIElementTypeOther", label: "App Update Available" };
+
+test("a dismiss or unplanned_screen helper step may carry assist_trigger (IB54, AC-IB9.2)", () => {
+  const dir = runDir();
+  try {
+    const plan = {
+      steps: [
+        step({ prose_ref: [], helper_kind: "dismiss", assist_trigger: TRIGGER }),
+        step({ step_index: 1, prose_ref: [], helper_kind: "unplanned_screen", assist_trigger: TRIGGER }),
+        step({ step_index: 2, prose_ref: [1] }),
+      ],
+    };
+    writePlan(dir, plan, { target: {} });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "author-plan.json"), "utf8")), plan);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a malformed or misplaced trigger, or a field that makes a step an assist, is refused (IB54, AC-IB6.7)", () => {
+  const helper = (extra: Record<string, unknown>) => step({ prose_ref: [], helper_kind: "dismiss", ...extra });
+  const cases: Array<[string, unknown, RegExp]> = [
+    ["a third trigger key", { steps: [helper({ assist_trigger: { ...TRIGGER, name: "notice" } })] }, /assist_trigger must be/],
+    ["an empty label", { steps: [helper({ assist_trigger: { ...TRIGGER, label: "" } })] }, /assist_trigger must be/],
+    ["a missing type", { steps: [helper({ assist_trigger: { label: TRIGGER.label } })] }, /assist_trigger must be/],
+    ["a trigger that is not an object", { steps: [helper({ assist_trigger: TRIGGER.label })] }, /assist_trigger must be/],
+    ["a trigger on a step a prose step names", { steps: [step({ prose_ref: [1], assist_trigger: TRIGGER })] }, /assist_trigger needs/],
+    ["a trigger on a wait helper", { steps: [helper({ helper_kind: "wait", assist_trigger: TRIGGER })] }, /assist_trigger needs/],
+    ["kind assist", { steps: [helper({ assist_trigger: TRIGGER, kind: "assist" })] }, /^Error: plan step rejected: kind$/],
+    ["assist dismiss", { steps: [helper({ assist_trigger: TRIGGER, assist: "dismiss" })] }, /^Error: plan step rejected: assist$/],
+    ["assist_max_firings", { steps: [helper({ assist_trigger: TRIGGER, assist_max_firings: 1 })] }, /^Error: plan step rejected: assist_max_firings$/],
+  ];
+  for (const [label, plan, reason] of cases) {
+    const dir = runDir();
+    try {
+      assert.throws(() => writePlan(dir, plan, { target: {} }), (error: Error) => reason.test(String(error)), label);
+      assert.equal(fs.existsSync(path.join(dir, "author-plan.json")), false, label);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("a probe act is evidence for an ask, not the step's act, so a departed probe needs no arrival_query (AC-IB5.4)", () => {
   const dir = runDir();
   try {

@@ -30,6 +30,7 @@ from ladder_index import (
     parse_bounds,
     structural_locator,
 )
+from replay_runtime import ASSIST_KINDS, MAX_ASSISTS, approved_assist_steps
 from schema_check import _looks_secret
 
 RUNG_RANK = {"id": 4, "text": 3, "structural": 2, "offset+under-tap": 1, "vision_crop": 0}
@@ -77,6 +78,19 @@ PROSE_TARGET_SIDES = ("own", "after")
 ALERT_TAGS = ("XCUIElementTypeAlert", "XCUIElementTypeSheet")
 # Routing fields the IR carries so finalize routes on what was stamped and sealed, never on a plan edited since.
 ROUTE_KEYS = ("prose_ref", "prose_targets", "helper_kind", "low_confidence")
+# AC-IB9.2: an assist never taps a destructive or data-changing label and never fires on error text.
+_DESTRUCTIVE_LABEL = re.compile(
+    r"\b(?:delete|remove|erase|discard|clear|reset|publish|post|submit|send|purchase|buy|pay|order|checkout"
+    r"|subscribe|unsubscribe|upgrade|update|install|download|save|confirm|transfer|sign ?out|log ?out)\b",
+    re.IGNORECASE,
+)
+_ERROR_TEXT = re.compile(
+    r"\b(?:error|errors|fail|fails|failed|failure|wrong|unable|cannot|can[\'\u2019]t|couldn[\'\u2019]t|could not"
+    r"|invalid|denied|unavailable|problem|try again|occured|occurred)\b",
+    re.IGNORECASE,
+)
+# AC-IB9.2: an assist's tap target is exact: an accessibility id or a text label, never a position.
+ASSIST_RUNGS = ("id", "text")
 
 
 def _emit(payload: dict) -> None:
@@ -637,6 +651,111 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
     return merged_steps, None
 
 
+def _approved_assists(run_dir: Path) -> set:
+    """AC-IB9.1: the steps a bound, valid approval keeps as approved assists; empty without one."""
+    from author_forms import bound_answer, form_paths, review_answer_reason
+
+    paths = form_paths(run_dir, "review")
+    request, reason = _load_json_object(paths["request"], "review")
+    if reason or request is None:
+        return set()
+    answer, reason = bound_answer(paths)
+    if reason or not isinstance(answer, dict) or answer.get("decision") != "approve":
+        return set()
+    if review_answer_reason(request, answer) is not None:
+        return set()
+    return approved_assist_steps({"decisions": answer.get("decisions"), "items": request.get("items")})
+
+
+def _number_or(value, default):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _assist_limits(run_dir: Path, rows: list, step: dict, merged: dict) -> tuple[dict | None, str | None]:
+    """AC-IB9.2 for one approved step. Returns the assist fields it stamps, or ``assist_limits``."""
+    kind = ASSIST_KINDS.get(step.get("helper_kind"))
+    if kind is None or step.get("assist", kind) != kind:
+        return None, "assist_limits"
+    if merged.get("gesture") != "tap" or not _missing(step, "text") or not _missing(step, "text_env"):
+        return None, "assist_limits"
+    if merged.get("authored_rung") not in ASSIST_RUNGS:
+        return None, "assist_limits"
+    firings = step.get("assist_max_firings", 1)
+    if isinstance(firings, bool) or firings != 1:
+        return None, "assist_limits"
+    trigger = step.get("assist_trigger")
+    if not isinstance(trigger, dict) or set(trigger) != {"type", "label"} or any(
+            not isinstance(trigger[key], str) or trigger[key].strip() == "" for key in ("type", "label")):
+        return None, "assist_limits"
+    observe = _latest_observe(rows, step.get("step_index"))
+    xml, reason = _page_xml(run_dir, observe)
+    if reason:
+        return None, "assist_limits"
+    try:
+        _parents, _ids, _area, elements = _visible_elements(xml)
+    except ET.ParseError:
+        return None, "assist_limits"
+    # Only an assist observed while authoring: its exact trigger is one visible node on this step's own observe.
+    nodes = [elem for elem, _box in elements
+             if elem.tag.rsplit("}", 1)[-1] == trigger["type"] and elem.attrib.get("label") == trigger["label"]]
+    if len(nodes) != 1:
+        return None, "assist_limits"
+    texts = [elem.attrib.get(key) for elem in nodes[0].iter() if is_visible(elem) for key in ("label", "value")]
+    if any(_ERROR_TEXT.search(text) for text in texts if isinstance(text, str)):
+        return None, "assist_limits"
+    target = next((row for row in page_rows(xml) if row["candidate_id"] == merged.get("candidate_id")), None)
+    labels = [target.get(key) for key in ("name", "label", "value")] if target else []
+    labels += [merged["selector"].get(key) for key in ("node_id", "text")] if isinstance(merged.get("selector"), dict) else []
+    if target is None or any(_DESTRUCTIVE_LABEL.search(text) for text in labels if isinstance(text, str)):
+        return None, "assist_limits"
+    return {"kind": "assist", "assist": kind, "trigger": {"type": trigger["type"], "label": trigger["label"]},
+            "max_firings": 1, "observed_on": observe.get("page_source_path")}, None
+
+
+def _assist_triggers(run_dir: Path, rows: list, plan_steps: list[dict], merged: list[dict]) -> str | None:
+    """IB56, AC-IB9.2 while authoring: a plan step that names ``assist_trigger`` must pass one assist's limits
+    on every stamp, reviewed or not, so a bad trigger refuses while the author can still fix it. The IR
+    carries the checked trigger, and the review offers "approved assist" only for a step that has one."""
+    for step, merged_step in zip(plan_steps, merged):
+        if step.get("assist_trigger") is None:
+            continue
+        fields, reason = _assist_limits(run_dir, rows, step, merged_step)
+        if reason:
+            return reason
+        merged_step["assist_trigger"] = fields["trigger"]
+    return None
+
+
+def _assist_steps(run_dir: Path, rows: list, plan_steps: list[dict], merged: list[dict]) -> str | None:
+    """AC-IB9.1, AC-IB9.2: turn each approved helper step into ``kind: assist`` in place, or refuse.
+
+    A plan step that declares ``kind: assist`` without a bound approval refuses ``assist_unapproved``. Every
+    other step is unchanged, so AC-SA1.5 (a guard never branches) holds for it.
+    """
+    approved = _approved_assists(run_dir)
+    wanted = [index for index, step in enumerate(plan_steps)
+              if step.get("kind") == "assist" or step.get("step_index") in approved]
+    if any(plan_steps[index].get("step_index") not in approved for index in wanted):
+        return "assist_unapproved"
+    if len(wanted) > MAX_ASSISTS:
+        return "assist_limits"
+    for index in wanted:
+        fields, reason = _assist_limits(run_dir, rows, plan_steps[index], merged[index])
+        if reason:
+            return reason
+        following = next((later for later in range(index + 1, len(plan_steps)) if later not in wanted), None)
+        if following is None:
+            return "assist_limits"
+        bound = _number_or(merged[index].get("deadline_s"), DEFAULT_DEADLINE_S)
+        if bound > _number_or(merged[following].get("deadline_s"), DEFAULT_DEADLINE_S):
+            return "assist_limits"
+        fields["before_step"] = plan_steps[following].get("step_index")
+        merged[index].update(fields)
+        # The assist's own ``trigger`` replaces the authoring-time field, so the IR names it once.
+        merged[index].pop("assist_trigger", None)
+    return None
+
+
 def _script_name(meta: dict) -> str | None:
     name = meta.get("script_path")
     if not isinstance(name, str) or name == "" or name.casefold() == "replay_runtime.py":
@@ -1023,7 +1142,22 @@ def replay_once(run_index):
         "session_crash": False,
     }
     failure_source_path = None
+    assists = []
     for step in list(SETUP_STEPS) + list(STEPS):
+        if step.get("kind") == "assist":
+            # AC-IB9.3: an approved assist reads the page once and taps only when its exact trigger is there.
+            try:
+                fired = rt.fire_assist(
+                    driver, step, tap=lambda drv, assist: not perform_step(assist, intake, drv).get("missed"),
+                    read=_read_page,
+                )
+            except SessionDead:
+                evidence["session_crash"] = True
+                break
+            assists.append(fired)
+            if fired.get("reason") == "target_missing":
+                evidence["locator_miss"] = True
+            continue
         try:
             page_xml = _read_page(driver)
         except SessionDead:
@@ -1064,6 +1198,8 @@ def replay_once(run_index):
             failure_source_path = capture_failure_source(driver, run_dir, run_index, page_xml)
     viewed = []
     for step in STEPS:
+        if step.get("kind") == "assist":
+            continue
         item = dict(step)
         if item.get("write_claim") is True:
             item["kind"] = "write"
@@ -1078,6 +1214,7 @@ def replay_once(run_index):
         "steps": records,
         "failure_source_path": failure_source_path,
         "evidence_gaps": gaps,
+        "assists": assists,
     }
     return result, cause, row
 
@@ -1106,6 +1243,9 @@ def main(argv=None):
             status = "unreadable"
         if status != "authored":
             refused = "not_authored: " + str(status)
+    if refused is None:
+        # AC-IB9.1: an assist the sealed review did not approve refuses the script before any gesture.
+        refused = rt.assist_approval_reason(run_dir, STEPS)
     if refused is not None:
         _log_line(run_dir, {
             "run": 1,
@@ -1129,6 +1269,7 @@ def main(argv=None):
             "steps": row["steps"],
             "failure_source_path": row["failure_source_path"],
             "evidence_gaps": row["evidence_gaps"],
+            "assists": row["assists"],
             "provenance": seal,
             "replay": args.replay,
         })
@@ -1405,6 +1546,10 @@ def stamp(run_dir, profile=None) -> int:
     for step, binding in zip(merged, bindings):
         if binding is not None:
             step["binding"] = binding
+    assist_reason = (_assist_triggers(run_dir, rows, plan_steps, merged)
+                     or _assist_steps(run_dir, rows, plan_steps, merged))
+    if assist_reason:
+        return _refuse(assist_reason)
     setup_steps: list = []
     profile_sha = None
     if profile is not None:
@@ -3514,6 +3659,255 @@ def _selftest_failure_source() -> None:
         )
 
 
+# A synthetic app notice over the Studio screen, shaped like IB82's recorded interstitial (a labelled Other
+# with two buttons under it). Not copied from a run folder.
+_NOTICE_LABEL = "Update Available. Get the newest version."
+_NOTICE_BUTTONS = (("noticeDismiss", "Not now"), ("noticeAccept", "Update"))
+
+
+def _notice_xml(label: str = _NOTICE_LABEL, buttons=_NOTICE_BUTTONS) -> str:
+    rows = [f'<XCUIElementTypeOther type="XCUIElementTypeOther" name="app_notice" label="{label}"'
+            ' x="9" y="687" width="375" height="70" visible="true"/>']
+    rows += [f'<XCUIElementTypeButton type="XCUIElementTypeButton" name="{name}" label="{text}"'
+             f' x="{15 + 187 * index}" y="763" width="176" height="34" visible="true"/>'
+             for index, (name, text) in enumerate(buttons)]
+    return STUDIO_FIXTURE_XML.replace("</XCUIElementTypeWindow>", "".join(rows) + "</XCUIElementTypeWindow>", 1)
+
+
+def _candidate_named(xml: str, name: str) -> str:
+    return next(row["candidate_id"] for row in page_rows(xml) if row["name"] == name)
+
+
+def _assist_run(run: Path, *, helpers: int = 1, xml: str | None = None, target: str = "noticeDismiss",
+                act_extra: dict | None = None, plan_extra: dict | None = None, trailing: bool = True) -> None:
+    """Helper steps 1..helpers each dismiss the notice on their own observe; then step helpers+1 taps Create."""
+    xml = xml or _notice_xml()
+    candidate = _candidate_named(xml, target)
+    rows: list[dict] = []
+    steps: list[dict] = []
+    for index in range(1, helpers + 1):
+        rows += [_observe(index, "notice.xml"), _act(index, candidate_id=candidate, **(act_extra or {}))]
+        fields = {"prose_ref": [], "helper_kind": "dismiss",
+                  "assist_trigger": {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL}}
+        fields.update(plan_extra or {})
+        steps.append(_plan_step(index, prose="dismiss the update notice", candidate_id=candidate, **fields))
+    if trailing:
+        rows += [_observe(helpers + 1), _act(helpers + 1)]
+        steps.append(_plan_step(helpers + 1))
+    _prepare(run, rows, steps)
+    (run / "sources" / "notice.xml").write_text(xml, encoding="utf-8")
+
+
+def _bind_review(run: Path, decisions: dict, *, decision: str = "approve") -> None:
+    """A review request with one R2 helper-step item per helper step, and a bound reviewer answer. Each item
+    carries the trigger, as finalize's items do for a step whose trigger stamp checked (IB56)."""
+    from author_forms import form_paths, form_token, write_answer
+
+    paths = form_paths(run, "review")
+    items = [{"id": f"R2-{index}", "trigger": "R2", "step_index": index, "summary": "helper step (dismiss)",
+              "helper": True, "helper_kind": "dismiss",
+              "assist_trigger": {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL}}
+             for index in range(1, len(decisions) + 1)]
+    _write_json(paths["request"], {"run_id": run.name, "items": items, "steps": []})
+    answer = {"decision": decision, "reviewer": "owner", "decisions": decisions,
+              "justification": "The update notice is the app's own and dismissing it changes nothing."}
+    _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the review answer")
+
+
+def _refused_with(run: Path, reason: str, label: str) -> None:
+    before = _snapshot(run)
+    code, out = _invoke(["stamp", "--run-dir", str(run)])
+    payload = _one_object(out)
+    _expect(code == 2 and payload.get("reason") == reason and _snapshot(run) == before
+            and not (run / "flow.py").exists(),
+            f"{label}: stamp must refuse {reason} and write nothing, code={code} out={out!r}")
+
+
+def _selftest_assists() -> None:
+    """AC-IB9.1, AC-IB9.2: stamp writes kind assist only with a bound "approved assist", within the limits."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        run = root / "declared-no-review"
+        _assist_run(run, plan_extra={"kind": "assist"})
+        _refused_with(run, "assist_unapproved", "AC-IB9.1: a plan assist with no review")
+
+        run = root / "declared-kept"
+        _assist_run(run, plan_extra={"kind": "assist"})
+        _bind_review(run, {"R2-1": "keep"})
+        _refused_with(run, "assist_unapproved", "AC-IB9.1: a plan assist the reviewer kept as a regular step")
+
+        run = root / "declared-rejected"
+        _assist_run(run, plan_extra={"kind": "assist"})
+        _bind_review(run, {"R2-1": "approved_assist"}, decision="reject")
+        _refused_with(run, "assist_unapproved", "AC-IB9.1: an approved-assist item in a rejected review")
+
+        run = root / "approved"
+        _assist_run(run)
+        _bind_review(run, {"R2-1": "approved_assist"})
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": [{}, {}]}
+        assist, after = ir["steps"][0], ir["steps"][1]
+        _expect(code == 0 and assist.get("kind") == "assist" and assist.get("assist") == "dismiss"
+                and assist.get("trigger") == {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL}
+                and assist.get("before_step") == 2 and assist.get("max_firings") == 1
+                and assist.get("observed_on") == "sources/notice.xml"
+                and assist.get("selector") == {"kind": "id", "node_id": "noticeDismiss"}
+                and "kind" not in after and "assist_trigger" not in assist,
+                f"AC-IB9.1: an approved helper step stamps as kind assist before step 2, code={code} out={out!r} ir={ir!r}")
+
+        run = root / "helper-unreviewed"
+        _assist_run(run)
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": [{}]}
+        _expect(code == 0 and "kind" not in ir["steps"][0] and ir["steps"][0].get("helper_kind") == "dismiss",
+                f"AC-SA1.5 stays for every other step: an unreviewed helper step stamps as a regular step, out={out!r}")
+        _expect(ir["steps"][0].get("assist_trigger") == {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL},
+                f"IB56: the IR carries a trigger stamp checked, so the review may offer an assist, ir={ir!r}")
+
+        # IB56: a trigger is checked on every stamp, reviewed or not, so a bad one fails while authoring.
+        run = root / "unreviewed-not-observed"
+        _assist_run(run, plan_extra={"assist_trigger": {"type": "XCUIElementTypeOther", "label": "Rate this app"}})
+        _refused_with(run, "assist_limits", "IB56: an unreviewed trigger not on the step's own observe")
+        run = root / "unreviewed-wait-kind"
+        _assist_run(run, plan_extra={"helper_kind": "wait"})
+        _refused_with(run, "assist_limits", "IB56: an unreviewed trigger on a wait helper")
+        run = root / "unreviewed-destructive"
+        _assist_run(run, xml=_notice_xml(buttons=(("noticeDelete", "Delete draft"), ("noticeAccept", "Update"))),
+                    target="noticeDelete")
+        _refused_with(run, "assist_limits", "IB56: an unreviewed trigger whose tap is destructive")
+        run = root / "unreviewed-no-trigger"
+        _assist_run(run, plan_extra={"assist_trigger": None})
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": [{}]}
+        _expect(code == 0 and "assist_trigger" not in ir["steps"][0] and "kind" not in ir["steps"][0],
+                f"IB56: a helper step with no trigger stamps as a regular step and carries none, out={out!r}")
+
+        def limits(name: str, label: str, decisions: int = 1, **kwargs) -> None:
+            run = root / name
+            _assist_run(run, **kwargs)
+            _bind_review(run, {f"R2-{index}": "approved_assist" for index in range(1, decisions + 1)})
+            _refused_with(run, "assist_limits", f"AC-IB9.2: {label}")
+
+        limits("destructive", "a destructive label",
+               xml=_notice_xml(buttons=(("noticeDelete", "Delete draft"), ("noticeAccept", "Update"))),
+               target="noticeDelete")
+        limits("typing", "an assist that types", act_extra={"gesture": "type"}, plan_extra={"text": "hello"})
+        limits("fourth", "a fourth assist in the test", decisions=4, helpers=4)
+        limits("error-text", "a trigger with error text",
+               xml=_notice_xml(label="Upload failed. Something went wrong."),
+               plan_extra={"assist_trigger": {"type": "XCUIElementTypeOther",
+                                              "label": "Upload failed. Something went wrong."}})
+        limits("bound", "a bound above its step's deadline", plan_extra={"deadline_s": 30})
+        limits("not-observed", "a trigger not on the observe it was authored on",
+               plan_extra={"assist_trigger": {"type": "XCUIElementTypeOther", "label": "Rate this app"}})
+        limits("no-trigger", "an assist with no exact trigger",
+               plan_extra={"assist_trigger": {"type": "XCUIElementTypeOther"}})
+        limits("wait-kind", "an assist that is not dismiss or skip", plan_extra={"helper_kind": "wait"})
+        limits("last-step", "an assist placed before no step", trailing=False)
+
+        run = root / "three"
+        _assist_run(run, helpers=3)
+        _bind_review(run, {f"R2-{index}": "approved_assist" for index in range(1, 4)})
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": []}
+        _expect(code == 0 and [step.get("kind") for step in ir["steps"]] == ["assist", "assist", "assist", None],
+                f"AC-IB9.2: three assists stamp, out={out!r}")
+
+
+def _selftest_assist_replay() -> None:
+    """AC-IB9.1, AC-IB9.3, AC-IB9.4: the stamped script fires or skips an approved assist, keeps it out of the
+    step records, and refuses one that no sealed review approved, before any gesture."""
+    import replay_runtime as real_runtime
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "assist-replay"
+        xml = _notice_xml()
+        dismiss = _candidate_named(xml, "noticeDismiss")
+        trigger = {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL}
+        _prepare(run, [_observe(1, "notice.xml"), _act(1, candidate_id=dismiss), _observe(2), _act(2),
+                       _observe(3, "after.xml")],
+                 [_plan_step(1, prose="dismiss the update notice", candidate_id=dismiss, prose_ref=[],
+                             helper_kind="dismiss", assist_trigger=trigger),
+                  _plan_step(2, finished_query="publishedNotice")])
+        (run / "sources" / "notice.xml").write_text(xml, encoding="utf-8")
+        (run / "sources" / "after.xml").write_text(_after_tap_xml(), encoding="utf-8")
+        _bind_review(run, {"R2-1": "approved_assist"})
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"the approved-assist fixture must stamp, code={code} out={out!r}")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = "/usr/bin/true"
+        _write_json(run / "intake.json", intake)
+        _set_status(run, "authored")
+
+        def driver_for(notice: bool, dismissable: bool = True):
+            dismiss_el, create_el = _GestureElement("dismiss"), _GestureElement("create")
+
+            class _NoticeDriver(_GestureDriver):
+                @property
+                def page_source(self):
+                    if create_el.clicked:
+                        return _after_tap_xml()
+                    return xml if notice and not dismiss_el.clicked else STUDIO_FIXTURE_XML
+
+            def find(_by, value):
+                if value == "noticeDismiss":
+                    return [dismiss_el] if notice and dismissable and not dismiss_el.clicked else []
+                return [create_el] if value == "floatingCreateButton" else []
+
+            return _NoticeDriver(find), dismiss_el, create_el
+
+        fired = {"step_index": 1, "before_step": 2, "assist": "dismiss", "event": "assist_fired"}
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        for notice, want in ((True, fired), (False, dict(fired, event="assist_skipped", reason="trigger_absent"))):
+            driver, dismiss_el, create_el = driver_for(notice)
+            namespace["build_driver"] = lambda _intake, driver=driver: driver
+            result, cause, row = namespace["replay_once"](1)
+            _expect(result == "pass" and row.get("assists") == [want] and len(row["steps"]) == 1
+                    and dismiss_el.clicked == notice and create_el.clicked,
+                    f"AC-IB9.3, AC-IB9.4: notice={notice} must log {want['event']} and still pass, "
+                    f"result={result!r} cause={cause!r} row={row!r}")
+
+        # A trigger on screen whose target can't be tapped is a locator miss, never a silent pass.
+        driver, _dismiss_el, _create_el = driver_for(True, dismissable=False)
+        namespace["build_driver"] = lambda _intake: driver
+        real_perform = namespace["perform_step"]
+        namespace["perform_step"] = lambda step, intake, drv: (
+            {"missed": True} if step.get("kind") == "assist" else real_perform(step, intake, drv))
+        result, _cause, row = namespace["replay_once"](1)
+        namespace["perform_step"] = real_perform
+        _expect(result == "fail" and (row.get("assists") or [{}])[0].get("reason") == "target_missing",
+                f"AC-IB9.3: a trigger whose target is missing must fail the run, result={result!r} row={row!r}")
+
+        built = []
+        namespace["build_driver"] = lambda _intake: built.append(True) or driver_for(True)[0]
+        ledger = root / "ledger" / "authored.jsonl"
+        code = namespace["main"](["--runs", "1", "--ledger", str(ledger)])
+        logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
+        (run / "replay-log.jsonl").unlink()
+        _expect(code == 3 and not built and len(logged) == 1 and logged[0].get("refused") == "assist_unapproved: step 1",
+                f"AC-IB9.1: replay must refuse an assist no sealed review approved, before any gesture, "
+                f"code={code!r} built={built!r} logged={logged!r}")
+
+        class _SealedRuntime:
+            def __getattr__(self, name):
+                return getattr(real_runtime, name)
+
+            def verify_seal(self, _run_dir, _ledger):
+                return {"seal": "sealed", "manifest_sha256": "e" * 64, "reason": None}
+
+        review = {"decisions": {"R2-1": "approved_assist"}, "items": [
+            {"id": "R2-1", "trigger": "R2", "step_index": 1, "helper": True, "helper_kind": "dismiss"}]}
+        (run / "seal-manifest.json").write_bytes(canonical_bytes({"run_id": run.name, "files": [], "review": review}))
+        sealed_ns = _load_emitted(run / "flow.py", _SealedRuntime())
+        sealed_ns["build_driver"] = lambda _intake: driver_for(True)[0]
+        code = sealed_ns["main"](["--runs", "1", "--ledger", str(ledger)])
+        logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
+        _expect(code == 0 and len(logged) == 1 and logged[0].get("result") == "pass" and logged[0].get("assists") == [fired],
+                f"AC-IB9.3: a sealed, approved assist replays and its firing is logged, code={code!r} logged={logged!r}")
+
+
 def selftest() -> int:
     _selftest_substitution()
     _selftest_gestures()
@@ -3527,6 +3921,8 @@ def selftest() -> int:
     _selftest_template_wait_seal()
     _selftest_must_fail()
     _selftest_targets()
+    _selftest_assists()
+    _selftest_assist_replay()
     _selftest_indexes()
     _selftest_profile_type()
     _selftest_redact_log()

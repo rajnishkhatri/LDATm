@@ -36,6 +36,8 @@ const stepShape = {
   binding_ref: z.string().optional(),
   low_confidence: z.boolean().optional(),
   helper_kind: z.string().optional(),
+  // IB54, AC-IB9.2: writePlan checks where a trigger may sit. No field makes a step an assist (AC-IB6.7).
+  assist_trigger: z.object({ type: z.string(), label: z.string() }).strict().optional(),
 };
 
 /**
