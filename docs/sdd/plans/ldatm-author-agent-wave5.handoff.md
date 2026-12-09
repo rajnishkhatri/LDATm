@@ -6,6 +6,39 @@ Governance: OSS / synthetic subjects in `~/Documents/LDATm-subjects/` only. No A
 
 `main` and `origin/main` are at `87dc97f`. The working tree was clean at handoff.
 
+## Update 2026-12-09: replanned for the intent-binding rules
+
+Read this section first. The two blockers below were replanned on 2026-12-08, and AA60 attempts 1 and 2 ran. Then the [intent-binding board](ldatm-author-intent-binding.tasks.md) changed how arm C proves a step: an arrival anchor, an ask when a named target matches no row, and a review before `authored`. Its Waves A–C are committed through `096cc93` on branch `author-wave4c-completion-pair-script-name`. The owner replanned Wave 5 on 2026-12-09; the board's "Replan 2026-12-09" note has the details.
+
+- **Order:**
+  - AA64 (write AA61's seed checkers) needs no key and no device. It can start now.
+  - AA60 attempt 3 runs when the owner asks.
+  - AA61 needs AA60 and AA64.
+- **Before an AA60 launch:**
+  - a fresh run folder, with an intake the owner approved in the form;
+  - `target.login_profile` cleared to null after provision, and checked null before launch;
+  - the app signed out, because attempt 2 signed it in;
+  - the simulator booted.
+- **During AA60:** the run will ask about "My Site" and exit `5` (paused). The owner answers A or B on the served form, then the run resumes:
+
+  ```bash
+  python3 -I -B ~/Documents/LDATm-subjects/runner/launch_author.py --run-dir <run-dir> --model <model-id> --resume
+  ```
+
+  `finalize` then pauses for review (exit `5` again). The owner decides on the review form. Then apply the decision:
+
+  ```bash
+  python3 -B tooling/ldatm-skills-bundle/_ldatm/author_observe_act.py review-status --run-dir <run-dir> --ledger ~/Documents/LDATm-subjects/ledger/authored.jsonl
+  ```
+
+  An approval seals the run as `authored`. A rejection, or an answer C (`ask_stopped:`), fails the attempt. `review-open --run-dir <run-dir>` serves the review form again after a restart. The resume keeps the same `session_id`, so AA60's checker covers both segments with one transcript. Run it after the last segment.
+- **AA61's seeds** name "My Site" too. Each run may ask, or reuse AA60's binding for the same build. Either one leads to a review the owner decides.
+- **Re-checked 2026-12-09:**
+  - The no-key gates pass, including 121 of 121 app tests.
+  - AA60's checker passes 22 of 22 and still prints `absent` for every file of attempts 1 and 2.
+  - The launcher (sha256 `6bd78762…`, now with `--resume`) passes 10 of 10.
+- **Still open:** provision still fills `target.login_profile` whenever the build has a pinned profile. Clearing it by hand is the owner's chosen workaround.
+
 ## Read first, in this order
 
 | # | File | Why |
@@ -91,7 +124,8 @@ CLAUDE_CONFIG_DIR=~/Documents/LDATm-subjects/runner/claude-config python3 -I -B 
 | Task | Done when |
 |---|---|
 | AA60 | `~/Documents/LDATm-subjects/measurers/check_secret_absent.py` reads the typed key's value from the intake's `credentials.env_path` (the file the helper reads) in its own process, and never prints it. It prints `absent` for every run-folder file and for the session transcript, and exits `0`; no transcript, or more than one, exits non-zero. The observe after `Continue Button` shows the signed-in screen. `author-meta.agent` is `ldatm-app`. The password field is an `XCUIElementTypeSecureTextField` in that step's latest observe, or AA45 refuses the act. This is D0's first live check: if typed text does not land, three failed attempts stop the task and go to `sdd-replan`. |
-| AA61 | Each seed task's checker in `measurers/` exits `0`, per the AA61 row. A non-zero checker's output goes verbatim into the batch summary, and the gap goes to `sdd-converge`. |
+| AA64 | `measurers/check_seed_tasks.py` and its self-check meet the AA64 row: one mode per seed group, red then green on synthetic folders, each rule's removal caught, and the sha256 recorded. No key, no device. |
+| AA61 | Each of AA64's checker modes exits `0` for its seed, per the AA61 row as replanned on 2026-12-09. A non-zero checker's output goes verbatim into the batch summary, and the gap goes to `sdd-converge`. |
 | AA70 | A results note under `docs/research/`, tagged indicative. It gives earned-PASS count and commit rate per arm (never pooled), DR-AA1's outcome against "arm C within 1 of arm B", DR-AA2's turn counts and spend estimates, and live-mode negative-gate results per arm for any Wave 4b case order. It cites the batch summary path and the checker sha256 values. No arm is retired. |
 
 ## Skills to load (CLAUDE.md rule: load before reading files or running commands)
@@ -113,4 +147,4 @@ CLAUDE_CONFIG_DIR=~/Documents/LDATm-subjects/runner/claude-config python3 -I -B 
 
 ## Fresh session start
 
-Open `docs/sdd/plans/ldatm-author-agent-wave5.handoff.md`, then run `/sdd-implement` on `docs/sdd/plans/ldatm-author-agent.tasks.md`, scoped to AA60, AA61 and AA70. Start with the AA60 blockers: AA04 from the owner, then `sdd-replan` on the login-typing conflict. Then AA60 itself, when the owner asks.
+Open `docs/sdd/plans/ldatm-author-agent-wave5.handoff.md` and read "Update 2026-12-09" first. Then run `/sdd-implement` on `docs/sdd/plans/ldatm-author-agent.tasks.md`, scoped to AA64, AA60, AA61 and AA70. Start with AA64, which needs no key and no device. Run AA60 attempt 3 when the owner asks, following the update's steps.
