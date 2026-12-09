@@ -97,8 +97,8 @@ def _emit(payload: dict) -> None:
     print(json.dumps(payload, sort_keys=True))
 
 
-def _refuse(reason: str) -> int:
-    _emit({"reason": reason, "result": "refused"})
+def _refuse(reason: str, **detail) -> int:
+    _emit({"reason": reason, "result": "refused", **detail})
     return 2
 
 
@@ -442,43 +442,63 @@ def _prose_of(run_dir: Path) -> dict[str, str] | None:
         return None
 
 
-def _targets_reason(run_dir: Path, plan_steps: list[dict]) -> str | None:
+# AA60 attempt 3 (2026-12-09): stamp refused one plan three times with the bare reason, so the model could not
+# tell which phrases to add, and stopped. A refusal now names the plan step and the phrases. They come from the
+# plan and the prose, both already in the model's context, and each list is bounded.
+TARGET_DETAIL_ITEMS = 10
+TARGET_DETAIL_CHARS = 120
+
+
+def _phrase_list(phrases: list[str]) -> list[str]:
+    return [phrase[:TARGET_DETAIL_CHARS] for phrase in phrases[:TARGET_DETAIL_ITEMS]]
+
+
+def _targets_refusal(run_dir: Path, plan_steps: list[dict]) -> dict | None:
     """AC-IB2.2: each floor target of a step's prose is in its prose_targets, and each phrase there is a
-    verbatim substring of a prose step the step names."""
+    verbatim substring of a prose step the step names. A refusal names the plan step (`step_index`). For a
+    phrase problem it lists the floor targets the step dropped (`missing`) and its phrases that are not in
+    the prose (`not_verbatim`); otherwise `problem` says what is wrong."""
     prose = None
     for step in plan_steps:
+        index = step.get("step_index")
+        where = {"step_index": index if isinstance(index, int) and not isinstance(index, bool) else None}
         refs = step.get("prose_ref")
         targets = step.get("prose_targets")
         if refs is None and targets is None:
             continue
         targets = [] if targets is None else targets
         if not isinstance(refs, list) or not isinstance(targets, list):
-            return "prose_targets"
+            return dict(where, problem="shape")
         if any(
             not isinstance(target, dict) or not isinstance(target.get("phrase"), str) or target["phrase"] == ""
             or target.get("on") not in PROSE_TARGET_SIDES
             for target in targets
         ):
-            return "prose_targets"
+            return dict(where, problem="shape")
         if not refs:
             if targets:
-                return "prose_targets"
+                return dict(where, problem="targets_without_prose_ref")
             continue
         if prose is None:
             prose = _prose_of(run_dir)
             if prose is None:
-                return "prose_targets"
+                return dict(where, problem="prose_unreadable")
         texts = []
         for ref in refs:
             if isinstance(ref, bool) or str(ref) not in prose:
-                return "prose_targets"
+                return dict(where, problem="prose_ref")
             texts.append(prose[str(ref)])
         phrases = [target["phrase"] for target in targets]
-        if any(not any(phrase in text for text in texts) for phrase in phrases):
-            return "prose_targets"
+        not_verbatim = [phrase for phrase in phrases if not any(phrase in text for text in texts)]
         declared = {_norm(phrase) for phrase in phrases}
-        if any(_norm(target) not in declared for text in texts for target in named_targets(text)):
-            return "prose_targets"
+        missing, seen = [], set()
+        for text in texts:
+            for target in named_targets(text):
+                if _norm(target) not in declared and _norm(target) not in seen:
+                    seen.add(_norm(target))
+                    missing.append(target)
+        if missing or not_verbatim:
+            return dict(where, missing=_phrase_list(missing), not_verbatim=_phrase_list(not_verbatim))
     return None
 
 
@@ -1537,9 +1557,9 @@ def stamp(run_dir, profile=None) -> int:
     merged, merge_reason = _merge_steps(run_dir, rows, plan_steps, acts_by_index)
     if merge_reason:
         return _refuse(merge_reason)
-    targets_reason = _targets_reason(run_dir, plan_steps)
-    if targets_reason:
-        return _refuse(targets_reason)
+    targets_refusal = _targets_refusal(run_dir, plan_steps)
+    if targets_refusal:
+        return _refuse("prose_targets", **targets_refusal)
     bindings, binding_reason = _bindings(run_dir, rows, plan_steps)
     if binding_reason:
         return _refuse(binding_reason)
@@ -3162,11 +3182,23 @@ def _selftest_targets() -> None:
         code, out = _aa60_stamp(root / "dropped", {"prose_ref": [1, "E"]})
         _expect(code == 2 and out.get("reason") == "prose_targets",
                 f"AC-IB2.2: a plan without My Site must refuse prose_targets, code={code} out={out!r}")
+        # AA60 attempt 3 (2026-12-09): stamp refused this plan three times with the bare reason, so the model
+        # could not tell which phrases to add, and stopped. The refusal names the step and the phrases.
+        _expect(out.get("step_index") == 1 and out.get("missing") == ["My Site"] and out.get("not_verbatim") == [],
+                f"AC-IB2.2: the refusal names the step and the dropped floor target, out={out!r}")
+        code, out = _aa60_stamp(root / "attempt-3", {"prose_ref": [2, "E"],
+                                                     "prose_targets": [{"phrase": "Continue", "on": "own"},
+                                                                       {"phrase": "My Site screen", "on": "after"}]})
+        _expect(code == 2 and out.get("reason") == "prose_targets" and out.get("step_index") == 1
+                and out.get("missing") == ["Log In", "My Site"] and out.get("not_verbatim") == [],
+                f"AC-IB2.2: attempt 3's plan names Log In and My Site as missing, code={code} out={out!r}")
         code, out = _aa60_stamp(root / "not-verbatim", {"prose_ref": [1, "E"],
                                                         "prose_targets": [{"phrase": "My Site", "on": "after"},
                                                                           {"phrase": "the site title", "on": "after"}]})
         _expect(code == 2 and out.get("reason") == "prose_targets",
                 f"AC-IB2.2: a phrase that is not a verbatim substring must refuse, code={code} out={out!r}")
+        _expect(out.get("step_index") == 1 and out.get("missing") == [] and out.get("not_verbatim") == ["the site title"],
+                f"AC-IB2.2: the refusal names the phrase that is not in the prose, out={out!r}")
         code, out = _aa60_stamp(root / "named", {"prose_ref": [1, "E"],
                                                  "prose_targets": [{"phrase": "My Site", "on": "after"}]})
         _expect(code == 0, f"AC-IB2.2: a plan naming every floor target must stamp, code={code} out={out!r}")
