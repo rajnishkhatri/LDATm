@@ -5,14 +5,14 @@ description: >-
   The cas-guard step 2 policy table for the Author app's seventh tool,
   mcp__ldatm__ask, its PreToolUse defer gate, the paused exit and the resume,
   and the review that stays outside the agent. Changes to the approved AA43
-  table only; every other row stands. NOT approved. No code is written before
-  the owner approves it.
+  table only; every other row stands. Approved by the owner on 2026-12-09. No
+  code exists yet.
 tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions, human-in-the-loop]
 ---
 
 # Permission policy: arm C's ask tool and defer path
 
-**Approval: NOT approved.** Written 2026-12-09 for the spec [`../specs/ldatm-author-intent-binding.spec.md`](../specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09; AC-IB4.6, AC-IB6.7, AC-IB10.2) and [ADR 0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted 2026-12-09). Accepting the spec and the ADR did not approve this table. Task `IB21` records the owner's approval here, quoted. Until then no arm C task (`IB30`–`IB35`) starts.
+**Approval:** approved by the owner on 2026-12-09, quoted in §5. This line is the record. Written 2026-12-09 for the spec [`../specs/ldatm-author-intent-binding.spec.md`](../specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09; AC-IB4.6, AC-IB6.7, AC-IB10.2) and [ADR 0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted 2026-12-09). Accepting the spec and the ADR did not approve this table; the separate approval in §5 did (task `IB21`). Arm C tasks `IB30`–`IB35` may now start once their other dependencies are done.
 
 **Status: NOT complete.** No code exists, and no live defer-and-resume run has happened (task `IB35`). **`IB20` done 2026-12-09:** the mirror now holds Claude Code's hooks page as `claude-code-hooks.md` (retrieved 2026-12-09, body byte-identical to upstream). Its "Defer a tool call for later" section documents the round trip, and the rows below cite it. These are vendor documentation, not a run on this app. Two points stay open until `IB35`:
 - how the TypeScript `query()` resumes with no prompt;
@@ -68,11 +68,23 @@ This per-capability analysis is this workspace's method, from `cas-guard`; the m
 - **Live run** (`IB35`, owner-approved, cost-capped): one fixture run reaches `ask`, defers, exits paused, is answered by the owner on the form, resumes, and gets the answer as the tool result.
 
 ```
-Policy table: NOT approved
+Policy table: approved by the owner, 2026-12-09
 Typecheck: not run (no code)
 Anti-patterns: not run (no code)
 Guard checker: not run (no code)
 Version gates hit: none (onFailure "block" needs 0.3.317, and 0.3.337 is installed; the prompt-less resume rule for `tool_deferred_unavailable` changed in Claude Code v2.1.319, and the bundled CLI is 2.1.337)
-Probe: not run (no code); live run: not run (no code, no approval)
-Status: NOT complete: no code, table not approved; resume handshake now in the mirror (IB20), unverified live (IB35)
+Probe: not run (no code); live run: not run (no code; IB35 needs the owner's approval and a cost cap)
+Status: NOT complete: no code; resume handshake in the mirror (IB20), unverified live (IB35)
 ```
+
+## 5. Approval
+
+Approved by the owner on 2026-12-09, in the session that wrote this table, after the `IB20` update (commit `59a411e`). Before approving, the owner had been told two things:
+- the table is policy only, and no arm C code exists;
+- how the TypeScript `query()` resumes with no prompt stays unverified until the live run `IB35`.
+
+Asked "Do you approve arm C's ask-tool policy table as written?", the owner answered:
+
+> Approve the table
+
+A later change to any row needs the owner's approval again, recorded here.

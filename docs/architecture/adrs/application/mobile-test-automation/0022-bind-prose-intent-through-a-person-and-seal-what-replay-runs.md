@@ -111,7 +111,7 @@ We will route every authored step by certainty that code decides, send every unc
 - **Automated, helper selftests (`run_selftests.py`):** the three must-fail fixtures (F02-like, F05-like, AA60 without its anchor) are caught; `stamp` and `finalize` refuse a missing or non-distinguishing anchor; replay refuses a changed file, a broken chain and a missing manifest for a ledgered run; an unbound or second answer is rejected; `finalize` refuses an uncertain step without an answered ask and sends a triggered test to review.
 - **Automated, app no-key tests (`npm --prefix tooling/ldatm-app test`):** the closed set is exactly seven names; the `ask` hook returns `defer` with no bound answer and `allow` with one; no allow rule names `ask`; `tool_deferred` exits with the paused code, never success.
 - **Automated, guard checker:** `cas_guard_check.mjs` exits 0 on `tooling/ldatm-app` (no `always_ask` or ask rule on a `defer` tool under `dontAsk`).
-- **Manual, before any arm C code:** the owner approves [the arm C policy table](../../../../sdd/plans/ldatm-author-intent-binding.permission-policy.md), quoted in that file.
+- **Manual, before any arm C code (done 2026-12-09):** the owner approves [the arm C policy table](../../../../sdd/plans/ldatm-author-intent-binding.permission-policy.md), quoted in that file.
 - **Manual, once, before arm C relies on resume:** one live defer-and-resume run, owner-approved, under a cost cap.
 - **Manual, at acceptance (done 2026-12-09):** ADR 0021 gains a dated note that links here (the tool list becomes seven), and this ADR links back.
 - **Manual, Wave C gate:** the owner confirms an interstitial was recorded before any assist code.
