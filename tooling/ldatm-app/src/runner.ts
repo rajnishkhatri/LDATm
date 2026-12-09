@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { query, type Options, type SDKResultMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
 import { readBinding, repositoryRoot } from "./binding.js";
 import { decide } from "./gate.js";
@@ -51,7 +51,8 @@ export type LoopEvent =
     };
 
 export interface QueryInput {
-  prompt: string;
+  /** A string, or a message stream (mirror:streaming-vs-single-mode.md). IB35 probes which resumes a deferred call. */
+  prompt: string | AsyncIterable<SDKUserMessage>;
   options: Options;
   /** The tool definitions the in-process server holds, so a scripted query can call the real handlers. */
   tools: ReadonlyArray<SdkMcpToolDefinition<any>>;
@@ -98,6 +99,8 @@ type Ending =
 interface Prior {
   sessionId: string;
   openId: string;
+  /** `deferred_tool_use.id` from `pause-state.json`: the paused ask call the resume prompt names. */
+  deferredId: string;
   spentUsd: number;
   turns: number;
   activeMs: number;
@@ -186,10 +189,10 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     if ("exit" in ready) return ready.exit;
     prior = ready.prior;
   }
-  // The gate has already realpath-checked test_source.path inside the subjects root. A resume sends no
-  // prompt: with one, "Claude answers it without the tool's result and doesn't run the call"
-  // (mirror:claude-code-hooks.md#defer-a-tool-call-for-later).
-  const prompt = prior ? "" : userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
+  // The gate has already realpath-checked test_source.path inside the subjects root. A resume skips the
+  // paused call (`SKIP_DEFERRED_ON_RESUME`, set by authorOptions) and sends the fixed recall prompt, so the
+  // model calls ask again and the gate checks that new call against the bound answer.
+  const prompt = prior ? recallPrompt(prior.deferredId) : userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
   const systemPrompt = fs.readFileSync(promptPath(), "utf8");
 
   const now = ports.now ?? Date.now;
@@ -478,6 +481,12 @@ async function prepareResume(
     log("--resume refused: pause-state.json names no arm C ask with a session_id");
     return { exit: 2 };
   }
+  const deferred = state.deferred_tool_use as { id?: unknown; name?: unknown } | undefined;
+  // The id goes into the resume prompt, so only an id's own characters are accepted.
+  if (typeof deferred?.id !== "string" || !TOOL_USE_ID.test(deferred.id) || deferred.name !== ASK_MATCHER) {
+    log("--resume refused: pause-state.json names no deferred ask call to recall");
+    return { exit: 2 };
+  }
   const asked = await spawnHelper("author_observe_act.py", "python", ["ask-status", "--run-dir", ctx.runDir, "--ask-id", open.id], ctx);
   const status = helperResult(asked.stdout);
   const reason = parseObject(asked.stdout)?.reason;
@@ -515,7 +524,21 @@ async function prepareResume(
     return { exit: 2 };
   }
   const calls = Array.isArray(session?.tool_calls) ? (session.tool_calls as Prior["toolCalls"]) : [];
-  return { prior: { sessionId, openId: open.id, spentUsd, turns, activeMs, toolCalls: calls } };
+  return { prior: { sessionId, openId: open.id, deferredId: deferred.id, spentUsd, turns, activeMs, toolCalls: calls } };
+}
+
+/** A tool_use id as the API writes it, e.g. `toolu_01AbC…`: letters, digits, `_` and `-` only. */
+const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The arm C resume prompt (owner-approved policy, 2026-12-09). The paused call was skipped, not replayed
+ * (`SKIP_DEFERRED_ON_RESUME`), so this asks for it again by id without quoting its input: the gate allows the
+ * new call only when its input matches the bound answer, and a changed input defers again and re-pauses.
+ * The IB35 skip-switch PoC passed 5 of 5 live runs with this text.
+ */
+export function recallPrompt(toolUseId: string): string {
+  return `A person has answered the ask you made in your last turn (tool_use_id ${toolUseId}). ` +
+    "Call ask again, alone in your turn, with exactly the same input as that call.";
 }
 
 function endBeforeQuery(runDir: string, reason: string, log: (line: string) => void): { exit: number } {
@@ -585,9 +608,10 @@ const realTimer: TimerFn = (fire, ms) => {
   return () => clearTimeout(handle);
 };
 
-const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
+/** The SDK loop a live run uses. Exported for the IB35 defer probe, so it drives the SDK the same way. */
+export const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
 
-async function* liveLoop(prompt: string, options: Options): AsyncIterable<LoopEvent> {
+async function* liveLoop(prompt: string | AsyncIterable<SDKUserMessage>, options: Options): AsyncIterable<LoopEvent> {
   // mirror:agent-loop.md#handle-the-result
   let announced = false;
   for await (const message of query({ prompt, options })) {

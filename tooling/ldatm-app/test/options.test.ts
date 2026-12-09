@@ -9,6 +9,7 @@ import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import {
   PERMISSION_POLICY_DOC,
   REMOVED_BUILTINS,
+  SKIP_DEFERRED_ON_RESUME,
   allowedToolNames,
   authorOptions,
   closedSetGuard,
@@ -68,6 +69,23 @@ test("the allow list is the six names, the turn cap is 150, and there is no sett
     [...ALLOWED_TOOL_NAMES],
   );
   assert.equal((options.allowedTools ?? []).length, 6);
+});
+
+test("IB35: only a resume skips the deferred call, through the SDK env option, and its source page is in the mirror", () => {
+  const base = { model: "model-m", cwd: "/tmp/run-1", stopLossUsd: 25, systemPrompt: "Author contract", askGate };
+  assert.equal(SKIP_DEFERRED_ON_RESUME, "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME");
+  const first = authorOptions(base);
+  assert.equal(first.env?.[SKIP_DEFERRED_ON_RESUME], undefined);
+  assert.equal(first.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+  const resumed = authorOptions({ ...base, resume: { sessionId: "sess-1", spentUsd: 1, turns: 2 } });
+  assert.equal(resumed.env?.[SKIP_DEFERRED_ON_RESUME], "1");
+  assert.equal(resumed.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+  assert.equal(resumed.resume, "sess-1");
+  assert.equal(resumed.permissionMode, "dontAsk");
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const page = fs.readFileSync(path.join(repo, "docs/reference/claude-agent-sdk/claude-code-env-vars.md"), "utf8");
+  assert.match(page, /\| `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` \| Set to `1` to skip a \[deferred tool call\]/);
+  assert.match(page, /Ignored in a settings `env` block\. Requires Claude Code v2\.1\.328 or later/);
 });
 
 test("each option cites a mirror page", () => {

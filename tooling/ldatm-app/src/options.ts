@@ -53,6 +53,15 @@ export function closedSetNames(): string[] {
 /** Exact-string matcher: only letters, digits and `_` (mirror:hooks.md#matchers). */
 export const ASK_MATCHER = `mcp__${AUTHOR_SERVER}__${ASK_TOOL}`;
 
+/**
+ * Set to `1` on an arm C resume: Claude Code skips the deferred call instead of replaying it, and "Claude can
+ * still repeat the call" (mirror:claude-code-env-vars.md#variables). It needs Claude Code v2.1.328 or later
+ * (2.1.337 is bundled) and is ignored in a settings `env` block, so it goes in the SDK `env` option. IB35
+ * (2026-12-09): a replayed call either closed unrun or ran beside a second call; with this set, the runner's
+ * resume prompt asks for the call again and `askDeferGate` allows it only when its input matches the bound answer.
+ */
+export const SKIP_DEFERRED_ON_RESUME = "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME";
+
 /** Closed set for the PreToolUse guard. A missing name or input throws so onFailure "block" denies the call. */
 export function decideClosedSet(toolName: unknown, toolInput: unknown): "pass" | "deny" {
   if (typeof toolName !== "string" || toolName.length === 0) {
@@ -169,6 +178,8 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     env: {
       ...process.env,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      // mirror:claude-code-env-vars.md#variables: a resume skips the deferred call instead of replaying it.
+      ...(input.resume !== undefined ? { [SKIP_DEFERRED_ON_RESUME]: "1" } : {}),
     },
     // mirror:typescript.md#options
     abortController: input.abortController,
