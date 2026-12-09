@@ -57,3 +57,22 @@ test("a step that leaves its screen names its arrival row, and the in-progress q
   assert.ok(pair, "a completion claim rule must exist");
   assert.match(pair, /only when/);
 });
+
+test("the prompt states the target, binding and ask rules, and that a helper refusal means ask or stop (AC-IB10.2)", () => {
+  const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+  const parts = fs.readFileSync(prompt, "utf8").split("\n\n");
+  const targets = parts.find((part) => part.includes("prose_targets"));
+  assert.ok(targets, "a targets rule must exist");
+  for (const word of ["prose_ref", "verbatim", "helper_kind", "setup_covers"]) assert.match(targets, new RegExp(word), word);
+  const ask = parts.find((part) => part.includes("call ask"));
+  assert.ok(ask, "an ask rule must exist");
+  assert.match(ask, /alone in a turn/);
+  assert.match(ask, /binding_ref/);
+  assert.match(ask, /pauses/);
+  assert.match(ask, /never mark a step certain|no field marks a step certain/i);
+  const refusals = parts.find((part) => part.includes("uncertain_step"));
+  assert.ok(refusals, "a refusal rule must exist");
+  for (const reason of ["uncertain_step", "unasked_deviation", "awaiting_review"]) assert.match(refusals, new RegExp(reason), reason);
+  assert.match(refusals, /ask or stop/);
+  assert.match(refusals, /never work around/i);
+});

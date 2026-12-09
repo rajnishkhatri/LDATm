@@ -1,8 +1,14 @@
-import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import {
+  createSdkMcpServer,
+  tool,
+  type HookCallback,
+  type SdkMcpToolDefinition,
+  type SyncHookJSONOutput,
+} from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
 import { AUTHOR_SERVER } from "./options.js";
-import { callTool, TOOL_DESCRIPTIONS, TOOL_NAMES, type ToolContext, type ToolResult } from "./tools.js";
+import { ASK_TOOL, callTool, TOOL_DESCRIPTIONS, TOOL_NAMES, type AskState, type ToolContext, type ToolResult } from "./tools.js";
 
 const rungs = ["id", "text", "structural", "offset+under-tap", "vision_crop"] as const;
 const gestures = ["tap", "type", "scroll"] as const;
@@ -24,6 +30,12 @@ const stepShape = {
   server_check: z.string().optional(),
   arrival_query: z.string().optional(),
   deadline_s: z.number().optional(),
+  // AC-AA4.3 row, AC-IB10.2. writePlan checks the values; no field declares certainty (AC-IB2.3).
+  prose_ref: z.array(z.union([z.number().int(), z.string()])).optional(),
+  prose_targets: z.array(z.object({ phrase: z.string(), on: z.string() }).strict()).optional(),
+  binding_ref: z.string().optional(),
+  low_confidence: z.boolean().optional(),
+  helper_kind: z.string().optional(),
 };
 
 /**
@@ -49,10 +61,24 @@ export const toolShapes = {
     write_claim: z.boolean().optional(),
     server_check: z.string().optional(),
   },
-  write_plan: { steps: z.array(z.object(stepShape).strict()) },
+  write_plan: {
+    steps: z.array(z.object(stepShape).strict()),
+    setup_covers: z.array(z.union([z.number().int(), z.string()])).optional(),
+  },
   stamp: {},
   lint: {},
   finalize: {},
+  // AC-IB3.1, AC-IB3.5: the fields `author_observe_act.py`'s ask shape check reads.
+  ask: {
+    step_index: z.number().int().positive(),
+    trigger: z.enum(["T1", "T2", "T3", "T4", "T5"]),
+    prose_step: z.string().min(1),
+    proposal: z.string().min(1),
+    reason: z.string().min(1),
+    rows: z.array(z.string().min(1)).min(1),
+    observe_path: z.string().min(1),
+    phrase: z.string().optional(),
+  },
 } satisfies Record<(typeof TOOL_NAMES)[number], z.ZodRawShape>;
 
 /** Strict schemas built from the registered shapes. A field outside plan §3 fails safeParse. */
@@ -63,7 +89,53 @@ export const authorSchemas = {
   stamp: z.object(toolShapes.stamp).strict(),
   lint: z.object(toolShapes.lint).strict(),
   finalize: z.object(toolShapes.finalize).strict(),
+  ask: z.object(toolShapes.ask).strict(),
 };
+
+/** Reads the ask store for one input. The runner passes `readAskState` bound to the run's tool context. */
+export type AskReader = (input: Record<string, unknown>) => Promise<AskState>;
+
+function gateDecision(decision: "allow" | "deny" | "defer", reason: string): SyncHookJSONOutput {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason } };
+}
+
+/**
+ * `askDeferGate` (arm C permission policy): `defer` while no answer is bound to this exact input, `allow` once
+ * one is, never `updatedInput`. Registered with matcher `mcp__ldatm__ask` and `onFailure: "block"`, so a store
+ * read that throws, or a state this gate doesn't know, blocks the call. It never catches into `{}`.
+ *
+ * A field outside the ask shape is denied before the store is read: the SDK strips it before the handler runs
+ * (mirror:custom-tools.md#create-a-custom-tool), so the handler would look up a different input than the one
+ * a person answered.
+ */
+export function askDeferGate(readAsk: AskReader): HookCallback {
+  return async (input, _toolUseID, _hookOptions) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    if (input.tool_name !== `mcp__${AUTHOR_SERVER}__${ASK_TOOL}`) return {};
+    const toolInput = input.tool_input;
+    if (typeof toolInput !== "object" || toolInput === null || Array.isArray(toolInput)) {
+      throw new Error("ask gate: tool_input is missing; the call is blocked");
+    }
+    const parsed = authorSchemas.ask.safeParse(toolInput);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const where = issue && issue.path.length > 0 ? issue.path.join(".") : "input";
+      return gateDecision("deny", `ask refused: ${where}: ${issue?.message ?? "not the ask shape"}. Fix it and call ask alone in a turn.`);
+    }
+    const state = await readAsk(toolInput as Record<string, unknown>);
+    if ("status" in state) {
+      if (state.status === "answered" || state.status === "stopped") return gateDecision("allow", "a person's answer is bound to this input");
+      return gateDecision("defer", "waiting for a person's answer on the ask form");
+    }
+    if (state.refused === "ask_shape") {
+      return gateDecision("deny", `ask refused: field ${state.field ?? "unknown"} fails the ask shape (AC-IB3.1). Fix it and call ask alone in a turn.`);
+    }
+    if (state.refused === "answer_unbound" || state.refused === "answer_unreadable") {
+      return gateDecision("defer", "the answer file was not bound to the form's token; waiting for a bound answer");
+    }
+    throw new Error(`ask gate: ask-status refused ${state.refused}; the call is blocked`);
+  };
+}
 
 /**
  * The runner's view of each tool call. Exactly one callback fires per call:
@@ -112,7 +184,7 @@ function annotationsFor(name: (typeof TOOL_NAMES)[number]): {
   idempotentHint: boolean;
 } {
   // mirror:custom-tools.md#add-tool-annotations
-  if (name === "lint") return { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
+  if (name === "lint" || name === ASK_TOOL) return { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
   if (name === "observe") return { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
   if (name === "act") return { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
   if (name === "write_plan" || name === "stamp") return { readOnlyHint: false, destructiveHint: false, idempotentHint: true };

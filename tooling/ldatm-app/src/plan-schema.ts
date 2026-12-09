@@ -17,7 +17,22 @@ const OPTIONAL = [
   "server_check",
   "arrival_query",
   "deadline_s",
+  // AC-AA4.3 row, AC-IB10.2. No field declares certainty: code decides C1-C3 (AC-IB2.3).
+  "prose_ref",
+  "prose_targets",
+  "binding_ref",
+  "low_confidence",
+  "helper_kind",
 ] as const;
+
+/** Plan-level keys. `setup_covers` names the prose steps a login profile replaces (raises R5). */
+const PLAN_KEYS = new Set<string>(["steps", "setup_covers"]);
+
+/** A helper step has an empty prose_ref (AC-IB5.2): a dismissed alert, an unplanned screen, an extra wait. */
+export const HELPER_KINDS = ["dismiss", "unplanned_screen", "wait"] as const;
+
+/** `asks/<ask_id>` in the helper: `ask-` and at least four digits. */
+const ASK_ID = /^ask-[0-9]{4,}$/;
 
 /** AC-IB1.5: a plan step may lengthen its arrival wait from the 15 s default to at most 120 s. */
 const DEADLINE_RANGE_S = [15, 120] as const;
@@ -42,9 +57,52 @@ export function writePlan(runDir: string, plan: unknown, intake: PlanIntake, spa
   fs.writeFileSync(path.join(runDir, "author-plan.json"), `${JSON.stringify(plan)}\n`);
 }
 
+/** A prose step number from 1, or `E`, the Expected block (the helper's prose numbering). */
+function proseNumber(value: unknown): boolean {
+  return value === "E" || (Number.isInteger(value) && (value as number) >= 1);
+}
+
+function routeReason(step: Record<string, unknown>): string | null {
+  if ("prose_ref" in step && (!Array.isArray(step.prose_ref) || !step.prose_ref.every(proseNumber))) {
+    return "plan step rejected: prose_ref must be a list of prose step numbers from 1, or E";
+  }
+  if ("prose_targets" in step) {
+    const targets = step.prose_targets;
+    const good =
+      Array.isArray(targets) &&
+      targets.every(
+        (target) =>
+          isRecord(target) &&
+          Object.keys(target).every((key) => key === "phrase" || key === "on") &&
+          typeof target.phrase === "string" &&
+          target.phrase !== "" &&
+          (target.on === "own" || target.on === "after"),
+      );
+    if (!good) return 'plan step rejected: prose_targets must be a list of {phrase, on: "own" | "after"}';
+  }
+  if ("binding_ref" in step && (typeof step.binding_ref !== "string" || !ASK_ID.test(step.binding_ref))) {
+    return "plan step rejected: binding_ref must be an ask id (ask-0001)";
+  }
+  if ("low_confidence" in step && typeof step.low_confidence !== "boolean") {
+    return "plan step rejected: low_confidence must be true or false";
+  }
+  if ("helper_kind" in step) {
+    if (!HELPER_KINDS.includes(step.helper_kind as (typeof HELPER_KINDS)[number])) {
+      return `plan step rejected: helper_kind must be one of ${HELPER_KINDS.join(", ")}`;
+    }
+    if (!Array.isArray(step.prose_ref) || step.prose_ref.length > 0) {
+      return "plan step rejected: helper_kind needs an empty prose_ref; a helper step is one no prose step names";
+    }
+  }
+  return null;
+}
+
 function rejectReason(plan: unknown, intake: PlanIntake): string | null {
-  if (!isRecord(plan) || !Array.isArray(plan.steps) || Object.keys(plan).some((key) => key !== "steps")) {
-    return "plan must be {steps: [...]}";
+  if (!isRecord(plan) || !Array.isArray(plan.steps)) return "plan must be {steps: [...]}";
+  const extra = Object.keys(plan).find((key) => !PLAN_KEYS.has(key));
+  if (extra !== undefined) return `plan rejected: ${extra}`;
+  if ("setup_covers" in plan && (!Array.isArray(plan.setup_covers) || !plan.setup_covers.every(proseNumber))) {
+    return "plan rejected: setup_covers must be a list of prose step numbers from 1, or E";
   }
   const profile = intake.target?.login_profile;
   const profileSet = typeof profile === "string" && profile !== "";
@@ -69,6 +127,8 @@ function rejectReason(plan: unknown, intake: PlanIntake): string | null {
     if ("arrival_query" in step && step.arrival_query !== null && (typeof step.arrival_query !== "string" || step.arrival_query === "")) {
       return "plan step rejected: arrival_query";
     }
+    const routed = routeReason(step);
+    if (routed !== null) return routed;
     if ("deadline_s" in step && step.deadline_s !== null) {
       const deadline = step.deadline_s;
       const [low, high] = DEADLINE_RANGE_S;
@@ -97,7 +157,10 @@ function arrivalReason(runDir: string, plan: { steps: Array<Record<string, unkno
       } catch {
         return "plan refused: author-steps.jsonl has a line that is not JSON, so a departed act can't be ruled out";
       }
-      if (isRecord(row) && row.phase === "act" && row.committed === true) outcome.set(row.step_index, row.settle_outcome);
+      // A probe act is evidence for an ask, never the step's act (AC-IB5.4), as the helper's _step_act reads it.
+      if (isRecord(row) && row.phase === "act" && row.committed === true && row.probe !== true) {
+        outcome.set(row.step_index, row.settle_outcome);
+      }
     }
   }
   for (const step of plan.steps) {

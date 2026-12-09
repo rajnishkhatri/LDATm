@@ -77,14 +77,14 @@ type Responder = Reply | ((options: { signal?: AbortSignal }) => Promise<Reply>)
 /** A fake Python helper. `schema_check` always passes; other subcommands answer from the script. */
 function helpers(script: Record<string, Responder> = {}): {
   execFile: ExecFileFn;
-  spawned: Array<{ sub: string; signal?: AbortSignal }>;
+  spawned: Array<{ sub: string; signal?: AbortSignal; args: readonly string[]; input?: string }>;
 } {
-  const spawned: Array<{ sub: string; signal?: AbortSignal }> = [];
+  const spawned: Array<{ sub: string; signal?: AbortSignal; args: readonly string[]; input?: string }> = [];
   const execFile: ExecFileFn = async (_file, args, options) => {
     const at = args.findIndex((arg) => arg.endsWith(".py"));
     if (path.basename(args[at] ?? "") === "schema_check.py") return { code: 0, stdout: "OK intake\n", stderr: "" };
     const sub = args[at + 1] ?? "";
-    spawned.push({ sub, signal: options.signal });
+    spawned.push({ sub, signal: options.signal, args: args.slice(at + 1), ...(options.input !== undefined ? { input: options.input } : {}) });
     const entry = script[sub] ?? { code: 0 };
     const reply = typeof entry === "function" ? await entry(options) : entry;
     return { code: reply.code, stdout: reply.stdout ?? "", stderr: "" };
@@ -163,6 +163,7 @@ interface SessionRecord {
   turn_count?: number;
   spend_usd?: number;
   ended_by?: string;
+  active_s?: number;
   tool_calls?: Array<{ name: string; exit_code: number }>;
 }
 
@@ -170,7 +171,7 @@ function session(run: string): SessionRecord {
   return JSON.parse(fs.readFileSync(path.join(run, "agent-session.json"), "utf8")) as SessionRecord;
 }
 
-async function run(box: World, ports: RunPorts, fixtureSource?: string): Promise<number> {
+async function run(box: World, ports: RunPorts, fixtureSource?: string, resume = false): Promise<number> {
   const logs: string[] = [];
   const code = await runAuthor(
     {
@@ -178,6 +179,7 @@ async function run(box: World, ports: RunPorts, fixtureSource?: string): Promise
       subjectsRoot: box.subjects,
       model: "model-m",
       ...(fixtureSource !== undefined ? { fixtureSource } : {}),
+      ...(resume ? { resume: true } : {}),
     },
     { timer: handTimer().timer, log: (line) => logs.push(line), ...ports },
   );
@@ -257,7 +259,11 @@ test("an authored run exits 0, writes no meta, and records the ordered tool call
     const code = await run(box, { execFile: helpers().execFile, query: fake.query });
     assert.equal(code, 0);
     assert.equal(fs.existsSync(path.join(box.run, "author-meta.json")), false);
-    assert.deepEqual(session(box.run), {
+    // IB31: every record carries the active time the wall clock counted, paused time excluded.
+    const { active_s: active, ...record } = session(box.run);
+    assert.equal(typeof active, "number");
+    assert.ok((active as number) >= 0);
+    assert.deepEqual(record, {
       session_id: "sess-a",
       model_id: "model-m",
       turn_count: 6,
@@ -690,4 +696,178 @@ test("the CLI runs when started through a symlink", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+// IB31: arm C's paused exit and --resume (permission policy rows "Paused exit and --resume", "Caps across a resume").
+
+const PAUSED = 5;
+const ASK_INPUT = {
+  step_index: 1,
+  trigger: "T1",
+  prose_step: "E",
+  proposal: "The site title row shows the My Site screen.",
+  reason: "No row says My Site.",
+  rows: ["site-title-button"],
+  observe_path: "sources/observe-0002.xml",
+};
+const DEFERRED = { id: "toolu_01", name: "mcp__ldatm__ask", input: ASK_INPUT };
+
+function flag(args: readonly string[], name: string): string | undefined {
+  const at = args.indexOf(name);
+  return at === -1 ? undefined : args[at + 1];
+}
+
+test("parseArgs takes --resume, and --resume refuses a fixture source", () => {
+  const base = ["--run-dir", "/r", "--subjects-root", "/s", "--model", "m"];
+  assert.equal(parseAuthorArgs([...base, "--resume"]).resume, true);
+  assert.equal(parseAuthorArgs(base).resume, undefined);
+  assert.throws(() => parseAuthorArgs([...base, "--resume", "--fixture-source", "/f"]), /fixture/);
+});
+
+test("IB31: a tool_deferred result opens the ask, keeps the deferred call, and exits paused, never success", async () => {
+  await inWorld(async (box) => {
+    const fake = helpers({
+      "ask-open": { code: 0, stdout: JSON.stringify({ result: "ok", status: "pending", ask_id: "ask-0001", url: "http://127.0.0.1:9/" }) },
+    });
+    const { query } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield result("success", { stop_reason: "tool_deferred", deferred_tool_use: DEFERRED });
+    });
+    const code = await run(box, { execFile: fake.execFile, query });
+    assert.equal(code, PAUSED);
+    const opened = fake.spawned.find((item) => item.sub === "ask-open");
+    assert.ok(opened, "ask-open was called");
+    assert.equal(flag(opened.args, "--session-id"), "sess-1");
+    assert.equal(flag(opened.args, "--tool-use-id"), "toolu_01");
+    assert.equal(flag(opened.args, "--tool-name"), "mcp__ldatm__ask");
+    assert.equal(flag(opened.args, "--arm"), "C");
+    assert.equal(flag(opened.args, "--step-index"), "1");
+    assert.equal(flag(opened.args, "--spend-usd"), "1.5");
+    assert.equal(flag(opened.args, "--turns"), "4");
+    const proposal = flag(opened.args, "--proposal");
+    assert.ok(proposal);
+    assert.equal(fs.readFileSync(path.resolve(box.run, proposal), "utf8"), JSON.stringify(ASK_INPUT), "the proposal file is the deferred input");
+    assert.equal(meta(box.run).failure_reason, undefined, "a paused run is not a failed run");
+    assert.equal(session(box.run).ended_by, "tool_deferred");
+  });
+});
+
+test("IB31: finalize returning awaiting_review ends the run paused for review", async () => {
+  await inWorld(async (box) => {
+    const fake = helpers({ finalize: { code: PAUSED, stdout: JSON.stringify({ result: "awaiting_review", url: "u", items: [] }) } });
+    const { query } = scripted(async function* (call, input) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("finalize");
+      const after = await call("observe", { step_index: 1 });
+      assert.equal(after.isError, true, "the run already ended");
+      throwIfAborted(input);
+      yield result("success");
+    });
+    const code = await run(box, { execFile: fake.execFile, query });
+    assert.equal(code, PAUSED);
+    assert.equal(meta(box.run).failure_reason, undefined);
+    assert.equal(session(box.run).ended_by, "awaiting_review");
+  });
+});
+
+test("IB31: a tool_deferred_unavailable result exits paused, never success", async () => {
+  await inWorld(async (box) => {
+    const { query } = scripted(async function* () {
+      yield result("success", { stop_reason: "tool_deferred_unavailable" });
+    });
+    const code = await run(box, { execFile: helpers().execFile, query });
+    assert.equal(code, PAUSED);
+    assert.equal(meta(box.run).failure_reason, undefined);
+    assert.equal(session(box.run).ended_by, "tool_deferred_unavailable");
+  });
+});
+
+function pauseState(box: World): void {
+  const state = { open: { kind: "ask", id: "ask-0001" }, arm: "C", session_id: "sess-1", committed_steps: 1,
+    paused_at: "2026-12-09T12:00:00Z", spend_usd: 1.5, turns: 4, deferred_tool_use: DEFERRED };
+  fs.writeFileSync(path.join(box.run, "pause-state.json"), `${JSON.stringify(state)}\n`);
+  fs.writeFileSync(path.join(box.run, "agent-session.json"),
+    `${JSON.stringify({ session_id: "sess-1", turn_count: 4, spend_usd: 1.5, ended_by: "tool_deferred", active_s: 600,
+      tool_calls: [{ name: "observe", exit_code: 0 }] })}\n`);
+}
+
+function counting(): { query: QueryFn; calls: number } {
+  const box = { calls: 0, query: ((_input: QueryInput) => {
+    box.calls += 1;
+    return (async function* () {})();
+  }) as QueryFn };
+  return box;
+}
+
+test("IB31: --resume with no bound answer exits paused without calling query()", async () => {
+  await inWorld(async (box) => {
+    pauseState(box);
+    const fake = helpers({ "ask-status": { code: 0, stdout: JSON.stringify({ status: "pending", ask_id: "ask-0001", url: "u" }) } });
+    const never = counting();
+    const code = await run(box, { execFile: fake.execFile, query: never.query }, undefined, true);
+    assert.equal(code, PAUSED);
+    assert.equal(never.calls, 0);
+    const asked = fake.spawned.find((item) => item.sub === "ask-status");
+    assert.equal(asked && flag(asked.args, "--ask-id"), "ask-0001");
+    assert.equal(fake.spawned.some((item) => item.sub === "resume"), false, "no rebuild while unanswered");
+  });
+});
+
+test("IB31: --resume stops without query() when the answer was C, or when the screen can't be rebuilt", async () => {
+  await inWorld(async (box) => {
+    pauseState(box);
+    const stopped = helpers({ "ask-status": { code: 0, stdout: JSON.stringify({ status: "stopped", failure_reason: "ask_stopped: 1" }) } });
+    const never = counting();
+    assert.equal(await run(box, { execFile: stopped.execFile, query: never.query }, undefined, true), 3);
+    const blocked = helpers({
+      "ask-status": { code: 0, stdout: JSON.stringify({ status: "answered", ask_id: "ask-0001", choice: "A" }) },
+      resume: { code: PAUSED, stdout: JSON.stringify({ result: "refused", reason: "resume_blocked: screen_mismatch" }) },
+    });
+    assert.equal(await run(box, { execFile: blocked.execFile, query: never.query }, undefined, true), PAUSED);
+    assert.equal(never.calls, 0);
+  });
+});
+
+test("IB31: --resume with a bound answer resumes the stored session with no prompt, dontAsk, and the remaining caps", async () => {
+  await inWorld(async (box) => {
+    pauseState(box);
+    const fake = helpers({
+      "ask-status": { code: 0, stdout: JSON.stringify({ status: "answered", ask_id: "ask-0001", choice: "A" }) },
+      resume: { code: 0, stdout: JSON.stringify({ result: "matched", session_id: "sess-1", spend_usd: 1.5, turns: 4, paused_s: 1800 }) },
+    });
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.0 });
+    });
+    const clock = handTimer();
+    let ticks = 0;
+    const code = await run(box, { execFile: fake.execFile, query, timer: clock.timer, now: () => (ticks++ === 0 ? 0 : 60_000) }, undefined, true);
+    assert.equal(code, 0);
+    assert.equal(seen.length, 1);
+    const input = seen[0];
+    assert.ok(input);
+    assert.equal(input.prompt, "", "a resume sends no prompt, so the deferred call runs");
+    assert.equal(input.options.resume, "sess-1");
+    assert.equal(input.options.permissionMode, "dontAsk", "a resume does not restore a mode, so dontAsk is passed again");
+    assert.equal(input.options.maxBudgetUsd, 24 - 1.5, "the spend cap minus the recorded spend");
+    assert.equal(input.options.maxTurns, 150 - 4, "the turn cap minus the recorded turns");
+    assert.deepEqual(clock.ms, [(60 + 2) * 60_000 - 600_000], "paused time is not on the clock; active time already used is");
+    assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status", "resume", "finalize"]);
+    const record = session(box.run);
+    assert.equal(record.active_s, 660);
+    assert.deepEqual(record.tool_calls, [{ name: "observe", exit_code: 0 }, { name: "finalize", exit_code: 0 }]);
+    assert.equal(record.turn_count, 6);
+  });
+});
+
+test("IB31: --resume with no pause state refuses, and a run awaiting review stays paused", async () => {
+  await inWorld(async (box) => {
+    const never = counting();
+    assert.equal(await run(box, { execFile: helpers().execFile, query: never.query }, undefined, true), 2);
+    fs.writeFileSync(path.join(box.run, "author-meta.json"), `${JSON.stringify({ status: "awaiting_review" })}\n`);
+    assert.equal(await run(box, { execFile: helpers().execFile, query: never.query }, undefined, true), PAUSED);
+    assert.equal(never.calls, 0);
+  });
 });

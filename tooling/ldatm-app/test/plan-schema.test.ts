@@ -156,3 +156,69 @@ test("a jsonl line that is not JSON refuses the plan rather than skipping the de
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// IB32: the routing fields (AC-AA4.3 row, AC-IB10.2). Code decides certainty, so no field declares it (AC-IB2.3).
+
+const ROUTED = {
+  prose_ref: [1, "E"],
+  prose_targets: [{ phrase: "My Site", on: "after" }],
+  binding_ref: "ask-0001",
+  low_confidence: true,
+};
+
+test("prose_ref, prose_targets, binding_ref, low_confidence, helper_kind and setup_covers are accepted (AC-IB10.2)", () => {
+  const dir = runDir();
+  try {
+    const plan = {
+      steps: [step(ROUTED), step({ step_index: 1, prose_ref: [], helper_kind: "dismiss" }), step({ step_index: 2, prose_ref: [2] })],
+      setup_covers: [1],
+    };
+    writePlan(dir, plan, { target: {} });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "author-plan.json"), "utf8")), plan);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a plan or step that declares certainty, or carries any unknown field, is refused (AC-IB2.3)", () => {
+  const cases: Array<[string, unknown, RegExp]> = [
+    ["certain on a step", { steps: [step({ ...ROUTED, certain: true })] }, /certain/],
+    ["certain on the plan", { steps: [step(ROUTED)], certain: true }, /certain|steps/],
+    ["confidence on a step", { steps: [step({ confidence: 0.99 })] }, /confidence/],
+    ["prose_ref not a list", { steps: [step({ prose_ref: "1" })] }, /prose_ref/],
+    ["prose_ref 0", { steps: [step({ prose_ref: [0] })] }, /prose_ref/],
+    ["prose_ref X", { steps: [step({ prose_ref: ["X"] })] }, /prose_ref/],
+    ["an empty phrase", { steps: [step({ prose_targets: [{ phrase: "", on: "after" }] })] }, /prose_targets/],
+    ["a side that is not own or after", { steps: [step({ prose_targets: [{ phrase: "My Site", on: "before" }] })] }, /prose_targets/],
+    ["a target with an extra key", { steps: [step({ prose_targets: [{ phrase: "My Site", on: "own", sure: true }] })] }, /prose_targets/],
+    ["a binding_ref that is not an ask id", { steps: [step({ binding_ref: "ask-1" })] }, /binding_ref/],
+    ["low_confidence not a boolean", { steps: [step({ low_confidence: "yes" })] }, /low_confidence/],
+    ["an unknown helper_kind", { steps: [step({ prose_ref: [], helper_kind: "skip" })] }, /helper_kind/],
+    ["a helper_kind on a step a prose step names", { steps: [step({ prose_ref: [1], helper_kind: "dismiss" })] }, /helper_kind/],
+    ["setup_covers not a list", { steps: [step()], setup_covers: "1" }, /setup_covers/],
+    ["setup_covers with a boolean", { steps: [step()], setup_covers: [true] }, /setup_covers/],
+  ];
+  for (const [label, plan, reason] of cases) {
+    const dir = runDir();
+    try {
+      assert.throws(() => writePlan(dir, plan, { target: {} }), reason, label);
+      assert.equal(fs.existsSync(path.join(dir, "author-plan.json")), false, label);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a probe act is evidence for an ask, not the step's act, so a departed probe needs no arrival_query (AC-IB5.4)", () => {
+  const dir = runDir();
+  try {
+    withActs(dir, [
+      { step_index: 0, settle_outcome: "stayed" },
+      { step_index: 0, settle_outcome: "departed", probe: true },
+    ]);
+    writePlan(dir, { steps: [step()] }, { target: {} });
+    assert.equal(fs.existsSync(path.join(dir, "author-plan.json")), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

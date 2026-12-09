@@ -20,6 +20,8 @@ export interface SessionRecordInput {
   turn_count: number;
   spend_usd: number;
   ended_by: string;
+  /** Seconds the run's segments ran, paused time excluded (IB31). The wall-clock abort uses the same sum. */
+  active_s?: number;
   tool_calls: SessionToolCall[];
   /** Present only for a fixture run. Each row is the four act fields. */
   fixture_acts?: ReadonlyArray<FixtureActRecord>;
@@ -43,6 +45,7 @@ export function writeSessionRecord(runDir: string, input: SessionRecordInput): v
     spend_usd: input.spend_usd,
     spend_label: "estimate",
     ended_by: input.ended_by,
+    ...(input.active_s !== undefined ? { active_s: input.active_s } : {}),
     tool_calls: input.tool_calls.map((call) => ({ name: call.name, exit_code: call.exit_code })),
   };
   if (input.fixture_acts !== undefined) body.fixture_acts = input.fixture_acts.map(copyFixtureAct);

@@ -19,6 +19,7 @@ HELPERS = (
     "author_observe_act.py",
     "author_stamp.py",
     "author_carry.py",
+    "author_forms.py",
 )
 
 
@@ -33,9 +34,7 @@ def main() -> int:
     if failed:
         print(f"selftests: FAIL ({failed} helper(s))", file=sys.stderr)
         return 2
-    print(
-        "selftests: PASS (schema_check.py, intake_form.py, ladder_index.py, resolve_studio.py, report_build.py, replay_runtime.py, author_observe_act.py, author_stamp.py, author_carry.py)"
-    )
+    print("selftests: PASS (" + ", ".join(HELPERS) + ")")
     return 0
 
 

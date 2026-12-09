@@ -16,7 +16,10 @@ import {
   registeredPreToolUseHooks,
   spendCap,
 } from "../src/options.js";
-import { TOOL_NAMES } from "../src/tools.js";
+import { askDeferGate } from "../src/tools-sdk.js";
+import { ALLOWED_TOOL_NAMES } from "../src/tools.js";
+
+const askGate = askDeferGate(async () => ({ status: "unasked" }));
 
 const APPROVED_ALLOWS = [
   "mcp__ldatm__observe",
@@ -48,12 +51,13 @@ test("the spend cap is 24, 1, 0.5 and 0.25 and never 0", () => {
   assert.throws(() => spendCap(0), /0/);
 });
 
-test("the tool list is the six names, the turn cap is 150, and there is no settings source or subagent option", () => {
+test("the allow list is the six names, the turn cap is 150, and there is no settings source or subagent option", () => {
   const options = authorOptions({
     model: "model-m",
     cwd: "/tmp/run-1",
     stopLossUsd: 25,
     systemPrompt: "Author contract",
+    askGate,
   });
   assert.equal(options.maxTurns, 150);
   assert.equal(options.maxBudgetUsd, 24);
@@ -61,7 +65,7 @@ test("the tool list is the six names, the turn cap is 150, and there is no setti
   assert.equal(Object.prototype.hasOwnProperty.call(options, "agents"), false);
   assert.deepEqual(
     (options.allowedTools ?? []).map((name) => name.split("__").at(-1)),
-    [...TOOL_NAMES],
+    [...ALLOWED_TOOL_NAMES],
   );
   assert.equal((options.allowedTools ?? []).length, 6);
 });
@@ -96,6 +100,7 @@ test("AA43 allows only the six tools and denies every other call without asking"
     cwd: "/tmp/run-1",
     stopLossUsd: 25,
     systemPrompt: "Author contract",
+    askGate,
   });
   assert.equal(options.permissionMode, "dontAsk");
   assert.deepEqual(options.tools, []);
@@ -129,14 +134,15 @@ test("AA43 allows only the six tools and denies every other call without asking"
     assert.equal(name.includes("("), false, name);
   }
   assert.deepEqual(Object.keys(options.hooks ?? {}), ["PreToolUse"]);
-  assert.equal(options.hooks?.PreToolUse?.length, 1);
+  // The closed-set guard on every call, then arm C's ask gate on mcp__ldatm__ask (ask.test.ts covers the gate).
+  assert.equal(options.hooks?.PreToolUse?.length, 2);
   const matcher = options.hooks?.PreToolUse?.[0];
   assert.equal(matcher?.onFailure, "block");
   assert.equal(matcher?.matcher, undefined);
 
   // The SDK calls the callbacks registered in the options, so every decision below goes through them.
   const registered = registeredPreToolUseHooks(options);
-  assert.deepEqual(registered, [closedSetGuard]);
+  assert.deepEqual(registered, [closedSetGuard, askGate]);
   const guard = registered[0];
   assert.ok(guard);
 

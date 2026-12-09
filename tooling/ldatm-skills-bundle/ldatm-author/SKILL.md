@@ -95,8 +95,8 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    leaves `status` not `authored`. The seal detects a change made after
    `authored`; it does not prove who wrote the test (AC-IB7.6). Finalize also
    records `terminal_anchor_unproven` when the last step's anchor names a row
-   that neither the prose nor the test title names (AC-IB1.7); before Wave B
-   this is recorded only.
+   that neither the prose nor the test title names (AC-IB1.7); it raises review
+   trigger R4.
 
 ## Stamp (`author-plan.json`)
 
@@ -121,6 +121,118 @@ the test-body plan while that profile matches. A reason that begins
 `login_profile_miss:` is a pin miss for this build — re-pin the profile with
 `author_stamp.py pin-login`, not a cue to copy login steps out of
 `author-plan.json`.
+
+## Prose steps and targets (AC-IB10.1)
+
+Code numbers the prose file (`intake.test_source.path`): each ordered-list item
+is a step, from 1, and an "Expected" block is step `E`. On each plan step in
+`author-plan.json`:
+
+- `prose_ref` lists the prose steps the step carries out. Name each prose step
+  in order. A prose step you would skip, add or take out of order needs an ask
+  (T3) first; otherwise `finalize` refuses `unasked_deviation` (AC-IB5.3).
+- `prose_targets` lists every phrase of those prose steps that names a control,
+  a screen or a text, each copied verbatim from the prose, as
+  `{"phrase": ..., "on": "own" | "after"}`: `own` is a row on the step's own
+  observe, `after` a row on the screen the tap leads to. `stamp` refuses
+  `prose_targets` when a phrase code extracts is missing, or a phrase is not a
+  verbatim substring of the prose step (AC-IB2.2).
+- `binding_ref` names the ask whose A or B answer confirmed a phrase. `stamp`
+  refuses `binding_unconfirmed` when it names no ask, or an ask answered
+  anything but A or B (AC-IB3.2).
+- A helper step is one no prose step names: `prose_ref` is empty and
+  `helper_kind` is `dismiss`, `unplanned_screen` or `wait`. It raises review
+  trigger R2.
+- `setup_covers` (on the plan, not a step) names the prose steps a set login
+  profile already covers. It raises R5.
+
+Code decides whether a step is certain (C1–C3, AC-IB2.1). You can only
+escalate: no plan or tool field marks a step certain (AC-IB2.3).
+
+## When to ask (AC-IB3, AC-IB5)
+
+| Trigger | When |
+|---|---|
+| T1 | A phrase the prose names that no row on the observe matches. |
+| T2 | An alert or sheet the plan doesn't name whose actions change app state, such as Allow and Don't Allow. Ask before acting on it (AC-IB5.1). An alert with a single dismiss action (OK, Close, Not now) needs no ask: dismiss it with one act and record that act as a helper step with `helper_kind` `dismiss` (AC-IB5.2). |
+| T3 | A prose step you would skip, add or take out of order. |
+| T4 | Your own doubt about a step. Also set `low_confidence` on that plan step (R4). |
+| T5 | Anything else. |
+
+To gather evidence for a proposal, you may take a probe step:
+`act ... --probe` (for example, tap Posts to read its back button). A probe is
+never a plan step and never replayed, and it raises R2 (AC-IB5.4).
+
+To ask, write the proposal as JSON in a file in the run folder:
+`step_index`, `trigger` (T1–T5), `prose_step`, `phrase` (when the ask is about
+one), `proposal` (one sentence), `reason`, `rows` (candidate ids from one
+observe), and `observe_path` (that observe's page source). Then run
+`ask-open --run-dir <run_dir> --step-index N --proposal <file> --arm <A|B>`
+(arm A is Cursor, arm B is Claude Code). A proposal with no sentence, no
+reason, or a row that is not on the cited observe refuses `ask_shape` and
+serves no form (AC-IB3.1). Otherwise the helper serves the ask form, appends
+the `ask` record, and pauses the run: it writes `pause-state.json`, closes the
+Appium session, and leaves the simulator booted. It prints the ask id and the
+form's URL. Give the person the URL; only the person answers on the form.
+
+## Waiting for an answer (arms A and B; AC-IB4.1, AC-IB4.7, `CQ-IB7`)
+
+1. `ask-wait --run-dir <run_dir> --ask-id <id> --slice-s 50` waits one slice of
+   about 50 s. It returns `{"status": "pending"}` with exit 0 when no answer is
+   bound yet. `pending` is never a failure.
+2. After a few slices still `pending`, end your chat turn: say the run is
+   paused, and give the form's URL. On the person's next message, call
+   `ask-wait` again. No timeout ends a paused run, and nothing is assumed
+   approved.
+3. On the answer:
+   - **A** (accept) or **B** (another row the person picked): run
+     `resume --run-dir <run_dir>` before the next `observe`. It opens a new
+     Appium session and checks the screen; when the screen moved, it rebuilds
+     it by relaunching the app and replaying the setup and committed steps
+     (`matched` or `rebuilt`, exit 0). Exit 5 with
+     `resume_blocked: screen_mismatch` keeps the run paused: tell the person,
+     and don't continue on an unchecked screen (AC-IB4.2). Put the ask id in
+     `binding_ref` on the plan step that uses the phrase.
+   - **C** (wrong screen, stop): the helper ends the run `attempted_and_failed`
+     with `ask_stopped: <step_index>`. Stop the stage.
+   - **D** (free text): it binds nothing. Act on it, then ask again before you
+     rely on any binding.
+
+Paused time is excluded from the stop-loss clock and the authoring clocks, and
+recorded as `paused_s` (AC-IB4.5).
+
+## Helper refusals that mean ask or stop
+
+A helper result `uncertain_step` (a step code can't confirm, with the failing
+condition) or `unasked_deviation` (a prose step skipped or taken backwards with
+no ask) means ask or stop: call `ask-open` for that step, or end the stage.
+Never work around it with another plan, another act or another rung.
+
+## Review (AC-IB6)
+
+When any review trigger holds, `finalize` exits 5 with `awaiting_review` and
+the review form's URL instead of sealing:
+
+- R1 deviation: a prose step skipped, added or reordered, or a prose file with
+  no numbered steps (`prose_unnumbered`);
+- R2 helper step: a dismissed alert, a handled unplanned screen, an extra wait,
+  or a probe step;
+- R3 resolved ambiguity: any answered ask, or any binding, reused ones included;
+- R4 uncertainty: `low_confidence`, an `authored_rung` weaker than the step's
+  strongest unique rung, `terminal_anchor_unproven`, or a `deadline_s` above 15
+  (AC-IB1.5);
+- R5 setup substitution: a non-empty `setup_covers`, or an `intake.json`
+  changed since the Glance was approved.
+
+`awaiting_review` ends your part. A person reviews every authored step beside
+its prose step on the form; you never see, make, change or relay the decision
+(AC-IB6.7). Give the person the URL and end your turn. On the person's next
+message, run `review-status --run-dir <run_dir> --ledger {{subjects_root}}/ledger/authored.jsonl`:
+the helper applies the person's decision. `pending` (exit 0) means no decision
+yet, so the run stays paused. An approval seals the run with the review; a
+rejection ends it `review_rejected: <reason>`, and "prevent in setup" ends it
+`review_returned: prevent_in_setup: <note>`, for a new run under a new Glance.
+Replay refuses any run that is not `authored` (`not_authored: <status>`).
 
 ## Stop-loss & unlocated-control escalation (AC-3.1)
 

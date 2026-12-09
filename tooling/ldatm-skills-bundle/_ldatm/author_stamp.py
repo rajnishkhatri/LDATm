@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -56,6 +57,26 @@ SEMANTIC_KEYS = (
 DEADLINE_RANGE_S = (15, 120)
 DEFAULT_DEADLINE_S = 15
 KEYBOARD_TAGS = ("XCUIElementTypeKey", "XCUIElementTypeKeyboard")
+# CQ-IB8: the named-target floor. A run of capitalised words directly before one of these nouns is a target.
+UI_NOUNS = ("screen", "page", "tab", "button", "field", "menu", "sheet", "dialog", "alert", "row", "link")
+_CAPITALISED = r"[A-Z][\w\u2019'&-]*"
+_NAMED_RUN = re.compile(
+    r"(?<![\w\u2019'])(" + _CAPITALISED + r"(?: " + _CAPITALISED + r")*) (?:" + "|".join(UI_NOUNS) + r")\b"
+)
+_QUOTED = re.compile(
+    r'"([^"\n]+)"'
+    r"|\u201c([^\u201d\n]+)\u201d"
+    r"|(?<![\w\u2019'])'([^'\n]+)'(?![\w])"
+)
+_PROSE_ITEM = re.compile(r"^ {0,3}(\d+)[.)]\s+(.*?)\s*$")
+_PROSE_EXPECTED = re.compile(r"^\s*(?:#{1,6}\s*)?\**\s*Expected\b[^:\n]*?:?\**\s*$|^\s*\**Expected\b[^:\n]*:\**\s*(.+)$", re.IGNORECASE)
+_PROSE_HEADING = re.compile(r"^\s*#{1,6}\s")
+_PROSE_BULLET = re.compile(r"^\s*[-*+]\s+")
+PROSE_TARGET_SIDES = ("own", "after")
+# AC-IB2.1 C3: the nodes an unplanned interruption shows as.
+ALERT_TAGS = ("XCUIElementTypeAlert", "XCUIElementTypeSheet")
+# Routing fields the IR carries so finalize routes on what was stamped and sealed, never on a plan edited since.
+ROUTE_KEYS = ("prose_ref", "prose_targets", "helper_kind", "low_confidence")
 
 
 def _emit(payload: dict) -> None:
@@ -289,6 +310,205 @@ def arrival_reason(own_rows: list[dict], after_xml: str | None, query) -> str | 
     return None
 
 
+
+def _norm(text) -> str:
+    """Casefolded, with whitespace runs collapsed to one space (AC-IB2.1 C2)."""
+    return " ".join(text.casefold().split()) if isinstance(text, str) else ""
+
+
+def named_targets(prose_step: str) -> list[str]:
+    """CQ-IB8: every quoted phrase ("…", '…', “…”), and every run of capitalised words directly before a
+    UI noun, in the order they appear, each once."""
+    if not isinstance(prose_step, str):
+        return []
+    found = []
+    for match in _QUOTED.finditer(prose_step):
+        phrase = next(group for group in match.groups() if group is not None)
+        found.append((match.start(), phrase.strip()))
+    for match in _NAMED_RUN.finditer(prose_step):
+        found.append((match.start(1), match.group(1)))
+    targets = []
+    for _start, phrase in sorted(found):
+        if phrase and phrase not in targets:
+            targets.append(phrase)
+    return targets
+
+
+def prose_steps(text: str) -> dict[str, str]:
+    """The prose file's steps: each ordered-list item numbered from 1 by position, and an Expected block as
+    ``E``. An indented line continues the item above it. A file with no ordered list has no numbered steps."""
+    steps: dict[str, list[str]] = {}
+    current = None
+    expected = False
+    for line in text.splitlines():
+        head = _PROSE_EXPECTED.match(line)
+        if head:
+            expected, current = True, "E"
+            steps["E"] = [head.group(1).strip()] if head.group(1) else []
+            continue
+        if expected:
+            if _PROSE_HEADING.match(line):
+                expected, current = False, None
+            elif line.strip():
+                steps["E"].append(_PROSE_BULLET.sub("", line).strip())
+            continue
+        item = _PROSE_ITEM.match(line)
+        if item:
+            current = str(sum(1 for key in steps if key != "E") + 1)
+            steps[current] = [item.group(2)]
+        elif not line.strip():
+            continue
+        elif current is not None and line[:1].isspace():
+            steps[current].append(line.strip())
+        else:
+            current = None
+    ordered = {key: "\n".join(part for part in parts if part) for key, parts in steps.items() if key != "E"}
+    if "E" in steps:
+        ordered["E"] = "\n".join(part for part in steps["E"] if part)
+    return ordered
+
+
+def page_rows(xml: str) -> list[dict]:
+    """Visible rows of a page source with the attributes C2 compares: name, label and value. The candidate
+    ids line up with ``candidate_table``."""
+    _parents, _ids, _area, elements = _visible_elements(xml)
+    return [
+        {
+            "candidate_id": f"c{index}",
+            "type": elem.tag.rsplit("}", 1)[-1],
+            "name": elem.attrib.get("name"),
+            "label": elem.attrib.get("label"),
+            "value": elem.attrib.get("value"),
+        }
+        for index, (elem, _box) in enumerate(elements)
+    ]
+
+
+def alert_nodes(xml: str) -> list[dict]:
+    """AC-IB2.1 C3: each visible alert or sheet with its type, name, label, the candidate ids inside it and
+    how many visible buttons it holds. The ids line up with ``candidate_table``."""
+    parent_map, _ids, _area, elements = _visible_elements(xml)
+    found = []
+    for elem, _box in elements:
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag not in ALERT_TAGS:
+            continue
+        inside = []
+        buttons = 0
+        for index, (child, _child_box) in enumerate(elements):
+            node = parent_map.get(child)
+            while node is not None and node is not elem:
+                node = parent_map.get(node)
+            if node is elem:
+                inside.append(f"c{index}")
+                buttons += child.tag.rsplit("}", 1)[-1] == "XCUIElementTypeButton"
+        found.append({"type": tag, "name": elem.attrib.get("name"), "label": elem.attrib.get("label"),
+                      "candidate_ids": inside, "buttons": buttons})
+    return found
+
+
+def rows_matching(phrase, rows: list[dict]) -> list[dict]:
+    """AC-IB2.1 C2: rows whose label, name or value equals the phrase, casefolded with whitespace collapsed."""
+    wanted = _norm(phrase)
+    if wanted == "":
+        return []
+    return [row for row in rows if wanted in {_norm(row.get(key)) for key in ("label", "name", "value")}]
+
+
+def _prose_of(run_dir: Path) -> dict[str, str] | None:
+    """The numbered prose steps of the intake's test file, or None when it can't be read."""
+    intake, reason = _load_json_object(run_dir / "intake.json", "intake")
+    source = intake.get("test_source") if isinstance(intake, dict) else None
+    path = source.get("path") if isinstance(source, dict) else None
+    if reason or not isinstance(path, str) or not Path(path).is_absolute():
+        return None
+    try:
+        return prose_steps(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _targets_reason(run_dir: Path, plan_steps: list[dict]) -> str | None:
+    """AC-IB2.2: each floor target of a step's prose is in its prose_targets, and each phrase there is a
+    verbatim substring of a prose step the step names."""
+    prose = None
+    for step in plan_steps:
+        refs = step.get("prose_ref")
+        targets = step.get("prose_targets")
+        if refs is None and targets is None:
+            continue
+        targets = [] if targets is None else targets
+        if not isinstance(refs, list) or not isinstance(targets, list):
+            return "prose_targets"
+        if any(
+            not isinstance(target, dict) or not isinstance(target.get("phrase"), str) or target["phrase"] == ""
+            or target.get("on") not in PROSE_TARGET_SIDES
+            for target in targets
+        ):
+            return "prose_targets"
+        if not refs:
+            if targets:
+                return "prose_targets"
+            continue
+        if prose is None:
+            prose = _prose_of(run_dir)
+            if prose is None:
+                return "prose_targets"
+        texts = []
+        for ref in refs:
+            if isinstance(ref, bool) or str(ref) not in prose:
+                return "prose_targets"
+            texts.append(prose[str(ref)])
+        phrases = [target["phrase"] for target in targets]
+        if any(not any(phrase in text for text in texts) for phrase in phrases):
+            return "prose_targets"
+        declared = {_norm(phrase) for phrase in phrases}
+        if any(_norm(target) not in declared for text in texts for target in named_targets(text)):
+            return "prose_targets"
+    return None
+
+
+def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list | None, str | None]:
+    """AC-IB3.2, AC-IB3.6: each binding_ref names an answered ask whose choice was A or B. Returns one binding
+    record per plan step (None where the step has no binding_ref)."""
+    asks = {}
+    answers = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("ask_id"), str):
+            continue
+        if row.get("phase") == "ask":
+            asks.setdefault(row["ask_id"], row)
+        elif row.get("phase") == "ask_answer":
+            answers.setdefault(row["ask_id"], row)
+    intake, _reason = _load_json_object(run_dir / "intake.json", "intake")
+    target = intake.get("target") if isinstance(intake, dict) and isinstance(intake.get("target"), dict) else {}
+    build = target.get("build") if isinstance(target.get("build"), dict) else {}
+    tree = build.get("tree_sha256") if isinstance(build.get("tree_sha256"), str) else None
+    records = []
+    for step in plan_steps:
+        ref = step.get("binding_ref")
+        if ref is None:
+            records.append(None)
+            continue
+        ask = asks.get(ref)
+        answer = answers.get(ref)
+        if ask is None or answer is None or answer.get("choice") not in ("A", "B"):
+            return None, "binding_unconfirmed"
+        bound = ask.get("rows") if answer["choice"] == "A" else [answer.get("picked_row")]
+        if not isinstance(bound, list) or not bound or any(not isinstance(row, str) or row == "" for row in bound):
+            return None, "binding_unconfirmed"
+        records.append({
+            "phrase": ask.get("phrase"),
+            "rows": bound,
+            "ask_id": ref,
+            "token_sha256": ask.get("token_sha256"),
+            "answered_at": answer.get("answered_at"),
+            "tree_sha256": tree,
+            "source": "ask",
+        })
+    return records, None
+
+
 def _after_tap_source(run_dir: Path, rows: list, act: dict) -> tuple[str | None, str | None]:
     """The page source of the step's after-tap observe, or (None, None) when there is no such observe."""
     later = _observes_after_act(rows, act)
@@ -360,7 +580,7 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
             return None, "candidate"
         if step.get("authored_rung") != act.get("authored_rung"):
             return None, "rung"
-        merged = {key: step[key] for key in SEMANTIC_KEYS if key in step}
+        merged = {key: step[key] for key in (*SEMANTIC_KEYS, *ROUTE_KEYS) if key in step}
         for key in DISAGREE_KEYS:
             value, reason = _merged_value(step, act, key)
             if reason:
@@ -877,12 +1097,21 @@ def main(argv=None):
     run_dir = run_folder()
     # AC-IB7.4: check the seal before the first gesture. A mismatch replays nothing (AC-IB7.1).
     seal = rt.verify_seal(run_dir, Path(args.ledger))
-    if seal.get("seal") == "mismatch":
+    refused = seal.get("reason") if seal.get("seal") == "mismatch" else None
+    if refused is None:
+        # AC-IB6.1: only an authored run replays; one awaiting review, a draft or a failed run refuses.
+        try:
+            status = json.loads((run_dir / "author-meta.json").read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError, AttributeError):
+            status = "unreadable"
+        if status != "authored":
+            refused = "not_authored: " + str(status)
+    if refused is not None:
         _log_line(run_dir, {
             "run": 1,
             "result": "fail",
             "cause": "test",
-            "refused": seal.get("reason"),
+            "refused": refused,
             "provenance": seal,
             "setup_steps": [],
             "steps": [],
@@ -1135,9 +1364,11 @@ def stamp(run_dir, profile=None) -> int:
             plan_steps = steps
     if any(not isinstance(step, dict) for step in plan_steps):
         return _refuse("plan_unreadable")
+    # AC-IB5.4: a probe act gathers evidence; it never reaches the plan, the IR or the script.
     committed = [
         row for row in rows
         if isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
+        and row.get("probe") is not True
     ]
     act_indexes = [row.get("step_index") for row in committed]
     plan_indexes = [step.get("step_index") for step in plan_steps]
@@ -1165,6 +1396,15 @@ def stamp(run_dir, profile=None) -> int:
     merged, merge_reason = _merge_steps(run_dir, rows, plan_steps, acts_by_index)
     if merge_reason:
         return _refuse(merge_reason)
+    targets_reason = _targets_reason(run_dir, plan_steps)
+    if targets_reason:
+        return _refuse(targets_reason)
+    bindings, binding_reason = _bindings(run_dir, rows, plan_steps)
+    if binding_reason:
+        return _refuse(binding_reason)
+    for step, binding in zip(merged, bindings):
+        if binding is not None:
+            step["binding"] = binding
     setup_steps: list = []
     profile_sha = None
     if profile is not None:
@@ -1172,6 +1412,11 @@ def stamp(run_dir, profile=None) -> int:
         if miss:
             return _refuse(miss)
     document = {"setup_steps": setup_steps, "steps": merged}
+    covers = plan.get("setup_covers") if plan is not None else None
+    if covers is not None:
+        if not isinstance(covers, list) or any(isinstance(ref, bool) or not isinstance(ref, (int, str)) for ref in covers):
+            return _refuse("plan_unreadable")
+        document["setup_covers"] = covers
     blob = canonical_bytes(document)
     if _has_secret(document):
         return _refuse("secret")
@@ -2704,6 +2949,118 @@ def _selftest_must_fail() -> None:
         _expect(len(held) == 3, f"AC-IB8.1: 3 of 3 must-fail fixtures must hold, held {held!r}")
 
 
+_SEED8_LIKE_PROSE = (
+    "# Sign in\n\n## Steps\n"
+    "1. On the first screen, choose to sign in with a site address.\n"
+    "2. Tap \"Continue\" to sign in. Do not tap 'Log In': it goes back.\n"
+    "   Don't wait for the spinner.\n\n"
+    "## Expected Outcome\n"
+    "- The app is signed in and shows the My Site screen for the site.\n"
+)
+
+
+def _ask_rows(ask_id: str = "ask-0001", choice: str | None = "A", **extra) -> list[dict]:
+    ask = {"phase": "ask", "ask_id": ask_id, "step_index": 1, "trigger": "T1", "prose_step": "E",
+           "phrase": "My Site", "proposal": "The site title row is the My Site screen.",
+           "reason": "No row says My Site; the signed-in screen shows the site title.",
+           "rows": ["site-title-button"], "observe_path": "sources/observe-0002.xml", "token_sha256": "b" * 64}
+    ask.update(extra)
+    found = [ask]
+    if choice is not None:
+        answer = {"phase": "ask_answer", "ask_id": ask_id, "choice": choice, "answered_at": "2026-12-09T12:00:00+00:00"}
+        if choice == "B":
+            answer["picked_row"] = "Blog Details Table"
+        if choice == "D":
+            answer["free_text"] = "try the table"
+        found.append(answer)
+    return found
+
+
+def _aa60_stamp(run: Path, step: dict, extra_rows: list[dict] | None = None, prose: str = _SEED8_LIKE_PROSE) -> tuple[int, dict]:
+    """An AA60-shaped departed tap on the sign-in screen, landing on the site screen."""
+    act = _act(settle_outcome="departed", candidate_id="c2")
+    rows = [_observe(), act, _observe(2, "observe-0002.xml"), *(extra_rows or [])]
+    _prepare(run, rows, [_plan_step(candidate_id="c2", arrival_query="site-title-button", **step)])
+    (run / "sources" / "observe-0001.xml").write_text(AA60_SIGN_IN_XML, encoding="utf-8")
+    (run / "sources" / "observe-0002.xml").write_text(AA60_SITE_XML, encoding="utf-8")
+    (run / "prose.md").write_text(prose, encoding="utf-8")
+    code, out = _invoke(["stamp", "--run-dir", str(run)])
+    return code, _one_object(out)
+
+
+def _selftest_targets() -> None:
+    """AC-IB2.2, AC-IB3.2, AC-IB3.6, AC-IB5.4: the named-target floor, bindings into the IR, probe acts."""
+    _expect(named_targets("The app is signed in and shows the My Site screen for the site.") == ["My Site"],
+            f"CQ-IB8: AA60's sentence must yield My Site, got {named_targets('shows the My Site screen')!r}")
+    got = named_targets("Tap \"Continue\" to sign in. Do not tap 'Log In': it goes back. Don't tap “Help”.")
+    _expect(got == ["Continue", "Log In", "Help"], f"CQ-IB8: quoted phrases in three quote styles, got {got!r}")
+    got = named_targets("Open the Reader tab, then the Blog Posts page. Don't stop.")
+    _expect(got == ["Reader", "Blog Posts"], f"CQ-IB8: capitalised runs before a UI noun, got {got!r}")
+    _expect(named_targets("tap the button that goes on") == [], "CQ-IB8: a lowercase phrase names no target")
+
+    steps = prose_steps(_SEED8_LIKE_PROSE)
+    _expect(list(steps) == ["1", "2", "E"] and "Don't wait" in steps["2"] and "My Site screen" in steps["E"],
+            f"prose numbering: ordered items from 1, continuation lines kept, Expected as E, got {steps!r}")
+    _expect(prose_steps("- Add a verse block\n- Type some text\n") == {},
+            "prose numbering: a bulleted list has no numbered steps")
+
+    rows = page_rows(AA60_SITE_XML)
+    _expect([row["name"] for row in rows_matching("ldatm   LOCALHOST test site", rows)] == ["site-title-button"]
+            and rows_matching("My Site", rows) == [],
+            "AC-IB2.1 C2: casefold, collapsed whitespace, label or name; AA60's screen has no My Site row")
+    hidden = AA60_SITE_XML.replace('label="LDATm Localhost Test Site"', 'label="LDATm Localhost Test Site" value="Home"')
+    _expect([row["name"] for row in rows_matching("home", page_rows(hidden))] == ["site-title-button"],
+            "AC-IB2.1 C2: a row matches by its value too")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out = _aa60_stamp(root / "dropped", {"prose_ref": [1, "E"]})
+        _expect(code == 2 and out.get("reason") == "prose_targets",
+                f"AC-IB2.2: a plan without My Site must refuse prose_targets, code={code} out={out!r}")
+        code, out = _aa60_stamp(root / "not-verbatim", {"prose_ref": [1, "E"],
+                                                        "prose_targets": [{"phrase": "My Site", "on": "after"},
+                                                                          {"phrase": "the site title", "on": "after"}]})
+        _expect(code == 2 and out.get("reason") == "prose_targets",
+                f"AC-IB2.2: a phrase that is not a verbatim substring must refuse, code={code} out={out!r}")
+        code, out = _aa60_stamp(root / "named", {"prose_ref": [1, "E"],
+                                                 "prose_targets": [{"phrase": "My Site", "on": "after"}]})
+        _expect(code == 0, f"AC-IB2.2: a plan naming every floor target must stamp, code={code} out={out!r}")
+
+        targets = {"prose_ref": [1, "E"], "prose_targets": [{"phrase": "My Site", "on": "after"}]}
+        for label, extra, choice in (("unanswered", {}, None), ("answered D", {}, "D"), ("answered C", {}, "C")):
+            code, out = _aa60_stamp(root / f"binding-{label.replace(' ', '-')}", dict(targets, binding_ref="ask-0001"),
+                                    _ask_rows(choice=choice))
+            _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
+                    f"AC-IB3.2: binding_ref to an ask {label} must refuse binding_unconfirmed, code={code} out={out!r}")
+        code, out = _aa60_stamp(root / "binding-missing", dict(targets, binding_ref="ask-0009"), _ask_rows())
+        _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
+                f"AC-IB3.2: binding_ref to no ask must refuse, code={code} out={out!r}")
+
+        bound = root / "binding-a"
+        code, out = _aa60_stamp(bound, dict(targets, binding_ref="ask-0001"), _ask_rows())
+        ir = json.loads((bound / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        binding = (ir.get("steps") or [{}])[0].get("binding")
+        _expect(code == 0 and ir["steps"][0].get("arrival_query") == "site-title-button",
+                f"AC-IB3.6: the bound step's IR carries the concrete anchor, ir={ir!r}")
+        _expect(code == 0 and binding == {
+            "phrase": "My Site", "rows": ["site-title-button"], "ask_id": "ask-0001", "token_sha256": "b" * 64,
+            "answered_at": "2026-12-09T12:00:00+00:00", "tree_sha256": "a" * 64, "source": "ask"},
+            f"AC-IB3.6: an A answer must write the anchors and a binding record, code={code} out={out!r} binding={binding!r}")
+        picked = root / "binding-b"
+        code, _out = _aa60_stamp(picked, dict(targets, binding_ref="ask-0001"), _ask_rows(choice="B"))
+        ir = json.loads((picked / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        _expect(code == 0 and (ir.get("steps") or [{}])[0].get("binding", {}).get("rows") == ["Blog Details Table"],
+                f"AC-IB3.6: a B answer binds the picked row, ir={ir!r}")
+
+        probed = root / "probe"
+        probe = _act(step_index=2, candidate_id="c1", probe=True)
+        code, out = _aa60_stamp(probed, targets, [probe, _observe(3, "observe-0002.xml")])
+        ir = json.loads((probed / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        _expect(code == 0 and [step.get("step_index") for step in ir.get("steps", [])] == [1]
+                and "probe" not in (probed / "flow.py").read_text(encoding="utf-8"),
+                f"AC-IB5.4: a probe act must be absent from the IR and the script, code={code} out={out!r} ir={ir!r}")
+
+
 def _selftest_arrival() -> None:
     """AC-IB1.1, AC-IB1.2, AC-IB1.3, AC-IB1.5: a navigating step needs an anchor that tells the screens apart."""
     departed = _act(settle_outcome="departed")
@@ -2830,6 +3187,14 @@ def _anchored_run(run: Path) -> None:
     intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
     intake["target"]["reset_script"] = "/usr/bin/true"
     _write_json(run / "intake.json", intake)
+    _set_status(run, "authored")
+
+
+def _set_status(run: Path, status: str) -> None:
+    """What finalize or a review decision leaves in author-meta.json."""
+    meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+    meta["status"] = status
+    _write_json(run / "author-meta.json", meta)
 
 
 def _selftest_template_wait_seal() -> None:
@@ -2931,6 +3296,18 @@ def _selftest_template_wait_seal() -> None:
 
         (run / "seal-manifest.json").unlink()
         (run / "replay-log.jsonl").unlink()
+        for status in ("awaiting_review", "draft", "attempted_and_failed"):
+            _set_status(run, status)
+            code = namespace["main"](["--runs", "1", "--ledger", str(ledger)])
+            logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
+            (run / "replay-log.jsonl").unlink()
+            _expect(
+                code not in (0, None) and not built and len(logged) == 1 and logged[0].get("result") == "fail"
+                and logged[0].get("refused") == f"not_authored: {status}"
+                and (logged[0].get("provenance") or {}).get("seal") == "unsealed",
+                f"AC-IB6.1: replay of a {status} run must refuse before any gesture, code={code!r} built={built!r} logged={logged!r}",
+            )
+        _set_status(run, "authored")
         code = namespace["main"](["--runs", "1", "--ledger", str(ledger)])
         logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
         _expect(
@@ -2998,6 +3375,7 @@ def _selftest_redact_log() -> None:
         intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
         intake["target"]["reset_script"] = "/usr/bin/true"
         _write_json(run / "intake.json", intake)
+        _set_status(run, "authored")
         runtime = _RecordingRuntime(type("SqlResult", (), {"returncode": 0, "stdout": ""})())
 
         def _redact(text, secrets, basic_pairs=None):
@@ -3148,6 +3526,7 @@ def selftest() -> int:
     _selftest_arrival()
     _selftest_template_wait_seal()
     _selftest_must_fail()
+    _selftest_targets()
     _selftest_indexes()
     _selftest_profile_type()
     _selftest_redact_log()

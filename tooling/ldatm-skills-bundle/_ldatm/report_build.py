@@ -39,6 +39,10 @@ def sha256_file(p: Path) -> str | None:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+# AC-IB6.1: author statuses that are not ``authored``. A verdict over such a run is never a pass.
+NOT_AUTHORED = ("awaiting_review", "attempted_and_failed")
+
+
 def _run_provenance(intake: dict, author: dict, run_dir: Path) -> dict:
     """AC-MB2.5 / AC-MB5.2. Uncomputable values stay null; nothing here reclassifies the run."""
     script_name = None
@@ -335,7 +339,8 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     runs_executed = len(rows)
     pass_rate = round((pass_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     amber_rate = round((amber_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
-    fail_rate = round((fail_count / runs_executed) * 100.0, 1) if runs_executed else (100.0 if author.get("status") == "attempted_and_failed" else 0.0)
+    not_authored = author.get("status") if author.get("status") in NOT_AUTHORED else None
+    fail_rate = round((fail_count / runs_executed) * 100.0, 1) if runs_executed else (100.0 if not_authored else 0.0)
     pass_with_deviation_rate = round((pass_with_deviation_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     three_green = max_consec >= 3
 
@@ -364,6 +369,9 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     seal = _seal_projection(rows)
     # AC-IB7.1: a run whose seal does not verify is never a pass.
     if seal["seal"] == "mismatch":
+        verdict_str = "FAIL"
+    # AC-IB6.1: a run awaiting review (or failed) is not authored, whatever its replay rows say.
+    if not_authored:
         verdict_str = "FAIL"
 
     intake_dur = round(float(intake.get("duration_s", 0.0)), 3)
@@ -440,8 +448,8 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     if before_sha != after_sha:
         raise RuntimeError("AC-5.1 violation: replay-log.jsonl sha256 changed during report generation")
 
-    md = render_markdown(verdict_obj, intake)
-    html_doc = render_html(verdict_obj, intake)
+    md = render_markdown(verdict_obj, intake, not_authored=not_authored)
+    html_doc = render_html(verdict_obj, intake, not_authored=not_authored)
     (run_dir / "verdict.json").write_text(json.dumps(verdict_obj, indent=2) + "\n", encoding="utf-8")
     (run_dir / "verdict.md").write_text(md, encoding="utf-8")
     (run_dir / "verdict.html").write_text(html_doc, encoding="utf-8")
@@ -627,8 +635,13 @@ def _review_md(v: dict) -> str:
             f"{r.get('justification')}")
 
 
-def render_markdown(v: dict, intake: dict) -> str:
+def _not_authored_line(status) -> str:
+    return f"not authored ({status}): this verdict is not a pass" if status else ""
+
+
+def render_markdown(v: dict, intake: dict, not_authored=None) -> str:
     sd = v["stage_durations_s"]
+    authored_md = f"\n- **Authoring:** `{_not_authored_line(not_authored)}`" if not_authored else ""
     cb = v["cause_breakdown"]
     rb = v["rung_breakdown"]
     lm = v["latency_medians_s"]
@@ -636,7 +649,7 @@ def render_markdown(v: dict, intake: dict) -> str:
 
 > Indicative measurement on OSS subject (`{Path(intake['target']['app_path']).name}`) — never ADR 0018 gate-2 evidence.
 
-- **Verdict:** **{v['verdict']}** (`run_profile = {v['run_profile']}`)
+- **Verdict:** **{v['verdict']}** (`run_profile = {v['run_profile']}`){authored_md}
 - **Run ID:** `{v['run_id']}`
 - **Runs Executed:** `{v['runs_executed']}` — Pass `{v['pass_count']}` (`{v['pass_rate_pct']}%`) · Pass+Deviation `{v.get('pass_with_deviation_count', 0)}` · Amber `{v['amber_count']}` (`{v['amber_rate_pct']}%`) · Fail `{v['fail_count']}` (`{v['fail_rate_pct']}%`)
 - **Three Consecutive Green:** `{v['three_consecutive_green']}`{_review_md(v)}
@@ -686,8 +699,10 @@ def render_markdown(v: dict, intake: dict) -> str:
 """
 
 
-def render_html(v: dict, intake: dict) -> str:
+def render_html(v: dict, intake: dict, not_authored=None) -> str:
     sd = v["stage_durations_s"]
+    authored_html = (f'\n    <p style="margin:8px 0 0;">Authoring: <strong>{html.escape(_not_authored_line(not_authored))}</strong></p>'
+                     if not_authored else "")
     badge_color = {"PASS": "#15803d", "PASS_WITH_DEVIATION": "#4d7c0f",
                    "AMBER": "#b45309", "FAIL": "#b91c1c"}.get(v["verdict"], "#64748b")
     return f"""<!doctype html>
@@ -706,7 +721,7 @@ def render_html(v: dict, intake: dict) -> str:
     <span class="badge">{html.escape(v['verdict'])}</span>
     <h1 style="margin:8px 0 4px;font-size:18px;">{html.escape(v['test_id'])} ({html.escape(v['run_profile'])})</h1>
     <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Pass+Deviation: <strong>{v.get('pass_with_deviation_count', 0)}</strong> · Amber: <strong>{v['amber_count']} ({v['amber_rate_pct']}%)</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
-    <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>
+    <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>{authored_html}
     <p style="margin:8px 0 0;">Runs that hit a wait bound: {html.escape(_wait_line(v))}</p>
     <p style="margin:8px 0 0;">Observed authoring window: {html.escape(_fmt_window(v))}</p>
   </div>
@@ -794,6 +809,42 @@ def _selftest_seal_projection(expect) -> None:
                        f"AC-IB7.6: {label}: {name} must not claim a signature")
                 expect(f"arrival_timeout {timeouts[0]} · finished_timeout {timeouts[1]}" in doc,
                        f"AC-IB1.4: {label}: {name} must show the wait timeouts")
+
+
+def _selftest_not_authored(expect) -> None:
+    """AC-IB6.1: a run awaiting review is not authored. Its verdict is never a pass, with or without replay rows."""
+    from schema_check import sample_intake
+
+    green = {
+        "run": 1, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+        "terminal_signal_defined": True, "success_signal_observed": True, "evidence_gaps": [],
+        "provenance": {"seal": "unsealed", "manifest_sha256": None, "reason": None},
+        "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+    }
+    cases = {
+        "awaiting_review, no replay rows": ("awaiting_review", [], "FAIL", 100.0, True),
+        "awaiting_review with a green row": ("awaiting_review", [green], "FAIL", 0.0, True),
+        "attempted_and_failed, no replay rows": ("attempted_and_failed", [], "FAIL", 100.0, True),
+        "authored with a green row": ("authored", [green], "PASS", 0.0, False),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (status, rows, verdict, fail_rate, flagged)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"status-{number}"
+            run_dir.mkdir()
+            (run_dir / "intake.json").write_text(json.dumps(sample_intake()), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": status, "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"AC-IB6.1: {label}: build_verdict raised {exc!r}")
+                continue
+            expect((v.get("verdict"), v.get("fail_rate_pct")) == (verdict, fail_rate),
+                   f"AC-IB6.1: {label}: want verdict/fail_rate {(verdict, fail_rate)!r}, "
+                   f"got {(v.get('verdict'), v.get('fail_rate_pct'))!r}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                shown = f"not authored ({status})" in doc.replace("`", "").replace("<code>", "").replace("</code>", "")
+                expect(shown == flagged, f"AC-IB6.1: {label}: {name} must {'' if flagged else 'not '}say not authored")
 
 
 
@@ -1532,6 +1583,7 @@ def run_selftest() -> int:
         )
 
     _selftest_seal_projection(expect)
+    _selftest_not_authored(expect)
 
     if failures:
         for f in failures:
