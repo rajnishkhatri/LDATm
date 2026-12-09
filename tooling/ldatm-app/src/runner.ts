@@ -3,19 +3,35 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { query, type Options, type SDKResultMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
 import { readBinding, repositoryRoot } from "./binding.js";
 import { decide } from "./gate.js";
 import { writeFailure } from "./meta.js";
-import { AUTHOR_SERVER, authorOptions, spendCap } from "./options.js";
+import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
-import { buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
-import type { ExecFileFn, FixtureAct, FixturePlan, ToolContext } from "./tools.js";
+import { askDeferGate, buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
+import { readAskState, spawnHelper, type ExecFileFn, type FixtureAct, type FixturePlan, type ToolContext } from "./tools.js";
 import { userPrompt, type PromptIntake } from "./user-prompt.js";
 
 export type ResultSubtype = SDKResultMessage["subtype"];
+
+/** A tool call the gate deferred: `deferred_tool_use` on the result (mirror:typescript.md, `SDKResultMessage`). */
+export interface DeferredToolUse {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * The exit code of a paused run: neither authored nor failed, waiting for a person (AC-IB4.1). It is the
+ * helper's `PAUSED_EXIT` too, so a launcher reads one code for both.
+ */
+export const PAUSED_EXIT = 5;
+
+/** The deferred ask input, written byte for byte as the proposal `ask-open` reads and hashes. */
+const DEFERRED_INPUT_FILE = "deferred-tool-use.json";
 
 /** What the runner reads from the SDK stream. Tool results reach the runner through the tool host, never here. */
 export type LoopEvent =
@@ -28,12 +44,15 @@ export type LoopEvent =
       total_cost_usd: number;
       is_error?: boolean;
       stop_reason?: string | null;
+      terminal_reason?: string;
+      deferred_tool_use?: DeferredToolUse;
       result?: string;
       errors?: string[];
     };
 
 export interface QueryInput {
-  prompt: string;
+  /** A string, or a message stream (mirror:streaming-vs-single-mode.md). IB35 probes which resumes a deferred call. */
+  prompt: string | AsyncIterable<SDKUserMessage>;
   options: Options;
   /** The tool definitions the in-process server holds, so a scripted query can call the real handlers. */
   tools: ReadonlyArray<SdkMcpToolDefinition<any>>;
@@ -50,6 +69,8 @@ export interface AuthorArgs {
   model: string;
   /** Operator path. Absent on a live run. */
   fixtureSource?: string;
+  /** Arm C: resume a run that paused on an ask, once a person's answer is bound to it. */
+  resume?: boolean;
 }
 
 export interface RunPorts {
@@ -69,7 +90,22 @@ type Ending =
   | { kind: "stop_loss_usd"; spent: number }
   | { kind: "stop_loss_minutes"; minutes: number }
   | { kind: "ended_without_finalize" }
-  | { kind: "runner_error"; className: string };
+  | { kind: "runner_error"; className: string }
+  | { kind: "deferred"; deferred: DeferredToolUse }
+  | { kind: "paused_review" }
+  | { kind: "paused_unavailable" };
+
+/** What a resumed segment carries from the segments before it. */
+interface Prior {
+  sessionId: string;
+  openId: string;
+  /** `deferred_tool_use.id` from `pause-state.json`: the paused ask call the resume prompt names. */
+  deferredId: string;
+  spentUsd: number;
+  turns: number;
+  activeMs: number;
+  toolCalls: Array<{ name: string; exit_code: number }>;
+}
 
 type RunIntake = ToolContext["intake"] &
   PromptIntake & {
@@ -88,6 +124,7 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
       "subjects-root": { type: "string" },
       model: { type: "string" },
       "fixture-source": { type: "string" },
+      resume: { type: "boolean" },
     },
     strict: true,
   });
@@ -95,11 +132,16 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const subjectsRoot = values["subjects-root"];
   const model = values.model;
   if (typeof runDir !== "string" || typeof subjectsRoot !== "string" || typeof model !== "string") {
-    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path>]");
+    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume]");
   }
   const parsed: AuthorArgs = { runDir, subjectsRoot, model };
   const fixtureSource = values["fixture-source"];
   if (typeof fixtureSource === "string") parsed.fixtureSource = fixtureSource;
+  if (values.resume === true) {
+    // A fixture run has no device to rebuild, and its gate refuses a folder that already holds Author output.
+    if (parsed.fixtureSource !== undefined) throw new Error("--resume does not take --fixture-source: a fixture run has no device to rebuild");
+    parsed.resume = true;
+  }
   return parsed;
 }
 
@@ -138,13 +180,23 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     throw new Error("intake test_source.path is missing");
   }
   const cap = spendCap(stopLossUsd);
-  // The gate has already realpath-checked test_source.path inside the subjects root.
-  const prompt = userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
+  const limitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
+  const abort = new AbortController();
+  const ctx = toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource, gate.fixtureSha256);
+  let prior: Prior | undefined;
+  if (args.resume === true) {
+    const ready = await prepareResume(ctx, cap, limitMs, log);
+    if ("exit" in ready) return ready.exit;
+    prior = ready.prior;
+  }
+  // The gate has already realpath-checked test_source.path inside the subjects root. A resume skips the
+  // paused call (`SKIP_DEFERRED_ON_RESUME`, set by authorOptions) and sends the fixed recall prompt, so the
+  // model calls ask again and the gate checks that new call against the bound answer.
+  const prompt = prior ? recallPrompt(prior.deferredId) : userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
   const systemPrompt = fs.readFileSync(promptPath(), "utf8");
 
   const now = ports.now ?? Date.now;
   const started = now();
-  const abort = new AbortController();
   const toolCalls: Array<{ name: string; exit_code: number }> = [];
   const fixtureActs: FixtureAct[] = [];
   const fixturePlans: FixturePlan[] = [];
@@ -160,13 +212,18 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   };
 
   const host: ToolHost = {
-    ctx: toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource, gate.fixtureSha256),
+    ctx,
     stopped: () => state.ending !== undefined,
     onResult: (name, result) => {
       toolCalls.push({ name, exit_code: result.exit_code });
       if (result.fixtureAct) fixtureActs.push(result.fixtureAct);
       if (result.fixturePlan) fixturePlans.push(result.fixturePlan);
       if (name === "finalize" && result.exit_code === 0) state.sawFinalize = true;
+      // AC-IB6.7: the run ends paused for review; the helper serves and applies the decision, never the model.
+      if (name === "finalize" && result.exit_code === PAUSED_EXIT && helperResult(result.stdout) === "awaiting_review") {
+        stop({ kind: "paused_review" });
+        return;
+      }
       const reasonInMeta = metaReason(args.runDir);
       const prefix = terminalReason(name, result.exit_code, result.stdout, reasonInMeta);
       if (prefix) stop({ kind: "terminal", prefix, reason: copiedReason(prefix, result.stdout, reasonInMeta) });
@@ -189,12 +246,15 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     systemPrompt,
     abortController: abort,
     mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host, tools) },
+    askGate: askDeferGate((input) => readAskState(input, host.ctx)),
+    ...(prior ? { resume: { sessionId: prior.sessionId, spentUsd: prior.spentUsd, turns: prior.turns } } : {}),
   });
 
-  const limitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
+  // Paused time is never on this clock: it runs only while a segment runs, less the active time already used.
+  const priorMs = prior?.activeMs ?? 0;
   const cancelTimer = (ports.timer ?? realTimer)(() => {
-    stop({ kind: "stop_loss_minutes", minutes: Math.floor((now() - started) / 60_000) });
-  }, limitMs);
+    stop({ kind: "stop_loss_minutes", minutes: Math.floor((priorMs + now() - started) / 60_000) });
+  }, limitMs - priorMs);
 
   let failed = false;
   let thrown: unknown;
@@ -203,9 +263,10 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     for await (const event of events) {
       captured.sessionId = event.session_id;
       if (event.type === "session") continue;
-      // Record the result's figures first, whatever ended the run.
-      captured.turns = event.num_turns;
-      captured.spend = event.total_cost_usd;
+      // Record the result's figures first, whatever ended the run. A resumed session's cost "continues from
+      // the total its transcript saved" (sdk.d.ts, total_cost_usd), so the recorded spend never goes back.
+      captured.turns = (prior?.turns ?? 0) + event.num_turns;
+      captured.spend = Math.max(event.total_cost_usd, prior?.spentUsd ?? 0);
       if (!state.ending) state.ending = classifyResult(event);
     }
   } catch (err) {
@@ -219,9 +280,15 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   }
 
   // finalize exit 0 has set `status: authored`, which no later write changes, so the run is authored.
-  const ending: Ending = state.sawFinalize
+  let ending: Ending = state.sawFinalize
     ? { kind: "authored" }
     : (state.ending ?? (failed ? { kind: "runner_error", className: errorClass(thrown) } : { kind: "ended_without_finalize" }));
+  const sessionId = captured.sessionId !== "" ? captured.sessionId : (prior?.sessionId ?? "");
+  if (ending.kind === "deferred") {
+    ending = await openAsk(ending.deferred, ctx, { sessionId, spend: captured.spend, turns: captured.turns }, log);
+  } else if (ending.kind === "paused_unavailable" && prior) {
+    ending = await repause(prior.openId, ctx, { sessionId, spend: captured.spend, turns: captured.turns }, log);
+  }
 
   let code = exitCode(ending);
   try {
@@ -232,12 +299,13 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   }
   try {
     writeSessionRecord(args.runDir, {
-      session_id: captured.sessionId,
+      session_id: sessionId,
       model_id: args.model,
       turn_count: captured.turns,
       spend_usd: captured.spend,
       ended_by: endedBy(ending),
-      tool_calls: toolCalls,
+      active_s: (priorMs + now() - started) / 1000,
+      tool_calls: [...(prior?.toolCalls ?? []), ...toolCalls],
       ...(args.fixtureSource !== undefined ? { fixture_acts: fixtureActs, fixture_plans: fixturePlans } : {}),
     });
   } catch (err) {
@@ -248,9 +316,16 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
 }
 
 function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
+  // The deferred tool is missing in the resumed session: the run stays paused, never success (policy row).
+  if (event.stop_reason === "tool_deferred_unavailable" || event.terminal_reason === "tool_deferred_unavailable") {
+    return { kind: "paused_unavailable" };
+  }
   switch (event.subtype) {
     case "success":
       if (event.is_error) return { kind: "runner_error", className: "SDKResult" };
+      if (event.stop_reason === "tool_deferred" || event.terminal_reason === "tool_deferred") {
+        return event.deferred_tool_use ? { kind: "deferred", deferred: event.deferred_tool_use } : { kind: "runner_error", className: "tool_deferred" };
+      }
       if (event.stop_reason === "refusal") return { kind: "runner_error", className: "refusal" };
       // A finalize that exited 0 is checked by the caller; a success without one ended without finalize.
       return { kind: "ended_without_finalize" };
@@ -291,6 +366,11 @@ function writeEndingMeta(runDir: string, ending: Ending, cap: number): void {
     case "runner_error":
       writeFailure(runDir, `no_progress: runner_error ${ending.className}`);
       return;
+    case "deferred":
+    case "paused_review":
+    case "paused_unavailable":
+      // Paused: neither authored nor failed. The helper owns pause-state.json and the review (AC-IB4.1).
+      return;
     default: {
       const unhandled: never = ending;
       throw new Error(`unhandled ending ${String(unhandled)}`);
@@ -300,13 +380,180 @@ function writeEndingMeta(runDir: string, ending: Ending, cap: number): void {
 
 function endedBy(ending: Ending): string {
   if (ending.kind === "terminal") return ending.prefix.slice(0, -1);
+  if (ending.kind === "deferred") return "tool_deferred";
+  if (ending.kind === "paused_review") return "awaiting_review";
+  if (ending.kind === "paused_unavailable") return "tool_deferred_unavailable";
   return ending.kind;
 }
 
 function exitCode(ending: Ending): number {
   if (ending.kind === "authored") return 0;
   if (ending.kind === "runner_error") return 1;
+  if (ending.kind === "deferred" || ending.kind === "paused_review" || ending.kind === "paused_unavailable") return PAUSED_EXIT;
   return 3;
+}
+
+/** The helper's `result` or `status` field from its one JSON line, or null. */
+function helperResult(stdout: string): string | null {
+  const parsed = parseObject(stdout);
+  if (parsed === null) return null;
+  if (typeof parsed.result === "string") return parsed.result;
+  return typeof parsed.status === "string" ? parsed.status : null;
+}
+
+function parseObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    // Not one JSON object: the caller treats it as no result.
+    return null;
+  }
+}
+
+function readObject(file: string): Record<string, unknown> | null {
+  if (!fs.existsSync(file)) return null;
+  return parseObject(fs.readFileSync(file, "utf8"));
+}
+
+type Usage = { sessionId: string; spend: number; turns: number };
+
+/**
+ * On `tool_deferred`: write the deferred input as the proposal, then `ask-open` serves the form, appends the
+ * ask with the input's sha256, and pauses with `session_id` and `deferred_tool_use` in pause-state.json.
+ */
+async function openAsk(deferred: DeferredToolUse, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
+  if (deferred.name !== ASK_MATCHER) return { kind: "runner_error", className: `tool_deferred ${deferred.name}` };
+  const stepIndex = deferred.input.step_index;
+  if (!Number.isInteger(stepIndex)) return { kind: "runner_error", className: "tool_deferred step_index" };
+  fs.writeFileSync(path.join(ctx.runDir, DEFERRED_INPUT_FILE), JSON.stringify(deferred.input));
+  const ran = await spawnHelper("author_observe_act.py", "appium", [
+    "ask-open", "--run-dir", ctx.runDir, "--step-index", String(stepIndex), "--proposal", DEFERRED_INPUT_FILE,
+    "--arm", "C", "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns),
+    "--tool-use-id", deferred.id, "--tool-name", deferred.name,
+  ], ctx);
+  if (ran.code !== 0) {
+    log(`ask-open exited ${ran.code}: ${ran.stdout.trim()}`);
+    return { kind: "runner_error", className: "ask_open" };
+  }
+  const opened = parseObject(ran.stdout);
+  log(`paused for a person's answer to ${String(opened?.ask_id)}: ${String(opened?.url)}`);
+  return { kind: "deferred", deferred };
+}
+
+/** The resumed session lost the deferred tool: pause again on the same ask, so `--resume` still finds it. */
+async function repause(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
+  const ran = await spawnHelper("author_observe_act.py", "appium", [
+    "pause", "--run-dir", ctx.runDir, "--open-kind", "ask", "--open-id", openId, "--arm", "C",
+    "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns),
+  ], ctx);
+  if (ran.code !== 0) {
+    log(`pause exited ${ran.code}: ${ran.stdout.trim()}`);
+    return { kind: "runner_error", className: "pause" };
+  }
+  log("the deferred tool was not in the resumed session; the run stays paused");
+  return { kind: "paused_unavailable" };
+}
+
+/**
+ * `--resume` (permission policy row "Paused exit and --resume"): no model call until `ask-status` reports a
+ * bound answer and the helper's `resume` reports `matched` or `rebuilt`. Returns the exit code instead when
+ * the run stays paused (no answer, a blocked screen, a review), ends (a C answer, no budget), or is refused.
+ */
+async function prepareResume(
+  ctx: ToolContext,
+  cap: number,
+  limitMs: number,
+  log: (line: string) => void,
+): Promise<{ exit: number } | { prior: Prior }> {
+  const state = readObject(path.join(ctx.runDir, "pause-state.json"));
+  if (state === null) {
+    if (readObject(path.join(ctx.runDir, "author-meta.json"))?.status === "awaiting_review") {
+      log("the run awaits review: the helper applies the decision (review-status), never a model; nothing to resume");
+      return { exit: PAUSED_EXIT };
+    }
+    log("--resume refused: the run has no pause-state.json");
+    return { exit: 2 };
+  }
+  const open = state.open as { kind?: unknown; id?: unknown } | undefined;
+  const sessionId = state.session_id;
+  if (open?.kind !== "ask" || typeof open.id !== "string" || state.arm !== "C" || typeof sessionId !== "string" || sessionId === "") {
+    log("--resume refused: pause-state.json names no arm C ask with a session_id");
+    return { exit: 2 };
+  }
+  const deferred = state.deferred_tool_use as { id?: unknown; name?: unknown } | undefined;
+  // The id goes into the resume prompt, so only an id's own characters are accepted.
+  if (typeof deferred?.id !== "string" || !TOOL_USE_ID.test(deferred.id) || deferred.name !== ASK_MATCHER) {
+    log("--resume refused: pause-state.json names no deferred ask call to recall");
+    return { exit: 2 };
+  }
+  const asked = await spawnHelper("author_observe_act.py", "python", ["ask-status", "--run-dir", ctx.runDir, "--ask-id", open.id], ctx);
+  const status = helperResult(asked.stdout);
+  const reason = parseObject(asked.stdout)?.reason;
+  if (asked.code === 0 && status === "pending") {
+    log(`no bound answer yet for ${open.id}; the run stays paused`);
+    return { exit: PAUSED_EXIT };
+  }
+  if (asked.code === 2 && (reason === "answer_unbound" || reason === "answer_unreadable")) {
+    log(`${open.id}: ${String(reason)}; the answer was set aside and the run stays paused`);
+    return { exit: PAUSED_EXIT };
+  }
+  if (asked.code === 0 && status === "stopped") {
+    log(`${open.id}: the person chose to stop the run; the helper recorded attempted_and_failed`);
+    return { exit: 3 };
+  }
+  if (asked.code !== 0 || status !== "answered") {
+    log(`--resume refused: ask-status exited ${asked.code} (${asked.stdout.trim()})`);
+    return { exit: 2 };
+  }
+  const session = readObject(path.join(ctx.runDir, "agent-session.json"));
+  const spentUsd = typeof state.spend_usd === "number" ? state.spend_usd : 0;
+  const turns = typeof state.turns === "number" ? state.turns : 0;
+  const activeMs = typeof session?.active_s === "number" ? session.active_s * 1000 : 0;
+  // Caps across a resume: one run's stop-loss holds, so a segment with nothing left never calls the model.
+  if (cap - spentUsd <= 0) return endBeforeQuery(ctx.runDir, `stop_loss_usd: ${spentUsd} of ${cap}`, log);
+  if (TURN_CAP - turns <= 0) return endBeforeQuery(ctx.runDir, `max_turns: ${turns}`, log);
+  if (limitMs - activeMs <= 0) return endBeforeQuery(ctx.runDir, `stop_loss_minutes: ${Math.floor(activeMs / 60_000)}`, log);
+  const resumed = await spawnHelper("author_observe_act.py", "appium", ["resume", "--run-dir", ctx.runDir], ctx);
+  if (resumed.code === PAUSED_EXIT) {
+    log(`${String(parseObject(resumed.stdout)?.reason ?? "resume_blocked")}; the run stays paused`);
+    return { exit: PAUSED_EXIT };
+  }
+  if (resumed.code !== 0) {
+    log(`--resume refused: the helper's resume exited ${resumed.code} (${resumed.stdout.trim()})`);
+    return { exit: 2 };
+  }
+  const calls = Array.isArray(session?.tool_calls) ? (session.tool_calls as Prior["toolCalls"]) : [];
+  return { prior: { sessionId, openId: open.id, deferredId: deferred.id, spentUsd, turns, activeMs, toolCalls: calls } };
+}
+
+/** A tool_use id as the API writes it, e.g. `toolu_01AbC…`: letters, digits, `_` and `-` only. */
+const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const RECALL_SLOT = "{{tool_use_id}}";
+
+/**
+ * The arm C resume prompt (owner-approved policy, 2026-12-09). The paused call was skipped, not replayed
+ * (`SKIP_DEFERRED_ON_RESUME`), so this asks for it again by id without quoting its input: the gate allows the
+ * new call only when its input matches the bound answer, and a changed input defers again and re-pauses.
+ * The IB35 skip-switch PoC passed 5 of 5 live runs with this text. The text is model-facing, so it lives in
+ * `prompts/resume-recall.md`, which the eval binding's version files hash (owner, 2026-12-09).
+ */
+export function recallPrompt(toolUseId: string): string {
+  return fillRecall(fs.readFileSync(recallPath(), "utf8"), toolUseId);
+}
+
+/** The template with its one slot filled. The id goes in literally (no replacement patterns). */
+export function fillRecall(template: string, toolUseId: string): string {
+  const parts = template.trimEnd().split(RECALL_SLOT);
+  if (parts.length !== 2) throw new Error(`prompts/resume-recall.md must hold ${RECALL_SLOT} exactly once`);
+  return parts.join(toolUseId);
+}
+
+function endBeforeQuery(runDir: string, reason: string, log: (line: string) => void): { exit: number } {
+  writeFailure(runDir, reason);
+  log(`--resume ended the run before a model call: ${reason}`);
+  return { exit: 3 };
 }
 
 function errorClass(err: unknown): string {
@@ -356,6 +603,7 @@ function toolContext(
     pythonCmd: binding.python_cmd,
     appiumPython: binding.appium_python,
     modelId: args.model,
+    ledgerPath: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
     intake,
     execFile: exec,
     signal,
@@ -369,9 +617,10 @@ const realTimer: TimerFn = (fire, ms) => {
   return () => clearTimeout(handle);
 };
 
-const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
+/** The SDK loop a live run uses. Exported for the IB35 defer probe, so it drives the SDK the same way. */
+export const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
 
-async function* liveLoop(prompt: string, options: Options): AsyncIterable<LoopEvent> {
+async function* liveLoop(prompt: string | AsyncIterable<SDKUserMessage>, options: Options): AsyncIterable<LoopEvent> {
   // mirror:agent-loop.md#handle-the-result
   let announced = false;
   for await (const message of query({ prompt, options })) {
@@ -393,8 +642,11 @@ function sdkResult(message: SDKResultMessage): Extract<LoopEvent, { type: "resul
     total_cost_usd: message.total_cost_usd,
     is_error: message.is_error,
     stop_reason: message.stop_reason,
+    ...(message.terminal_reason !== undefined ? { terminal_reason: message.terminal_reason } : {}),
   };
-  if (message.subtype === "success") return { ...common, result: message.result };
+  if (message.subtype === "success") {
+    return { ...common, result: message.result, ...(message.deferred_tool_use ? { deferred_tool_use: message.deferred_tool_use } : {}) };
+  }
   return { ...common, errors: message.errors };
 }
 
@@ -402,13 +654,18 @@ function promptPath(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
 }
 
+function recallPath(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/resume-recall.md");
+}
+
 function appDirFromHere(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 }
 
-const defaultExecFile: ExecFileFn = (file, args, options) =>
+export const defaultExecFile: ExecFileFn = (file, args, options) =>
   new Promise((resolve, reject) => {
-    execFileCb(file, args, { ...options, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const { input, ...spawnOptions } = options;
+    const child = execFileCb(file, args, { ...spawnOptions, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       // A numeric code is the helper's own exit. Anything else (spawn failure, abort, signal) rejects.
       const code = err && typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : undefined;
       if (code !== undefined) {
@@ -421,4 +678,10 @@ const defaultExecFile: ExecFileFn = (file, args, options) =>
       }
       resolve({ code: 0, stdout: stdout ?? "", stderr: stderr ?? "" });
     });
+    // The helper reads a tool input from stdin (ask-status --input -); every other helper gets an empty stdin.
+    // A child that failed to spawn, or exited before reading, makes this write emit EPIPE or
+    // ERR_STREAM_DESTROYED on stdin. The exit callback above already reports that run; with a cut input the
+    // helper refuses input_unreadable, which the ask gate blocks on. Unhandled, the event would crash the runner.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input ?? "");
   });

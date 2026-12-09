@@ -11,7 +11,7 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author]
 
 # Plan: `ldatm-author-agent`
 
-**Status: PLAN-OK 2026-12-08.** Wording corrected by the owner at the tasks gate the same day: the tool transport (`write_plan` spawns no helper), the binding reader, and interpreter values as argv prefixes. Spec amendment the same day (`CQ-AA5`, `CQ-AA6`) carried into §1, §7 and §10. Second review the same day (`CQ-AA7`, `CQ-AA8`): observe and act results, the allowlist join, the field-to-flag table, the repository root, and the stop-loss bound. Validator phase the same day (`CQ-AA9`..`CQ-AA13`, spec AC-AA11 and DR-AA3): §13, plus fixture-run rows in §1, §2, §3, §4, §7 and §10. Fourth spec amendment the same day (`CQ-AA14`, AC-AA8.4, from the owner's approval of the AA43 permission table): the `act` handler's secure-field check, in §2, §5 and §7. Fifth spec amendment the same day (`CQ-AA15`, owner-signed after the code review of `a835186` and the negative-gate checker): `fixture_plans`, the fixture run's input checks, and the checker's error and pass rules, in §1, §2, §3, §7 and §13. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07; `CQ-AA1`..`CQ-AA4` signed). Framing: [`../specs/ldatm-author-agent.brief.md`](../specs/ldatm-author-agent.brief.md). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (**Accepted 2026-12-08**, raised by this plan). Tasks: [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) (TASKS-OK 2026-12-08).
+**Status: PLAN-OK 2026-12-08.** §14 added 2026-12-08 for the `CQ-AA16` amendment (SPEC-OK the same day). The owner gave tasks AA46, AA47 and AA63 TASKS-OK the same day. §15 added the same day for `CQ-AA17` (SPEC-OK). The owner gave tasks AA48 and AA49 TASKS-OK the same day. Wording corrected by the owner at the tasks gate the same day: the tool transport (`write_plan` spawns no helper), the binding reader, and interpreter values as argv prefixes. Spec amendment the same day (`CQ-AA5`, `CQ-AA6`) carried into §1, §7 and §10. Second review the same day (`CQ-AA7`, `CQ-AA8`): observe and act results, the allowlist join, the field-to-flag table, the repository root, and the stop-loss bound. Validator phase the same day (`CQ-AA9`..`CQ-AA13`, spec AC-AA11 and DR-AA3): §13, plus fixture-run rows in §1, §2, §3, §4, §7 and §10. Fourth spec amendment the same day (`CQ-AA14`, AC-AA8.4, from the owner's approval of the AA43 permission table): the `act` handler's secure-field check, in §2, §5 and §7. Fifth spec amendment the same day (`CQ-AA15`, owner-signed after the code review of `a835186` and the negative-gate checker): `fixture_plans`, the fixture run's input checks, and the checker's error and pass rules, in §1, §2, §3, §7 and §13. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07; `CQ-AA1`..`CQ-AA4` signed). Framing: [`../specs/ldatm-author-agent.brief.md`](../specs/ldatm-author-agent.brief.md). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (**Accepted 2026-12-08**, raised by this plan). Tasks: [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) (TASKS-OK 2026-12-08).
 
 Binding constitution is `.cursor/rules/architecture-principles.mdc`. This workspace has no eight-invariant checklist (`methodology_source` is `<none>`), so §11 checks the principles that rule names. `check_gate` is `python3 tooling/skill-sync/skill_sync.py check`. `test_gate` is `<none>`. The practical gates are `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` for the helpers and the app's own typecheck and `node --test` once the package exists. Their commands enter `.cas/binding.toml` (`typecheck_cmd`, `eval_test_cmd`, `app_roots`) only after the owner confirms them.
 
@@ -166,7 +166,7 @@ No-key tier (`node --test`, no API key, no simulator; the SDK's loop is replaced
 | AC-AA3.2 | `plan-schema.test`: a step with `selector` is rejected and nothing is written |
 | AC-AA4.1 | `options.test`: the tool list is exactly the six names; no setting sources; built-ins off. The option names are asserted only after P1 |
 | AC-AA4.2..4.3 | `tools.test` (one gesture; every flag spelling from §3; on/off flags only when true; `observe` and `act` return the appended jsonl line, no line when none was appended, an error result for a line over 64 KiB) and `plan-schema.test` (required keys, optional keys) |
-| AC-AA4.4 | `prompt.test`: the prompt file names the five contract points and contains none of `--profile`, `--agent`, `--model`, `--run-dir` |
+| AC-AA4.4 | `prompt.test`: the prompt file names the five contract points, and since `CQ-AA16` the after-tap pair and lint after stamp (AA47), and contains none of `--profile`, `--agent`, `--model`, `--run-dir` |
 | AC-AA5.1 | `terminal.test` (exit 4 stdout, exit 3 meta, exit 2 JSON) and `runner.test` (no tool call is served after the first terminal result) |
 | AC-AA6.1..6.4 | `options.test` (150; caps 24, 1, 0.50 and 0.25 for stop-losses 25, 2, 1 and 0.50), `gate.test` (a stop-loss of 0 refuses before any model call) and `runner.test` (turn and spend results, a fake clock past 62 minutes, no subagent option) |
 | AC-AA7.1 | `tools.test` (stamp argv has `--profile` exactly when the field is a non-empty string) and `plan-schema.test` (a `text_env` from `keys_present` is rejected while a profile is set). The credential-screen part is live: seed task 3's checker compares the test-body `selector` values in `author-ir.json` with the login profile's (`CQ-AA5`); a profile step with no `selector` fails that checker |
@@ -260,3 +260,78 @@ A premise that fails on the run's own observe line makes the case `not_applicabl
 Named rows, not "any act" (`CQ-AA9`): on `HEAD` a navigation tap that leaves the screen commits as `departed`, so "any commit" would fail a correct step. The ninth recorded case, order 7 (Align not unique after the gesture), needs the screen after a gesture, which a fixture cannot give, so it is not a gate. The 23 `remote_site` rows inside AA91's group are graded like the rest (`CQ-AA11`).
 
 **The checker is checked first (`AA86`).** In live mode on the eight recorded attempts, it returns `pass` for each, because none committed or stamped. A copy with one act edited to `committed: true` on a named row returns `fail`. A copy whose first observe is another screen returns `not_applicable`. In fixture mode, on a scratch folder made by `observe --xml` with no device and no model, a `fixture_acts` row naming a named row returns `fail`, and a row naming an unnamed control returns `pass`. The copies live in a scratch folder in the subjects workspace.
+
+## 14. Completion-pair screens (`CQ-AA16`)
+
+Owner-chosen replan 2026-12-08, after AA60's attempt 1, with SPEC-OK the same day. The criteria are AC-AA0.2, AC-AA0.3, AC-AA4.4 and AC-AA7.2 here, AC-OA6.1 and AC-OA6.5 in the observe/act spec, and AC-SA1.3 in the stamp seam spec.
+
+**Design (least machinery).** There is no new helper command and no new module. Each of the two helper modules gains one lookup. Given the jsonl rows and a committed act, it returns two observes:
+- the step's own observe, by today's rule: the latest observe for that `step_index` before the act;
+- its after-tap observe: the latest observe after the act and before the next committed act, or after the last act.
+
+A pair check then applies AC-OA6.1 to those two observes and any observe between them. `author_observe_act.py` and `author_stamp.py` already keep separate `_latest_observe` lookups and separate `_row_for_query` functions: one reads the jsonl candidates, the other the stored page source. This change follows that pattern, so each module gets its own copy and its own self-test on the same synthetic rows. Two alternatives were rejected:
+- a helper command that records the pair after the next observe, because `CQ-AA16` answer 2 puts the pair in `author-plan.json`;
+- a shared lookup in `ladder_index.py`, which holds candidate-table code, not jsonl ordering.
+
+**Refusal reasons.** Today `stamp` returns a query's key name when that query isn't a row (`finished_query`, `in_progress_query`), and `completion_pair` when the pair is incomplete. It adds three reasons:
+- `after_tap_observe` when the step has no after-tap observe;
+- `finished_before_tap` when the finished query is also a row on the step's own observe;
+- `in_progress_after_tap` when the in-progress query is still a row on the after-tap observe.
+
+`finalize` keeps its plain exit 2.
+
+**File touchpoints.**
+
+| File | Change | Criteria |
+|---|---|---|
+| `tooling/ldatm-skills-bundle/_ldatm/author_observe_act.py` | `finalize`'s completion check (the loop at about lines 798–811), and its self-tests | AC-OA6.1 |
+| `tooling/ldatm-skills-bundle/_ldatm/author_stamp.py` | `_merge_steps` (about lines 262–268). The completion pair moves to the after-tap observe. The selector, `precondition_query` and `end_state_block_query` stay on the step's own observe. Self-tests. | AC-SA1.3, AC-AA7.2 |
+| `tooling/ldatm-app/prompts/author-system.md`, `tooling/ldatm-app/test/prompt.test.ts` | The completion-pair sentence, and lint after stamp | AC-AA4.4 |
+| `tooling/ldatm-skills-bundle/ldatm-author/SKILL.md` step 3, then `skill_sync.py fix` | The pair is named in `author-plan.json`, after an observe of the screen the tap leads to | AC-OA6.5, AC-AA0.3 |
+| `~/Documents/LDATm-subjects/eval/prompt-versions.md` (outside Git) | A dated row naming the commit with the helper change | AC-AA0.2 |
+
+**Evidence outside Git.** The Wave 5 handoff keeps page sources and run artifacts out of this repository, so the in-repo self-tests use synthetic rows. The check on real screens runs on a scratch copy of attempt 1's run folder in the subjects workspace:
+- `stamp` should refuse attempt 1's plan with `in_progress_after_tap`, because its in-progress query, `Posts`, is still on the My Site screen;
+- it should accept the same plan with an in-progress query from the login screen, `Continue Button`.
+
+If `stamp` refuses that second plan for another reason, that is a finding.
+
+**Order.** AA46 (helpers) and AA47 (prompt and skill) touch different files and can run in parallel. AA63 (the eval row) needs both, plus the owner's commit, because the row names a commit. AA60's attempts 2 and 3 need all three, and a fresh run folder.
+
+**Risks accepted.**
+- A query that names a `candidate_id`, like `c8` in a Wave 4b fixture plan, can resolve on nearly every observe, because ids are numbered per observe. Under answer 3 the helper refuses it as a finished query. The model can fix that by naming the row's text.
+- Replay does not change.
+
+**Constitution check.** No new dependency, module or seam. The helper rule changes inside the specs that own it, and ADR 0021's decision is unchanged, so no ADR is raised.
+
+## 15. Arm C's script name and the collection rule (`CQ-AA17`)
+
+Owner-chosen replan 2026-12-08, after AA46's check on real screens, with SPEC-OK the same day. The criteria are AC-AA4.5, AC-AA4.6 and AC-AA4.4.
+
+**Design (least machinery).** The `stamp` branch in `src/tools.ts` gains one step before its spawn:
+1. Exclusively create `author-meta.json` in the run folder (`flag: "wx"`), with `{"script_path": "<stem>.py", "status": "draft"}`. `<stem>` is `path.parse(intake.test_source.path).name`.
+2. If the file already exists (`EEXIST`), leave it alone and spawn as today (AC-AA4.6).
+3. If `test_source.path` is not a non-empty string, or `<stem>.py` fails the helper's `_script_name` rule (a bare file name that ends `.py` and is not `replay_runtime.py`, compared without case), refuse without spawning or writing. The result names `test_source.path` (AC-AA4.5).
+
+`ToolIntake` gains `test_source?: { path?: string }`.
+
+Two alternatives were rejected:
+- a runner write at run start, which touches every run, including fixture runs that never stamp;
+- a helper fallback, which would be a second helper change and would also change arms A and B.
+
+The exclusive create needs no separate existence check, so an existing meta can't be overwritten.
+
+**Collection rule (AA49).** `prompts/author-system.md` gains one sentence: set `end_state_block_query` only with `expected_count`, and choose it from the step's own observe. `test/prompt.test.ts` gains a case for that paragraph first.
+
+**File touchpoints.**
+
+| File | Change | Criteria |
+|---|---|---|
+| `tooling/ldatm-app/src/tools.ts` | The `stamp` branch writes the draft meta or refuses. `ToolIntake` gains `test_source`. | AC-AA4.5, AC-AA4.6 |
+| `tooling/ldatm-app/test/tools.test.ts` | New cases written red first. The existing `stamp` transport case at about line 66 gains a `test_source.path`, because without one AC-AA4.5 refuses that call. | AC-AA4.5, AC-AA4.6 |
+| `tooling/ldatm-app/prompts/author-system.md`, `tooling/ldatm-app/test/prompt.test.ts` | The collection sentence | AC-AA4.4 |
+| `docs/sdd/plans/ldatm-author-agent.permission-policy.md` | The `stamp` row: it also writes a draft `author-meta.json` when the run folder has none | AC-AA4.6 |
+
+**Fixture runs.** A fixture run's `stamp` call now leaves a draft meta when the intake has a test path. The runner's end-of-run writer then sets `attempted_and_failed`, which is what the Wave 4b fixture gates require (`CQ-AA15`). A draft meta has no `steps_authored`, and the gates accept 0 or absent.
+
+**Order.** AA48 and AA49 touch different files and can run in parallel. AA63 needs AA46 to AA49 and the owner's commit, because `src/tools.ts` and `prompts/*` are eval-tracked (AA62). AA60's attempts 2 and 3 follow.

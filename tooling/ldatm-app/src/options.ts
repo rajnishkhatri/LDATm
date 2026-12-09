@@ -5,7 +5,7 @@ import type {
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { TOOL_NAMES } from "./tools.js";
+import { ALLOWED_TOOL_NAMES, ASK_TOOL, TOOL_NAMES } from "./tools.js";
 
 /**
  * The AA43 permission policy table, repository-relative. It holds one row per capability,
@@ -40,9 +40,27 @@ export const AUTHOR_SERVER = "ldatm";
 
 export const TURN_CAP = 150;
 
+/** The six allow rules. `mcp__ldatm__ask` is not one: it runs only after `askDeferGate` allows it. */
 export function allowedToolNames(): string[] {
+  return ALLOWED_TOOL_NAMES.map((name) => `mcp__${AUTHOR_SERVER}__${name}`);
+}
+
+/** The seven names the closed-set guard passes: the six plus `ask`. */
+export function closedSetNames(): string[] {
   return TOOL_NAMES.map((name) => `mcp__${AUTHOR_SERVER}__${name}`);
 }
+
+/** Exact-string matcher: only letters, digits and `_` (mirror:hooks.md#matchers). */
+export const ASK_MATCHER = `mcp__${AUTHOR_SERVER}__${ASK_TOOL}`;
+
+/**
+ * Set to `1` on an arm C resume: Claude Code skips the deferred call instead of replaying it, and "Claude can
+ * still repeat the call" (mirror:claude-code-env-vars.md#variables). It needs Claude Code v2.1.328 or later
+ * (2.1.337 is bundled) and is ignored in a settings `env` block, so it goes in the SDK `env` option. IB35
+ * (2026-12-09): a replayed call either closed unrun or ran beside a second call; with this set, the runner's
+ * resume prompt asks for the call again and `askDeferGate` allows it only when its input matches the bound answer.
+ */
+export const SKIP_DEFERRED_ON_RESUME = "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME";
 
 /** Closed set for the PreToolUse guard. A missing name or input throws so onFailure "block" denies the call. */
 export function decideClosedSet(toolName: unknown, toolInput: unknown): "pass" | "deny" {
@@ -52,7 +70,7 @@ export function decideClosedSet(toolName: unknown, toolInput: unknown): "pass" |
   if (toolInput === undefined) {
     throw new Error("PreToolUse guard: tool_input is missing; the call is blocked");
   }
-  if (allowedToolNames().includes(toolName)) return "pass";
+  if (closedSetNames().includes(toolName)) return "pass";
   return "deny";
 }
 
@@ -64,7 +82,7 @@ export const closedSetGuard: HookCallback = async (input, _toolUseID, _hookOptio
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: `${input.tool_name} is not one of the six author tools. Call ${allowedToolNames().join(", ")} instead.`,
+      permissionDecisionReason: `${input.tool_name} is not one of the seven author tools. Call ${closedSetNames().join(", ")} instead.`,
     },
   };
 };
@@ -106,9 +124,21 @@ export interface AuthorOptionsInput {
   systemPrompt: string;
   mcpServers?: Options["mcpServers"];
   abortController?: AbortController;
+  /** `askDeferGate` bound to the run's ask store. Required: no run registers `ask` without its gate. */
+  askGate: HookCallback;
+  /**
+   * Arm C `--resume`: the paused session and what it already used. The caps become the stop-loss caps minus
+   * the recorded spend and turns, so one run's stop-loss holds across every resume (permission policy).
+   */
+  resume?: { sessionId: string; spentUsd: number; turns: number };
 }
 
 export function authorOptions(input: AuthorOptionsInput): Options {
+  const budget = spendCap(input.stopLossUsd) - (input.resume?.spentUsd ?? 0);
+  const turns = TURN_CAP - (input.resume?.turns ?? 0);
+  if (!(budget > 0) || !(turns > 0)) {
+    throw new Error(`a resume has no budget left (spend ${budget}, turns ${turns}); the runner ends it before a model call`);
+  }
   const options = {
     // mirror:configuration.md#choose-a-model
     model: input.model,
@@ -119,9 +149,9 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     // mirror:typescript.md#options
     systemPrompt: input.systemPrompt,
     // mirror:configuration.md#limit-turns-and-spend
-    maxTurns: TURN_CAP,
+    maxTurns: turns,
     // mirror:agent-loop.md#budget-headroom
-    maxBudgetUsd: spendCap(input.stopLossUsd),
+    maxBudgetUsd: budget,
     // mirror:permissions.md#dont-ask-mode-dontask
     permissionMode: "dontAsk",
     // mirror:mcp.md#tool-naming-convention
@@ -132,7 +162,11 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     tools: [],
     // mirror:hooks.md#block-the-action-when-a-callback-fails
     hooks: {
-      PreToolUse: [{ hooks: [closedSetGuard], onFailure: "block" }],
+      PreToolUse: [
+        { hooks: [closedSetGuard], onFailure: "block" },
+        // Arm C permission policy: defer until a person's answer is bound to this exact input.
+        { matcher: ASK_MATCHER, hooks: [input.askGate], onFailure: "block" },
+      ],
     },
     // mirror:typescript.md#options
     plugins: [],
@@ -144,11 +178,15 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     env: {
       ...process.env,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      // mirror:claude-code-env-vars.md#variables: a resume skips the deferred call instead of replaying it.
+      ...(input.resume !== undefined ? { [SKIP_DEFERRED_ON_RESUME]: "1" } : {}),
     },
     // mirror:typescript.md#options
     abortController: input.abortController,
     // mirror:custom-tools.md#call-a-custom-tool
     mcpServers: input.mcpServers ?? {},
+    // mirror:sessions.md#resume-by-id: a resume restores no permission mode, so dontAsk above is passed again.
+    ...(input.resume !== undefined ? { resume: input.resume.sessionId } : {}),
   } satisfies Options;
   return options;
 }

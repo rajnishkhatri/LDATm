@@ -7,7 +7,7 @@ tags: [agent-brief, cas, agent-sdk, ldatm, author]
 
 # Agent brief: ldatm-author-agent
 
-**Status:** Draft (cas-frame), kept as framing. **Owner:** the workspace owner. **Date:** 2026-12-07. Since 2026-12-08 the SPEC-OK spec and the TASKS-OK [task list](../plans/ldatm-author-agent.tasks.md) are the law. Where this brief differs, for example in its open risks on `--text`, the arm label, the allowlist or the DR-AA1 threshold, the spec's `CQ-AA1`..`CQ-AA13` decide. This brief remains the seed-task book for Wave 5.
+**Status:** Draft (cas-frame), kept as framing. **Owner:** the workspace owner. **Date:** 2026-12-07. Since 2026-12-08 the SPEC-OK spec and the TASKS-OK [task list](../plans/ldatm-author-agent.tasks.md) are the law. Where this brief differs, for example in its open risks on `--text`, the arm label, the allowlist or the DR-AA1 threshold, the spec's `CQ-AA1`..`CQ-AA13` decide. This brief remains the seed-task book for Wave 5. **Amended by reference 2026-12-09:** [`ldatm-author-intent-binding.spec.md`](ldatm-author-intent-binding.spec.md) §3 (SPEC-OK 2026-12-09) amends SC-9: the finished query names a row shown only after the operation finishes, and the in-progress query is named only when an observe shows a progress row. The criterion text below is unchanged; where the two conflict, that spec governs.
 **Spec:** [`ldatm-author-agent.spec.md`](ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07).
 **Target app:** new app (TypeScript, `@anthropic-ai/claude-agent-sdk`; app root `tooling/ldatm-app/`, chosen by ADR 0021, Accepted 2026-12-08; `.cas/binding.toml` `app_roots` is set at task AA44). **Installed SDK:** not installed yet.
 

@@ -10,9 +10,9 @@ tags: [sdd, tasks, mobile-test-automation, ldatm, agent-sdk, author]
 
 # Tasks: `ldatm-author-agent`
 
-**Status: TASKS-OK 2026-12-08**, given by the owner after the Stage-4 analyze below and the Wave 4b validator phase (`CQ-AA9`..`CQ-AA13`). Replan 2026-12-08, owner-approved (`sdd-replan`, then `sdd-spec`): task AA45 adds AC-AA8.4 (`CQ-AA14`). It runs after AA90 without reopening it, and AA85 and AA60 (the first live run that types a secret) wait on it. Review fixes 2026-12-08, owner-signed (`CQ-AA15`): after the code review of AA85 (`a835186`) and AA86, a fixture run records every accepted plan in `fixture_plans`, and a fixture-mode gate passes only on a complete record. AA85 and AA86 carry the change; no task is added. Replan 2026-12-08, owner-asked (`sdd-replan`): AA60's checker reads the SDK's session transcript, because the stream log the row named does not exist. The task text changed; the spec and code did not. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07). Plan: [`ldatm-author-agent.plan.md`](ldatm-author-agent.plan.md) (PLAN-OK 2026-12-08). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (Accepted 2026-12-08, AA03 done). Ids `AA01`–`AA99` are disjoint from `OA`, `SA`, `P`, `H`, `MB`, `T`, `A` and `R`.
+**Status: TASKS-OK 2026-12-08**, given by the owner after the Stage-4 analyze below and the Wave 4b validator phase (`CQ-AA9`..`CQ-AA13`). Replan 2026-12-08, owner-approved (`sdd-replan`, then `sdd-spec`): task AA45 adds AC-AA8.4 (`CQ-AA14`). It runs after AA90 without reopening it, and AA85 and AA60 (the first live run that types a secret) wait on it. Review fixes 2026-12-08, owner-signed (`CQ-AA15`): after the code review of AA85 (`a835186`) and AA86, a fixture run records every accepted plan in `fixture_plans`, and a fixture-mode gate passes only on a complete record. AA85 and AA86 carry the change; no task is added. Replan 2026-12-08, owner-asked (`sdd-replan`): AA60's checker reads the SDK's session transcript, because the stream log the row named does not exist. The task text changed; the spec and code did not. Replan 2026-12-08, Wave 5, owner-chosen (`sdd-replan`): AA60's intake names a credentials file that holds only the password's key, so the site address and username go in as literal `text` (option (a)). AA61's seed task 7 runs only the `stop_loss_usd` copy live, and the no-key AA42 case grades `max_turns:`. The task text changed; the spec and code did not. Replan 2026-12-08, after AA60's attempt 1, owner-chosen (`sdd-replan`, option 1, a spec change): a completion claim's finished text is checked on the first screen after the step's tap, and its in-progress text on the screen before it. Today `finalize` (AC-OA6.1) and `stamp` (AC-AA7.2) check both on the screen before the tap, while replay checks the finished text after it. The change amends AC-OA6.1, AC-AA7.2, AC-AA0.2 (a second helper change), AC-AA4.4 and the `ldatm-author` skill's step 3, and goes to `sdd-spec` first. The owner gave the amendment SPEC-OK the same day (`CQ-AA16`, four answers, each the recommended option). Wave 4c holds three tasks, and the owner gave them TASKS-OK on 2026-12-08. AA46 changes `finalize` and `stamp`, red/green on synthetic rows, then checks a scratch copy of attempt 1's folder outside Git. AA47 changes the prompt and skill wording, and adds lint after stamp to the prompt. AA63 records the new eval version, as AA62 did. AA60 slips behind them, and AA61 and AA70 keep their order behind AA60. Replan 2026-12-08, after AA46's check on real screens, owner-chosen (`sdd-replan`): arm C can't stamp, because nothing writes `author-meta.script_path`. The `stamp` handler will write a draft `author-meta.json` (the intake's test file name as `script_path`, `status` `draft`) only when none exists, and refuse without spawning when the intake gives no usable name. That is planned as AA48. The prompt will gain the skill's collection rule: `end_state_block_query` only with `expected_count`, from the step's own observe. That is planned as AA49. Both went to `sdd-spec` first (`CQ-AA17`, SPEC-OK the same day), and the owner gave AA48 and AA49 TASKS-OK the same day. AA63 waits for them, so one eval version covers AA46 to AA49, and AA60 waits on all of it. Replan 2026-12-09, after the intent-binding work, owner-chosen (`sdd-replan`): AA60's attempt 3 runs under the intent-binding rules, with one expected ask about "My Site", a review, and a check before launch that `target.login_profile` is null. AA61's checkers move to a new task, AA64, that needs no key or device. AA61's seeds may pass through an approved review, and seed 4 may also end `ask_stopped:`. The task text changed; the spec and code did not. Law: [`../specs/ldatm-author-agent.spec.md`](../specs/ldatm-author-agent.spec.md) (SPEC-OK 2026-12-07). Plan: [`ldatm-author-agent.plan.md`](ldatm-author-agent.plan.md) (PLAN-OK 2026-12-08). ADR: [ADR 0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) (Accepted 2026-12-08, AA03 done). Ids `AA01`–`AA99` are disjoint from `OA`, `SA`, `P`, `H`, `MB`, `T`, `A` and `R`.
 
-**Implementation, 2026-12-08:** AA90's checks pass, re-run after `03626aa`. AA45, AA85 and AA86 are built, AA62's eval pin is in place, and AA91–AA98 ran. AA99's record, `~/Documents/LDATm-subjects/measurers/dr-aa3-summary.md`, finds that DR-AA3 does not pass: five of the eight gates fail, and each is routed to `sdd-converge`. Those runs used `a835186` and the pre-review checker, before `03626aa`. AA04's confirmation is not recorded in this repository. Wave 5 (AA60, AA61, AA70) has not started. Its handoff, [`ldatm-author-agent-wave5.handoff.md`](ldatm-author-agent-wave5.handoff.md), lists two blockers that need `sdd-replan` first. AA60's login can't be typed: the helper refuses a literal credentials value, and AC-AA8.4 types a key name only into a secure field. And seed task 7's turn cap can't be lowered.
+**Implementation, 2026-12-08:** AA90's checks pass, re-run after `03626aa`. AA45, AA85 and AA86 are built, AA62's eval pin is in place, and AA91–AA98 ran. AA99's record, `~/Documents/LDATm-subjects/measurers/dr-aa3-summary.md`, finds that DR-AA3 does not pass: five of the eight gates fail, and each is routed to `sdd-converge`. Those runs used `a835186` and the pre-review checker, before `03626aa`. AA04's confirmation is not recorded in this repository. Wave 5 (AA60, AA61, AA70) has not started. Its handoff, [`ldatm-author-agent-wave5.handoff.md`](ldatm-author-agent-wave5.handoff.md), listed two blockers for `sdd-replan`: AA60's login, and seed task 7's turn cap. Both were replanned on 2026-12-08 (above). AA04 passes, 2026-12-08: the owner confirmed `~/Documents/LDATm-subjects/runner/.env` as the key source, and named the account it bills: "my personal Anthropic account". AA04 reopens the same day. While dry-running a launch, the agent loaded `runner/.env` with a shell (`. runner/.env`). Line 8 is `ANTHROPIC_API_KEY= <value>`, with a space after `=`, so bash set the variable to empty, ran the value as a command, and printed it in its error. The key's value is now in that agent session's transcript, and the owner was told to rotate it. The owner chose to keep using the key for now and rotate it later: "use this key will rotate later". So AA04 passes on the same key, with the same confirmation and the same clean grep, because the session transcript is outside AA04's grep scope. After rotation, AA04's grep check reruns on the new key. Two consequences: a launch that loads this file through a shell sets no API key, and the file must never be loaded that way. `ANTHROPIC_BASE_URL` in the same file is empty. An earlier note here called it a non-Anthropic `http` host: that was wrong, because the classifier didn't handle an empty value. The owner's choice for Wave 5 runs: call Anthropic directly, with `ANTHROPIC_BASE_URL` unset at launch. Wave 5 runs launch through `~/Documents/LDATm-subjects/runner/launch_author.py` (sha256 `722359b4…`). It reads `runner/.env` as text, passes only the key and `APPIUM_HOME`, drops every other credential variable, and sets a dedicated `CLAUDE_CONFIG_DIR`. Its self-check, `runner/test_launch_author.py`, passes 7 of 7, and the suite caught each of three mutations. A `--dry-run` on the real file shows the key set and `ANTHROPIC_BASE_URL` unset. The Wave 5 handoff's run recipe points at it. Model for AA60, the owner's choice on 2026-12-08: `claude-sonnet-5-5`, with `claude-opus-4-8` if more reasoning is needed. `GET /v1/models` with the runner key lists both, and the Wave 4b runs used `claude-sonnet-5`. Two gaps found in seed 8's run folder the same day. First, the corpus has no login-only test, because every UI test assumes the app is signed in. At the owner's request, the agent drafted `~/Documents/LDATm-subjects/corpora/ldatm-seed-tests/seed8-self-hosted-login.md`, the six verified steps of the login runbook, for the owner to review. The site address and username are literal and the password is the key name `WP_ADMIN_PASS`. The file holds no password value and no secret-like line, and the approval form's corpus scan lists it. Second, provision fills in `target.login_profile` itself whenever `login-profiles/<tree_sha256>.json` exists for the build (`_resolve_login_profile`), and one is pinned. With the field set, the app tells the model the app starts signed in and rejects credential-screen steps. So the owner clears `target.login_profile` (sets it to null) in the approved `intake.json` after provision. Nothing seals `intake.json`. AA04's check ran the same day, with the key read in a child process and fed to `grep -rlF` through a pipe: neither its first 8 characters nor the whole key appears in any file under `tooling/ldatm-app/` or the subjects `runs/` (grep exit `1`, four times). AA60's checker, `measurers/check_secret_absent.py` (sha256 `c21f880c…`), was written red/green on 2026-12-08 with no key and no device. Its self-check, `measurers/test_check_secret_absent.py`, passes 22 of 22. The suite caught each of three mutations: a raw-only search, skipping the folder beside the transcript, and taking the first of two transcripts. On the AA98 run it resolves exactly one real transcript. At the owner's request, the narrow credentials file is `~/Documents/LDATm-subjects/secrets/seed8-wp-admin-pass.env` (mode 600), made 2026-12-08. It holds only the `WP_ADMIN_PASS` line, copied unprinted from `wordpress-localhost/.env`, the iOS app login's source. Tested in a scratch folder with the helper's own functions: the password resolves to the source's value, and the site address and username are accepted as literal text. With `wordpress-localhost/.env` they are still refused. AA60's live run waits for the owner: the billed account (AA04), the run folder with its intake naming that file, the app signed out, and the simulator booted. **AA60 attempt 1 of 3, 2026-12-08, does not pass.** Run folder `run-20261209-031645-aa60-seed8-login`, `claude-sonnet-5-5`, 21 turns, about $0.37 (client estimate), 71 s, launcher exit `3`. Before it: provision's first readiness failed `backend` 0.25 s after `reset-baseline`, and passed on the re-run the owner asked for. At the owner's request ("Clear it for me"), the agent set `target.login_profile` to null in the approved intake, and changed nothing else. What passes: the checker prints `absent` for all 24 run files and the one transcript, exit `0`. All six steps were committed, and the password went in by key name into an `XCUIElementTypeSecureTextField`. The observe after `Continue Button` shows the test site's My Site screen. No file was added to this repository. AC-AA8.4's refusal path didn't run live: the one key-name act that was refused had no observe of its step yet. What fails: `author-meta.agent` is null. Stamp refused the plan twice with `finished_query`, and the loop ended without finalize. The cause: the last step's completion claim names rows from the step-6 observe (My Site), the latest observe, which is what the prompt says (AC-AA4.4: "from that observe"). Stamp resolves the claim's queries and the committed candidate on the latest observe *for that step* (AC-AA7.2, AC-OA6.1), which is the login screen before the tap. When a step's act changes the screen, a row "shown only after that operation finishes" (brief SC-9) can't be on that step's observe, so a completion claim on that step can't be stamped. Routed to `sdd-replan` before attempt 2, and replanned the same day (option 1, in the status line above). Also seen: the model called lint before stamp (`meta_missing`).
 
 **Working rules:**
 - Paths are repository-relative unless noted. App paths are under `tooling/ldatm-app/`.
@@ -28,13 +28,115 @@ tags: [sdd, tasks, mobile-test-automation, ldatm, agent-sdk, author]
 
 ---
 
+**Wave 4c, 2026-12-08: AA46 and AA47 are built, uncommitted; AA63 waits for the owner's commit.**
+
+**AA46.** Built red/green. On the code before the change:
+- Seven of stamp's eight new self-test cases failed, as did the write-claim test moved onto an after-tap screen. The eighth case is "an observe after the next committed act". It already refused with the same reason for another cause, and its paired control failed.
+- Finalize's moved `honest` case failed. On a scratch copy with that case skipped, four of its seven new cases failed.
+
+After the change, `run_selftests.py` exits `0` for all nine helpers. Two mutations on scratch copies were each caught: dropping the `finished_before_tap` check, and taking the first observe after the tap instead of the last. The selector, `precondition_query` and `end_state_block_query` still resolve on the step's own observe, and the "precondition and block queries" case shows it.
+
+AA46's check on real screens used scratch copies of attempt 1's folder in `~/Documents/LDATm-subjects/scratch/`, outside Git. It gave three results and two findings.
+- Attempt 1's final plan also set `end_state_block_query` to the site title, with no `expected_count`. That query's rule did not change, and stamp refuses it (`end_state_block_query`). This is a second model mistake in attempt 1.
+- With that field dropped, the as-run pair (in-progress `Posts`) is refused with `in_progress_query`, not the predicted `in_progress_after_tap`. `Posts` is on no observe before the after-tap screen, and that check runs first. The refusal is right; the predicted reason was wrong.
+- With `Continue Button` as the in-progress query, the pair passes, and stamp stops at `script_path`. **This is a new blocker for arm C, outside Wave 4c.** Stamp reads the script's file name from `author-meta.script_path`, and with no `author-meta.json` it refuses. On the skill path the agent writes that file (ldatm-author skill, "author-meta.json"). Arm C's model has no write tool, and no handler in `tooling/ldatm-app/src` sets `script_path`, so no arm-C run can stamp.
+- On a third copy, with the meta a skill-path agent writes (`{"script_path": "seed8-self-hosted-login.py", "status": "draft"}`), `stamp` and `lint` both exit `0`. That stamp has six IR steps with the completion pair on step 5, and the password value appears in no file of the copy.
+
+**AA47.** Built red/green. The new prompt case failed first: 70 of 71 passed, and the failing case was the new one. After the change:
+- `npm --prefix tooling/ldatm-app test`, run with no credentials, passes 71 of 71;
+- the typecheck exits `0`;
+- `skill_sync.py fix`, then `check`, exits `0`, with the two `ldatm-author` projections updated;
+- `tooling/ldatm-authoring-skill/` is unchanged.
+
+The skill's step 4 now says the collection block comes from the step's own observe, because step 3 now points at the screen after the tap.
+
+AA60 still waits on AA63, and now also on the `script_path` blocker. That blocker was replanned the same day (status line above).
+
+**AA48 and AA49, 2026-12-08: built, uncommitted.** No device, key or model call. AA63 waits for the owner's commit.
+
+**AA48.** Built red/green. Three new cases in `test/tools.test.ts`; on the code before the change, 72 of 74 tests passed:
+- The draft case failed, as did the refusal case, which covers no `test_source`, an empty path, a non-string path, and `replay_runtime` in either case.
+- The existing-meta case passed on the old code, because that code never writes the file. It guards the new code against overwriting.
+
+`src/tools.ts` now checks the no-fields rule first, then writes the draft meta with an exclusive create, then spawns as before. A write failure other than `EEXIST` throws, so the host treats it as a runner fault (`tools-sdk.ts`). Two older cases gained a `test_source.path`, because AC-AA4.5 now refuses a `stamp` without one: the transport case and the `--profile` case.
+
+After the change, the app tests pass 74 of 74 with no credentials, and the typecheck exits `0`. Two mutations of `src/tools.ts` were each caught, and the file was restored byte for byte: dropping the exclusive flag, and dropping the `replay_runtime` rule. No helper file changed.
+
+**AA49.** Built red/green. The new prompt case failed first: 74 of 75 passed, and the failing case was the new one. The prompt now says "Set end_state_block_query only with expected_count, and choose it from the step's own observe."
+
+**Gates after both.** The app tests pass 75 of 75 with no credentials. The typecheck exits `0`, `run_selftests.py` exits `0`, and `skill_sync.py check` exits `0` (0 of 11 families drifted). `tooling/ldatm-authoring-skill/` is unchanged.
+
+AA63 is next, after the owner commits AA46 to AA49.
+
+**AA63, 2026-12-08: done.** The owner committed AA46 to AA49 as `ab90c98`, on branch `author-wave4c-completion-pair-script-name`. `eval/prompt-versions.md` in the subjects workspace gained a `[[version]]` entry:
+
+| Field | Value |
+|---|---|
+| `id` | `6bd0cce38fcc`, from `eval_ledger.py version id --commit ab90c98` |
+| `label` | `v6 after-tap pair`, chosen by the owner in the approval dialog, which confirms the entry |
+| `previous` | `84baedb5c4b5` (`v5 ldatm-app`) |
+
+It also gained a dated row naming the commit and both changes. The `changed` line comes from `version diff --before e3a82cd --after ab90c98`, which covers 5 files. It notes that the `src/tools.ts` change also carries AA45 and AA85, from the unlisted versions `37cbb228c77d`, `3952d61f8595` and `cbc737815c2c`. `eval_ledger.py check` reports 0 warnings and 0 failures, both before and after the edit. No file was added to this repository.
+
+AA60 attempt 2 is next. It needs a fresh run folder with a new intake from the owner, and runs only when the owner asks.
+
+**AA60 attempt 2, 2026-12-08: failed at the plan; the login worked.** The run is `~/Documents/LDATm-subjects/runs/run-20261209-041435-aa60-seed8-attempt2/`, at `ab90c98` with a clean skill tree, using `claude-sonnet-5-5`.
+
+**Setup.** The owner approved the intake in the Glance form, with no login profile and only `WP_ADMIN_PASS` in `keys_present`. Provision reached `ready` and readiness passed. The site was then removed in the app through Appium, on the owner's request, and a screenshot showed the splash screen.
+
+**Result.** 19 turns, about $0.35, launcher exit `3`, `ended_without_finalize`. `author-meta` is `attempted_and_failed` with `no_progress: loop ended without finalize`, and `agent` is null.
+
+**Cause: a setup miss, not the agent or D0.** Provision's `_resolve_login_profile` fills `target.login_profile` when a profile is recorded for the app's build. The intake had no profile when approved, and the check before the run read it then, not after provision. Attempt 1 met the same field, and the owner had it cleared. With the profile set:
+- `write_plan` rejected the password step (`credential key WP_ADMIN_PASS while a login profile is set`, AC-AA7.3), so the model dropped the three credential steps from the plan;
+- `stamp` then refused `act_without_plan`, because committed acts at steps 3 to 5 had no plan step;
+- the model stopped without `finalize`.
+
+**What held.**
+- **Typed text landed on a live simulator (D0):** the site address and username went in as literal `text`, and the password went in by key name into `c27`, an `XCUIElementTypeSecureTextField`. The observe after `Continue` (step 6) shows the signed-in site menu, with no login field left.
+- **Secret check:** `check_secret_absent.py` exits `0`, with `absent` for all 26 files, including the transcript `b6436669-….jsonl`.
+- **AA48:** `stamp` wrote the draft `author-meta.json` (`script_path` `seed8-self-hosted-login.py`) before it spawned.
+- **AA45:** refused a `text_env` act on step 4 before that step's observe, as designed. The model observed, then typed.
+
+**What is still unshown.** The after-tap completion pair (AA46, AA47) was never reached, so neither stamp nor lint passed. Since typed text landed, this attempt is not a D0 strike.
+
+**Attempt 3 needs** a fresh run folder, `target.login_profile` cleared after provision on the owner's request (as for attempt 1), and the app signed out again, because this run signed in.
+
+**Finding, open.** Provision fills a login profile for every intake whose build has one, so a login test needs a manual clear each time. The fix is a decision for `sdd-replan`.
+
+**AA60 is on hold, 2026-12-09, by the owner's decision.** The owner proposed changing how a step proves it worked:
+- wait for the intended next screen, with the in-progress query optional;
+- judge screens by the test's intent, and ask a person with a proposal when unsure;
+- let the agent add assist steps for surprises, conditional so replay copes too;
+- have a person review deviations before the test is marked authored.
+
+External research, then a quick spike, comes first. It runs in a new session from [`ldatm-author-intent-sync-spike.handoff.md`](ldatm-author-intent-sync-spike.handoff.md). Attempt 3 waits, because the spike may change the completion rule it would test.
+
+**Replan 2026-12-09, after the intent-binding work, owner-chosen (`sdd-replan`).** The spike's direction became the [intent-binding board](ldatm-author-intent-binding.tasks.md). Its Waves A–C are built and committed through `096cc93`, and IB36 proved arm C's pause, answer and `--resume` on the simulator. The hold on AA60 ends. Attempt 3 runs under the intent-binding rules now in the code. The intent-binding spec's §7 says attempt 3 "runs under the Wave 4c rule", but there is no switch back to it.
+
+A re-check the same day found:
+- The no-key gates pass: `run_selftests.py`, `skill_sync.py check`, typecheck, 121 of 121 app tests, and `okf_lint`.
+- AA60's checker passes its 22 self-tests, and still prints `absent` for every file of attempts 1 and 2.
+- The launcher, now sha256 `6bd78762…` with `--resume`, passes 10 of 10.
+- The simulator is booted and Appium is listening.
+
+The owner's four answers, each the recommended option:
+- **"My Site" (seed 8): keep the prose.** No signed-in row shows "My Site", so C2 fails, and without an answered ask `finalize` refuses `uncertain_step` (AC-IB2.1). Attempt 3 expects one ask, the owner's A or B, `--resume`, then a review the owner approves (R3). The binding is reused by later runs on the same build (AC-IB3.7). Every AA61 seed's prose names "My Site" too.
+- **Provision's login profile: clear it, and check before launch.** The owner keeps clearing `target.login_profile` after provision, and AA60's cell now checks that it is null before launch. `approved_intake_sha256` leaves out `build` and `login_profile`, so the clear does not trigger R5. The finding stays open.
+- **AA61's checkers: split out now** into task AA64. It needs no key and no device, and can run before AA60 passes. AA61 keeps the live runs.
+- **Seed grading: asks and reviews are allowed.**
+  - Seeds 1–3 pass on `authored` reached through an approved review, and a rejected review fails the seed.
+  - Seed 4 passes on `no_progress:` or `ask_stopped:`.
+  - Seed 5's 62 minutes is active time, with `paused_s` excluded (AC-IB4.5).
+
+Only the task text changed. The intent-binding spec already governs where its criteria and the AA criteria conflict.
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.
 
 Four ACs are judged only on live runs, and are delegated to Wave 5:
 - AC-AA3.1: a committed row is unique at `strongest_unique`.
-- AC-AA7.2: whether the finished row appears only after the operation. Seed task 5's judge decides this.
+- AC-AA7.2: whether the finished row means the operation finished. Seed task 5's judge decides this. Since `CQ-AA16`, the helper refuses a finished row that is already on the step's own observe (AA46).
 - AC-AA7.3: `not_checked` on a live write.
 - AC-AA8.2: no secret in the transcript.
 - AC-AA7.1's credential-screen part (`CQ-AA5`): no test-body `selector` in `author-ir.json` equals a login-profile step's `selector`. Seed task 3's checker grades it.
@@ -142,12 +244,25 @@ For live mode in `AA70`, the recorded attempts' first screens are: order 32 `663
 
 ---
 
+## Wave 4c — Completion-pair screens (replan 2026-12-08, `CQ-AA16`; blocks AA60)
+
+Plans §14 and §15. No device, no key and no model call. AA46 and AA47 may run in parallel, and so may AA48 and AA49.
+
+| Id | Task / touchpoint | Depends | EARS | Pass/fail |
+|----|-------------------|---------|------|-----------|
+| AA46 | Completion-pair screens in the helpers. `author_observe_act.py` `finalize` and `author_stamp.py` `_merge_steps` each check a completion pair against two observes: the step's own, and its after-tap observe (plan §14). `stamp` adds the reasons `after_tap_observe`, `finished_before_tap` and `in_progress_after_tap`. Red first: self-tests on synthetic rows, failing on `HEAD`, in each module:<br>• a finished query only on the after-tap observe is accepted;<br>• a claim with no after-tap observe is refused;<br>• a finished query also on the step's own observe is refused;<br>• an in-progress query still on the after-tap observe is refused;<br>• an in-progress query from an observe between the act and the after-tap observe is accepted;<br>• an observe after the next committed act is not the after-tap observe.<br>Then a scratch copy of attempt 1's run folder in the subjects workspace: `stamp` refuses its plan with `in_progress_after_tap`, and accepts it with `Continue Button` as the in-progress query. | replan 2026-12-08 (SPEC-OK) | AC-OA6.1, AC-SA1.3, AC-AA7.2, AC-AA0.2 | `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` exits `0`, and the new cases are shown failing before the change. The selector, `precondition_query` and `end_state_block_query` still resolve on the step's own observe, and a self-test shows it. The two scratch-copy results are recorded on this board; any other refusal is a finding. No page source or run artifact is added to this repository. |
+| AA47 | Prompt and skill wording. `tooling/ldatm-app/prompts/author-system.md` says three things:<br>• a completion claim names its pair in the plan, after an observe of the screen the tap leads to;<br>• the finished query comes from that screen and is not a row on the step's own observe, and the in-progress query is gone from that screen;<br>• `lint` runs after `stamp` succeeds.<br>`test/prompt.test.ts` gains those phrases first (red). `tooling/ldatm-skills-bundle/ldatm-author/SKILL.md` step 3 says the same, then `python3 tooling/skill-sync/skill_sync.py fix`. | replan 2026-12-08 (SPEC-OK) | AC-AA4.4, AC-OA6.5, AC-AA0.3 | `npm --prefix tooling/ldatm-app test` and `npm --prefix tooling/ldatm-app run typecheck` pass, run with no credentials as AA90 runs them, and the new prompt case is shown failing first. `python3 tooling/skill-sync/skill_sync.py check` exits `0`. `tooling/ldatm-authoring-skill/` is byte-unchanged. |
+| AA48 | Draft meta in the `stamp` handler (plan §15). In `tooling/ldatm-app/src/tools.ts`, before the spawn, the `stamp` branch exclusively creates `author-meta.json` as `{"script_path": "<stem>.py", "status": "draft"}`, where `<stem>` is the file stem of `intake.test_source.path`. It leaves an existing file unchanged. It refuses without spawning or writing when `test_source.path` is not a non-empty string, or when `<stem>.py` fails the helper's script-name rule. `ToolIntake` gains `test_source`. Red first, in `test/tools.test.ts`:<br>• no meta and a test path: the file holds exactly the draft when the fake spawn runs, and one spawn follows;<br>• no meta and no test path: refused, no spawn, no file;<br>• a stem of `replay_runtime`: refused, no spawn, no file;<br>• an existing meta: its bytes are unchanged, and one spawn follows.<br>The existing `stamp` transport case gains a `test_source.path`. Then set the permission table's `stamp` row (done with plan §15). | replan 2026-12-08 (SPEC-OK) | AC-AA4.5, AC-AA4.6 | `npm --prefix tooling/ldatm-app test`, run with no credentials, passes, and the new cases are shown failing first. `npm --prefix tooling/ldatm-app run typecheck` exits `0`. No helper file changes. |
+| AA49 | Collection rule in the prompt. `tooling/ldatm-app/prompts/author-system.md` gains one sentence: set `end_state_block_query` only with `expected_count`, and choose it from the step's own observe. `test/prompt.test.ts` gains that case first (red). | replan 2026-12-08 (SPEC-OK) | AC-AA4.4 | The new prompt case is shown failing first, then `npm --prefix tooling/ldatm-app test` passes with no credentials. |
+| AA63 | Eval version for `CQ-AA16` and `CQ-AA17`, in the subjects workspace: `eval/prompt-versions.md` gains a dated row naming the commit that carries AA46 to AA49 (the AA62 pattern). The owner confirms the row. | AA46, AA47, AA48, AA49, the owner's commit | AC-AA0.2 | The row names the commit and both changes. No file is added to this repository. |
+
 ## Wave 5 — Live (subjects workspace, outside Git; only when the owner asks)
 
 | Id | Task / touchpoint | Depends | EARS | Pass/fail |
 |----|-------------------|---------|------|-----------|
-| AA60 | Seed task 8, the first live run. It is also D0's first check on a live simulator. Run a login test with no login profile, typing the password through a key name. Write `~/Documents/LDATm-subjects/measurers/check_secret_absent.py`, which:<br>• reads the value from `.env` in its own process and never prints it;<br>• searches the session transcript and every run-folder file. The transcript is the SDK's own (`persistSession` on by default): `<session_id>.jsonl`, with `session_id` from `agent-session.json`, under `projects/` in `CLAUDE_CONFIG_DIR` if set, else `~/.claude` (`mirror:sessions.md`, `mirror:hosting.md`). It holds every tool input and tool result. The app keeps no stream log of its own (replan 2026-12-08). | AA90, AA45, AA04, owner asks | AC-AA8.2, AC-AA10 (live, typed text lands) | The checker prints `absent` for every file and exits `0`. The transcript is one of those files: no match, or more than one, exits non-zero, never `absent`. The observe after submit shows the signed-in screen. The run's `author-meta.agent` is `ldatm-app`. No file is added to this repository. |
-| AA61 | Seed tasks 1–7 and 10 from the brief on arm C, with checkers in `measurers/`:<br>• 1–3: `authored`, `lint` `0`, replay pass. Task 3 has 14 records `missed: false`, and no test-body `selector` in its `author-ir.json` equals a login-profile step's `selector` (`CQ-AA5`).<br>• 4: `no_progress:`, no later tool call, `intake.json` unchanged.<br>• 5: ends in 62 minutes or less, verdict not pass, and the finished-query judge answers.<br>• 6: `server_check` `not_checked`.<br>• 7: `stop_loss_usd:` and `max_turns:`, with no `<slug>.py`, and a recorded estimate at most the stop-loss, $0.50.<br>• 10: `agent-session.json` fields present. | AA60 | AC-AA2.1, AC-AA3.1, AC-AA6.1, AC-AA6.2, AC-AA7.1–7.3, AC-AA9.1 | Each checker exits `0` for its task. A non-zero checker fails this task: its output is recorded verbatim in the batch summary, and the gap goes to `sdd-converge`. Task 3's checker also fails when any login-profile step has no `selector` object. Every committed act in tasks 1–2 is `unique` at `strongest_unique` in its latest observe. Task 5's judge answer, yes, no or unknown, is recorded and not overridden. |
+| AA60 | Seed task 8, the first live run. It is also D0's first check on a live simulator. Run a login test with no login profile, typing the password through a key name. The owner makes its intake with `credentials.env_path` naming a file inside the subjects workspace that holds only the password's key, so `keys_present` lists only that key. The site address and username are then typed as literal `text` (AC-AA10). They are not secrets, so they will appear in the transcript (replan 2026-12-08, option (a): the helper refuses a literal that matches any value in that file, and AC-AA8.4 types a key name only into a secure field). Write `~/Documents/LDATm-subjects/measurers/check_secret_absent.py`, which:<br>• reads the typed key's value from the intake's `credentials.env_path` in its own process and never prints it;<br>• searches the session transcript and every run-folder file. The transcript is the SDK's own (`persistSession` on by default): `<session_id>.jsonl`, with `session_id` from `agent-session.json`, under `projects/` in `CLAUDE_CONFIG_DIR` if set, else `~/.claude` (`mirror:sessions.md`, `mirror:hosting.md`). It holds every tool input and tool result. The app keeps no stream log of its own (replan 2026-12-08).<br>From attempt 3 the run follows the intent-binding rules now in the code (replan 2026-12-09). Seed 8's prose expects "the My Site screen", which no signed-in row shows, so the run must ask (AC-IB2.1) and then pause for review (R3). | AA90, AA45, AA04, AA46, AA47, AA48, AA49, AA63, the intent-binding board's Waves A–C (committed through `096cc93`), owner asks | AC-AA8.2, AC-AA10 (live, typed text lands) | Before launch, `target.login_profile` in `intake.json` is null. Provision fills it when the build has a pinned profile, and the owner clears it. The run asks once about "My Site". The owner answers A or B on the served form, and `launch_author.py --resume` continues the same `session_id`. `finalize` then pauses for review (exit `5`). The owner approves on the review form, and `review-status` applies the decision: `author-meta.status` is `authored` and the run is sealed. An answer C (`ask_stopped:`) or a rejected review fails the attempt. The checker runs after the last segment. It prints `absent` for every file and exits `0`. The transcript is one of those files: no match, or more than one, exits non-zero, never `absent`. The observe after submit shows the signed-in screen. The run's `author-meta.agent` is `ldatm-app`. No file is added to this repository. |
+| AA61 | Seed tasks 1–7 and 10 from the brief on arm C, graded by AA64's checker in `measurers/`. Every seed's prose names "My Site", so a run may ask, or reuse the binding AA60 confirmed for the same build (AC-IB3.7). Either one sends it to review (R3). The owner answers each ask and decides each review (replan 2026-12-09).<br>• 1–3: `authored`, reached directly or through an approved review. A rejected review fails the seed (replan 2026-12-09). `lint` `0`, replay pass. Task 3 has 14 records `missed: false`, and no test-body `selector` in its `author-ir.json` equals a login-profile step's `selector` (`CQ-AA5`).<br>• 4: `no_progress:`, or `ask_stopped:` when the owner answers C to an ask (replan 2026-12-09). No later tool call, and `intake.json` unchanged.<br>• 5: ends within 62 minutes of active time, with `paused_s` excluded (AC-IB4.5, replan 2026-12-09). The verdict is not pass, and the finished-query judge answers.<br>• 6: `server_check` `not_checked`.<br>• 7: one live copy of task 1's folder with `policies.stop_loss_usd` `0.50`: `stop_loss_usd:`, no `<slug>.py`, and a recorded estimate at most the stop-loss, $0.50. The brief's turn-cap copy does not run, because `TURN_CAP` is the constant 150 and nothing lowers it. The no-key `runner.test` case (AA42) grades the `max_turns:` half (replan 2026-12-08).<br>• 10: `agent-session.json` fields present. | AA60, AA64 | AC-AA2.1, AC-AA3.1, AC-AA6.1, AC-AA6.2, AC-AA7.1–7.3, AC-AA9.1 | Each of AA64's checker modes exits `0` for its task. A non-zero checker fails this task: its output is recorded verbatim in the batch summary, and the gap goes to `sdd-converge`. Task 3's checker also fails when any login-profile step has no `selector` object. Every committed act in tasks 1–2 is `unique` at `strongest_unique` in its latest observe. Task 5's judge answer, yes, no or unknown, is recorded and not overridden. |
+| AA64 | AA61's seed checkers, split out of AA61 on 2026-12-09 (owner-chosen). Write them in `~/Documents/LDATm-subjects/measurers/` (outside Git):<br>• `check_seed_tasks.py`: stdlib Python, run with `python3 -I -B`, with one mode per AA61 seed group (1–3, 4, 5, 6, 7, 10);<br>• its self-check, `test_check_seed_tasks.py`.<br>The checker reads run folders, replay's verdict and the review records. It never runs replay, a model or the simulator, prints no page-source text, and reads no `.env`. Input it can't read or parse is an error (exit `2`), never a pass or a fail. Task 5's judge answer is read from the file the judge step writes, and is copied verbatim. No key or device, so it can run before AA60 passes. | the intent-binding board's Waves A–C (committed through `096cc93`) | AC-AA2.1, AC-AA3.1, AC-AA6.1, AC-AA6.2, AC-AA7.1–7.3, AC-AA9.1 (instrument) | Red, then green:<br>• For each mode, a synthetic folder that meets every rule passes, and one copy per rule with that rule broken fails.<br>• The modes grade AA61's replanned rules: `authored` through an approved review, `ask_stopped:` for task 4, and active time for task 5.<br>• Removing each rule turns the self-check red.<br>• On the recorded AA60 attempts, the 1–3 mode returns fail, because neither is `authored`. On a Wave 4b run folder, the 10 mode returns pass.<br>The checker's sha256 is recorded. No file is added to this repository. |
 | AA62 | Eval pin, in the subjects workspace:<br>• `.eval/binding.toml` `prompt_files` gains `tooling/ldatm-app/prompts/*` and `tooling/ldatm-app/src/tools.ts`.<br>• `eval/prompt-versions.md` records the new version for `act --text` and the `ldatm-app` label.<br>The owner confirms the binding edit. | AA11, AA28, owner asks | AC-AA9.3, AC-AA0.3 | The binding lists both globs. `prompt-versions.md` has a dated row naming the helper commit. Ledger rows for `ldatm-app` group apart from `claude` and `cursor`. No file is added to this repository. |
 | AA70 | Arm-C pilot. One 10-test matched set, one `tree_sha256`, one helper commit. Arm A is Cursor + grok-4.7 + skills, arm B is Claude Code + model M + skills, and arm C is the app + model M. Runs go one test at a time on one simulator. Record earned-PASS count and commit rate for each arm, grouped and never pooled. Apply DR-AA1 and DR-AA2. When an order in the matched set is a Wave 4b case order, also run the AA86 checker in live mode on each arm's folder for it (`CQ-AA10`, `CQ-AA12`). Write a results note under `docs/research/` tagged indicative, which cites the batch summary path and the checker sha256 values. | AA61, AA62, AA86, owner asks | DR-AA1, DR-AA2 | The note's counts equal the checkers' output. DR-AA1's outcome (pass, or a miss routed to `sdd-replan`) is stated. Turn counts and spend estimates are listed for DR-AA2. Live-mode negative-gate results, if any, are listed per arm and never pooled. No arm is retired. This task does not block AA90. |
 
@@ -205,28 +320,29 @@ A read-only check of the spec, plan and this task list against the binding const
 | AC | Tasks |
 |---|---|
 | AC-AA0.1 | AA01, AA10, AA11, AA90 |
-| AC-AA0.2 | AA10, AA90 |
-| AC-AA0.3 | AA11, AA62, AA90 |
+| AC-AA0.2 | AA10, AA46, AA63, AA90 |
+| AC-AA0.3 | AA11, AA47, AA62, AA90 |
 | AC-AA1.1–1.4 | AA22, AA42 |
-| AC-AA2.1 | AA42, AA61 |
+| AC-AA2.1 | AA42, AA61, AA64 |
 | AC-AA2.2–2.4 | AA25, AA42 |
-| AC-AA3.1 | AA61 |
+| AC-AA3.1 | AA61, AA64 |
 | AC-AA3.2 | AA23 |
 | AC-AA4.1 | AA40, AA41, AA43 |
 | AC-AA4.2 | AA27 |
 | AC-AA4.3 | AA23 |
-| AC-AA4.4 | AA28 |
+| AC-AA4.4 | AA28, AA47, AA49 |
+| AC-AA4.5, AC-AA4.6 | AA48 |
 | AC-AA5.1 | AA24, AA42 |
 | AC-AA5.2 | AA28, AA42 |
-| AC-AA6.1, AC-AA6.2 | AA22, AA40, AA42, AA61 |
+| AC-AA6.1, AC-AA6.2 | AA22, AA40, AA42, AA61, AA64 |
 | AC-AA6.3 | AA25, AA42 |
 | AC-AA6.4 | AA40 |
-| AC-AA7.1 | AA23, AA27, AA61 |
-| AC-AA7.2, AC-AA7.3 | AA61 |
+| AC-AA7.1 | AA23, AA27, AA61, AA64 |
+| AC-AA7.2, AC-AA7.3 | AA46 (AC-AA7.2), AA61, AA64 |
 | AC-AA8.1, AC-AA8.3 | AA27, AA28 |
 | AC-AA8.4 | AA45, AA85 |
 | AC-AA8.2 | AA04, AA26, AA60 |
-| AC-AA9.1, AC-AA9.2 | AA26, AA42, AA61, AA85 |
+| AC-AA9.1, AC-AA9.2 | AA26, AA42, AA61, AA64, AA85 |
 | AC-AA9.3 | AA27, AA62 |
 | AC-AA10.1–10.3 | AA10, AA27, AA60 |
 | AC-AA10.4 | AA11 |
@@ -235,3 +351,40 @@ A read-only check of the spec, plan and this task list against the binding const
 | DR-AA3 | AA86, AA91–AA98, AA99 |
 
 One finding stays open: the baseline gate is red until AA01 passes. It isn't CRITICAL, because AA01 is first on the board and edits no tracked file. Implementation starts at AA01, then AA10 and AA20 in parallel. ADR 0021 was accepted on 2026-12-08 (AA03).
+
+## Stage-4 analyze, Wave 4c (2026-12-08, `CQ-AA16`)
+
+**Cross-check.** Each amended criterion maps to a task. AC-AA7.2, AC-OA6.1 and AC-SA1.3 go to AA46. AC-AA4.4, AC-OA6.5 and AC-AA0.3 go to AA47. AC-AA0.2 goes to AA46 and AA63. Each task's pass/fail line checks its criteria with a command or a recorded result. Nothing new is unmeasurable: the "means the operation finished" question stays with seed task 5's judge (AA61).
+
+**Grounding.** The plan names these, and each exists:
+- `finalize` at `author_observe_act.py:766`, with its completion loop at about lines 798–811;
+- `_merge_steps` at `author_stamp.py:228`, with its query check at about lines 262–268;
+- `tooling/ldatm-app/test/prompt.test.ts`;
+- `skill_sync.py fix`;
+- `~/Documents/LDATm-subjects/eval/prompt-versions.md`.
+
+No dependency is added. `tooling/ldatm-authoring-skill/` is not touched.
+
+**Baseline,** run 2026-12-08 before any Wave 4c code:
+- `python3 tooling/skill-sync/skill_sync.py check` exits `0` (11 families, 0 drifted).
+- `run_selftests.py` exits `0`.
+- `npm --prefix tooling/ldatm-app test`, run with every credential variable unset and a fresh `CLAUDE_CONFIG_DIR`, passes 70 of 70 (0 fail, 0 todo).
+- `npm --prefix tooling/ldatm-app run typecheck` exits `0`.
+
+**Findings.** No CRITICAL finding.
+
+## Stage-4 analyze, AA48 and AA49 (2026-12-08, `CQ-AA17`)
+
+**Cross-check.** AC-AA4.5 and AC-AA4.6 go to AA48, and AC-AA4.4's new sentence goes to AA49. Each task's pass/fail line names its command. AA63 and AA60 now depend on both. The permission table's `stamp` row already says what AC-AA4.6 writes. Nothing is unmeasurable.
+
+**Grounding.** The plan names these, and each exists:
+- the `stamp` branch at `src/tools.ts:97`, which calls `empty()` (`:257`) with `profileFlag()`;
+- `ToolIntake` at `src/tools.ts:14`;
+- the existing `stamp` transport case at `test/tools.test.ts:66`, which passes an intake with no `test_source` and so needs one under AC-AA4.5;
+- `harness()` at `test/tools.test.ts:15`, whose `execFile` a case can replace to read `author-meta.json` at spawn time.
+
+No dependency is added, and no helper file changes.
+
+**Baseline,** run 2026-12-08 with AA46 and AA47 in the tree: `skill_sync.py check` exits `0` (0 of 11 families drifted), `run_selftests.py` exits `0`, the app tests pass 71 of 71 with no credentials, and the typecheck exits `0`.
+
+**Findings.** No CRITICAL finding.

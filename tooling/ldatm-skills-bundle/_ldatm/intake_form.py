@@ -50,6 +50,11 @@ PIN_EXPECTATIONS = {
     "Appium-Python-Client": "6.1.6",
 }
 GLANCE_TOKEN_NAME = "glance-csrf.token"
+# AC-IB6.1 R5: the sha256 of the intake the person approved, written when the Glance approves it.
+INTAKE_APPROVED_NAME = "intake-approved.sha256"
+# Keys provision writes after the approval. Every other key is what the person approved.
+PROVISION_OWNED_KEYS = ("provision", "finished_at", "duration_s")
+PROVISION_OWNED_TARGET_KEYS = ("build", "login_profile")
 
 
 def utc_now() -> str:
@@ -132,6 +137,20 @@ def verify_gate_token(run_dir: Path, token: str | None) -> bool:
     if expected is None or not token:
         return False
     return secrets.compare_digest(_sha256_text(token), expected)
+
+
+def approved_intake_sha256(manifest: dict) -> str:
+    """AC-IB6.1 R5: sha256 of the approved fields of an intake, so provision's own writes never read as an
+    edit and any other change after the Glance does."""
+    approved = {key: value for key, value in manifest.items() if key not in PROVISION_OWNED_KEYS}
+    if isinstance(approved.get("target"), dict):
+        approved["target"] = {key: value for key, value in approved["target"].items()
+                              if key not in PROVISION_OWNED_TARGET_KEYS}
+    return hashlib.sha256(json.dumps(approved, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _record_approval(run_dir: Path, manifest: dict) -> None:
+    (run_dir / INTAKE_APPROVED_NAME).write_text(approved_intake_sha256(manifest) + "\n", encoding="utf-8")
 
 
 def _write_secret_file(path: Path, text: str) -> None:
@@ -738,6 +757,7 @@ def make_server(run_dir: Path, port: int) -> tuple[http.server.HTTPServer, str]:
             tmp = run_dir / "intake.json.tmp"
             tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
             tmp.replace(run_dir / "intake.json")
+            _record_approval(run_dir, manifest)
             self._send_json(200, {"status": "approved", "run_id": manifest["run_id"]})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
@@ -836,6 +856,7 @@ def cmd_apply_json(args: argparse.Namespace) -> int:
         return 2
     intake_path = run_dir / "intake.json"
     intake_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    _record_approval(run_dir, manifest)
     print(json.dumps({"status": "approved", "run_id": manifest["run_id"], "intake_path": str(intake_path)}))
     return 0
 
@@ -1767,6 +1788,9 @@ def run_selftest() -> int:
         expect(parse_env_file(env_file).get("WP_ADMIN_PASS") == SECRET_NEW, ".env secret was not updated on disk")
         intake_raw = (run_dir / "intake.json").read_text(encoding="utf-8")
         expect(SECRET_NEW not in intake_raw and SECRET_OLD not in intake_raw, "AC-1.5 violated: secret leaked into intake.json")
+        expect((run_dir / INTAKE_APPROVED_NAME).read_text(encoding="utf-8").strip()
+               == approved_intake_sha256(json.loads(intake_raw)),
+               "AC-IB6.1 R5: the Glance submit records the approved intake's sha256")
         expect(validate_payload("intake", json.loads(intake_raw)) == [], "intake.json failed schema validation")
 
         # Re-preflight must not let wait treat the previous intake.json as a new approval.
@@ -1971,6 +1995,9 @@ def run_selftest() -> int:
                 main(["apply-json", "--run-dir", str(rd), "--json", json.dumps(payload)]) == 0,
                 f"apply-json failed for {name}",
             )
+            expect((rd / INTAKE_APPROVED_NAME).read_text(encoding="utf-8").strip()
+                   == approved_intake_sha256(load_intake(rd)),
+                   f"AC-IB6.1 R5: apply-json records the approved intake's sha256 for {name}")
             return rd
 
         def provision(rd: Path, *extra: str) -> tuple[int, str]:
@@ -2107,6 +2134,13 @@ def run_selftest() -> int:
             globals()["_boot_ios_session"] = saved_boot
         ready_manifest = load_intake(ready_run)
         ready_build = ready_manifest.get("target", {}).get("build") or {}
+        expect((ready_run / INTAKE_APPROVED_NAME).read_text(encoding="utf-8").strip()
+               == approved_intake_sha256(ready_manifest),
+               "AC-IB6.1 R5: provision writes only its own keys, so the approved sha still matches")
+        edited = json.loads(json.dumps(ready_manifest))
+        edited["test_source"]["path"] = "/elsewhere/other.md"
+        expect(approved_intake_sha256(edited) != approved_intake_sha256(ready_manifest),
+               "AC-IB6.1 R5: an approved field edited after the Glance changes the sha")
         expect(
             rc_ready == 0
             and ready_manifest["provision"]["status"] == "ready"

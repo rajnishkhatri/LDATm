@@ -24,9 +24,32 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from author_stamp import lint_text
-from intake_form import xcuitest_session_capabilities
+from author_stamp import (
+    AA60_SIGN_IN_XML,
+    AA60_SITE_XML,
+    _derive_selector,
+    _page_xml,
+    _profile_expansion,
+    _prose_of,
+    alert_nodes,
+    arrival_reason,
+    lint_text,
+    named_targets,
+    page_rows,
+    prose_steps,
+    rows_matching,
+)
+from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256, xcuitest_session_capabilities
 from ladder_index import STUDIO_FIXTURE_XML, candidate_table
+from replay_runtime import (
+    ASSIST_DECISION,
+    SEAL_MANIFEST,
+    canonical_json,
+    ledger_append,
+    query_count,
+    seal_manifest,
+    verify_seal,
+)
 from schema_check import _looks_secret
 
 UNSAFE_SNAPSHOT_KEYS = ("useFirstMatch", "snapshotMaxDepth", "snapshotMaxChildren")
@@ -229,7 +252,7 @@ def _trace_has_index(run_dir: Path, step_index: int) -> bool:
     return any(isinstance(step, dict) and step.get("step_index") == step_index for step in steps)
 
 
-def _write_no_progress(run_dir: Path, reason: str) -> None:
+def _write_failed(run_dir: Path, reason: str) -> None:
     path = run_dir / "author-meta.json"
     meta: dict = {}
     if path.is_file():
@@ -246,7 +269,7 @@ def _fire_breaker(run_dir: Path, step_index: int, why: str) -> int:
     if policies.get("on_unlocated_step") == "resolve_studio" and not _trace_has_index(run_dir, step_index):
         print(f"resolve_studio: {why}")
         return 4
-    _write_no_progress(run_dir, f"no_progress: {why}")
+    _write_failed(run_dir, f"no_progress: {why}")
     return 3
 
 
@@ -298,9 +321,10 @@ def enforce_breaker(run_dir: Path, step_index: int, now: datetime) -> int | None
     minutes = policies.get("stop_loss_minutes", DEFAULT_STOP_LOSS_MINUTES)
     if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
         minutes = DEFAULT_STOP_LOSS_MINUTES
-    if now_utc - run_stamps[0] >= timedelta(minutes=float(minutes)):
+    if now_utc - run_stamps[0] - _paused_since(rows, run_stamps[0], now_utc) >= timedelta(minutes=float(minutes)):
         return _fire_breaker(run_dir, step_index, "stage cap")
-    if step_stamps and not step_committed and now_utc - step_stamps[0] >= STEP_CLOCK:
+    if (step_stamps and not step_committed
+            and now_utc - step_stamps[0] - _paused_since(rows, step_stamps[0], now_utc) >= STEP_CLOCK):
         return _fire_breaker(run_dir, step_index, "step clock")
     if strikes >= 3:
         return _fire_breaker(run_dir, step_index, "3 failed acts")
@@ -433,6 +457,7 @@ def run_act(
     end_state_block_query: str | None = None,
     write_claim: bool = False,
     server_check: str | None = None,
+    probe: bool = False,
 ) -> int:
     """One gesture, then settle. A refusal appends committed false and exits 2.
 
@@ -483,6 +508,12 @@ def run_act(
         }
         if kind == "type" and text:
             record["text_input_redacted"] = "[typed]"
+        if kind == "type" and text_env:
+            # The key's name only, so a rebuild can type it again (AC-IB4.2). Never its value.
+            record["text_env"] = text_env
+        if probe:
+            # AC-IB5.4: evidence for an ask, never a plan step, never replayed.
+            record["probe"] = True
         if completion_claim:
             record["completion_claim"] = True
         if finished_query is not None:
@@ -704,6 +735,14 @@ def prepare_session(run_dir, transport):
 RUNG_COUNT_KEYS = ("id", "text", "structural", "offset+under-tap", "vision_crop")
 
 
+def _step_act(row) -> bool:
+    """A committed act that is a plan step. A probe act (AC-IB5.4) is evidence for an ask, never a step."""
+    return (
+        isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
+        and row.get("probe") is not True
+    )
+
+
 def _row_for_query(observe: dict | None, query) -> dict | None:
     if not isinstance(query, str) or query == "" or not observe:
         return None
@@ -711,6 +750,39 @@ def _row_for_query(observe: dict | None, query) -> dict | None:
         if query in (row.get("candidate_id"), row.get("node_id"), row.get("text")):
             return row
     return None
+
+
+def _observes_after_act(rows: list, position: int) -> list[dict]:
+    """Observe rows after the committed act at `position` and before the next committed act.
+
+    The last of them is the step's after-tap observe (AC-OA6.1 as amended 2026-12-08, CQ-AA16).
+    """
+    found = []
+    for row in rows[position + 1:]:
+        if row.get("phase") == "act" and row.get("committed") is True:
+            break
+        if row.get("phase") == "observe":
+            found.append(row)
+    return found
+
+
+def _completion_pair_holds(own: dict | None, later: list[dict], finished_query, in_progress_query) -> bool:
+    """AC-OA6.1: the finished query is a unique row on the after-tap observe and not on the step's own;
+    the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it.
+    AC-IB1.2: the in-progress half is checked only when the step declares one."""
+    if not later:
+        return False
+    after = later[-1]
+    finished = _row_for_query(after, finished_query)
+    if finished is None or finished.get("strongest_unique") is None:
+        return False
+    if _row_for_query(own, finished_query) is not None:
+        return False
+    if in_progress_query is None or in_progress_query == "":
+        return True
+    if all(_row_for_query(observe, in_progress_query) is None for observe in [own, *later[:-1]]):
+        return False
+    return _row_for_query(after, in_progress_query) is None
 
 
 def _secret_text(value) -> bool:
@@ -747,7 +819,7 @@ def _accepted_ir(run_dir: Path, rows: list[dict], meta: dict) -> dict | None:
         return None
     if not isinstance(ir, dict) or not isinstance(ir.get("steps"), list) or not ir["steps"]:
         return None
-    committed = [row for row in rows if row.get("phase") == "act" and row.get("committed") is True]
+    committed = [row for row in rows if _step_act(row)]
     if not committed or len(committed) != len(ir["steps"]):
         return None
     if meta.get("script_stamped_by") != "author_stamp":
@@ -763,19 +835,345 @@ def _accepted_ir(run_dir: Path, rows: list[dict], meta: dict) -> dict | None:
     return ir
 
 
-def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
+def _refused(reason: str, **detail) -> int:
+    print(json.dumps({"result": "refused", "reason": reason, **detail}))
+    return 2
+
+
+def _arrival_reasons(run_dir: Path, rows: list[dict], ir: dict) -> list[str | None]:
+    """AC-IB1.1, AC-IB1.2: the stamp's arrival checks, again on the committed acts, one result per step.
+
+    The IR holds one step per committed act, in order (``_accepted_ir``), so the k-th committed act
+    reads the k-th IR step's anchor.
+    """
+    latest_observe: dict = {}
+    committed = 0
+    reasons: list[str | None] = []
+    for position, row in enumerate(rows):
+        if row.get("phase") == "observe":
+            latest_observe[row.get("step_index")] = row
+            continue
+        if not _step_act(row):
+            continue
+        step = ir["steps"][committed]
+        committed += 1
+        query = step.get("arrival_query") if isinstance(step, dict) else None
+        if query is None or query == "":
+            reasons.append("arrival_missing" if row.get("settle_outcome") == "departed" else None)
+            continue
+        later = _observes_after_act(rows, position)
+        if not later:
+            reasons.append("arrival_query")
+            continue
+        after_xml, reason = _page_xml(run_dir, later[-1])
+        if reason:
+            reasons.append(reason)
+            continue
+        own = latest_observe.get(row.get("step_index")) or {}
+        reasons.append(arrival_reason(own.get("candidates") or [], after_xml, query))
+    return reasons
+
+
+def _arrival_refusal(run_dir: Path, rows: list[dict], ir: dict) -> str | None:
+    return next((reason for reason in _arrival_reasons(run_dir, rows, ir) if reason), None)
+
+
+# AC-IB3.5: A and B bind; C stops the run; D is free text and binds nothing.
+BINDING_CHOICES = ("A", "B")
+
+
+def _answered_asks(rows: list[dict]) -> list[tuple[dict, dict]]:
+    """Each ask with its first answer, in the order the asks were opened."""
+    asks: dict = {}
+    answers: dict = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("ask_id"), str):
+            continue
+        if row.get("phase") == "ask":
+            asks.setdefault(row["ask_id"], row)
+        elif row.get("phase") == "ask_answer":
+            answers.setdefault(row["ask_id"], row)
+    return [(ask, answers[ask_id]) for ask_id, ask in asks.items() if ask_id in answers]
+
+
+def _step_spans(rows: list[dict]) -> list[dict]:
+    """Per plan step, in order: its act, its own observe, its after-tap observes, every observe up to the
+    next step's act, and the probe acts in between."""
+    latest: dict = {}
+    spans = []
+    for position, row in enumerate(rows):
+        if row.get("phase") == "observe":
+            latest[row.get("step_index")] = row
+            continue
+        if not _step_act(row):
+            continue
+        observes, probes = [], []
+        for later in rows[position + 1:]:
+            if _step_act(later):
+                break
+            if later.get("phase") == "act" and later.get("committed") is True:
+                probes.append(later)
+            elif later.get("phase") == "observe":
+                observes.append(later)
+        spans.append({"act": row, "own": latest.get(row.get("step_index")),
+                      "after": _observes_after_act(rows, position), "observes": observes, "probes": probes})
+    return spans
+
+
+def _alerts_on(run_dir: Path, observe: dict | None) -> list[dict]:
+    if observe is None:
+        return []
+    xml, reason = _page_xml(run_dir, observe)
+    if reason:
+        return []
+    try:
+        return alert_nodes(xml)
+    except Exception:  # noqa: BLE001 - an unparseable page shows no alert here; _page_xml's readers refuse it elsewhere
+        return []
+
+
+def _alert_key(alert: dict) -> tuple:
+    return (alert["type"], _folded(alert.get("name") or ""), _folded(alert.get("label") or ""))
+
+
+def _reusable_bindings(run_dir: Path, ledger, tree) -> dict[str, dict]:
+    """CQ-IB4: bindings a person confirmed on another sealed run of the same app build, by folded phrase.
+
+    Only runs on the ledger count, and only while their seal verifies, so an unsealed or edited folder
+    never lends a binding. A missing ``tree_sha256`` never reuses.
+    """
+    if not isinstance(tree, str) or tree == "" or ledger is None or str(ledger) == "":
+        return {}
+    try:
+        lines = Path(ledger).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    found: dict[str, dict] = {}
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        run_id = record.get("run_id") if isinstance(record, dict) else None
+        if not isinstance(run_id, str) or run_id in ("", ".", "..") or run_id != Path(run_id).name:
+            continue
+        sibling = run_dir.parent / run_id
+        if sibling.resolve() == run_dir.resolve() or verify_seal(sibling, ledger).get("seal") != "sealed":
+            continue
+        try:
+            sibling_ir = json.loads((sibling / "author-ir.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        for step in sibling_ir.get("steps") or [] if isinstance(sibling_ir, dict) else []:
+            binding = step.get("binding") if isinstance(step, dict) else None
+            if (
+                isinstance(binding, dict) and binding.get("source") == "ask" and binding.get("tree_sha256") == tree
+                and isinstance(binding.get("phrase"), str) and _folded(binding["phrase"]) != ""
+            ):
+                found.setdefault(_folded(binding["phrase"]), {
+                    "phrase": binding["phrase"], "rows": binding.get("rows"), "source": "reused",
+                    "source_run": run_id, "ask_id": binding.get("ask_id"), "tree_sha256": tree,
+                })
+    return found
+
+
+def _prose_rank(ref) -> float:
+    return float("inf") if str(ref) == "E" else float(int(ref)) if str(ref).isdigit() else float("nan")
+
+
+def _deviations(prose: dict, ir: dict, answered: list[tuple[dict, dict]]) -> dict:
+    """AC-IB5.3: prose steps no prose_ref or setup_covers names, and plan steps whose prose_ref goes back,
+    that no answered A or B ask covers."""
+    if not any(key != "E" for key in prose):
+        return {"skipped": [], "backwards": [], "asked": []}
+    binding = [ask for ask, answer in answered if answer.get("choice") in BINDING_CHOICES]
+    covered_prose = {str(ask.get("prose_step")) for ask in binding}
+    covered_steps = {ask.get("step_index") for ask in binding}
+    covers = ir.get("setup_covers")
+    named = {str(ref) for ref in covers} if isinstance(covers, list) else set()
+    backwards = []
+    asked: list[str] = []
+    reached = float("-inf")
+    for step in ir["steps"]:
+        refs = step.get("prose_ref") if isinstance(step, dict) and isinstance(step.get("prose_ref"), list) else []
+        refs = [str(ref) for ref in refs]
+        named.update(refs)
+        ranks = [_prose_rank(ref) for ref in refs]
+        if not ranks:
+            continue
+        if min(ranks) < reached:
+            if step.get("step_index") not in covered_steps and not set(refs) & covered_prose:
+                backwards.append(step.get("step_index"))
+            else:
+                asked.append(f"plan step {step.get('step_index')} goes back to prose {min(refs, key=_prose_rank)}")
+        reached = max(reached, *ranks)
+    skipped = [key for key in prose if key not in named and key not in covered_prose]
+    asked += [f"prose step {key} skipped" for key in prose if key not in named and key in covered_prose]
+    return {"skipped": skipped, "backwards": backwards, "asked": asked}
+
+
+def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
+    """AC-IB2.1: C1, C2 and C3 for each authored step, computed from the IR, the jsonl and the observes.
+
+    C1 is the arrival rule. C2: each named target matches exactly one visible row on the observe it names,
+    or a confirmed binding covers it (this step's, or one reused from a sealed run of the same build).
+    C3: no probe act in the step's span, and every visible alert or sheet in it is one the plan names, by a
+    target phrase or by a step acting inside it; a helper step acting on a state-changing alert needs an ask.
+    An answered A or B ask with the step's index resolves C3. Nothing resolves C1 (AC-IB1.2). Code decides;
+    no plan field marks a step certain (AC-IB2.3).
+    """
+    run_dir = Path(run_dir)
+    steps = ir["steps"]
+    spans = _step_spans(rows)
+    answered = _answered_asks(rows)
+    resolving = {}
+    for ask, answer in answered:
+        if answer.get("choice") in BINDING_CHOICES:
+            resolving.setdefault(ask.get("step_index"), []).append(ask["ask_id"])
+    bound_ids = set(ask["ask_id"] for ask, answer in answered if answer.get("choice") in BINDING_CHOICES)
+    prose = _prose_of(run_dir)
+    numbered = prose is not None and any(key != "E" for key in prose)
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    build = target.get("build") if isinstance(target.get("build"), dict) else {}
+    reusable = _reusable_bindings(run_dir, ledger, build.get("tree_sha256"))
+    phrases = {
+        _folded(item.get("phrase"))
+        for step in steps if isinstance(step, dict)
+        for item in step.get("prose_targets") or [] if isinstance(item, dict) and isinstance(item.get("phrase"), str)
+    }
+    acted: set = set()
+    state_changing: set = set()
+    for step, span in zip(steps, spans):
+        for alert in _alerts_on(run_dir, span["own"]):
+            if span["act"].get("candidate_id") in alert["candidate_ids"]:
+                acted.add(_alert_key(alert))
+                if step.get("prose_ref") == [] and alert["buttons"] > 1:
+                    state_changing.add(step.get("step_index"))
+    arrivals = _arrival_reasons(run_dir, rows, ir)
+    routed = []
+    uncertain = []
+    for step, span, arrival in zip(steps, spans, arrivals):
+        index = step.get("step_index")
+        c2: list[str] = []
+        reused: list[dict] = []
+        declared = {_folded(item.get("phrase")) for item in step.get("prose_targets") or []
+                    if isinstance(item, dict) and isinstance(item.get("phrase"), str)}
+        refs = step.get("prose_ref") if isinstance(step.get("prose_ref"), list) else []
+        for ref in refs:
+            for phrase in named_targets((prose or {}).get(str(ref), "")):
+                if _folded(phrase) not in declared:
+                    c2.append(f"{phrase!r} is not in prose_targets")
+        binding = step.get("binding") if isinstance(step.get("binding"), dict) else {}
+        for item in step.get("prose_targets") or []:
+            phrase = item.get("phrase") if isinstance(item, dict) else None
+            observe = span["own"] if item.get("on") == "own" else (span["after"][-1] if span["after"] else None)
+            count = None
+            if observe is not None:
+                xml, reason = _page_xml(run_dir, observe)
+                count = None if reason else len(rows_matching(phrase, page_rows(xml)))
+            if count == 1:
+                continue
+            if (binding.get("source") == "ask" and binding.get("ask_id") in bound_ids
+                    and _folded(binding.get("phrase") or "") == _folded(phrase or "")):
+                continue
+            if _folded(phrase or "") in reusable:
+                reused.append(dict(reusable[_folded(phrase)]))
+                continue
+            seen = "no readable observe" if count is None else f"{count} rows"
+            c2.append(f"{phrase!r} matches {seen} on {item.get('on')}")
+        c3: list[str] = []
+        if span["probes"]:
+            c3.append("a probe act in the step's span")
+        if index in state_changing:
+            c3.append("a helper step acted on a state-changing alert (T2)")
+        for observe in [span["own"], *span["observes"]]:
+            for alert in _alerts_on(run_dir, observe):
+                key = _alert_key(alert)
+                if key in acted or key[1] in phrases or key[2] in phrases:
+                    continue
+                text = f"unnamed {alert['type']} {alert.get('label') or alert.get('name') or ''!r}"
+                if text not in c3:
+                    c3.append(text)
+        conditions = {"C1": [arrival] if arrival else [], "C2": c2, "C3": c3}
+        resolved_by = resolving.get(index, [])
+        for condition, details in conditions.items():
+            if details and not (condition == "C3" and resolved_by):
+                uncertain.append({"step_index": index, "condition": condition, "detail": details})
+        routed.append({"step_index": index, **{key: not value for key, value in conditions.items()},
+                       "resolved_by": resolved_by if c3 else [], "bindings_reused": reused})
+    return {
+        "steps": routed,
+        "uncertain": uncertain,
+        "prose_unnumbered": not numbered,
+        "deviations": _deviations(prose or {}, ir, answered),
+    }
+
+
+def _folded(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _terminal_anchor_rows(run_dir: Path, rows: list[dict], ir: dict, confirmed=()) -> list[str]:
+    """AC-IB1.7: the terminal step's arrival or finished row whose text neither the prose nor the
+    intake's test title names, and that no binding confirms (``confirmed``: rows a person bound).
+
+    A row with no text is listed: it names nothing the prose could confirm.
+    """
+    step = ir["steps"][-1] if isinstance(ir["steps"][-1], dict) else {}
+    queries = [step.get("arrival_query")]
+    if step.get("completion_claim") is True:
+        queries.append(step.get("finished_query"))
+    queries = [query for query in queries if isinstance(query, str) and query != ""]
+    if not queries:
+        return []
+    last = max(index for index, row in enumerate(rows) if _step_act(row))
+    later = _observes_after_act(rows, last)
+    after = later[-1] if later else None
+    # An unreadable intake or prose names nothing here; seal_manifest then refuses the run, so this
+    # list never reaches the meta for such a run.
+    try:
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        source = intake.get("test_source") if isinstance(intake, dict) else None
+        source = source if isinstance(source, dict) else {}
+        known = [Path(source["path"]).read_text(encoding="utf-8")] if isinstance(source.get("path"), str) else []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        source, known = {}, []
+    if isinstance(source.get("title"), str):
+        known.append(source["title"])
+    haystack = _folded("\n".join(known))
+    unproven = []
+    for query in queries:
+        if query in confirmed:
+            continue
+        found = _row_for_query(after, query)
+        text = found.get("text") if found else None
+        if not isinstance(text, str) or _folded(text) == "" or _folded(text) not in haystack:
+            unproven.append(query)
+    return unproven
+
+
+def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=None, **_ignored) -> int:
     """Write helper-owned author-meta. Caller clocks and hashes are ignored.
 
     A missing jsonl fails before any duration is written. A script that names
     this module, a bad finished-state claim, or a secret-like descriptor exits 2
     and does not set status to authored. A run whose stamp does not match the
     script and the IR does not become authored. This function does not open a database.
+
+    AC-IB1.1, AC-IB1.2: a departed act needs an arrival anchor that only the after-tap observe shows.
+    AC-IB2.1, AC-IB5.3: an uncertain step or an unasked deviation refuses. AC-IB6.1: any R1-R5 item sets
+    ``awaiting_review`` and serves the review form (exit ``PAUSED_EXIT``) instead of sealing.
+    AC-IB7.3: an authored run is sealed: ``seal-manifest.json`` plus one line on ``ledger``. With no
+    ledger, or a broken chain, nothing is sealed and the run is not authored.
     """
     run_dir = Path(run_dir)
     meta_path = run_dir / "author-meta.json"
     existing, unreadable = _load_meta(meta_path)
     if unreadable:
         return 2
+    if existing.get("status") == "awaiting_review":
+        return _refused("awaiting_review", url=existing.get("review_url"))
     if existing.get("carried_from") not in (None, ""):
         return 2
     jsonl_path = run_dir / "author-steps.jsonl"
@@ -785,7 +1183,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     counts = {key: 0 for key in RUNG_COUNT_KEYS}
     for row in rows:
-        if row.get("phase") == "act" and row.get("committed") is True:
+        if _step_act(row):
             rung = row.get("authored_rung")
             if rung not in counts:
                 return 2
@@ -797,17 +1195,16 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
             return 2
     latest_observe: dict = {}
     server_check = None
-    for row in rows:
+    for position, row in enumerate(rows):
         if row.get("phase") == "observe":
             latest_observe[row.get("step_index")] = row
             continue
-        if row.get("phase") != "act" or row.get("committed") is not True:
+        if not _step_act(row):
             continue
         observe = latest_observe.get(row.get("step_index"))
         if row.get("completion_claim") is True:
-            finished = _row_for_query(observe, row.get("finished_query"))
-            progress = _row_for_query(observe, row.get("in_progress_query"))
-            if finished is None or finished.get("strongest_unique") is None or progress is None:
+            later = _observes_after_act(rows, position)
+            if not _completion_pair_holds(observe, later, row.get("finished_query"), row.get("in_progress_query")):
                 return 2
             if row.get("write_claim") is True and "server_check" not in row:
                 return 2
@@ -839,29 +1236,849 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
     ir = _accepted_ir(run_dir, rows, existing)
     if ir is None:
         return 2
+    reason = _arrival_refusal(run_dir, rows, ir)
+    if reason:
+        return _refused(reason)
+    if ledger is None or str(ledger) == "":
+        return _refused("ledger_missing")
+    route = route_steps(run_dir, rows, ir, ledger=ledger)
+    if route["uncertain"]:
+        failing = [{"step_index": item["step_index"], "condition": item["condition"], "detail": item["detail"]}
+                   for item in route["uncertain"]]
+        return _refused("uncertain_step", failing=failing)
+    if route["deviations"]["skipped"] or route["deviations"]["backwards"]:
+        return _refused("unasked_deviation", **route["deviations"])
+    terminal = ir["steps"][-1] if isinstance(ir["steps"][-1], dict) else {}
+    binding = terminal.get("binding") if isinstance(terminal.get("binding"), dict) else {}
+    confirmed = set(binding.get("rows") or []) | {
+        row for reused in route["steps"][-1].get("bindings_reused", []) for row in reused.get("rows") or []}
+    unproven = _terminal_anchor_rows(run_dir, rows, ir, confirmed)
+    items = _review_items(run_dir, rows, ir, route, unproven)
     clock = clock or _SystemClock()
+    finished_at = _stamp(clock.now())
     bundle = Path(__file__).resolve().parent / "replay_runtime.py"
     blob = bundle.read_bytes()
     (run_dir / "replay_runtime.py").write_bytes(blob)
+    common = {
+        "started_at": earliest_text,
+        "finished_at": finished_at,
+        "route": {"steps": route["steps"], "prose_unnumbered": route["prose_unnumbered"]},
+        "paused_s": sum((end - start).total_seconds()
+                        for start, end in _pause_intervals(rows, parse_helper_stamp(finished_at))),
+        "terminal_anchor_unproven": bool(unproven),
+        "terminal_anchor_unproven_rows": unproven,
+        "duration_s": total,
+        "runtime_sha256": hashlib.sha256(blob).hexdigest(),
+        "rung_counts": counts,
+        "stamped_by": "author_observe_act",
+        "steps_authored": len(ir["steps"]),
+        "agent": agent if agent is not None else None,
+        "model": model if model is not None else None,
+    }
+    if items:
+        from author_forms import form_paths, form_token, set_aside
+
+        paths = form_paths(run_dir, "review")
+        set_aside(paths)
+        paths["request"].write_text(json.dumps(_review_request(run_dir, rows, ir, items)) + "\n", encoding="utf-8")
+        token = form_token(paths["token"])
+        _append_jsonl(jsonl_path, {"phase": "review_request", "items": [item["id"] for item in items],
+                                   "requested_at": finished_at,
+                                   "token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest()})
+        url, form_reason = _open_review(run_dir, start)
+        meta = existing
+        meta.update(common)
+        meta.update(status="awaiting_review", review_items=items, review_url=url,
+                    steps_sha256=hashlib.sha256(jsonl_path.read_bytes()).hexdigest())
+        if server_check is not None:
+            meta["server_check"] = server_check
+        meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        print(json.dumps({"result": "awaiting_review", "url": url, "form": form_reason, "items": items}))
+        return PAUSED_EXIT
+    sealed, reason = seal_manifest(run_dir, "none", sealed_at=finished_at)
+    if reason:
+        return _refused(reason)
+    line, reason = ledger_append(Path(ledger), sealed)
+    if reason:
+        (run_dir / SEAL_MANIFEST).unlink(missing_ok=True)
+        return _refused(reason)
     meta = existing
+    meta.update(common)
     meta.update(
         {
             "status": "authored",
-            "started_at": earliest_text,
-            "finished_at": _stamp(clock.now()),
-            "duration_s": total,
-            "runtime_sha256": hashlib.sha256(blob).hexdigest(),
-            "rung_counts": counts,
-            "stamped_by": "author_observe_act",
+            "seal": {"manifest_sha256": line["manifest_sha256"], "sealed_at": line["sealed_at"],
+                     "ledger_prev_sha256": line["prev_sha256"], "review": "none"},
             "steps_sha256": hashlib.sha256(raw).hexdigest(),
-            "steps_authored": len(ir["steps"]),
-            "agent": agent if agent is not None else None,
-            "model": model if model is not None else None,
         }
     )
     if server_check is not None:
         meta["server_check"] = server_check
     meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    return 0
+
+
+# AC-IB3.5: T1 named target, T2 alert or sheet, T3 skip or reorder, T4 the agent's own doubt, T5 other.
+ASK_TRIGGERS = ("T1", "T2", "T3", "T4", "T5")
+# AC-IB4.7: one ask-wait call returns within its slice, so a host tool-call timeout never fails the run.
+ASK_SLICE_MAX_S = 60.0
+ASK_POLL_S = 0.5
+
+
+def _recorded_observes(rows: list[dict]) -> set[str]:
+    return {row["page_source_path"] for row in rows
+            if row.get("phase") == "observe" and isinstance(row.get("page_source_path"), str)}
+
+
+def _ask_shape_reason(run_dir: Path, rows: list[dict], proposal) -> str | None:
+    """AC-IB3.1: a proposal sentence, a reason, a trigger, a prose step the file has, and rows that are all on
+    the observe it cites, an observe this run recorded. Returns the field that fails, or None."""
+    if not isinstance(proposal, dict):
+        return "proposal"
+    for key in ("proposal", "reason"):
+        if not isinstance(proposal.get(key), str) or proposal[key].strip() == "":
+            return key
+    if proposal.get("trigger") not in ASK_TRIGGERS:
+        return "trigger"
+    if proposal.get("phrase") is not None and not isinstance(proposal.get("phrase"), str):
+        return "phrase"
+    prose = _prose_of(run_dir)
+    if prose and any(key != "E" for key in prose) and str(proposal.get("prose_step")) not in prose:
+        return "prose_step"
+    observe_path = proposal.get("observe_path")
+    if observe_path not in _recorded_observes(rows):
+        return "observe_path"
+    xml, reason = _page_xml(run_dir, {"page_source_path": observe_path})
+    if reason:
+        return "observe_path"
+    named = proposal.get("rows")
+    if not isinstance(named, list) or not named:
+        return "rows"
+    page = page_rows(xml)
+    for query in named:
+        if not isinstance(query, str) or query == "":
+            return "rows"
+        if not any(query in (row.get("candidate_id"), row.get("name"), row.get("label"), row.get("value")) for row in page):
+            return "rows"
+    return None
+
+
+def _input_sha256(value) -> str:
+    """The one normaliser for "this exact input" (arm C permission policy): sha256 of ``canonical_json``."""
+    return hashlib.sha256(canonical_json(value)).hexdigest()
+
+
+def ask_open(run_dir, step_index: int, proposal_path, *, start=None, clock=None, transport=None, arm=None,
+             session_id=None, spend_usd=None, turns=None, tool_use_id=None, tool_name=None) -> int:
+    """AC-IB3.1, AC-IB3.5: validate the proposal, serve the ask form, append the ``ask`` record, and pause.
+
+    A proposal that fails AC-IB3.1 refuses ``ask_shape``: no form is served and nothing is appended. The
+    record keeps ``input_sha256``, so ``ask-status --input`` finds this ask from the tool input itself. In arm
+    C the proposal file is ``deferred_tool_use.input``; with ``tool_use_id`` the pause keeps that deferred call.
+    """
+    from author_forms import form_paths, form_token, start_form
+
+    run_dir = Path(run_dir)
+    start = start or start_form
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    source = Path(proposal_path)
+    source = source if source.is_absolute() else run_dir / source
+    root = run_dir.resolve()
+    try:
+        inside = root in source.resolve().parents
+        proposal = json.loads(source.read_text(encoding="utf-8")) if inside else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        proposal = None
+    field = _ask_shape_reason(run_dir, rows, proposal) if isinstance(step_index, int) and step_index >= 1 else "step_index"
+    if field:
+        return _refused("ask_shape", field=field)
+    ask_id = f"ask-{sum(row.get('phase') == 'ask' for row in rows) + 1:04d}"
+    paths = form_paths(run_dir, "ask", ask_id)
+    prose = _prose_of(run_dir) or {}
+    request = {
+        "ask_id": ask_id,
+        "step_index": step_index,
+        "trigger": proposal["trigger"],
+        "prose_step": proposal.get("prose_step"),
+        "prose_text": prose.get(str(proposal.get("prose_step")), ""),
+        "phrase": proposal.get("phrase"),
+        "proposal": proposal["proposal"],
+        "reason": proposal["reason"],
+        "rows": proposal["rows"],
+        "observe_path": proposal["observe_path"],
+    }
+    paths["request"].parent.mkdir(parents=True, exist_ok=True)
+    paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
+    token = form_token(paths["token"])
+    state, reason = start(run_dir, "ask", ask_id)
+    if reason:
+        paths["request"].unlink(missing_ok=True)
+        paths["token"].unlink(missing_ok=True)
+        return _refused(reason)
+    clock = clock or _SystemClock()
+    record = {
+        "phase": "ask",
+        **{key: request[key] for key in ("ask_id", "step_index", "trigger", "prose_step", "phrase", "proposal",
+                                         "reason", "rows", "observe_path")},
+        "token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        "proposal_sha256": hashlib.sha256(json.dumps(proposal, sort_keys=True).encode("utf-8")).hexdigest(),
+        "input_sha256": _input_sha256(proposal),
+        "opened_at": _stamp(clock.now()),
+    }
+    _append_jsonl(run_dir / "author-steps.jsonl", record)
+    deferred = ({"id": tool_use_id, "name": tool_name, "input": proposal} if tool_use_id is not None else None)
+    pause(run_dir, open_kind="ask", open_id=ask_id, arm=arm, session_id=session_id, spend_usd=spend_usd,
+          turns=turns, transport=transport, clock=clock, deferred=deferred)
+    print(json.dumps({"result": "ok", "status": "pending", "ask_id": ask_id, "url": state.get("url")}))
+    return 0
+
+
+def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
+    """Read an ask's bound answer once. Record it the first time it is seen (AC-IB3.6); a C answer ends the
+    run (AC-IB3.3). No answer yet is ``pending``, never a failure (AC-IB4.1)."""
+    from author_forms import bound_answer, form_paths, set_aside
+
+    try:
+        paths = form_paths(run_dir, "ask", ask_id)
+    except ValueError:
+        return {"result": "refused", "reason": "ask_unknown"}, 2
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    ask = next((row for row in rows if row.get("phase") == "ask" and row.get("ask_id") == ask_id), None)
+    if ask is None:
+        return {"result": "refused", "reason": "ask_unknown"}, 2
+    answer, reason = bound_answer(paths)
+    if reason:
+        set_aside(paths)
+        return {"result": "refused", "reason": reason}, 2
+    if answer is None:
+        try:
+            url = json.loads(paths["server"].read_text(encoding="utf-8")).get("url")
+        except (OSError, json.JSONDecodeError):
+            url = None
+        return {"status": "pending", "ask_id": ask_id, "url": url}, 0
+    if not any(row.get("phase") == "ask_answer" and row.get("ask_id") == ask_id for row in rows):
+        record = {"phase": "ask_answer", "ask_id": ask_id, "choice": answer.get("choice"),
+                  "answered_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
+        for key in ("picked_row", "free_text"):
+            if key in answer:
+                record[key] = answer[key]
+        _append_jsonl(run_dir / "author-steps.jsonl", record)
+    result = {"status": "answered", "ask_id": ask_id, "step_index": ask.get("step_index"),
+              "proposal_sha256": ask.get("proposal_sha256"), "choice": answer.get("choice")}
+    for key in ("picked_row", "free_text"):
+        if key in answer:
+            result[key] = answer[key]
+    if answer.get("choice") == "C":
+        reason = f"ask_stopped: {ask.get('step_index')}"
+        _write_failed(run_dir, reason)
+        result.update(status="stopped", failure_reason=reason)
+    return result, 0
+
+
+def ask_status(run_dir, ask_id: str) -> int:
+    result, rc = _ask_state(Path(run_dir), ask_id)
+    print(json.dumps(result))
+    return rc
+
+
+def ask_status_input(run_dir, raw: str) -> int:
+    """Arm C's gate and handler: the state of the ask opened for this exact tool input.
+
+    ``unasked`` (exit 0) is a well-formed input no ask was opened for; an input that fails AC-IB3.1 refuses
+    ``ask_shape`` with its field. Otherwise the latest ask whose ``input_sha256`` matches is read as
+    ``ask-status`` reads it: ``pending``, ``answered`` or ``stopped``.
+    """
+    run_dir = Path(run_dir)
+    try:
+        value = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        value = None
+    if not isinstance(value, dict):
+        return _refused("input_unreadable")
+    digest = _input_sha256(value)
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    matched = [row.get("ask_id") for row in rows if row.get("phase") == "ask" and row.get("input_sha256") == digest]
+    if matched:
+        return ask_status(run_dir, matched[-1])
+    step_index = value.get("step_index")
+    if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 1:
+        return _refused("ask_shape", field="step_index")
+    field = _ask_shape_reason(run_dir, rows, value)
+    if field:
+        return _refused("ask_shape", field=field)
+    print(json.dumps({"status": "unasked", "input_sha256": digest}))
+    return 0
+
+
+def ask_wait(run_dir, ask_id: str, slice_s: float, *, sleep=None, monotonic=None) -> int:
+    """AC-IB4.7: wait at most one slice for a bound answer, then return ``pending`` with exit 0."""
+    sleep = sleep or time.sleep
+    monotonic = monotonic or time.monotonic
+    if isinstance(slice_s, bool) or not isinstance(slice_s, (int, float)) or not 0 < slice_s <= ASK_SLICE_MAX_S:
+        return _refused("slice_s")
+    deadline = monotonic() + float(slice_s)
+    while True:
+        result, rc = _ask_state(Path(run_dir), ask_id)
+        remaining = deadline - monotonic()
+        if rc != 0 or result.get("status") != "pending" or remaining <= 0:
+            print(json.dumps(result))
+            return rc
+        sleep(min(ASK_POLL_S, remaining))
+
+
+# The helper's exit code for a run that is paused: not resumed, neither success nor failure (AC-IB4.1).
+PAUSED_EXIT = 5
+PAUSE_STATE = "pause-state.json"
+
+
+def _pause_intervals(rows: list[dict], now: datetime) -> list[tuple[datetime, datetime]]:
+    """Each pause up to the resume that left it (matched or rebuilt). A pause still open runs to ``now``."""
+    intervals = []
+    start = None
+    for row in rows:
+        if row.get("phase") == "pause" and start is None:
+            start = parse_helper_stamp(row.get("paused_at"))
+        elif row.get("phase") == "resume" and row.get("result") in ("matched", "rebuilt") and start is not None:
+            end = parse_helper_stamp(row.get("resumed_at"))
+            if end is not None:
+                intervals.append((start, end))
+            start = None
+    if start is not None:
+        intervals.append((start, now))
+    return intervals
+
+
+def _paused_since(rows: list[dict], since: datetime, now: datetime) -> timedelta:
+    """AC-IB4.5: paused time after ``since``, which no authoring clock counts."""
+    total = timedelta(0)
+    for start, end in _pause_intervals(rows, now):
+        overlap = min(end, now) - max(start, since)
+        if overlap > timedelta(0):
+            total += overlap
+    return total
+
+
+def _end_session(run_dir: Path, transport) -> None:
+    """Delete the Appium session, if one is recorded. The simulator stays booted."""
+    session_path = run_dir / "author-session.json"
+    if not session_path.is_file():
+        return
+    try:
+        sid = json.loads(session_path.read_text(encoding="utf-8")).get("session_id")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        sid = None
+    if isinstance(sid, str) and sid and transport is not None:
+        try:
+            transport.quit(sid)
+        except Exception:  # noqa: BLE001 - a session that is already gone needs no delete
+            pass
+    session_path.unlink(missing_ok=True)
+
+
+def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, spend_usd=None, turns=None,
+          transport=None, clock=None, deferred=None) -> dict:
+    """AC-IB4.3: write ``pause-state.json``, append a ``pause`` record, and close the Appium session.
+
+    A run already paused keeps its first ``paused_at`` and gets no second ``pause`` record.
+    """
+    run_dir = Path(run_dir)
+    clock = clock or _SystemClock()
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    state_path = run_dir / PAUSE_STATE
+    previous, _unreadable = _load_meta(state_path) if state_path.is_file() else ({}, False)
+    previous = previous or {}
+    now = _stamp(clock.now())
+    state = {
+        "open": {"kind": open_kind, "id": open_id},
+        "arm": arm,
+        "session_id": session_id,
+        "committed_steps": sum(1 for row in rows if _step_act(row)),
+        "paused_at": previous.get("paused_at") or now,
+        "spend_usd": spend_usd,
+        "turns": turns,
+    }
+    if deferred is not None:
+        # Arm C: the deferred call the resumed session will fire again (claude-code-hooks.md, defer).
+        state["deferred_tool_use"] = deferred
+    state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    if not previous.get("paused_at"):
+        _append_jsonl(run_dir / "author-steps.jsonl",
+                      {"phase": "pause", "paused_at": now, "open": state["open"], "arm": arm})
+    _end_session(run_dir, transport)
+    return state
+
+
+def _plan_steps_by_index(run_dir: Path) -> dict:
+    plan, unreadable = _load_meta(run_dir / "author-plan.json")
+    steps = plan.get("steps") if isinstance(plan, dict) and not unreadable else None
+    return {step.get("step_index"): step for step in steps or [] if isinstance(step, dict)}
+
+
+def _stable_query(observe: dict | None, query):
+    """A candidate id names a row on one page only; on another page use that row's id or label."""
+    row = _candidate_by_id(observe, query) if isinstance(query, str) else None
+    if row is None:
+        return query
+    return row.get("node_id") or row.get("text") or query
+
+
+def _resume_anchor(run_dir: Path, rows: list[dict]):
+    """AC-IB4.2: the row the resumed screen must show once: the last step's arrival anchor; before any
+    navigation, its act's row; for a departed act with no planned anchor yet, the open ask's proposed row."""
+    acts = [(position, row) for position, row in enumerate(rows) if _step_act(row)]
+    if not acts:
+        return None
+    position, last = acts[-1]
+    after = _observes_after_act(rows, position)
+    planned = _plan_steps_by_index(run_dir).get(last.get("step_index")) or {}
+    if planned.get("arrival_query"):
+        return _stable_query(after[-1] if after else None, planned["arrival_query"])
+    own = _latest_observe(rows[:position], last.get("step_index"))
+    if last.get("settle_outcome") != "departed":
+        return _stable_query(own, last.get("candidate_id"))
+    asks = [row for row in rows if row.get("phase") == "ask" and row.get("rows")]
+    if asks:
+        cited = next((row for row in rows if row.get("phase") == "observe"
+                      and row.get("page_source_path") == asks[-1].get("observe_path")), None)
+        return _stable_query(cited, asks[-1]["rows"][0])
+    return None
+
+
+def _selector_hits(xml: str, selector: dict) -> tuple[list[dict] | None, str | None]:
+    rows = candidate_table(xml)["candidates"]
+    kind = selector.get("kind") if isinstance(selector, dict) else None
+    if kind == "id":
+        return [row for row in rows if row.get("node_id") == selector.get("node_id")], None
+    if kind == "text":
+        return [row for row in rows if row.get("text") == selector.get("text")], None
+    if kind == "offset+under-tap":
+        return [{"bounds": selector.get("bounds")}], None
+    return None, f"rebuild_unsupported: {kind}"
+
+
+def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str | None:
+    """One rebuild step through its derived selector: a gesture, then its settle. None when it settled."""
+    hits, reason = _selector_hits(transport.fetch_source(sid), item["selector"])
+    if reason:
+        return reason
+    if len(hits) != 1:
+        return "rebuild_target"
+    text = None
+    if item.get("gesture") == "type":
+        try:
+            text = _env_value(run_dir, item["text_env"]) if item.get("text_env") else item.get("text")
+        except (KeyError, OSError, ValueError):
+            text = None
+        if not isinstance(text, str) or text == "":
+            return "rebuild_text_unknown"
+    kind = item["selector"]["kind"]
+    locator = None
+    if kind == "id":
+        locator = ("accessibility id", item["selector"]["node_id"])
+    elif kind == "text":
+        locator = ("-ios predicate string", _predicate_text(item["selector"]["text"]))
+    try:
+        transport.perform(item.get("gesture"), hits[0]["bounds"], text,
+                          locator=locator if item.get("gesture") == "type" else None)
+    except Exception as exc:  # noqa: BLE001 - a failed gesture blocks the rebuild; only the class name is kept
+        return f"rebuild_gesture: {type(exc).__name__}"
+    polls = item.get("min_polls") or DEFAULT_MIN_POLLS
+    deadline = item.get("deadline_s") or DEFAULT_DEADLINE_S
+    started = clock.monotonic()
+    streak = 0
+    while True:
+        page = transport.fetch_source(sid)
+        if item.get("arrival_query"):
+            settled = query_count(page, item["arrival_query"]) == 1
+        else:
+            found, _reason = _selector_hits(page, item["selector"])
+            settled = len(found or []) == (0 if item.get("settle_outcome") == "departed" else 1)
+        streak = streak + 1 if settled else 0
+        if streak >= polls:
+            return None
+        if clock.monotonic() - started >= deadline:
+            return "rebuild_settle"
+
+
+def _rebuild_items(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dict], str | None]:
+    """Setup steps (the login profile, when the intake pins one) and the committed non-probe steps, each
+    through the selector ``stamp`` derives from its own observe (AC-IB4.2, AC-IB5.4)."""
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    setup = []
+    if target.get("login_profile") not in (None, ""):
+        steps, _sha, miss = _profile_expansion(target["login_profile"], run_dir)
+        if miss:
+            return [], [], miss
+        setup = [dict(step) for step in steps]
+    planned = _plan_steps_by_index(run_dir)
+    committed = []
+    for position, act in enumerate(rows):
+        if not _step_act(act):
+            continue
+        own = _latest_observe(rows[:position], act.get("step_index"))
+        xml, reason = _page_xml(run_dir, own) if own else (None, "page_source")
+        if reason:
+            return [], [], f"rebuild_selector: {reason}"
+        selector, reason = _derive_selector(xml, act.get("candidate_id"), act.get("authored_rung"), act)
+        if reason:
+            return [], [], f"rebuild_selector: {reason}"
+        plan_step = planned.get(act.get("step_index")) or {}
+        committed.append({
+            "selector": selector, "gesture": act.get("gesture"),
+            "text": plan_step.get("text"), "text_env": plan_step.get("text_env") or act.get("text_env"),
+            "arrival_query": _stable_query(None, plan_step.get("arrival_query")),
+            "settle_outcome": act.get("settle_outcome"),
+            "min_polls": act.get("min_polls"), "deadline_s": act.get("deadline_s"),
+        })
+    return setup, committed, None
+
+
+def _run_reset(path: str) -> bool:
+    """Run the intake's reset script. Its output is discarded: it may name the subject's settings."""
+    try:
+        return subprocess.run(["bash", path], capture_output=True, timeout=300, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _rebuild(run_dir: Path, rows: list[dict], transport, clock, run_script) -> tuple[str | None, str | None]:
+    """AC-IB4.2: reset (when pinned), relaunch, run the setup steps when the app comes up where they start,
+    then replay the committed non-probe steps. Returns (reason it stopped, setup "ran" or "skipped")."""
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    provision = intake.get("provision") if isinstance(intake.get("provision"), dict) else {}
+    setup, committed, reason = _rebuild_items(run_dir, rows)
+    if reason:
+        return reason, None
+    reset = target.get("reset_script")
+    if reset not in (None, ""):
+        try:
+            actual = hashlib.sha256(Path(reset).read_bytes()).hexdigest()
+        except OSError:
+            actual = None
+        if actual is None or actual != provision.get("reset_script_sha256"):
+            return "reset_script_changed", None
+        if not (run_script or _run_reset)(str(reset)):
+            return "reset_script_failed", None
+    _end_session(run_dir, transport)
+    code, sid, status = prepare_session(run_dir, transport)
+    if code != 0:
+        return f"session: {status}", None
+    ran = "skipped"
+    if setup:
+        hits, _reason = _selector_hits(transport.fetch_source(sid), setup[0].get("selector"))
+        if hits and len(hits) == 1:
+            ran = "ran"
+            for item in setup:
+                reason = _replay_item(run_dir, transport, sid, item, clock)
+                if reason:
+                    return f"setup: {reason}", ran
+    for item in committed:
+        reason = _replay_item(run_dir, transport, sid, item, clock)
+        if reason:
+            return reason, ran
+    return None, ran
+
+
+def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
+    """AC-IB4.2, AC-IB4.4: once the open ask has a bound answer, open a new session (``noReset``), check the
+    screen, rebuild it when it moved, and append ``resume`` with ``matched``, ``rebuilt`` or ``blocked``.
+
+    Exit 0 resumed; ``PAUSED_EXIT`` still paused (no answer yet, or the screen could not be rebuilt);
+    2 refused (not paused, or the run ended).
+    """
+    run_dir = Path(run_dir)
+    clock = clock or _SystemClock()
+    state_path = run_dir / PAUSE_STATE
+    state, unreadable = _load_meta(state_path)
+    if unreadable or not state_path.is_file():
+        return _refused("not_paused")
+    opened = state.get("open") if isinstance(state.get("open"), dict) else {}
+    if opened.get("kind") != "ask":
+        return _refused("review_not_resumable")
+    answer, rc = _ask_state(run_dir, opened.get("id"))
+    if rc != 0:
+        print(json.dumps(answer))
+        return rc
+    if answer.get("status") == "pending":
+        print(json.dumps({"status": "paused", "reason": "answer_pending", "url": answer.get("url")}))
+        return PAUSED_EXIT
+    if answer.get("status") == "stopped":
+        print(json.dumps(answer))
+        return 2
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    anchor = _resume_anchor(run_dir, rows)
+    code, sid, status = prepare_session(run_dir, transport)
+    if code != 0:
+        print(json.dumps({"status": "paused", "reason": f"session: {status}"}))
+        return PAUSED_EXIT
+    page = transport.fetch_source(sid)
+    detail = None
+    setup = None
+    if anchor is None or query_count(page, anchor) == 1:
+        result = "matched"
+    else:
+        detail, setup = _rebuild(run_dir, rows, transport, clock, run_script)
+        session = _load_meta(run_dir / "author-session.json")[0] or {}
+        sid = session.get("session_id") or sid
+        if detail is None:
+            page = transport.fetch_source(sid)
+        result = "rebuilt" if detail is None and (anchor is None or query_count(page, anchor) == 1) else "blocked"
+    seq = sum(1 for row in rows if row.get("phase") == "resume") + 1
+    relative = f"sources/resume-{seq:04d}.xml"
+    (run_dir / "sources").mkdir(parents=True, exist_ok=True)
+    (run_dir / relative).write_text(page if isinstance(page, str) else "", encoding="utf-8")
+    now = clock.now()
+    paused_at = parse_helper_stamp(state.get("paused_at"))
+    paused_s = (now - paused_at).total_seconds() if paused_at is not None else None
+    record = {"phase": "resume", "result": result, "resumed_at": _stamp(now), "paused_s": paused_s,
+              "anchor": anchor, "page_source_path": relative, "setup": setup}
+    if detail:
+        record["detail"] = detail
+    _append_jsonl(run_dir / "author-steps.jsonl", record)
+    if result == "blocked":
+        state["resume_blocked"] = "screen_mismatch"
+        state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "paused", "resume": "blocked", "reason": "resume_blocked: screen_mismatch",
+                          "detail": detail}))
+        return PAUSED_EXIT
+    state_path.unlink()
+    print(json.dumps({"status": "resumed", "resume": result, "session_id": state.get("session_id"),
+                      "spend_usd": state.get("spend_usd"), "turns": state.get("turns"), "paused_s": paused_s}))
+    return 0
+
+
+def _distinguishing(run_dir: Path, observe: dict | None) -> list[dict]:
+    """An observe's rows that carry a name, label or value, read from its page source (AC-IB6.6)."""
+    if observe is None:
+        return []
+    xml, reason = _page_xml(run_dir, observe)
+    if reason:
+        return []
+    return [row for row in page_rows(xml) if any(row.get(key) for key in ("name", "label", "value"))]
+
+
+def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unproven: list[str]) -> list[dict]:
+    """AC-IB6.1 (``CQ-IB5``): every R1-R5 item that holds. An empty list means the run seals with no review."""
+    found: list[tuple[str, object, str, bool]] = []
+    if route["prose_unnumbered"]:
+        found.append(("R1", None, "the prose file has no numbered steps (prose_unnumbered)", False))
+    for text in route["deviations"].get("asked", []):
+        found.append(("R1", None, text, False))
+    spans = _step_spans(rows)
+    for step, span in zip(ir["steps"], spans):
+        index = step.get("step_index")
+        refs = step.get("prose_ref")
+        if step.get("helper_kind"):
+            # AC-IB6.4: the item names its helper kind, so the form offers "approved assist" only where it applies;
+            # IB56: and the trigger stamp checked, without which no assist can stamp.
+            extra = {"helper_kind": step["helper_kind"]}
+            if isinstance(step.get("assist_trigger"), dict):
+                extra["assist_trigger"] = step["assist_trigger"]
+            found.append(("R2", index, f"helper step ({step['helper_kind']})", True, extra))
+        elif not refs:
+            found.append(("R1", index, "a plan step no prose step names (added)", False))
+        if step.get("low_confidence") is True:
+            found.append(("R4", index, "the agent marked this step low_confidence", False))
+        deadline = step.get("deadline_s")
+        if isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and deadline > DEFAULT_DEADLINE_S:
+            found.append(("R4", index, f"arrival deadline {deadline} s is above {DEFAULT_DEADLINE_S} s (AC-IB1.5)", False))
+        chosen = _candidate_by_id(span["own"], span["act"].get("candidate_id"))
+        strongest = chosen.get("strongest_unique") if chosen else None
+        rung = span["act"].get("authored_rung")
+        if strongest in RUNG_RANK and rung in RUNG_RANK and RUNG_RANK[rung] < RUNG_RANK[strongest]:
+            found.append(("R4", index, f"authored on {rung}, weaker than the unique {strongest}", False))
+        for probe in span["probes"]:
+            found.append(("R2", index, f"probe act on {probe.get('candidate_id')} (step {probe.get('step_index')})", True))
+    for item in route["steps"]:
+        for reused in item.get("bindings_reused", []):
+            found.append(("R3", item["step_index"],
+                          f"binding for {reused['phrase']!r} reused from {reused['source_run']} ({reused['ask_id']})", False))
+    for ask, answer in _answered_asks(rows):
+        found.append(("R3", ask.get("step_index"), f"{ask['ask_id']} answered {answer.get('choice')}", False))
+    if unproven:
+        found.append(("R4", ir["steps"][-1].get("step_index"),
+                      f"terminal anchor unproven: {', '.join(unproven)} (AC-IB1.7)", False))
+    if ir.get("setup_covers"):
+        found.append(("R5", None, f"setup covers prose steps {ir['setup_covers']}", False))
+    intake, unreadable = _load_meta(run_dir / "intake.json")
+    try:
+        recorded = (run_dir / INTAKE_APPROVED_NAME).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        recorded = ""
+    if recorded == "":
+        found.append(("R5", None, "no approved intake sha256 was recorded at the Glance", False))
+    elif unreadable or approved_intake_sha256(intake) != recorded:
+        found.append(("R5", None, "intake.json was edited after the Glance approved it", False))
+    counts: dict[str, int] = {}
+    items = []
+    for trigger, index, summary, helper, *extra in sorted(found, key=lambda entry: entry[0]):
+        counts[trigger] = counts.get(trigger, 0) + 1
+        item = {"id": f"{trigger}-{counts[trigger]}", "trigger": trigger, "step_index": index,
+                "summary": summary, "helper": helper}
+        if extra:
+            item.update(extra[0])
+        items.append(item)
+    return items
+
+
+def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]) -> dict:
+    """AC-IB6.6: every authored step beside its prose step, with rows before and after, the anchor, and
+    each ask and answer. The form renders it; model text stays whole."""
+    prose = _prose_of(run_dir) or {}
+    answers = {ask["ask_id"]: answer for ask, answer in _answered_asks(rows)}
+    asks: dict = {}
+    for row in rows:
+        if row.get("phase") == "ask":
+            answer = answers.get(row.get("ask_id")) or {}
+            asks.setdefault(row.get("step_index"), []).append({
+                "ask_id": row.get("ask_id"), "proposal": row.get("proposal"), "reason": row.get("reason"),
+                "answer": {key: answer[key] for key in ("choice", "picked_row", "free_text") if key in answer} or None,
+            })
+    named = set()
+    steps = []
+    for step, span in zip(ir["steps"], _step_spans(rows)):
+        refs = [str(ref) for ref in step.get("prose_ref") or []] if isinstance(step.get("prose_ref"), list) else []
+        named.update(refs)
+        steps.append({
+            "step_index": step.get("step_index"),
+            "prose": [{"ref": ref, "text": prose.get(ref, "")} for ref in refs],
+            "authored": step,
+            "arrival_query": step.get("arrival_query"),
+            "rows_before": _distinguishing(run_dir, span["own"]),
+            "rows_after": _distinguishing(run_dir, span["after"][-1] if span["after"] else None),
+            "asks": asks.get(step.get("step_index"), []),
+        })
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    return {
+        "run_id": intake.get("run_id") or run_dir.name,
+        "items": items,
+        "steps": steps,
+        "prose_unnamed": [{"ref": key, "text": text} for key, text in prose.items() if key not in named],
+    }
+
+
+def _open_review(run_dir: Path, start) -> tuple[str | None, str | None]:
+    from author_forms import start_form
+
+    state, reason = (start or start_form)(run_dir, "review")
+    return (state or {}).get("url"), reason
+
+
+def review_open(run_dir, *, start=None) -> int:
+    """Serve the review form again for a run awaiting review (for example after a restart)."""
+    run_dir = Path(run_dir)
+    meta, unreadable = _load_meta(run_dir / "author-meta.json")
+    if unreadable or meta.get("status") != "awaiting_review":
+        return _refused("not_awaiting_review")
+    url, reason = _open_review(run_dir, start)
+    if reason:
+        return _refused(reason)
+    print(json.dumps({"status": "awaiting_review", "url": url}))
+    return 0
+
+
+def _ir_has_assist(run_dir: Path) -> bool:
+    ir = _load_meta(run_dir / "author-ir.json")[0] or {}
+    steps = ir.get("steps") if isinstance(ir.get("steps"), list) else []
+    return any(isinstance(step, dict) and step.get("kind") == "assist" for step in steps)
+
+
+def _restamp(run_dir: Path) -> str | None:
+    """Run ``author_stamp.stamp`` again, with the intake's login profile, now that a bound approval keeps a
+    helper step as an assist. Returns its refusal reason, or None. On a refusal stamp writes nothing."""
+    import contextlib
+    import io
+
+    from author_stamp import stamp
+
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = stamp(run_dir, profile=target.get("login_profile") or None)
+    if code == 0:
+        return None
+    lines = buf.getvalue().strip().splitlines()
+    try:
+        return json.loads(lines[-1]).get("reason") or "stamp"
+    except (IndexError, json.JSONDecodeError, AttributeError):
+        return "stamp"
+
+
+def review_status(run_dir, *, ledger=None, clock=None) -> int:
+    """AC-IB6.2-AC-IB6.4: apply a bound review decision. The model never sees or makes it (AC-IB6.7).
+
+    No decision yet is ``pending`` (exit 0, never a failure). A decision that fails AC-IB6.2 or AC-IB6.3 is
+    rejected and set aside; the run stays ``awaiting_review``. Approve seals with the review; reject and
+    "prevent in setup" end ``attempted_and_failed``.
+    """
+    from author_forms import bound_answer, form_paths, review_answer_reason, set_aside
+
+    run_dir = Path(run_dir)
+    meta_path = run_dir / "author-meta.json"
+    meta, unreadable = _load_meta(meta_path)
+    if unreadable or meta.get("status") != "awaiting_review":
+        return _refused("not_awaiting_review")
+    paths = form_paths(run_dir, "review")
+    request, request_unreadable = _load_meta(paths["request"])
+    if request_unreadable or not request:
+        return _refused("review_request_unreadable")
+    answer, reason = bound_answer(paths)
+    if reason:
+        set_aside(paths)
+        return _refused(reason, status="awaiting_review")
+    if answer is None:
+        print(json.dumps({"status": "pending", "url": meta.get("review_url")}))
+        return 0
+    field = review_answer_reason(request, answer)
+    if field:
+        set_aside(paths)
+        return _refused(field, status="awaiting_review")
+    decision = answer["decision"]
+    if decision == "approve" and (ledger is None or str(ledger) == ""):
+        return _refused("ledger_missing", status="awaiting_review")
+    if decision == "approve" and (ASSIST_DECISION in (answer.get("decisions") or {}).values() or _ir_has_assist(run_dir)):
+        # AC-IB6.4, AC-IB9.1: stamp the approved assists before the seal, so what replays is what was reviewed.
+        # An IR that already holds an assist is stamped again too: an earlier stamp may have read an answer
+        # this one replaced.
+        reason = _restamp(run_dir)
+        if reason:
+            set_aside(paths)
+            return _refused(reason, status="awaiting_review")
+        meta, unreadable = _load_meta(meta_path)
+        if unreadable:
+            return _refused("meta_unreadable", status="awaiting_review")
+    clock = clock or _SystemClock()
+    record = {"phase": "review_decision", "decision": decision, "reviewer": answer.get("reviewer"),
+              "decided_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
+    if decision == "approve":
+        review = {key: answer.get(key) for key in ("reviewer", "token_sha256", "decisions", "justification")}
+        review.update(decided_at=answer.get("answered_at"), items=request.get("items"))
+        sealed_at = _stamp(clock.now())
+        sealed, reason = seal_manifest(run_dir, review, sealed_at=sealed_at)
+        if reason:
+            return _refused(reason, status="awaiting_review")
+        line, reason = ledger_append(Path(ledger), sealed)
+        if reason:
+            (run_dir / SEAL_MANIFEST).unlink(missing_ok=True)
+            return _refused(reason, status="awaiting_review")
+        _append_jsonl(run_dir / "author-steps.jsonl", record)
+        meta.update(status="authored", review=review, seal={
+            "manifest_sha256": line["manifest_sha256"], "sealed_at": line["sealed_at"],
+            "ledger_prev_sha256": line["prev_sha256"],
+            "review": {"reviewer": review["reviewer"], "token_sha256": review["token_sha256"]},
+        })
+        meta["steps_sha256"] = hashlib.sha256((run_dir / "author-steps.jsonl").read_bytes()).hexdigest()
+        meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "authored", "review": "approved", "manifest_sha256": line["manifest_sha256"]}))
+        return 0
+    _append_jsonl(run_dir / "author-steps.jsonl", record)
+    reason = (f"review_rejected: {answer['reason']}" if decision == "reject"
+              else f"review_returned: prevent_in_setup: {answer['note']}")
+    _write_failed(run_dir, reason)
+    print(json.dumps({"status": "attempted_and_failed", "failure_reason": reason}))
     return 0
 
 
@@ -1235,14 +2452,73 @@ def main(argv: list[str] | None = None) -> int:
     act.add_argument("--end-state-block-query", default=None)
     act.add_argument("--write-claim", action="store_true")
     act.add_argument("--server-check", default=None)
+    act.add_argument("--probe", action="store_true", help="evidence for an ask; never a plan step (AC-IB5.4)")
     done = sub.add_parser("finalize")
     done.add_argument("--run-dir", required=True)
     done.add_argument("--agent", default=None)
     done.add_argument("--model", default=None)
+    done.add_argument("--ledger", default=None, help="the provenance ledger: {{subjects_root}}/ledger/authored.jsonl")
+    opened = sub.add_parser("ask-open")
+    opened.add_argument("--run-dir", required=True)
+    opened.add_argument("--step-index", type=int, required=True)
+    opened.add_argument("--proposal", required=True, help="a JSON file in the run folder")
+    opened.add_argument("--tool-use-id", default=None, help="arm C: deferred_tool_use.id")
+    opened.add_argument("--tool-name", default=None, help="arm C: deferred_tool_use.name")
+    for parser_ in (opened,):
+        parser_.add_argument("--arm", choices=("A", "B", "C"), default=None)
+        parser_.add_argument("--session-id", default=None)
+        parser_.add_argument("--spend-usd", type=float, default=None)
+        parser_.add_argument("--turns", type=int, default=None)
+    paused = sub.add_parser("pause")
+    paused.add_argument("--run-dir", required=True)
+    paused.add_argument("--open-kind", choices=("ask", "review"), required=True)
+    paused.add_argument("--open-id", default=None)
+    paused.add_argument("--arm", choices=("A", "B", "C"), default=None)
+    paused.add_argument("--session-id", default=None)
+    paused.add_argument("--spend-usd", type=float, default=None)
+    paused.add_argument("--turns", type=int, default=None)
+    resumed = sub.add_parser("resume")
+    resumed.add_argument("--run-dir", required=True)
+    waited = sub.add_parser("ask-wait")
+    waited.add_argument("--run-dir", required=True)
+    waited.add_argument("--ask-id", required=True)
+    waited.add_argument("--slice-s", type=float, default=50.0)
+    status = sub.add_parser("ask-status")
+    status.add_argument("--run-dir", required=True)
+    keyed = status.add_mutually_exclusive_group(required=True)
+    keyed.add_argument("--ask-id")
+    keyed.add_argument("--input", choices=("-",), help="read the raw tool input on stdin (arm C)")
+    reviewed = sub.add_parser("review-open")
+    reviewed.add_argument("--run-dir", required=True)
+    decided = sub.add_parser("review-status")
+    decided.add_argument("--run-dir", required=True)
+    decided.add_argument("--ledger", default=None, help="the provenance ledger: {{subjects_root}}/ledger/authored.jsonl")
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
         return selftest()
+    if args.cmd == "ask-open":
+        return ask_open(args.run_dir, args.step_index, args.proposal, transport=AppiumTransport(args.run_dir),
+                        arm=args.arm, session_id=args.session_id, spend_usd=args.spend_usd, turns=args.turns,
+                        tool_use_id=args.tool_use_id, tool_name=args.tool_name)
+    if args.cmd == "review-open":
+        return review_open(args.run_dir)
+    if args.cmd == "review-status":
+        return review_status(args.run_dir, ledger=args.ledger)
+    if args.cmd == "pause":
+        state = pause(args.run_dir, open_kind=args.open_kind, open_id=args.open_id, arm=args.arm,
+                      session_id=args.session_id, spend_usd=args.spend_usd, turns=args.turns,
+                      transport=AppiumTransport(args.run_dir))
+        print(json.dumps(state))
+        return 0
+    if args.cmd == "resume":
+        return resume(args.run_dir, transport=AppiumTransport(args.run_dir))
+    if args.cmd == "ask-wait":
+        return ask_wait(args.run_dir, args.ask_id, args.slice_s)
+    if args.cmd == "ask-status":
+        if args.input == "-":
+            return ask_status_input(args.run_dir, sys.stdin.read())
+        return ask_status(args.run_dir, args.ask_id)
     if args.cmd == "observe":
         return run_observe(
             args.run_dir,
@@ -1271,10 +2547,11 @@ def main(argv: list[str] | None = None) -> int:
             end_state_block_query=args.end_state_block_query,
             write_claim=args.write_claim,
             server_check=args.server_check,
+            probe=args.probe,
             transport=AppiumTransport(args.run_dir),
         )
     if args.cmd == "finalize":
-        return finalize(args.run_dir, agent=args.agent, model=args.model)
+        return finalize(args.run_dir, agent=args.agent, model=args.model, ledger=args.ledger)
     return 2
 
 
@@ -2140,6 +3417,32 @@ def _write_lines(path: Path, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
 
 
+_VISIBLE_SAVE_ROW = (
+    '<XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save"'
+    ' x="16" y="540" width="80" height="36" visible="true"/>'
+)
+
+
+def _screen_with(row: str) -> str:
+    """The fixture screen with its visible Save button swapped for `row`: a screen after a tap."""
+    _expect(STUDIO_FIXTURE_XML.count(_VISIBLE_SAVE_ROW) == 1, "the fixture's visible Save row moved")
+    return STUDIO_FIXTURE_XML.replace(_VISIBLE_SAVE_ROW, row)
+
+
+def _after_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="publishedNotice" label="Published"'
+        ' x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
+def _mid_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" name="uploadSpinner"'
+        ' label="In progress" x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
 def _status_of(run_dir: Path):
     path = run_dir / "author-meta.json"
     if not path.is_file():
@@ -2171,11 +3474,13 @@ def _selftest_finalize() -> None:
         "authored_rung": "id",
         "candidate_id": create["candidate_id"],
     }
+    after_observe = dict(observe, step_index=2, candidates=candidate_table(_after_tap_xml())["candidates"])
+    mid_observe = dict(observe, step_index=2, candidates=candidate_table(_mid_tap_xml())["candidates"])
 
     clean_script = (
         "import replay_runtime as rt\n"
         "SETUP_STEPS = []\n"
-        "STEPS = [{'step_index': 1}]\n"
+        "STEPS = [{'prose_ref': [1], 'step_index': 1}]\n"
         "\n"
         "def replay():\n"
         "    return rt.outcome_of([], {})\n"
@@ -2188,7 +3493,7 @@ def _selftest_finalize() -> None:
             (run_dir / "flow.py").write_text(script, encoding="utf-8")
 
     def install_stamp(run_dir: Path, script_text: str, n_steps: int = 1) -> None:
-        ir = {"setup_steps": [], "steps": [{"step_index": index} for index in range(1, n_steps + 1)]}
+        ir = {"setup_steps": [], "steps": [{"step_index": index, "prose_ref": [1]} for index in range(1, n_steps + 1)]}
         ir_bytes = (json.dumps(ir, sort_keys=True) + "\n").encode("utf-8")
         script_bytes = script_text.encode("utf-8")
         (run_dir / "author-ir.json").write_bytes(ir_bytes)
@@ -2209,6 +3514,11 @@ def _selftest_finalize() -> None:
             }
         )
         meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        # AC-IB7.3: what seal_manifest reads. Synthetic prose and intake, no credentials file.
+        (run_dir / "prose.md").write_text("1. Tap Create.\n", encoding="utf-8")
+        intake = {"run_id": run_dir.name, "test_source": {"kind": "prose", "path": str(run_dir / "prose.md")}}
+        (run_dir / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        (run_dir / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
 
     real_connect = sqlite3.connect
 
@@ -2219,6 +3529,7 @@ def _selftest_finalize() -> None:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            ledger = root / "subjects" / "ledger" / "authored.jsonl"
             happy = root / "happy"
             planted(happy, [observe, act])
             clock = _Clock()
@@ -2242,6 +3553,7 @@ def _selftest_finalize() -> None:
             install_stamp(stamped, clean_script, 1)
             rc = finalize(
                 stamped,
+                ledger=ledger,
                 clock=clock,
                 started_at="1999-01-01T00:00:00+00:00",
                 finished_at="1999-01-01T01:00:00+00:00",
@@ -2327,7 +3639,7 @@ def _selftest_finalize() -> None:
             no_server = root / "no-server"
             planted(
                 no_server,
-                [observe, dict(act, completion_claim=True, finished_query="floatingCreateButton", in_progress_query="dualSave", write_claim=True)],
+                [observe, dict(act, completion_claim=True, finished_query="publishedNotice", in_progress_query="dualSave", write_claim=True), after_observe],
             )
             install_stamp(no_server, clean_script, 1)
             _expect(finalize(no_server) == 2, "write_claim without server_check must exit 2")
@@ -2338,14 +3650,14 @@ def _selftest_finalize() -> None:
                 [observe, dict(
                     act,
                     completion_claim=True,
-                    finished_query="floatingCreateButton",
+                    finished_query="publishedNotice",
                     in_progress_query="dualSave",
                     write_claim=True,
                     server_check="not_checked",
-                )],
+                ), after_observe],
             )
             install_stamp(honest, clean_script, 1)
-            rc = finalize(honest)
+            rc = finalize(honest, ledger=ledger)
             honest_meta = json.loads((honest / "author-meta.json").read_text(encoding="utf-8"))
             _expect(
                 rc == 0 and honest_meta.get("server_check") == "not_checked",
@@ -2358,16 +3670,1010 @@ def _selftest_finalize() -> None:
                 [observe, dict(
                     act,
                     completion_claim=True,
-                    finished_query="floatingCreateButton",
+                    finished_query="publishedNotice",
                     in_progress_query="dualSave",
                     write_claim=True,
                     server_check="password=hunter2",
-                )],
+                ), after_observe],
             )
             install_stamp(secret_claim, clean_script, 1)
             _expect(finalize(secret_claim) == 2, "a secret-like server descriptor must exit 2")
+
+            # AC-OA6.1 as amended 2026-12-08 (CQ-AA16): the screens around the step's tap.
+            claim = dict(act, completion_claim=True, finished_query="publishedNotice", in_progress_query="dualSave")
+            second = dict(act, step_index=2)
+            screen_cases = {
+                "finished on the after-tap observe": ([observe, claim, after_observe], 1, 0),
+                "no after-tap observe": ([observe, claim], 1, 2),
+                "finished already on the step's own observe": (
+                    [observe, dict(claim, finished_query="floatingCreateButton"), after_observe], 1, 2),
+                "in-progress still on the after-tap observe": (
+                    [observe, dict(claim, in_progress_query="floatingCreateButton"), after_observe], 1, 2),
+                "in-progress from an observe between the tap and the after-tap observe": (
+                    [observe, dict(claim, in_progress_query="uploadSpinner"), mid_observe, after_observe], 1, 0),
+                "an observe after the next committed act is not the after-tap observe": (
+                    [observe, claim, dict(observe, step_index=2), second, dict(after_observe, step_index=3)], 2, 2),
+                "the observe before the next committed act is the after-tap observe": (
+                    [observe, claim, after_observe, second, dict(observe, step_index=3)], 2, 0),
+            }
+            failures = []
+            for number, (label, (records, n_steps, want)) in enumerate(screen_cases.items()):
+                run = root / f"screen-case-{number}"
+                planted(run, records)
+                steps_script = clean_script.replace(
+                    "STEPS = [{'prose_ref': [1], 'step_index': 1}]",
+                    "STEPS = " + repr([{"prose_ref": [1], "step_index": index} for index in range(1, n_steps + 1)]),
+                )
+                install_stamp(run, steps_script, n_steps)
+                rc = finalize(run, ledger=ledger)
+                authored = _status_of(run) == "authored"
+                if rc != want or authored != (want == 0):
+                    failures.append(f"{label}: want rc {want}, got rc {rc} status {_status_of(run)!r}")
+            _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
     finally:
         sqlite3.connect = real_connect
+
+
+# Synthetic, AA60-shaped screens shared with the stamp's must-fail fixtures.
+_AA60_SIGN_IN = AA60_SIGN_IN_XML
+_AA60_SITE = AA60_SITE_XML
+
+def _observed(run_dir: Path, step_index: int, xml: str, name: str) -> dict:
+    """An observe row with its candidates inline and its page source on disk, as run_observe writes it."""
+    (run_dir / "sources").mkdir(parents=True, exist_ok=True)
+    (run_dir / "sources" / name).write_text(xml, encoding="utf-8")
+    return {
+        "phase": "observe",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:00+00:00",
+        "duration_s": 1.0,
+        "candidates": candidate_table(xml)["candidates"],
+        "page_source_path": f"sources/{name}",
+    }
+
+
+def _committed(step_index: int = 1, **extra) -> dict:
+    row = {
+        "phase": "act",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:01+00:00",
+        "duration_s": 1.0,
+        "committed": True,
+        "authored_rung": "id",
+        "candidate_id": "c0",
+    }
+    row.update(extra)
+    return row
+
+
+def _sealable(run_dir: Path, records: list[dict], ir_steps: list[dict], prose: str = "1. Tap Create.\n",
+              *, setup_covers: list | None = None, tree: str | None = "a" * 64, approved: bool = True) -> None:
+    """A stamped run folder that lint accepts: jsonl, IR, script, meta, intake and prose. All synthetic."""
+    import hashlib
+
+    _write_lines(run_dir / "author-steps.jsonl", records)
+    (run_dir / "prose.md").write_text(prose, encoding="utf-8")
+    intake = {
+        "run_id": run_dir.name,
+        "test_source": {"kind": "prose", "path": str(run_dir / "prose.md")},
+        "target": {"build": {"tree_sha256": tree}},
+        "credentials": {"env_path": str(run_dir / "missing.env"), "keys_present": []},
+    }
+    (run_dir / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+    if approved:
+        (run_dir / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+    document = {"setup_steps": [], "steps": ir_steps}
+    if setup_covers is not None:
+        document["setup_covers"] = setup_covers
+    ir_bytes = (json.dumps(document, sort_keys=True) + "\n").encode("utf-8")
+    script = (
+        "import replay_runtime as rt\nSETUP_STEPS = []\nSTEPS = " + repr(ir_steps)
+        + "\n\ndef replay():\n    return rt.outcome_of([], {})\n"
+    ).encode("utf-8")
+    (run_dir / "author-ir.json").write_bytes(ir_bytes)
+    (run_dir / "flow.py").write_bytes(script)
+    meta = {
+        "status": "draft",
+        "script_path": "flow.py",
+        "script_stamped_by": "author_stamp",
+        "script_sha256": hashlib.sha256(script).hexdigest(),
+        "ir_sha256": hashlib.sha256(ir_bytes).hexdigest(),
+    }
+    (run_dir / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+
+
+def _finalize_out(run_dir: Path, **kwargs) -> tuple[int, dict]:
+    import contextlib
+    import io
+
+    kwargs.setdefault("start", _FakeForms())
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = finalize(run_dir, **kwargs)
+    text = buf.getvalue().strip()
+    return rc, (json.loads(text) if text else {})
+
+
+def _selftest_finalize_arrival_seal() -> None:
+    """AC-IB1.1, AC-IB1.2, AC-IB1.7, AC-IB7.3: finalize checks arrival, flags an unproven anchor, and seals."""
+    import hashlib
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "subjects" / "ledger" / "authored.jsonl"
+
+        finished_only = root / "finished-only"
+        finished_only.mkdir()
+        _sealable(finished_only, [
+            _observed(finished_only, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(completion_claim=True, finished_query="publishedNotice"),
+            _observed(finished_only, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1, "prose_ref": [1]}])
+        rc, out = _finalize_out(finished_only, ledger=ledger)
+        _expect(rc == 0 and _status_of(finished_only) == "authored",
+                f"AC-IB1.2: a completion claim with only a finished query must finalize, rc={rc} out={out!r}")
+
+        bare = root / "departed-bare"
+        bare.mkdir()
+        _sealable(bare, [
+            _observed(bare, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(bare, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1, "prose_ref": [1]}])
+        lines_before = ledger.read_bytes()
+        rc, out = _finalize_out(bare, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "arrival_missing" and _status_of(bare) != "authored"
+                and not (bare / "seal-manifest.json").exists() and ledger.read_bytes() == lines_before,
+                f"AC-IB1.1: a departed act with no anchor must refuse arrival_missing and seal nothing, rc={rc} out={out!r}")
+
+        own = root / "departed-own"
+        own.mkdir()
+        _sealable(own, [
+            _observed(own, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(own, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "floatingCreateButton", "prose_ref": [1]}])
+        rc, out = _finalize_out(own, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "arrival_query" and _status_of(own) != "authored",
+                f"AC-IB1.2: an anchor also on the own observe must refuse arrival_query, rc={rc} out={out!r}")
+
+        aa60 = root / "aa60-shaped"
+        aa60.mkdir()
+        _sealable(aa60, [
+            _observed(aa60, 1, _AA60_SIGN_IN, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(aa60, 2, _AA60_SITE, "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "site-title-button", "prose_ref": [1, 2]}],
+            prose="1. Sign in.\n2. Land on the signed-in screen.\n")
+        rc, out = _finalize_out(aa60, ledger=ledger)
+        meta = json.loads((aa60 / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == PAUSED_EXIT and meta.get("status") == "awaiting_review" and meta.get("terminal_anchor_unproven") is True
+                and [item["trigger"] for item in out.get("items", [])] == ["R4"] and not (aa60 / "seal-manifest.json").exists(),
+                f"AC-IB1.7: an anchor whose text the prose never names records terminal_anchor_unproven and raises R4, "
+                f"rc={rc} out={out!r} meta={meta!r}")
+
+        named = root / "anchor-in-prose"
+        named.mkdir()
+        _sealable(named, [
+            _observed(named, 1, _AA60_SIGN_IN, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(named, 2, _AA60_SITE, "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "site-title-button", "prose_ref": [1, 2]}],
+            prose="1. Sign in.\n2. See the  ldatm localhost test site title.\n")
+        rc, out = _finalize_out(named, ledger=ledger)
+        meta = json.loads((named / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("terminal_anchor_unproven") is False,
+                f"AC-IB1.7: an anchor the prose names must not be flagged, rc={rc} out={out!r} meta={meta!r}")
+
+        raw = ledger.read_bytes().split(b"\n")
+        first, second = (json.loads(line) for line in raw[:2])
+        manifest_sha = hashlib.sha256((named / "seal-manifest.json").read_bytes()).hexdigest()
+        _expect(len(raw) == 3 and raw[2] == b""
+                and first["run_id"] == "finished-only" and first["prev_sha256"] == "0" * 64
+                and second["run_id"] == "anchor-in-prose" and second["manifest_sha256"] == manifest_sha
+                and second["prev_sha256"] == hashlib.sha256(raw[0]).hexdigest(),
+                f"AC-IB7.3: each authored finalize writes a manifest and one chained ledger line, got {raw!r}")
+        seal = json.loads((named / "seal-manifest.json").read_text(encoding="utf-8"))
+        _expect(seal.get("review") == "none" and seal.get("run_id") == "anchor-in-prose",
+                f"AC-IB6.5: a run with no trigger seals with review none, got {seal!r}")
+
+        missing = root / "no-ledger"
+        missing.mkdir()
+        _sealable(missing, [
+            _observed(missing, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(),
+        ], [{"step_index": 1, "prose_ref": [1]}])
+        rc, out = _finalize_out(missing)
+        _expect(rc == 2 and out.get("reason") == "ledger_missing" and _status_of(missing) != "authored",
+                f"AC-IB7.3: finalize without --ledger must not author an unsealed test, rc={rc} out={out!r}")
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["finalize", "--run-dir", str(missing)])
+            rc_ledger = main(["finalize", "--run-dir", str(missing), "--ledger", str(ledger)])
+        _expect(rc == 2 and '"ledger_missing"' in buf.getvalue() and rc_ledger == 0 and _status_of(missing) == "authored",
+                f"AC-IB7.3: the finalize CLI takes --ledger, rc={rc} rc_ledger={rc_ledger} out={buf.getvalue()!r}")
+
+        broken = root / "broken-chain"
+        broken.mkdir()
+        _sealable(broken, [
+            _observed(broken, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(),
+        ], [{"step_index": 1, "prose_ref": [1]}])
+        chain = ledger.read_bytes()
+        ledger.write_bytes(chain.replace(b'"run_id":"finished-only"', b'"run_id":"finished-0nly"', 1))
+        edited = ledger.read_bytes()
+        rc, out = _finalize_out(broken, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "ledger_chain_broken" and _status_of(broken) != "authored"
+                and not (broken / "seal-manifest.json").exists() and ledger.read_bytes() == edited,
+                f"AC-IB7.2: a broken chain must refuse, write no line and leave status unchanged, rc={rc} out={out!r}")
+
+
+
+def _alert_xml(label: str, buttons: tuple[str, ...]) -> str:
+    """A synthetic screen with one visible alert over the Studio screen."""
+    inner = "".join(
+        f'<XCUIElementTypeButton type="XCUIElementTypeButton" name="{name}" label="{name}" enabled="true"'
+        f' visible="true" x="{40 + 120 * index}" y="420" width="110" height="44"/>'
+        for index, name in enumerate(buttons)
+    )
+    alert = (
+        f'<XCUIElementTypeAlert type="XCUIElementTypeAlert" name="{label}" label="{label}" enabled="true"'
+        f' visible="true" x="20" y="300" width="350" height="200">{inner}</XCUIElementTypeAlert>'
+    )
+    return STUDIO_FIXTURE_XML.replace("</XCUIElementTypeWindow>", alert + "</XCUIElementTypeWindow>", 1)
+
+
+def _asked(ask_id: str, step_index: int, choice: str, prose_step="E", phrase="My Site", rows=("site-title-button",)) -> list[dict]:
+    return [
+        {"phase": "ask", "ask_id": ask_id, "step_index": step_index, "trigger": "T1", "prose_step": prose_step,
+         "phrase": phrase, "proposal": "The site title row is the My Site screen.", "reason": "No row says My Site.",
+         "rows": list(rows), "observe_path": "sources/observe-0002.xml", "token_sha256": "b" * 64},
+        {"phase": "ask_answer", "ask_id": ask_id, "choice": choice, "answered_at": "2026-12-09T12:00:00+00:00"},
+    ]
+
+
+_SEED8_PROSE = "## Steps\n1. Sign in.\n\n## Expected Outcome\n- The app shows the My Site screen for the site.\n"
+_AA60_STEP = {"step_index": 1, "arrival_query": "site-title-button", "prose_ref": [1, "E"],
+              "prose_targets": [{"phrase": "My Site", "on": "after"}]}
+_AA60_BINDING = {"phrase": "My Site", "rows": ["site-title-button"], "ask_id": "ask-0001", "token_sha256": "b" * 64,
+                 "answered_at": "2026-12-09T12:00:00+00:00", "tree_sha256": "a" * 64, "source": "ask"}
+
+
+def _aa60_records(run: Path, extra: list[dict] = ()) -> list[dict]:
+    return [_observed(run, 1, _AA60_SIGN_IN, "observe-0001.xml"), _committed(settle_outcome="departed"),
+            _observed(run, 2, _AA60_SITE, "observe-0002.xml"), *extra]
+
+
+def _route_of(run: Path, ledger=None) -> dict:
+    rows = [json.loads(line) for line in (run / "author-steps.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+    return route_steps(run, rows, ir, ledger=ledger)
+
+
+def _selftest_route() -> None:
+    """AC-IB2.1, AC-IB3.7, AC-IB5.1-AC-IB5.4, AC-IB0.4: routing by C1-C3, deviations, probes, binding reuse."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "subjects" / "ledger" / "authored.jsonl"
+
+        bare = root / "aa60-no-ask"
+        bare.mkdir()
+        _sealable(bare, _aa60_records(bare), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        rc, out = _finalize_out(bare, ledger=ledger)
+        failing = [(item.get("step_index"), item.get("condition")) for item in out.get("failing", [])]
+        _expect(rc == 2 and out.get("reason") == "uncertain_step" and failing == [(1, "C2")]
+                and _status_of(bare) != "authored" and not (bare / "seal-manifest.json").exists(),
+                f"AC-IB2.1: an AA60-shaped run with no ask must refuse uncertain_step on step 1 C2, rc={rc} out={out!r}")
+
+        asked = root / "aa60-asked"
+        asked.mkdir()
+        _sealable(asked, _aa60_records(asked, _asked("ask-0001", 1, "A")),
+                  [dict(_AA60_STEP, binding_ref="ask-0001", binding=dict(_AA60_BINDING))], prose=_SEED8_PROSE)
+        route = _route_of(asked, ledger)
+        _expect(route["uncertain"] == [] and route["deviations"]["skipped"] == [] and route["deviations"]["backwards"] == [],
+                f"AC-IB2.1: the same run with an answered A ask and its binding passes routing, route={route!r}")
+        unbound = root / "aa60-asked-d"
+        unbound.mkdir()
+        _sealable(unbound, _aa60_records(unbound, _asked("ask-0001", 1, "D")),
+                  [dict(_AA60_STEP, binding_ref="ask-0001", binding=dict(_AA60_BINDING))], prose=_SEED8_PROSE)
+        _expect([item["condition"] for item in _route_of(unbound, ledger)["uncertain"]] == ["C2"],
+                "AC-IB3.5: a D answer binds nothing, so the binding does not cover C2")
+
+        alert = root / "unnamed-alert"
+        alert.mkdir()
+        _sealable(alert, [_observed(alert, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                          _observed(alert, 2, _alert_xml("Rate this app", ("Rate", "Later")), "observe-0002.xml")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        route = _route_of(alert, ledger)
+        _expect([(item["step_index"], item["condition"]) for item in route["uncertain"]] == [(1, "C3")],
+                f"AC-IB2.1 C3: an unnamed visible alert fails C3, route={route!r}")
+        rc, out = _finalize_out(alert, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "uncertain_step", f"C3 refuses at finalize, rc={rc} out={out!r}")
+
+        def dismissed(run: Path, buttons: tuple[str, ...], extra: list[dict] = ()) -> None:
+            run.mkdir()
+            screen = _alert_xml("Tip", buttons)
+            ok = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == buttons[0])
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            _observed(run, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok),
+                            _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"), *extra],
+                      [{"step_index": 1, "prose_ref": [1]}, {"step_index": 2, "prose_ref": [], "helper_kind": "dismiss"}])
+
+        dismissed(root / "dismiss-one", ("OK",))
+        route = _route_of(root / "dismiss-one", ledger)
+        _expect(route["uncertain"] == [],
+                f"AC-IB5.2: a recorded dismiss of a single-action alert names it and needs no ask, route={route!r}")
+        dismissed(root / "dismiss-two", ("Allow", "Don't Allow"))
+        route = _route_of(root / "dismiss-two", ledger)
+        _expect([(item["step_index"], item["condition"]) for item in route["uncertain"]] == [(2, "C3")],
+                f"AC-IB5.1: acting on a state-changing alert without an ask fails C3, route={route!r}")
+        dismissed(root / "dismiss-two-asked", ("Allow", "Don't Allow"),
+                  _asked("ask-0002", 2, "A", prose_step=1, phrase=None, rows=("c6",)))
+        _expect(_route_of(root / "dismiss-two-asked", ledger)["uncertain"] == [],
+                "AC-IB5.1: an answered T2 ask with the helper's step_index resolves C3")
+
+        probed = root / "probe"
+        probed.mkdir()
+        probe_rows = [_observed(probed, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                      _observed(probed, 2, _after_tap_xml(), "observe-0002.xml"),
+                      _committed(2, probe=True, authored_rung="text"),
+                      _observed(probed, 3, STUDIO_FIXTURE_XML, "observe-0003.xml")]
+        _sealable(probed, probe_rows, [{"step_index": 1, "prose_ref": [1]}])
+        route = _route_of(probed, ledger)
+        _expect([(item["step_index"], item["condition"]) for item in route["uncertain"]] == [(1, "C3")],
+                f"AC-IB5.4: a probe act in a step's span is a helper step, so C3 fails without an ask, route={route!r}")
+
+        skipped = root / "skipped"
+        skipped.mkdir()
+        _sealable(skipped, [_observed(skipped, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                  [{"step_index": 1, "prose_ref": [1]}], prose="1. Tap Create.\n2. Tap Publish.\n")
+        rc, out = _finalize_out(skipped, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "unasked_deviation" and out.get("skipped") == ["2"]
+                and _status_of(skipped) != "authored",
+                f"AC-IB5.3: a skipped prose step without an ask refuses unasked_deviation, rc={rc} out={out!r}")
+        covered = root / "skipped-asked"
+        covered.mkdir()
+        _sealable(covered, [_observed(covered, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            *_asked("ask-0003", 1, "A", prose_step=2, phrase=None, rows=("c0",))],
+                  [{"step_index": 1, "prose_ref": [1]}], prose="1. Tap Create.\n2. Tap Publish.\n")
+        _expect(_route_of(covered, ledger)["deviations"]["skipped"] == [],
+                "AC-IB5.3: an answered ask on the skipped prose step covers it")
+        setup = root / "setup-covers"
+        setup.mkdir()
+        _sealable(setup, [_observed(setup, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                  [{"step_index": 1, "prose_ref": [2]}], prose="1. Sign in.\n2. Tap Create.\n", setup_covers=[1])
+        _expect(_route_of(setup, ledger)["deviations"] == {"skipped": [], "backwards": [], "asked": []},
+                "AC-IB5.3: a prose step that setup_covers names is not skipped")
+        backwards = root / "backwards"
+        backwards.mkdir()
+        _sealable(backwards, [_observed(backwards, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                              _observed(backwards, 2, STUDIO_FIXTURE_XML, "observe-0002.xml"), _committed(2)],
+                  [{"step_index": 1, "prose_ref": [2]}, {"step_index": 2, "prose_ref": [1]}],
+                  prose="1. Tap Create.\n2. Tap Publish.\n")
+        rc, out = _finalize_out(backwards, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "unasked_deviation" and out.get("backwards") == [2],
+                f"AC-IB5.3: a prose_ref that goes backwards refuses unasked_deviation, rc={rc} out={out!r}")
+        unnumbered = root / "unnumbered"
+        unnumbered.mkdir()
+        _sealable(unnumbered, [_observed(unnumbered, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                  [{"step_index": 1, "prose_ref": []}], prose="- Add a verse block\n- Type some text\n")
+        route = _route_of(unnumbered, ledger)
+        _expect(route["prose_unnumbered"] is True and route["deviations"]["skipped"] == [] and route["deviations"]["backwards"] == [],
+                f"prose numbering: a file with no ordered list is prose_unnumbered, route={route!r}")
+
+        # CQ-IB4: a binding sealed on another run of the same build covers C2; another build's never does.
+        source = root / "sealed-source"
+        source.mkdir()
+        _sealable(source, _aa60_records(source, _asked("ask-0001", 1, "A")),
+                  [dict(_AA60_STEP, binding_ref="ask-0001", binding=dict(_AA60_BINDING))], prose=_SEED8_PROSE)
+        (source / "replay_runtime.py").write_bytes((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes())
+        sealed, reason = seal_manifest(source, "none")
+        _expect(reason is None and ledger_append(ledger, sealed)[1] is None, f"seal the source run, reason={reason!r}")
+        for label, tree, wanted in (("other-build", "c" * 64, ["C2"]), ("same-build", "a" * 64, [])):
+            run = root / f"reuse-{label}"
+            run.mkdir()
+            _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE, tree=tree)
+            route = _route_of(run, ledger)
+            _expect([item["condition"] for item in route["uncertain"]] == wanted,
+                    f"AC-IB3.7: reuse from a {label} binding, route={route!r}")
+        reused = _route_of(root / "reuse-same-build", ledger)["steps"][0]["bindings_reused"]
+        _expect(reused == [{"phrase": "My Site", "rows": ["site-title-button"], "source": "reused",
+                            "source_run": "sealed-source", "ask_id": "ask-0001", "tree_sha256": "a" * 64}],
+                f"AC-IB3.7: a reuse records its source run and ask id, got {reused!r}")
+        (source / "author-ir.json").write_text("{}\n", encoding="utf-8")
+        _expect([item["condition"] for item in _route_of(root / "reuse-same-build", ledger)["uncertain"]] == ["C2"],
+                "AC-IB3.7: a source run whose seal no longer verifies is never reused")
+
+
+
+def _out_of(fn, *args, **kwargs) -> tuple[int, dict]:
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fn(*args, **kwargs)
+    text = buf.getvalue().strip().splitlines()
+    return rc, (json.loads(text[-1]) if text else {})
+
+
+class _FakeForms:
+    """Stands in for author_forms.start_form: records each start, serves nothing."""
+
+    def __init__(self) -> None:
+        self.started: list[tuple] = []
+
+    def __call__(self, run_dir, form, ask_id=None):
+        self.started.append((form, ask_id))
+        return {"url": "http://127.0.0.1:9/", "port": 9, "pid": 0}, None
+
+
+class _SliceClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _proposal(run: Path, name: str, **fields) -> Path:
+    body = {"trigger": "T1", "prose_step": "E", "phrase": "My Site",
+            "proposal": "The site title row shows the My Site screen.",
+            "reason": "No row says My Site; the signed-in screen shows the site title.",
+            "rows": ["site-title-button"], "observe_path": "sources/observe-0002.xml"}
+    body.update(fields)
+    path = run / name
+    path.write_text(json.dumps({key: value for key, value in body.items() if value is not None}) + "\n", encoding="utf-8")
+    return path
+
+
+def _selftest_ask() -> None:
+    """AC-IB3.1, AC-IB3.3, AC-IB3.5, AC-IB3.6, AC-IB4.1, AC-IB4.7: open an ask, wait in slices, read its answer."""
+    from author_forms import form_paths, write_answer
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "ask-run"
+        run.mkdir()
+        _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        forms = _FakeForms()
+        for label, fields in (("no reason", {"reason": " "}), ("no proposal", {"proposal": None}),
+                              ("a row not on the observe", {"rows": ["Not On Screen"]}),
+                              ("an observe the run never recorded", {"observe_path": "sources/other.xml"}),
+                              ("an unknown trigger", {"trigger": "T9"}), ("an unknown prose step", {"prose_step": "7"})):
+            rc, out = _out_of(ask_open, run, 1, _proposal(run, "bad.json", **fields), start=forms)
+            _expect(rc == 2 and out.get("reason") == "ask_shape" and forms.started == []
+                    and not (run / "asks").exists() and all(row.get("phase") != "ask" for row in _read_jsonl(run / "author-steps.jsonl")),
+                    f"AC-IB3.1: a proposal with {label} refuses ask_shape and serves nothing, rc={rc} out={out!r}")
+
+        rc, out = _out_of(ask_open, run, 1, _proposal(run, "proposal.json"), start=forms)
+        paths = form_paths(run, "ask", "ask-0001")
+        asks = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "ask"]
+        token = paths["token"].read_text(encoding="utf-8").strip() if paths["token"].is_file() else ""
+        _expect(rc == 0 and out.get("ask_id") == "ask-0001" and out.get("status") == "pending" and forms.started == [("ask", "ask-0001")]
+                and len(asks) == 1 and asks[0]["token_sha256"] == hashlib.sha256(token.encode("utf-8")).hexdigest()
+                and asks[0]["rows"] == ["site-title-button"] and asks[0]["trigger"] == "T1" and asks[0]["step_index"] == 1
+                and asks[0]["prose_step"] == "E" and asks[0]["observe_path"] == "sources/observe-0002.xml"
+                and isinstance(asks[0].get("proposal_sha256"), str),
+                f"AC-IB3.5: an ask appends its record with the token's sha256 and starts the form, rc={rc} out={out!r} asks={asks!r}")
+        request = json.loads(paths["request"].read_text(encoding="utf-8"))
+        _expect("My Site screen for the site" in request.get("prose_text", ""), "the form shows the prose step's text")
+        state = json.loads((run / "pause-state.json").read_text(encoding="utf-8")) if (run / "pause-state.json").exists() else {}
+        _expect(state.get("open") == {"kind": "ask", "id": "ask-0001"}
+                and [row.get("phase") for row in _read_jsonl(run / "author-steps.jsonl")][-2:] == ["ask", "pause"],
+                f"plan §5: ask-open pauses the run after it appends the ask, state={state!r}")
+
+        clock = _SliceClock()
+        rc, out = _out_of(ask_wait, run, "ask-0001", 50, sleep=clock.sleep, monotonic=clock.monotonic)
+        _expect(rc == 0 and out.get("status") == "pending" and 50 <= clock.now <= 51,
+                f"AC-IB4.7: ask-wait with no answer returns pending, exit 0, within its slice, rc={rc} out={out!r} t={clock.now}")
+        started = time.monotonic()
+        rc, out = _out_of(ask_wait, run, "ask-0001", 0.2)
+        _expect(rc == 0 and out.get("status") == "pending" and time.monotonic() - started < 2,
+                f"AC-IB4.7: a real slice returns on time, rc={rc} out={out!r}")
+        for bad in (0, -1, 61):
+            rc, out = _out_of(ask_wait, run, "ask-0001", bad)
+            _expect(rc == 2 and out.get("reason") == "slice_s", f"a slice of {bad} s is refused, rc={rc} out={out!r}")
+
+        _expect(write_answer(paths, token, {"ask_id": "ask-0001", "choice": "A"}) is None, "bind an A answer")
+        rc, out = _out_of(ask_wait, run, "ask-0001", 50, sleep=clock.sleep, monotonic=clock.monotonic)
+        answers = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "ask_answer"]
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("choice") == "A" and len(answers) == 1
+                and answers[0]["ask_id"] == "ask-0001" and answers[0]["choice"] == "A" and answers[0].get("answered_at"),
+                f"AC-IB3.6: a bound A answer is returned and an ask_answer line appended, rc={rc} out={out!r}")
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "answered"
+                and sum(row.get("phase") == "ask_answer" for row in _read_jsonl(run / "author-steps.jsonl")) == 1,
+                "ask-status reads the same answer and appends no second line")
+
+        rc, out = _out_of(ask_open, run, 1, _proposal(run, "second.json", trigger="T4"), start=forms)
+        second = form_paths(run, "ask", "ask-0002")
+        _expect(rc == 0 and out.get("ask_id") == "ask-0002", f"a second ask gets the next id, out={out!r}")
+        write_answer(second, second["token"].read_text(encoding="utf-8").strip(), {"ask_id": "ask-0002", "choice": "C"})
+        rc, out = _out_of(ask_status, run, "ask-0002")
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and out.get("status") == "stopped" and meta.get("status") == "attempted_and_failed"
+                and meta.get("failure_reason") == "ask_stopped: 1" and not (run / "seal-manifest.json").exists(),
+                f"AC-IB3.3: a C answer ends attempted_and_failed with ask_stopped, rc={rc} out={out!r} meta={meta!r}")
+
+        rc, out = _out_of(ask_open, run, 1, _proposal(run, "third.json"), start=forms)
+        third = form_paths(run, "ask", "ask-0003")
+        third["answer"].write_text(json.dumps({"choice": "A", "token_sha256": "0" * 64}) + "\n", encoding="utf-8")
+        rc, out = _out_of(ask_status, run, "ask-0003")
+        _expect(rc == 2 and out.get("reason") == "answer_unbound", f"AC-IB3.4: an unbound answer is rejected, out={out!r}")
+        rc, out = _out_of(ask_status, run, "ask-0009")
+        _expect(rc == 2 and out.get("reason") == "ask_unknown", f"an ask the run never opened, out={out!r}")
+
+    here = Path(__file__).resolve().parent
+    for name in ("author_observe_act.py", "author_forms.py"):
+        source = (here / name).read_text(encoding="utf-8")
+        _expect(("ask_" + "unanswered") not in source and ("review_" + "unanswered") not in source,
+                f"AC-IB4.1: no code path in {name} writes an unanswered failure")
+
+
+
+class _FakeDevice(_FakeSession):
+    """A fake session client over named screens. A tap on a node moves to the screen ``moves`` names; a new
+    session lands on ``launch`` when one is set (the app relaunched), else stays where it was."""
+
+    def __init__(self, screens: dict[str, str], at: str, moves: dict, launch: str | None = None) -> None:
+        super().__init__(screens[at])
+        self.screens, self.at, self.moves, self.launch = screens, at, moves, launch
+        self.taps: list[str] = []
+
+    def boot(self, caps: dict, script: str) -> str:
+        if self.launch is not None:
+            self.at = self.launch
+        return super().boot(caps, script)
+
+    def fetch_source(self, session_id: str) -> str:
+        self.source = self.screens[self.at]
+        return super().fetch_source(session_id)
+
+    def perform(self, kind: str, bounds: dict, text=None, locator=None) -> None:
+        row = next(row for row in candidate_table(self.screens[self.at])["candidates"] if row["bounds"] == bounds)
+        self.taps.append(row.get("node_id") or row.get("text"))
+        self.at = self.moves.get((self.at, row.get("node_id")), self.at)
+
+
+class _TickClock(_Clock):
+    """Each monotonic read moves one second, so a wait that never settles reaches its deadline."""
+
+    def monotonic(self) -> float:
+        self.mono += 1.0
+        return self.mono
+
+
+_POSTS_XML = AA60_SITE_XML.replace("site-title-button", "posts-back-button").replace("LDATm Localhost Test Site", "My Site")
+_SCREENS = {"sign-in": AA60_SIGN_IN_XML, "site": AA60_SITE_XML, "posts": _POSTS_XML}
+_MOVES = {("sign-in", "continueButton"): "site", ("site", "Blog Details Table"): "posts"}
+
+
+def _paused_run(root: Path, name: str) -> Path:
+    """An AA60-shaped run paused on an answered ask: one departed tap, one probe, an anchored plan."""
+    run = root / "runs" / name
+    run.mkdir(parents=True)
+    _write_intake(run)
+    intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+    (run / "prose.md").write_text(_SEED8_PROSE, encoding="utf-8")
+    intake.update(run_id=name, test_source={"kind": "prose", "path": str(run / "prose.md")})
+    intake["target"]["build"] = {"tree_sha256": "a" * 64}
+    (run / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+    _write_lines(run / "author-steps.jsonl", [
+        _observed(run, 1, AA60_SIGN_IN_XML, "observe-0001.xml"),
+        _committed(candidate_id="c2", settle_outcome="departed", min_polls=2, deadline_s=15),
+        _observed(run, 2, AA60_SITE_XML, "observe-0002.xml"),
+        _committed(2, candidate_id="c2", probe=True),
+        _observed(run, 3, _POSTS_XML, "observe-0003.xml"),
+        *_asked("ask-0001", 1, "A"),
+    ])
+    (run / "author-plan.json").write_text(json.dumps({"steps": [dict(_AA60_STEP, candidate_id="c2", authored_rung="id")]}),
+                                          encoding="utf-8")
+    (run / "author-session.json").write_text(json.dumps({"session_id": "live-1", "appium_url": "http://127.0.0.1:4723"}),
+                                             encoding="utf-8")
+    return run
+
+
+def _selftest_ask_input() -> None:
+    """Arm C, permission policy row "one normalising function": ``ask-status --input`` keys an ask by the
+    sha256 of the tool input's ``canonical_json``, so the gate and the handler carry no normaliser."""
+    from author_forms import form_paths, write_answer
+    from replay_runtime import canonical_json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "ask-input"
+        run.mkdir()
+        _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        forms = _FakeForms()
+        source = _proposal(run, "asks-deferred.json")
+        tool_input = dict(json.loads(source.read_text(encoding="utf-8")), step_index=1)
+        # The runner writes deferred_tool_use.input as the proposal file, byte for byte.
+        source.write_text(json.dumps(tool_input) + "\n", encoding="utf-8")
+        reordered = json.dumps(dict(reversed(list(tool_input.items()))))
+        altered = json.dumps(dict(tool_input, proposal=tool_input["proposal"] + " Also the header."))
+
+        rc, out = _out_of(ask_status_input, run, reordered)
+        _expect(rc == 0 and out.get("status") == "unasked", f"a well-formed input with no ask is unasked, rc={rc} out={out!r}")
+        for label, raw, field in (("an unknown trigger", json.dumps(dict(tool_input, trigger="T9")), "trigger"),
+                                  ("a row not on the observe", json.dumps(dict(tool_input, rows=["Nope"])), "rows"),
+                                  ("step_index 0", json.dumps(dict(tool_input, step_index=0)), "step_index")):
+            rc, out = _out_of(ask_status_input, run, raw)
+            _expect(rc == 2 and out.get("reason") == "ask_shape" and out.get("field") == field,
+                    f"AC-IB3.1: {label} refuses ask_shape before any ask opens, rc={rc} out={out!r}")
+        rc, out = _out_of(ask_status_input, run, "not json")
+        _expect(rc == 2 and out.get("reason") == "input_unreadable", f"input that is not a JSON object, out={out!r}")
+
+        rc, out = _out_of(ask_open, run, 1, source, start=forms, arm="C", session_id="sess-1", spend_usd=1.5, turns=4,
+                          tool_use_id="toolu_01", tool_name="mcp__ldatm__ask")
+        ask = next(row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "ask")
+        state = json.loads((run / "pause-state.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and ask.get("input_sha256") == hashlib.sha256(canonical_json(tool_input)).hexdigest()
+                and state.get("deferred_tool_use") == {"id": "toolu_01", "name": "mcp__ldatm__ask", "input": tool_input}
+                and state.get("session_id") == "sess-1" and state.get("arm") == "C",
+                f"IB31: ask-open records the input's sha256, and pause-state.json keeps deferred_tool_use, "
+                f"rc={rc} ask={ask!r} state={state!r}")
+        rc, out = _out_of(ask_status_input, run, reordered)
+        _expect(rc == 0 and out.get("status") == "pending" and out.get("ask_id") == "ask-0001",
+                f"the same input in another key order finds the ask, pending, rc={rc} out={out!r}")
+        paths = form_paths(run, "ask", "ask-0001")
+        write_answer(paths, paths["token"].read_text(encoding="utf-8").strip(), {"ask_id": "ask-0001", "choice": "A"})
+        rc, out = _out_of(ask_status_input, run, reordered)
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("choice") == "A" and out.get("ask_id") == "ask-0001",
+                f"a bound answer for this exact input is answered, rc={rc} out={out!r}")
+        rc, out = _out_of(ask_status_input, run, altered)
+        _expect(rc == 0 and out.get("status") == "unasked",
+                f"an answer for a near-miss input is not an answer, rc={rc} out={out!r}")
+
+
+def _selftest_pause_resume() -> None:
+    """AC-IB4.2-AC-IB4.5, AC-IB5.4: pause closes the session, resume checks the screen and rebuilds it."""
+    from author_forms import form_paths, form_token, write_answer
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "subjects"
+        (root / "toolchains" / "appium" / "wda-derived").mkdir(parents=True)
+
+        def answered(run: Path) -> None:
+            paths = form_paths(run, "ask", "ask-0001")
+            write_answer(paths, form_token(paths["token"]), {"ask_id": "ask-0001", "choice": "A"})
+
+        run = _paused_run(root, "matched")
+        device = _FakeDevice(_SCREENS, "posts", _MOVES)
+        device.alive.add("live-1")
+        clock = _TickClock()
+        clock.wall = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+        state = pause(run, open_kind="ask", open_id="ask-0001", arm="A", spend_usd=1.25, turns=7,
+                      transport=device, clock=clock)
+        saved = json.loads((run / "pause-state.json").read_text(encoding="utf-8"))
+        pauses = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "pause"]
+        _expect(device.quits == ["live-1"] and not (run / "author-session.json").exists() and saved == state
+                and saved["open"] == {"kind": "ask", "id": "ask-0001"} and saved["arm"] == "A" and saved["committed_steps"] == 1
+                and saved["spend_usd"] == 1.25 and saved["turns"] == 7 and saved["paused_at"] and len(pauses) == 1,
+                f"AC-IB4.3: pause sends one session delete, writes the state file and a pause record, state={saved!r}")
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        _expect(rc == PAUSED_EXIT and out.get("reason") == "answer_pending" and len(device.boots) == 0,
+                f"AC-IB4.1: no bound answer keeps the run paused and boots nothing, rc={rc} out={out!r}")
+
+        answered(run)
+        device.at = "site"
+        clock.wall = datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        resumed = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "resume"]
+        _expect(rc == 0 and out.get("resume") == "matched" and len(device.boots) == 1 and device.boots[0]["no_reset"] is True
+                and resumed and resumed[-1]["result"] == "matched" and resumed[-1]["paused_s"] == 1800.0
+                and not (run / "pause-state.json").exists() and device.taps == [] and out.get("spend_usd") == 1.25,
+                f"AC-IB4.4: resume on the matching screen records matched, rc={rc} out={out!r} rows={resumed!r}")
+
+        run = _paused_run(root, "rebuilt")
+        device = _FakeDevice(_SCREENS, "posts", _MOVES, launch="sign-in")
+        device.alive.add("live-1")
+        pause(run, open_kind="ask", open_id="ask-0001", arm="A", transport=device, clock=clock)
+        answered(run)
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        resumed = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "resume"]
+        _expect(rc == 0 and out.get("resume") == "rebuilt" and device.taps == ["continueButton"] and device.at == "site"
+                and resumed[-1]["result"] == "rebuilt",
+                f"AC-IB4.2, AC-IB5.4: a moved screen replays the committed non-probe steps and records rebuilt, "
+                f"rc={rc} out={out!r} taps={device.taps!r}")
+
+        run = _paused_run(root, "blocked")
+        device = _FakeDevice(_SCREENS, "posts", {}, launch="sign-in")
+        device.alive.add("live-1")
+        pause(run, open_kind="ask", open_id="ask-0001", arm="A", transport=device, clock=clock)
+        answered(run)
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        state = json.loads((run / "pause-state.json").read_text(encoding="utf-8")) if (run / "pause-state.json").exists() else {}
+        resumed = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "resume"]
+        _expect(rc == PAUSED_EXIT and out.get("reason") == "resume_blocked: screen_mismatch" and resumed[-1]["result"] == "blocked"
+                and state.get("resume_blocked") == "screen_mismatch",
+                f"AC-IB4.2: a rebuilt screen that still differs records blocked and stays paused, rc={rc} out={out!r}")
+
+        run = _paused_run(root, "reset-changed")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        script = root / "reset-state.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        intake["target"]["reset_script"] = str(script)
+        intake["provision"]["reset_script_sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+        (run / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+        ran: list[str] = []
+        device = _FakeDevice(_SCREENS, "posts", _MOVES, launch="sign-in")
+        device.alive.add("live-1")
+        pause(run, open_kind="ask", open_id="ask-0001", arm="A", transport=device, clock=clock)
+        answered(run)
+        rc, out = _out_of(resume, run, transport=device, clock=clock, run_script=lambda path: ran.append(path) or True)
+        _expect(rc == 0 and out.get("resume") == "rebuilt" and ran == [str(script)],
+                f"AC-IB4.2: rebuild runs the intake's pinned reset script, rc={rc} out={out!r} ran={ran!r}")
+        script.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        pause(run, open_kind="ask", open_id="ask-0001", arm="A", transport=device, clock=clock)
+        device.at = "posts"
+        ran.clear()
+        rc, out = _out_of(resume, run, transport=device, clock=clock, run_script=lambda path: ran.append(path) or True)
+        _expect(rc == PAUSED_EXIT and ran == [], f"a reset script that changed since the Glance never runs, rc={rc} out={out!r}")
+
+        # AC-IB4.5: paused time is excluded from the stage cap and the step clock.
+        paused = root / "runs" / "clock"
+        paused.mkdir()
+        start = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+        _write_lines(paused / "author-steps.jsonl", [
+            {"phase": "observe", "step_index": 1, "started_at": _stamp(start), "duration_s": 1.0},
+            {"phase": "pause", "paused_at": _stamp(start + timedelta(minutes=1))},
+            {"phase": "resume", "result": "matched", "resumed_at": _stamp(start + timedelta(minutes=66)), "paused_s": 3900.0},
+        ])
+        _expect(enforce_breaker(paused, 1, start + timedelta(minutes=70)) is None,
+                "AC-IB4.5: 65 paused minutes do not count toward the 60-minute stage cap")
+        _expect(enforce_breaker(paused, 1, start + timedelta(minutes=130)) == 3,
+                "the stage cap still fires on 64 unpaused minutes")
+        ongoing = root / "runs" / "clock-ongoing"
+        ongoing.mkdir()
+        _write_lines(ongoing / "author-steps.jsonl", [
+            {"phase": "observe", "step_index": 1, "started_at": _stamp(start), "duration_s": 1.0},
+            {"phase": "pause", "paused_at": _stamp(start + timedelta(minutes=1))},
+        ])
+        _expect(enforce_breaker(ongoing, 1, start + timedelta(hours=20)) is None,
+                "AC-IB4.1: a run paused overnight is not stopped by the clock")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "ledger" / "authored.jsonl"
+        timed = root / "timed"
+        timed.mkdir()
+        _sealable(timed, [_observed(timed, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                          {"phase": "pause", "paused_at": "2026-12-03T12:00:02+00:00"},
+                          {"phase": "resume", "result": "matched", "resumed_at": "2026-12-03T12:30:02+00:00",
+                           "paused_s": 1800.0}],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        rc, out = _finalize_out(timed, ledger=ledger)
+        meta = json.loads((timed / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("paused_s") == 1800.0 and meta.get("duration_s") == 2.0,
+                f"AC-IB4.5: finalize records paused_s and keeps it out of duration_s, rc={rc} out={out!r} meta={meta!r}")
+        buf_rc, buf_out = _out_of(main, ["pause", "--run-dir", str(timed), "--open-kind", "ask", "--open-id", "ask-0001",
+                                         "--arm", "B"])
+        _expect(buf_rc == 0 and buf_out.get("arm") == "B" and (timed / "pause-state.json").is_file(),
+                f"the pause CLI writes the state, rc={buf_rc} out={buf_out!r}")
+        buf_rc, buf_out = _out_of(main, ["resume", "--run-dir", str(root / "nowhere")])
+        _expect(buf_rc == 2 and buf_out.get("reason") == "not_paused", f"the resume CLI, rc={buf_rc} out={buf_out!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        _write_lines(run / "author-steps.jsonl", [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml")])
+        row = next(row for row in candidate_table(STUDIO_FIXTURE_XML)["candidates"] if row.get("strongest_unique") == "id")
+        rc = run_act(run, 1, candidate_id=row["candidate_id"], authored_rung="id", gesture="tap",
+                     fetch=lambda: STUDIO_FIXTURE_XML, clock=_TickClock(), probe=True)
+        act = [line for line in _read_jsonl(run / "author-steps.jsonl") if line.get("phase") == "act"][-1]
+        _expect(rc == 0 and act.get("probe") is True and act.get("committed") is True,
+                f"AC-IB5.4: act --probe records probe true, rc={rc} act={act!r}")
+
+
+
+def _triggers_of(out: dict) -> list[str]:
+    return sorted({item["trigger"] for item in out.get("items", [])})
+
+
+def _selftest_review_gate() -> None:
+    """AC-IB6.1-AC-IB6.5, AC-IB6.7, AC-IB1.5, AC-IB1.7: R1-R5 hold a run for review; a bound decision ends it."""
+    from author_forms import form_paths, form_token, write_answer
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "ledger" / "authored.jsonl"
+
+        def simple(name: str, step: dict | None = None, prose: str = "1. Tap Create.\n", **kwargs) -> Path:
+            run = root / name
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                      [dict({"step_index": 1, "prose_ref": [1]}, **(step or {}))], prose=prose, **kwargs)
+            return run
+
+        forms = _FakeForms()
+        clean = simple("no-trigger")
+        rc, out = _finalize_out(clean, ledger=ledger, start=forms)
+        seal = json.loads((clean / "seal-manifest.json").read_text(encoding="utf-8")) if rc == 0 else {}
+        _expect(rc == 0 and _status_of(clean) == "authored" and seal.get("review") == "none" and forms.started == [],
+                f"AC-IB6.5: a run with no trigger seals with review none and serves no form, rc={rc} out={out!r}")
+
+        held: dict[str, Path] = {}
+
+        def awaits(label: str, run: Path, wanted: list[str]) -> None:
+            forms = _FakeForms()
+            rc, out = _finalize_out(run, ledger=ledger, start=forms)
+            request = json.loads((run / "review-request.json").read_text(encoding="utf-8")) if (run / "review-request.json").exists() else {}
+            _expect(rc == PAUSED_EXIT and _status_of(run) == "awaiting_review" and _triggers_of(out) == wanted
+                    and not (run / "seal-manifest.json").exists() and forms.started == [("review", None)]
+                    and len(request.get("steps", [])) == len(json.loads((run / "author-ir.json").read_text())["steps"])
+                    and [item["id"] for item in request.get("items", [])] == [item["id"] for item in out["items"]],
+                    f"AC-IB6.1: {label} alone sets awaiting_review, serves the form and seals nothing, rc={rc} out={out!r}")
+            held[label] = run
+
+        awaits("R1 prose_unnumbered", simple("r1", {"prose_ref": []}, prose="- Add a verse block\n"), ["R1"])
+        dismiss = root / "r2"
+        dismiss.mkdir()
+        screen = _alert_xml("Tip", ("OK",))
+        ok = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == "OK")
+        _sealable(dismiss, [_observed(dismiss, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            _observed(dismiss, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok),
+                            _observed(dismiss, 3, STUDIO_FIXTURE_XML, "observe-0003.xml")],
+                  [{"step_index": 1, "prose_ref": [1]}, {"step_index": 2, "prose_ref": [], "helper_kind": "dismiss"}])
+        awaits("R2 helper step", dismiss, ["R2"])
+        asked = root / "r3"
+        asked.mkdir()
+        _sealable(asked, _aa60_records(asked, _asked("ask-0001", 1, "A")),
+                  [dict(_AA60_STEP, binding_ref="ask-0001", binding=dict(_AA60_BINDING))], prose=_SEED8_PROSE)
+        awaits("R3 answered ask", asked, ["R3"])
+        awaits("R4 low_confidence", simple("r4", {"low_confidence": True}), ["R4"])
+        awaits("R4 deadline above 15", simple("r4-deadline", {"deadline_s": 30}), ["R4"])
+        awaits("R5 setup_covers", simple("r5", {"prose_ref": [2]}, prose="1. Sign in.\n2. Tap Create.\n",
+                                        setup_covers=[1]), ["R5"])
+        edited = simple("r5-edited")
+        intake = json.loads((edited / "intake.json").read_text(encoding="utf-8"))
+        intake["test_source"]["title"] = "edited after the Glance"
+        (edited / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        awaits("R5 intake edited", edited, ["R5"])
+        awaits("R5 intake never approved", simple("r5-unrecorded", approved=False), ["R5"])
+        rc, out = _finalize_out(held["R4 low_confidence"], ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "awaiting_review",
+                f"AC-IB10.1: finalize again on a run awaiting review refuses, never works around it, out={out!r}")
+
+        def decide(run: Path, decision: dict) -> tuple[int, dict]:
+            paths = form_paths(run, "review")
+            paths["answer"].unlink(missing_ok=True)
+            _expect(write_answer(paths, form_token(paths["token"]), decision) is None, "bind a decision")
+            return _out_of(review_status, run, ledger=ledger)
+
+        run = held["R2 helper step"]
+        rc, out = _out_of(review_status, run, ledger=ledger)
+        _expect(rc == 0 and out.get("status") == "pending" and _status_of(run) == "awaiting_review",
+                f"AC-IB4.1: no decision yet is pending, never a failure, rc={rc} out={out!r}")
+        items = {item["id"]: "keep" for item in json.loads((run / "review-request.json").read_text())["items"]}
+        rc, out = decide(run, {"decision": "approve", "reviewer": "owner", "decisions": items, "justification": " "})
+        _expect(rc == 2 and out.get("reason") == "justification" and _status_of(run) == "awaiting_review"
+                and not (run / "seal-manifest.json").exists(),
+                f"AC-IB6.3: an approval without a justification is rejected and the run stays awaiting_review, out={out!r}")
+        rc, out = decide(run, {"decision": "approve", "reviewer": "owner", "decisions": items,
+                               "justification": "The tip alert is harmless and dismissing it is the intended path."})
+        token = form_paths(run, "review")["token"].read_text(encoding="utf-8").strip()
+        seal = json.loads((run / "seal-manifest.json").read_text(encoding="utf-8")) if (run / "seal-manifest.json").exists() else {}
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        review = seal.get("review") if isinstance(seal.get("review"), dict) else {}
+        _expect(rc == 0 and _status_of(run) == "authored" and review.get("token_sha256") == hashlib.sha256(token.encode()).hexdigest()
+                and review.get("reviewer") == "owner" and review.get("decisions") == items and meta.get("review", {}).get("reviewer") == "owner"
+                and meta["seal"]["manifest_sha256"] == hashlib.sha256((run / "seal-manifest.json").read_bytes()).hexdigest()
+                and json.loads(ledger.read_bytes().splitlines()[-1])["run_id"] == "r2",
+                f"AC-IB6.4: an approval seals with the token's sha256 and writes the review, rc={rc} out={out!r} seal={seal!r}")
+
+        run = held["R4 low_confidence"]
+        rc, out = decide(run, {"decision": "reject", "reason": ""})
+        _expect(rc == 2 and out.get("reason") == "reason" and _status_of(run) == "awaiting_review",
+                f"AC-IB6.2: a rejection with an empty reason is rejected, out={out!r}")
+        rc, out = decide(run, {"decision": "reject", "reason": "the step guessed its target"})
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("status") == "attempted_and_failed"
+                and meta.get("failure_reason") == "review_rejected: the step guessed its target"
+                and not (run / "seal-manifest.json").exists(),
+                f"AC-IB6.2: a rejection ends attempted_and_failed with its reason, out={out!r} meta={meta!r}")
+        run = held["R4 deadline above 15"]
+        rc, out = decide(run, {"decision": "prevent_in_setup", "note": "warm the cache in setup"})
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("failure_reason") == "review_returned: prevent_in_setup: warm the cache in setup",
+                f"AC-IB6.2: prevent in setup ends the run for a new Glance, out={out!r} meta={meta!r}")
+        rc, out = _out_of(review_status, clean, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "not_awaiting_review", f"no review to apply on a sealed run, out={out!r}")
+
+
+def _selftest_review_assist() -> None:
+    """AC-IB6.4, AC-IB9.1: a helper step the reviewer keeps as an approved assist is stamped as one before
+    the seal, so what replays is what was reviewed; a kept assist outside its limits seals nothing."""
+    import contextlib
+    import io
+
+    from author_forms import form_paths, form_token, write_answer
+    from author_stamp import stamp
+
+    screen = _alert_xml("Tip", ("OK",))
+    ok = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == "OK")
+    create = next(row["candidate_id"] for row in page_rows(STUDIO_FIXTURE_XML) if row["name"] == "floatingCreateButton")
+
+    def held(run: Path, trigger: dict | None) -> list[dict]:
+        run.mkdir()
+        act = {"gesture": "tap", "min_polls": 2, "deadline_s": 15}
+        records = [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(1, candidate_id=create, **act),
+                   _observed(run, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok, **act),
+                   _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"), _committed(3, candidate_id=create, **act)]
+        helper = {"step_index": 2, "candidate_id": ok, "authored_rung": "id", "prose_ref": [], "helper_kind": "dismiss"}
+        if trigger is not None:
+            helper["assist_trigger"] = trigger
+        steps = [{"step_index": 1, "candidate_id": create, "authored_rung": "id", "prose_ref": [1]}, helper,
+                 {"step_index": 3, "candidate_id": create, "authored_rung": "id", "prose_ref": [2]}]
+        _sealable(run, records, [], prose="1. Tap Create.\n2. Tap Create again.\n")
+        (run / "author-plan.json").write_text(json.dumps({"steps": steps}) + "\n", encoding="utf-8")
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        meta["steps_sha256"] = hashlib.sha256((run / "author-steps.jsonl").read_bytes()).hexdigest()
+        (run / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _expect(stamp(run) == 0, f"the review-assist fixture {run.name} must stamp")
+        rc, out = _finalize_out(run, ledger=ledger)
+        _expect(rc == PAUSED_EXIT and [item["trigger"] for item in out.get("items", [])] == ["R2"],
+                f"the dismiss helper step holds {run.name} for review, rc={rc} out={out!r}")
+        return out["items"]
+
+    def approve(run: Path, items: list[dict]) -> tuple[int, dict]:
+        paths = form_paths(run, "review")
+        answer = {"decision": "approve", "reviewer": "owner", "decisions": {item["id"]: "approved_assist" for item in items},
+                  "justification": "The tip alert is the app's own and harmless; replay may dismiss it."}
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the approval")
+        return _out_of(review_status, run, ledger=ledger)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "ledger" / "authored.jsonl"
+        run = root / "kept-as-assist"
+        items = held(run, {"type": "XCUIElementTypeAlert", "label": "Tip"})
+        _expect(items[0].get("helper_kind") == "dismiss",
+                f"AC-IB6.4: the helper step's review item names its helper kind, items={items!r}")
+        _expect(items[0].get("assist_trigger") == {"type": "XCUIElementTypeAlert", "label": "Tip"},
+                f"IB56: the helper step's review item carries the trigger stamp checked, items={items!r}")
+        rc, out = approve(run, items)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        seal = json.loads((run / "seal-manifest.json").read_text(encoding="utf-8")) if (run / "seal-manifest.json").exists() else {}
+        _expect(rc == 0 and _status_of(run) == "authored" and [step.get("kind") for step in ir["steps"]] == [None, "assist", None]
+                and ir["steps"][1].get("before_step") == 3 and verify_seal(run, ledger).get("seal") == "sealed"
+                and (seal.get("review") or {}).get("decisions") == {items[0]["id"]: "approved_assist"},
+                f"AC-IB9.1: an approved assist is stamped before the seal and the seal verifies, rc={rc} out={out!r} "
+                f"ir={ir['steps']!r}")
+
+        run = root / "kept-after-an-assist-stamp"
+        items = held(run, {"type": "XCUIElementTypeAlert", "label": "Tip"})
+        paths = form_paths(run, "review")
+        answer = {"decision": "approve", "reviewer": "owner", "decisions": {items[0]["id"]: "approved_assist"},
+                  "justification": "first answer"}
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the first approval")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _expect(stamp(run) == 0, "a stamp while the first approval is bound")
+        paths["answer"].unlink()
+        answer = dict(answer, decisions={items[0]["id"]: "keep"}, justification="Keep the dismissal as a regular step.")
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the second approval")
+        rc, out = _out_of(review_status, run, ledger=ledger)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and [step.get("kind") for step in ir["steps"]] == [None, None, None]
+                and verify_seal(run, ledger).get("seal") == "sealed",
+                f"AC-IB9.1: an approval that keeps the step seals no assist left by an earlier stamp, rc={rc} out={out!r} "
+                f"ir={ir['steps']!r}")
+
+        run = root / "no-trigger"
+        items = held(run, None)
+        before = (run / "author-ir.json").read_bytes()
+        rc, out = approve(run, items)
+        # IB56: with no trigger the form never offers "approved assist", so an answer that sets it is rejected
+        # as a bad decision before any stamp runs (it was refused later, at the stamp, as assist_limits).
+        _expect("assist_trigger" not in items[0] and rc == 2 and out.get("reason") == "decisions"
+                and _status_of(run) == "awaiting_review"
+                and not (run / "seal-manifest.json").exists() and (run / "author-ir.json").read_bytes() == before
+                and not form_paths(run, "review")["answer"].exists(),
+                f"AC-IB9.2: a kept assist with no exact trigger seals nothing and the decision is set aside, out={out!r}")
 
 
 def _selftest_measure() -> None:
@@ -2989,6 +5295,13 @@ def selftest() -> int:
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
+    _selftest_finalize_arrival_seal()
+    _selftest_route()
+    _selftest_ask()
+    _selftest_ask_input()
+    _selftest_pause_resume()
+    _selftest_review_gate()
+    _selftest_review_assist()
     _selftest_measure()
     _selftest_type_transport()
     _selftest_text_flag()

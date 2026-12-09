@@ -5,16 +5,20 @@ import path from "node:path";
 import { argvPrefix } from "./binding.js";
 import { writePlan, type PlanIntake, RUNGS } from "./plan-schema.js";
 
-/** `signal` is the run's abort signal: aborting it kills a helper that is still running. */
+/**
+ * `signal` is the run's abort signal: aborting it kills a helper that is still running. `input` is written to
+ * the helper's stdin; it carries a tool input that must reach the helper byte for byte, never on argv.
+ */
 export type ExecFileFn = (
   file: string,
   args: readonly string[],
-  options: { shell: false; signal?: AbortSignal },
+  options: { shell: false; signal?: AbortSignal; input?: string },
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export interface ToolIntake extends PlanIntake {
   target?: { login_profile?: string | null };
   credentials?: { keys_present?: string[] };
+  test_source?: { path?: unknown };
 }
 
 export interface ToolContext {
@@ -23,6 +27,8 @@ export interface ToolContext {
   pythonCmd: string;
   appiumPython: string;
   modelId: string;
+  /** AC-IB7.3: the provenance ledger, `<subjects_root>/ledger/authored.jsonl`, from the runner's arguments. */
+  ledgerPath: string;
   intake: ToolIntake;
   execFile: ExecFileFn;
   signal?: AbortSignal;
@@ -54,8 +60,22 @@ export interface ToolResult {
   fixturePlan?: FixturePlan;
 }
 
-export const TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize"] as const;
+/** The closed set of seven (arm C permission policy). `ask` is registered but never allowed by a rule. */
+export const TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize", "ask"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+
+/** The six tools an allow rule names. `ask` runs only after its PreToolUse gate allows it. */
+export const ALLOWED_TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize"] as const;
+
+export const ASK_TOOL = "ask";
+
+/**
+ * What `author_observe_act.py ask-status --input -` reports for one ask input. The helper hashes the input's
+ * `canonical_json`, so it is the only normaliser of "this exact input" (permission policy row).
+ */
+export type AskState =
+  | { status: "answered" | "stopped" | "pending" | "unasked"; stdout?: string }
+  | { refused: string; field?: string };
 
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   observe:
@@ -63,10 +83,12 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   act:
     "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
   write_plan:
-    "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
+    "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. A step whose act departed its screen also has arrival_query. A dismiss or unplanned_screen helper step also has assist_trigger, the type and label of the element that shows the notice. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
   stamp: "Stamp the plan into the replay script. Pass no fields.",
   lint: "Lint the stamped plan. Pass no fields.",
   finalize: "Finish the run and write the measurement clocks. Pass no fields.",
+  ask:
+    "Ask the person when code can't confirm a step: a named target with no matching row (T1), an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form; the answer is this tool's result.",
 };
 
 const GESTURES = ["tap", "type", "scroll"] as const;
@@ -94,12 +116,77 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   if (name === "observe") return observe(input, ctx);
   if (name === "act") return act(input, ctx);
   if (name === "write_plan") return plan(input, ctx);
-  if (name === "stamp") return empty("stamp", "author_stamp.py", "python", input, ctx, profileFlag(ctx));
-  if (name === "lint") return empty("lint", "author_stamp.py", "python", input, ctx, []);
-  if (name === "finalize") {
-    return empty("finalize", "author_observe_act.py", "appium", input, ctx, ["--agent", "ldatm-app", "--model", ctx.modelId]);
+  if (name === "stamp") {
+    if (Object.keys(input).length > 0) return refused("stamp refused: it takes no fields");
+    const noName = draftMeta(ctx);
+    if (noName) return noName;
+    return empty("stamp", "author_stamp.py", "python", input, ctx, profileFlag(ctx));
   }
-  return refused(`${name} refused: not one of the six tools`);
+  if (name === "lint") return empty("lint", "author_stamp.py", "python", input, ctx, []);
+  if (name === ASK_TOOL) return ask(input, ctx);
+  if (name === "finalize") {
+    return empty("finalize", "author_observe_act.py", "appium", input, ctx, [
+      "--agent",
+      "ldatm-app",
+      "--model",
+      ctx.modelId,
+      "--ledger",
+      ctx.ledgerPath,
+    ]);
+  }
+  return refused(`${name} refused: not one of the seven tools`);
+}
+
+const ASK_STATUSES = ["answered", "stopped", "pending", "unasked"] as const;
+
+/**
+ * The state of the ask opened for this exact input. The raw input goes to the helper on stdin. A helper that
+ * prints no JSON object, or reports a status this runner doesn't know, throws: a gate that can't read the
+ * store must block, never guess.
+ */
+export async function readAskState(input: Record<string, unknown>, ctx: ToolContext): Promise<AskState> {
+  const ran = await spawn("author_observe_act.py", "python", ["ask-status", "--run-dir", ctx.runDir, "--input", "-"], ctx, JSON.stringify(input));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(ran.stdout);
+  } catch {
+    throw new Error(`ask-status printed no JSON (exit ${ran.code})`);
+  }
+  if (!isRecord(parsed)) throw new Error(`ask-status printed no JSON object (exit ${ran.code})`);
+  if (ran.code === 0 && ASK_STATUSES.includes(parsed.status as (typeof ASK_STATUSES)[number])) {
+    return { status: parsed.status as (typeof ASK_STATUSES)[number], stdout: capStdout(ran.stdout) };
+  }
+  if (ran.code === 2 && parsed.result === "refused" && typeof parsed.reason === "string") {
+    return typeof parsed.field === "string" ? { refused: parsed.reason, field: parsed.field } : { refused: parsed.reason };
+  }
+  throw new Error(`ask-status exit ${ran.code} with no known status`);
+}
+
+/** What the field takes, for a field the model has filled with the wrong kind of value (IB36's live run). */
+const ASK_FIELD_HINTS: Record<string, string> = {
+  prose_step: "prose_step takes the prose step's number as a string, such as \"2\", or \"E\" for the Expected block, not the step's text.",
+};
+
+/** The refusal the gate and the handler both return when the helper refuses an ask's shape (AC-IB3.1). */
+export function askShapeRefusal(field: string | undefined): string {
+  const name = field ?? "unknown";
+  const hint = ASK_FIELD_HINTS[name];
+  return `ask refused: field ${name} fails the ask shape (AC-IB3.1).${hint ? ` ${hint}` : ""} Fix it and call ask alone in a turn.`;
+}
+
+/**
+ * The ask handler (arm C permission policy): it re-checks the store and returns only a bound answer. A missing
+ * gate, a wrong matcher or a later allow rule still can't return an answer nobody gave. It never waits.
+ */
+async function ask(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const state = await readAskState(input, ctx);
+  if ("status" in state && (state.status === "answered" || state.status === "stopped")) {
+    return { exit_code: 0, stdout: state.stdout ?? "" };
+  }
+  if ("refused" in state && state.refused === "ask_shape") {
+    return refused(askShapeRefusal(state.field));
+  }
+  return refused("ask: no bound answer for this exact input. Call ask alone in a turn, with no other tool call; the run pauses until a person answers");
 }
 
 async function observe(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
@@ -267,6 +354,29 @@ async function empty(
   return { exit_code: ran.code, stdout: capStdout(ran.stdout) };
 }
 
+/**
+ * AC-AA4.5, AC-AA4.6 (CQ-AA17): stamp reads the script's file name from author-meta.json, and arm C's
+ * model has no write tool, so the handler names the script after the intake's test file. An existing
+ * author-meta.json is never changed. A write failure other than EEXIST throws: that is a runner fault.
+ */
+function draftMeta(ctx: ToolContext): ToolResult | undefined {
+  const file = path.join(ctx.runDir, "author-meta.json");
+  const source = ctx.intake.test_source?.path;
+  const script = typeof source === "string" && source !== "" ? `${path.parse(source).name}.py` : "";
+  // The helper's _script_name rule: a bare file name that ends .py and is not replay_runtime.py.
+  const usable = script !== ".py" && script === path.basename(script) && script.toLowerCase() !== "replay_runtime.py";
+  if (script === "" || !usable) {
+    if (fs.existsSync(file)) return undefined;
+    return refused("stamp refused: intake field test_source.path gives no usable script name; no helper was spawned");
+  }
+  try {
+    fs.writeFileSync(file, `${JSON.stringify({ script_path: script, status: "draft" })}\n`, { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  return undefined;
+}
+
 function profileFlag(ctx: ToolContext): string[] {
   const profile = ctx.intake.target?.login_profile;
   if (typeof profile === "string" && profile !== "") return ["--profile", profile];
@@ -306,14 +416,28 @@ async function runLogged(script: string, python: "python" | "appium", args: stri
   }
 }
 
+/** One helper spawn with the binding's interpreter prefix: execFile arrays, never a shell. */
+export async function spawnHelper(
+  scriptName: string,
+  which: "python" | "appium",
+  args: string[],
+  ctx: ToolContext,
+  input?: string,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return spawn(scriptName, which, args, ctx, input);
+}
+
 async function spawn(
   scriptName: string,
   which: "python" | "appium",
   args: string[],
   ctx: ToolContext,
+  input?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const prefix = argvPrefix(which === "appium" ? ctx.appiumPython : ctx.pythonCmd);
-  const options = ctx.signal ? { shell: false as const, signal: ctx.signal } : { shell: false as const };
+  const options: { shell: false; signal?: AbortSignal; input?: string } = { shell: false };
+  if (ctx.signal) options.signal = ctx.signal;
+  if (input !== undefined) options.input = input;
   return ctx.execFile(prefix[0], [...prefix.slice(1), path.join(ctx.helpersDir, scriptName), ...args], options);
 }
 

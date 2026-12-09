@@ -39,6 +39,10 @@ def sha256_file(p: Path) -> str | None:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+# AC-IB6.1: author statuses that are not ``authored``. A verdict over such a run is never a pass.
+NOT_AUTHORED = ("awaiting_review", "attempted_and_failed")
+
+
 def _run_provenance(intake: dict, author: dict, run_dir: Path) -> dict:
     """AC-MB2.5 / AC-MB5.2. Uncomputable values stay null; nothing here reclassifies the run."""
     script_name = None
@@ -194,6 +198,73 @@ def row_duration_s(row: dict) -> float:
     return round(total, 3)
 
 
+def _seal_projection(rows: list[dict]) -> dict:
+    """AC-IB7.1, AC-IB7.4, AC-IB7.5: the seal state replay recorded, projected onto the verdict.
+
+    A mismatch on any replay row wins. ``sealed`` needs every row sealed under one manifest hash. Anything
+    else (legacy rows with no seal record, or no rows) is ``unsealed``. The seal is a record, not a signature.
+    """
+    sealed_hashes = set()
+    all_sealed = bool(rows)
+    for row in rows:
+        record = row.get("provenance") if isinstance(row.get("provenance"), dict) else {}
+        refused = row.get("refused")
+        if record.get("seal") == "mismatch" or (isinstance(refused, str) and refused.startswith("provenance_mismatch")):
+            digest = record.get("manifest_sha256")
+            return {"seal": "mismatch", "manifest_sha256": digest if isinstance(digest, str) else None}
+        if record.get("seal") == "sealed" and isinstance(record.get("manifest_sha256"), str):
+            sealed_hashes.add(record["manifest_sha256"])
+        else:
+            all_sealed = False
+    if all_sealed and len(sealed_hashes) == 1:
+        return {"seal": "sealed", "manifest_sha256": next(iter(sealed_hashes))}
+    return {"seal": "unsealed", "manifest_sha256": None}
+
+
+WAIT_TIMEOUT_CODES = ("arrival_timeout", "finished_timeout")
+
+
+def _wait_timeouts(rows: list[dict]) -> dict:
+    """AC-IB1.4: how many replay runs ended a wait at its bound, by code."""
+    counts = {code: 0 for code in WAIT_TIMEOUT_CODES}
+    for row in rows:
+        gaps = row.get("evidence_gaps") if isinstance(row.get("evidence_gaps"), list) else []
+        for code in WAIT_TIMEOUT_CODES:
+            if code in gaps:
+                counts[code] += 1
+    return counts
+
+
+def _assists(run_dir: Path, rows: list[dict]) -> tuple[int, list[dict]]:
+    """AC-IB9.4 (CQ-IB1): firings across the replay runs, and each approved assist that fired in none of them.
+
+    The assists are the IR's ``kind: assist`` steps and any the replay rows logged. With no replay run there
+    is nothing to report as never fired.
+    """
+    seen: dict = {}
+    ir_path = run_dir / "author-ir.json"
+    try:
+        ir = json.loads(ir_path.read_text(encoding="utf-8")) if ir_path.is_file() else {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        ir = {}
+    steps = ir.get("steps") if isinstance(ir, dict) and isinstance(ir.get("steps"), list) else []
+    for step in steps:
+        if isinstance(step, dict) and step.get("kind") == "assist":
+            seen.setdefault(step.get("step_index"), {"before_step": step.get("before_step"), "fired": 0})
+    fired = 0
+    for row in rows:
+        for event in row.get("assists") if isinstance(row.get("assists"), list) else []:
+            if not isinstance(event, dict):
+                continue
+            entry = seen.setdefault(event.get("step_index"), {"before_step": event.get("before_step"), "fired": 0})
+            if event.get("event") == "assist_fired":
+                entry["fired"] += 1
+                fired += 1
+    never = [{"step_index": index, "before_step": entry["before_step"], "replays": len(rows)}
+             for index, entry in seen.items() if entry["fired"] == 0] if rows else []
+    return fired, never
+
+
 def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     t0 = time.perf_counter()
     started_at = utc_now()
@@ -298,7 +369,8 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     runs_executed = len(rows)
     pass_rate = round((pass_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     amber_rate = round((amber_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
-    fail_rate = round((fail_count / runs_executed) * 100.0, 1) if runs_executed else (100.0 if author.get("status") == "attempted_and_failed" else 0.0)
+    not_authored = author.get("status") if author.get("status") in NOT_AUTHORED else None
+    fail_rate = round((fail_count / runs_executed) * 100.0, 1) if runs_executed else (100.0 if not_authored else 0.0)
     pass_with_deviation_rate = round((pass_with_deviation_count / runs_executed) * 100.0, 1) if runs_executed else 0.0
     three_green = max_consec >= 3
 
@@ -324,6 +396,14 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             verdict_str = "AMBER"
         else:
             verdict_str = "FAIL"
+    seal = _seal_projection(rows)
+    assists_fired, assists_never_fired = _assists(run_dir, rows)
+    # AC-IB7.1: a run whose seal does not verify is never a pass.
+    if seal["seal"] == "mismatch":
+        verdict_str = "FAIL"
+    # AC-IB6.1: a run awaiting review (or failed) is not authored, whatever its replay rows say.
+    if not_authored:
+        verdict_str = "FAIL"
 
     intake_dur = round(float(intake.get("duration_s", 0.0)), 3)
     resolve_dur = round(float(trace["duration_s"]), 3) if trace and "duration_s" in trace else None
@@ -360,6 +440,9 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         "three_consecutive_green": three_green,
         "cause_breakdown": causes,
         "evidence_gaps": sorted(overridden_gaps),
+        "wait_timeouts": _wait_timeouts(rows),
+        "assists_fired": assists_fired,
+        "assists_never_fired": assists_never_fired,
         "rung_breakdown": rungs,
         "stage_durations_s": {
             "intake": intake_dur,
@@ -376,7 +459,7 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             "screenshot_s": round(statistics.median(screenshots), 3) if screenshots else None,
             "stalls_total": stalls_total,
         },
-        "provenance": _run_provenance(intake, author, run_dir),
+        "provenance": {**_run_provenance(intake, author, run_dir), **seal},
         "authoring_window": authoring_window(run_dir, intake, author, rows, trace, author_present),
     }
 
@@ -398,8 +481,8 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     if before_sha != after_sha:
         raise RuntimeError("AC-5.1 violation: replay-log.jsonl sha256 changed during report generation")
 
-    md = render_markdown(verdict_obj, intake)
-    html_doc = render_html(verdict_obj, intake)
+    md = render_markdown(verdict_obj, intake, not_authored=not_authored)
+    html_doc = render_html(verdict_obj, intake, not_authored=not_authored)
     (run_dir / "verdict.json").write_text(json.dumps(verdict_obj, indent=2) + "\n", encoding="utf-8")
     (run_dir / "verdict.md").write_text(md, encoding="utf-8")
     (run_dir / "verdict.html").write_text(html_doc, encoding="utf-8")
@@ -567,8 +650,21 @@ def _provenance_line(v: dict) -> str:
         f"agent `{p['agent']}` · model `{p['model']}` · skill `{p['skill_commit']}` · "
         f"script `{script}` · script_portable {_fmt_flag(p.get('script_portable'))} · "
         f"skill_head `{p.get('skill_head')}` · skill_tree_dirty {_fmt_flag(p.get('skill_tree_dirty'))} · "
+        f"seal `{p.get('seal')}` (manifest `{p.get('manifest_sha256')}`) · "
         f"build `{b.get('version')}` (`{b.get('bundle_id')}` / `{b.get('build_number')}` / `{b.get('tree_sha256')}`)"
     )
+
+
+def _wait_line(v: dict) -> str:
+    w = v.get("wait_timeouts") if isinstance(v.get("wait_timeouts"), dict) else {}
+    return f"arrival_timeout {w.get('arrival_timeout')} · finished_timeout {w.get('finished_timeout')}"
+
+
+def _assist_line(v: dict) -> str:
+    never = v.get("assists_never_fired") if isinstance(v.get("assists_never_fired"), list) else []
+    unfired = "; ".join(f"never fired in {item.get('replays')} replays: step {item.get('step_index')} "
+                        f"(before step {item.get('before_step')})" for item in never if isinstance(item, dict))
+    return f"assists_fired {v.get('assists_fired')} · {unfired or 'no approved assist went unfired'}"
 
 
 def _review_md(v: dict) -> str:
@@ -579,8 +675,13 @@ def _review_md(v: dict) -> str:
             f"{r.get('justification')}")
 
 
-def render_markdown(v: dict, intake: dict) -> str:
+def _not_authored_line(status) -> str:
+    return f"not authored ({status}): this verdict is not a pass" if status else ""
+
+
+def render_markdown(v: dict, intake: dict, not_authored=None) -> str:
     sd = v["stage_durations_s"]
+    authored_md = f"\n- **Authoring:** `{_not_authored_line(not_authored)}`" if not_authored else ""
     cb = v["cause_breakdown"]
     rb = v["rung_breakdown"]
     lm = v["latency_medians_s"]
@@ -588,11 +689,13 @@ def render_markdown(v: dict, intake: dict) -> str:
 
 > Indicative measurement on OSS subject (`{Path(intake['target']['app_path']).name}`) — never ADR 0018 gate-2 evidence.
 
-- **Verdict:** **{v['verdict']}** (`run_profile = {v['run_profile']}`)
+- **Verdict:** **{v['verdict']}** (`run_profile = {v['run_profile']}`){authored_md}
 - **Run ID:** `{v['run_id']}`
 - **Runs Executed:** `{v['runs_executed']}` — Pass `{v['pass_count']}` (`{v['pass_rate_pct']}%`) · Pass+Deviation `{v.get('pass_with_deviation_count', 0)}` · Amber `{v['amber_count']}` (`{v['amber_rate_pct']}%`) · Fail `{v['fail_count']}` (`{v['fail_rate_pct']}%`)
 - **Three Consecutive Green:** `{v['three_consecutive_green']}`{_review_md(v)}
 - **Provenance:** {_provenance_line(v)}
+- **Runs that hit a wait bound:** {_wait_line(v)}
+- **Approved assists:** {_assist_line(v)}
 - **Observed authoring window:** {_fmt_window(v)}
 
 ## Stage Durations
@@ -637,8 +740,10 @@ def render_markdown(v: dict, intake: dict) -> str:
 """
 
 
-def render_html(v: dict, intake: dict) -> str:
+def render_html(v: dict, intake: dict, not_authored=None) -> str:
     sd = v["stage_durations_s"]
+    authored_html = (f'\n    <p style="margin:8px 0 0;">Authoring: <strong>{html.escape(_not_authored_line(not_authored))}</strong></p>'
+                     if not_authored else "")
     badge_color = {"PASS": "#15803d", "PASS_WITH_DEVIATION": "#4d7c0f",
                    "AMBER": "#b45309", "FAIL": "#b91c1c"}.get(v["verdict"], "#64748b")
     return f"""<!doctype html>
@@ -657,7 +762,9 @@ def render_html(v: dict, intake: dict) -> str:
     <span class="badge">{html.escape(v['verdict'])}</span>
     <h1 style="margin:8px 0 4px;font-size:18px;">{html.escape(v['test_id'])} ({html.escape(v['run_profile'])})</h1>
     <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Pass+Deviation: <strong>{v.get('pass_with_deviation_count', 0)}</strong> · Amber: <strong>{v['amber_count']} ({v['amber_rate_pct']}%)</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
-    <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>
+    <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>{authored_html}
+    <p style="margin:8px 0 0;">Runs that hit a wait bound: {html.escape(_wait_line(v))}</p>
+    <p style="margin:8px 0 0;">Approved assists: {html.escape(_assist_line(v))}</p>
     <p style="margin:8px 0 0;">Observed authoring window: {html.escape(_fmt_window(v))}</p>
   </div>
   <div class="card">
@@ -682,6 +789,159 @@ def resolve_run_dir(run_dir_arg: str | None, subjects_root_arg: str | None) -> P
     if pointer.is_file():
         return Path(pointer.read_text(encoding="utf-8").strip()).resolve()
     raise FileNotFoundError("No --run-dir provided and no runs/.active-run pointer found.")
+
+
+def _selftest_seal_projection(expect) -> None:
+    """AC-IB7.1, AC-IB7.4, AC-IB7.5, AC-IB1.4: the verdict projects the replay rows' seal and wait timeouts."""
+    from schema_check import sample_intake
+
+    def green(run: int, seal: dict | None) -> dict:
+        row = {
+            "run": run, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+            "terminal_signal_defined": True, "success_signal_observed": True,
+            "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+        }
+        if seal is not None:
+            row["provenance"] = seal
+            row["evidence_gaps"] = []
+        return row
+
+    sealed = {"seal": "sealed", "manifest_sha256": "e" * 64, "reason": None}
+    refused = {
+        "run": 4, "replay": True, "result": "fail", "cause": "test",
+        "refused": "provenance_mismatch: author-ir.json",
+        "provenance": {"seal": "mismatch", "manifest_sha256": "e" * 64, "reason": "provenance_mismatch: author-ir.json"},
+        "setup_steps": [], "steps": [], "failure_source_path": None,
+    }
+    timed_out = dict(green(5, sealed), result="fail", evidence_gaps=["arrival_timeout"])
+    both = dict(green(6, sealed), result="fail", evidence_gaps=["finished_timeout", "arrival_timeout"])
+    cases = {
+        "one sealed green run": ("single", [green(1, sealed)], "sealed", "e" * 64, "PASS", (0, 0)),
+        "a legacy row with no seal record": ("single", [green(1, None)], "unsealed", None, "PASS", (0, 0)),
+        "a refused mismatch row": ("single", [refused], "mismatch", "e" * 64, "FAIL", (0, 0)),
+        "three greens then a mismatch": (
+            "rehearsal", [green(1, sealed), green(2, sealed), green(3, sealed), refused], "mismatch", "e" * 64, "FAIL", (0, 0)),
+        "wait timeouts are counted": (
+            "rehearsal", [green(1, sealed), timed_out, both], "sealed", "e" * 64, "FAIL", (2, 1)),
+        "no replay rows": ("single", [], "unsealed", None, "FAIL", (0, 0)),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (profile, rows, seal, manifest, verdict, timeouts)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"seal-{number}"
+            run_dir.mkdir()
+            intake = sample_intake()
+            intake["run_profile"] = profile
+            (run_dir / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": "authored", "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"{label}: build_verdict raised {exc!r}")
+                continue
+            p = v.get("provenance") or {}
+            got = (p.get("seal"), p.get("manifest_sha256"), v.get("verdict"),
+                   ((v.get("wait_timeouts") or {}).get("arrival_timeout"), (v.get("wait_timeouts") or {}).get("finished_timeout")))
+            expect(got == (seal, manifest, verdict, timeouts),
+                   f"AC-IB7: {label}: want seal/manifest/verdict/timeouts {(seal, manifest, verdict, timeouts)!r}, got {got!r}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                expect(f"seal {seal}" in doc.replace("`", "").replace("<code>", "").replace("</code>", ""),
+                       f"AC-IB7.4: {label}: {name} must show the seal")
+                expect("signed" not in doc.lower() and "signature" not in doc.lower(),
+                       f"AC-IB7.6: {label}: {name} must not claim a signature")
+                expect(f"arrival_timeout {timeouts[0]} · finished_timeout {timeouts[1]}" in doc,
+                       f"AC-IB1.4: {label}: {name} must show the wait timeouts")
+
+
+def _selftest_assists(expect) -> None:
+    """AC-IB9.4 (CQ-IB1): a firing is counted and the run can still pass; an approved assist that fired in
+    none of k replays is reported."""
+    from schema_check import sample_intake, validate_payload
+
+    def green(run: int, assists: list | None) -> dict:
+        row = {
+            "run": run, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+            "terminal_signal_defined": True, "success_signal_observed": True, "evidence_gaps": [],
+            "provenance": {"seal": "sealed", "manifest_sha256": "e" * 64, "reason": None},
+            "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+        }
+        if assists is not None:
+            row["assists"] = assists
+        return row
+
+    fired = {"step_index": 1, "before_step": 2, "assist": "dismiss", "event": "assist_fired"}
+    skipped = dict(fired, event="assist_skipped", reason="trigger_absent")
+    ir = {"setup_steps": [], "steps": [{"step_index": 1, "kind": "assist", "before_step": 2}, {"step_index": 2}]}
+    never = [{"step_index": 1, "before_step": 2, "replays": 3}]
+    cases = {
+        "a run whose only event is a firing": ("single", [green(1, [fired])], ir, "PASS", 1, []),
+        "skipped in each of three replays": ("rehearsal", [green(n, [skipped]) for n in (1, 2, 3)], ir, "PASS", 0, never),
+        "never reached in three replays": ("rehearsal", [green(n, []) for n in (1, 2, 3)], ir, "PASS", 0, never),
+        "fired once in three replays": (
+            "rehearsal", [green(1, [skipped]), green(2, [fired]), green(3, [skipped])], ir, "PASS", 1, []),
+        "no assist, a legacy row": ("single", [green(1, None)], None, "PASS", 0, []),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (profile, rows, ir_doc, verdict, count, unfired)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"assist-{number}"
+            run_dir.mkdir()
+            intake = sample_intake()
+            intake["run_profile"] = profile
+            (run_dir / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": "authored", "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            if ir_doc is not None:
+                (run_dir / "author-ir.json").write_text(json.dumps(ir_doc), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"AC-IB9.4: {label}: build_verdict raised {exc!r}")
+                continue
+            got = (v.get("verdict"), v.get("assists_fired"), v.get("assists_never_fired"))
+            expect(got == (verdict, count, unfired),
+                   f"AC-IB9.4: {label}: want verdict/assists_fired/never_fired {(verdict, count, unfired)!r}, got {got!r}")
+            expect(validate_payload("verdict", v) == [], f"AC-IB9.4: {label}: {validate_payload('verdict', v)}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                expect(f"assists_fired {count}" in doc, f"AC-IB9.4: {label}: {name} must show assists_fired {count}")
+                expect(("never fired in 3 replays: step 1 (before step 2)" in doc) == bool(unfired),
+                       f"AC-IB9.4: {label}: {name} must {'' if unfired else 'not '}report a never-fired assist")
+
+
+def _selftest_not_authored(expect) -> None:
+    """AC-IB6.1: a run awaiting review is not authored. Its verdict is never a pass, with or without replay rows."""
+    from schema_check import sample_intake
+
+    green = {
+        "run": 1, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+        "terminal_signal_defined": True, "success_signal_observed": True, "evidence_gaps": [],
+        "provenance": {"seal": "unsealed", "manifest_sha256": None, "reason": None},
+        "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+    }
+    cases = {
+        "awaiting_review, no replay rows": ("awaiting_review", [], "FAIL", 100.0, True),
+        "awaiting_review with a green row": ("awaiting_review", [green], "FAIL", 0.0, True),
+        "attempted_and_failed, no replay rows": ("attempted_and_failed", [], "FAIL", 100.0, True),
+        "authored with a green row": ("authored", [green], "PASS", 0.0, False),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (status, rows, verdict, fail_rate, flagged)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"status-{number}"
+            run_dir.mkdir()
+            (run_dir / "intake.json").write_text(json.dumps(sample_intake()), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": status, "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"AC-IB6.1: {label}: build_verdict raised {exc!r}")
+                continue
+            expect((v.get("verdict"), v.get("fail_rate_pct")) == (verdict, fail_rate),
+                   f"AC-IB6.1: {label}: want verdict/fail_rate {(verdict, fail_rate)!r}, "
+                   f"got {(v.get('verdict'), v.get('fail_rate_pct'))!r}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                shown = f"not authored ({status})" in doc.replace("`", "").replace("<code>", "").replace("</code>", "")
+                expect(shown == flagged, f"AC-IB6.1: {label}: {name} must {'' if flagged else 'not '}say not authored")
+
 
 
 def run_selftest() -> int:
@@ -1417,6 +1677,10 @@ def run_selftest() -> int:
             bool(validate_payload("verdict", lacking_window)),
             "AC-MB4: a verdict lacking authoring_window was accepted by schema_check",
         )
+
+    _selftest_seal_projection(expect)
+    _selftest_not_authored(expect)
+    _selftest_assists(expect)
 
     if failures:
         for f in failures:

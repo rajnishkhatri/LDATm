@@ -10,7 +10,7 @@ tags: [sdd, tasks, mobile-test-automation, ldatm-skills, authoring]
 
 # Tasks: `ldatm-author` observe/act + finished-state
 
-**Status: TASKS-OK 2026-12-03.** Law: [`../specs/ldatm-author-observe-act.spec.md`](../specs/ldatm-author-observe-act.spec.md). Plan: [`ldatm-author-observe-act.plan.md`](ldatm-author-observe-act.plan.md). Ids `OA00`–`OA90` are disjoint from `P`, `H`, `MB`, `T`, `A`, and `R`. Implementation has not started.
+**Status: TASKS-OK 2026-12-03.** Amendment 2026-12-08, from the author-agent spec's `CQ-AA16` (SPEC-OK): AC-OA6.1 and AC-OA6.5 change. In [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) Wave 4c, AA46 carries AC-OA6.1 and AA47 carries AC-OA6.5. Law: [`../specs/ldatm-author-observe-act.spec.md`](../specs/ldatm-author-observe-act.spec.md). Plan: [`ldatm-author-observe-act.plan.md`](ldatm-author-observe-act.plan.md). Ids `OA00`–`OA90` are disjoint from `P`, `H`, `MB`, `T`, `A`, and `R`. Implementation has not started.
 
 Paths under `tooling/ldatm-skills-bundle/` unless noted. One branch. No second worktree. `OA10`, `OA11`, and `OA40` may run together after `OA00`. Everything that edits `author_observe_act.py` is serial. The fresh batch (`OA61`) starts only after the owner asks and the skill tree is clean. Commit only when the owner asks.
 
