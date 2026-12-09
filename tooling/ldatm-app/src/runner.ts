@@ -530,15 +530,24 @@ async function prepareResume(
 /** A tool_use id as the API writes it, e.g. `toolu_01AbC…`: letters, digits, `_` and `-` only. */
 const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
+const RECALL_SLOT = "{{tool_use_id}}";
+
 /**
  * The arm C resume prompt (owner-approved policy, 2026-12-09). The paused call was skipped, not replayed
  * (`SKIP_DEFERRED_ON_RESUME`), so this asks for it again by id without quoting its input: the gate allows the
  * new call only when its input matches the bound answer, and a changed input defers again and re-pauses.
- * The IB35 skip-switch PoC passed 5 of 5 live runs with this text.
+ * The IB35 skip-switch PoC passed 5 of 5 live runs with this text. The text is model-facing, so it lives in
+ * `prompts/resume-recall.md`, which the eval binding's version files hash (owner, 2026-12-09).
  */
 export function recallPrompt(toolUseId: string): string {
-  return `A person has answered the ask you made in your last turn (tool_use_id ${toolUseId}). ` +
-    "Call ask again, alone in your turn, with exactly the same input as that call.";
+  return fillRecall(fs.readFileSync(recallPath(), "utf8"), toolUseId);
+}
+
+/** The template with its one slot filled. The id goes in literally (no replacement patterns). */
+export function fillRecall(template: string, toolUseId: string): string {
+  const parts = template.trimEnd().split(RECALL_SLOT);
+  if (parts.length !== 2) throw new Error(`prompts/resume-recall.md must hold ${RECALL_SLOT} exactly once`);
+  return parts.join(toolUseId);
 }
 
 function endBeforeQuery(runDir: string, reason: string, log: (line: string) => void): { exit: number } {
@@ -643,6 +652,10 @@ function sdkResult(message: SDKResultMessage): Extract<LoopEvent, { type: "resul
 
 function promptPath(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+}
+
+function recallPath(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/resume-recall.md");
 }
 
 function appDirFromHere(): string {

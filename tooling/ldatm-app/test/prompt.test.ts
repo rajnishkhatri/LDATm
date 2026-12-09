@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { fillRecall, recallPrompt } from "../src/runner.js";
+
 test("the author system prompt states the contract and no handler flags", () => {
   const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
   const text = fs.readFileSync(prompt, "utf8");
@@ -89,4 +91,28 @@ test("the prompt states the assist trigger rule, and that a person, not the agen
   assert.match(rule, /person/);
   assert.match(rule, /you never make a step an assist/i);
   for (const field of ["assist_max_firings", "kind: assist", '"kind"']) assert.equal(text.includes(field), false, field);
+});
+
+// IB35 follow-up (owner, 2026-12-09, "Move it to prompts/"): the recall prompt is model-facing text, so it lives
+// under prompts/, which the eval binding's version_files hash. In runner.ts the eval version could not see it.
+const PROMPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts");
+
+test("the resume's recall prompt is read from prompts/resume-recall.md and keeps the PoC's text", () => {
+  const template = fs.readFileSync(path.join(PROMPTS, "resume-recall.md"), "utf8");
+  assert.equal(template.split("{{tool_use_id}}").length, 2, "exactly one {{tool_use_id}} slot");
+  assert.equal(recallPrompt("toolu_01AbC"), template.trimEnd().replace("{{tool_use_id}}", "toolu_01AbC"));
+  // Byte for byte the text the skip-switch PoC (5 of 5) and the IB35 recall probe (11 of 11) passed with.
+  assert.equal(
+    recallPrompt("toolu_01AbC"),
+    "A person has answered the ask you made in your last turn (tool_use_id toolu_01AbC). " +
+      "Call ask again, alone in your turn, with exactly the same input as that call.",
+  );
+  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/runner.ts"), "utf8");
+  assert.equal(runner.includes("Call ask again"), false, "the text lives only under prompts/");
+});
+
+test("a recall template without exactly one slot is refused, and an id is inserted literally", () => {
+  assert.throws(() => fillRecall("no slot here", "toolu_01"), /resume-recall\.md/);
+  assert.throws(() => fillRecall("{{tool_use_id}} and {{tool_use_id}}", "toolu_01"), /resume-recall\.md/);
+  assert.equal(fillRecall("id {{tool_use_id}}.\n", "toolu_$&_1"), "id toolu_$&_1.");
 });
