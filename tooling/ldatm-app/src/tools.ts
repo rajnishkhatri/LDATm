@@ -88,7 +88,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   lint: "Lint the stamped plan. Pass no fields.",
   finalize: "Finish the run and write the measurement clocks. Pass no fields.",
   ask:
-    "Ask the person when code can't confirm a step: a named target with no matching row (T1), an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt (T4), or anything else (T5). Give step_index, trigger, prose_step, a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form; the answer is this tool's result.",
+    "Ask the person when code can't confirm a step: a named target with no matching row (T1), an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form; the answer is this tool's result.",
 };
 
 const GESTURES = ["tap", "type", "scroll"] as const;
@@ -162,6 +162,18 @@ export async function readAskState(input: Record<string, unknown>, ctx: ToolCont
   throw new Error(`ask-status exit ${ran.code} with no known status`);
 }
 
+/** What the field takes, for a field the model has filled with the wrong kind of value (IB36's live run). */
+const ASK_FIELD_HINTS: Record<string, string> = {
+  prose_step: "prose_step takes the prose step's number as a string, such as \"2\", or \"E\" for the Expected block, not the step's text.",
+};
+
+/** The refusal the gate and the handler both return when the helper refuses an ask's shape (AC-IB3.1). */
+export function askShapeRefusal(field: string | undefined): string {
+  const name = field ?? "unknown";
+  const hint = ASK_FIELD_HINTS[name];
+  return `ask refused: field ${name} fails the ask shape (AC-IB3.1).${hint ? ` ${hint}` : ""} Fix it and call ask alone in a turn.`;
+}
+
 /**
  * The ask handler (arm C permission policy): it re-checks the store and returns only a bound answer. A missing
  * gate, a wrong matcher or a later allow rule still can't return an answer nobody gave. It never waits.
@@ -172,7 +184,7 @@ async function ask(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     return { exit_code: 0, stdout: state.stdout ?? "" };
   }
   if ("refused" in state && state.refused === "ask_shape") {
-    return refused(`ask refused: field ${state.field ?? "unknown"} fails the ask shape; fix it and call ask alone in a turn`);
+    return refused(askShapeRefusal(state.field));
   }
   return refused("ask: no bound answer for this exact input. Call ask alone in a turn, with no other tool call; the run pauses until a person answers");
 }

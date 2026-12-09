@@ -8,7 +8,16 @@ import {
 import { z } from "zod";
 
 import { AUTHOR_SERVER } from "./options.js";
-import { ASK_TOOL, callTool, TOOL_DESCRIPTIONS, TOOL_NAMES, type AskState, type ToolContext, type ToolResult } from "./tools.js";
+import {
+  ASK_TOOL,
+  askShapeRefusal,
+  callTool,
+  TOOL_DESCRIPTIONS,
+  TOOL_NAMES,
+  type AskState,
+  type ToolContext,
+  type ToolResult,
+} from "./tools.js";
 
 const rungs = ["id", "text", "structural", "offset+under-tap", "vision_crop"] as const;
 const gestures = ["tap", "type", "scroll"] as const;
@@ -130,7 +139,7 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
       return gateDecision("defer", "waiting for a person's answer on the ask form");
     }
     if (state.refused === "ask_shape") {
-      return gateDecision("deny", `ask refused: field ${state.field ?? "unknown"} fails the ask shape (AC-IB3.1). Fix it and call ask alone in a turn.`);
+      return gateDecision("deny", askShapeRefusal(state.field));
     }
     if (state.refused === "answer_unbound" || state.refused === "answer_unreadable") {
       return gateDecision("defer", "the answer file was not bound to the form's token; waiting for a bound answer");

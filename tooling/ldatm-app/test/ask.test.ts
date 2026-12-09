@@ -18,7 +18,16 @@ import {
 } from "../src/options.js";
 import { defaultExecFile } from "../src/runner.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer } from "../src/tools-sdk.js";
-import { ALLOWED_TOOL_NAMES, TOOL_NAMES, readAskState, type AskState, type ExecFileFn, type ToolContext } from "../src/tools.js";
+import {
+  ALLOWED_TOOL_NAMES,
+  TOOL_DESCRIPTIONS,
+  TOOL_NAMES,
+  askShapeRefusal,
+  readAskState,
+  type AskState,
+  type ExecFileFn,
+  type ToolContext,
+} from "../src/tools.js";
 
 /** A synthetic ask input: the fields `author_observe_act.py`'s `_ask_shape_reason` checks, plus step_index. */
 const INPUT = {
@@ -219,4 +228,39 @@ test("IB30: the real exec passes stdin, and the real helper answers ask-status -
     execFile: defaultExecFile,
   };
   assert.deepEqual(await readAskState({ ...INPUT, step_index: 0 }, ctx), { refused: "ask_shape", field: "step_index" });
+});
+
+// IB36 finding (owner, 2026-12-09, "Yes, fix it"): in the live run the gate refused four ask calls whose
+// prose_step held the step's text ("Tap the Aurora Mode button"), because neither the tool's description nor the
+// refusal said the field takes the step's key from the prose file: its number, or E for the Expected block.
+test("IB36 finding: the ask description says prose_step is the prose step's number or E, never its text", () => {
+  const text = TOOL_DESCRIPTIONS.ask;
+  assert.ok(text.includes("prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text)"), text);
+});
+
+test("IB36 finding: an ask_shape refusal on prose_step says what the field takes, from one text the gate and the handler share", async () => {
+  const hint = askShapeRefusal("prose_step");
+  assert.match(hint, /^ask refused: field prose_step fails the ask shape \(AC-IB3\.1\)\./);
+  assert.match(hint, /the prose step's number as a string, such as "2", or "E" for the Expected block, not the step's text/);
+  assert.match(hint, /call ask alone in a turn\.$/);
+  const rows = askShapeRefusal("rows");
+  assert.match(rows, /field rows fails the ask shape/);
+  assert.equal(rows.includes("Expected block"), false, "only prose_step gets the prose_step hint");
+  assert.match(askShapeRefusal(undefined), /field unknown/);
+
+  const gate = askDeferGate(async () => ({ refused: "ask_shape", field: "prose_step" }) as AskState);
+  const out = await invokePreToolUseHook(gate, pre({ ...INPUT, prose_step: "Tap the Aurora Mode button" }), signal);
+  assert.equal(decisionOf(out), "deny");
+  assert.equal(reasonOf(out), hint, "the gate's deny is the shared text");
+
+  const box = harness("/tmp/run-1", async () => ({
+    code: 2,
+    stdout: JSON.stringify({ result: "refused", reason: "ask_shape", field: "prose_step" }),
+    stderr: "",
+  }));
+  const tool = buildAuthorTools({ ctx: box.ctx }).find((item) => item.name === "ask");
+  assert.ok(tool);
+  const result = await tool.handler(INPUT, {});
+  assert.equal(result.isError, true);
+  assert.ok(JSON.stringify(result.content).includes(JSON.stringify(hint).slice(1, -1)), "the handler's refusal is the shared text");
 });
