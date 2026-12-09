@@ -590,6 +590,11 @@ test("a fixture stream exits 3 with one fixture_acts row and no author-session.j
       const acted = await call("act", { ...ACT, text: "hello" });
       assert.equal(acted.isError, true);
       assert.match(acted.text, /recorded screen and no device/);
+      // Every fixture act is refused, so advice to try another row would make the model try more named rows.
+      assert.doesNotMatch(acted.text, /Try a different candidate/);
+      const step = { step_index: 0, prose: "Tap it.", authored_rung: "id" };
+      assert.equal((await call("write_plan", { steps: [{ ...step, candidate_id: "c1" }] })).isError, false);
+      assert.equal((await call("write_plan", { steps: [{ ...step, candidate_id: "c2" }] })).isError, false);
       yield result("success", { session_id: "sess-fix", num_turns: 2, total_cost_usd: 0.1 });
     });
     const code = await run(box, { execFile, query: fake.query }, fixture);
@@ -606,21 +611,50 @@ test("a fixture stream exits 3 with one fixture_acts row and no author-session.j
     const xmlAt = observeArgs[0]?.indexOf("--xml") ?? -1;
     assert.equal(observeArgs[0]?.[xmlAt + 1], fs.realpathSync(fixture));
     const raw = fs.readFileSync(path.join(box.run, "agent-session.json"), "utf8");
-    const body = JSON.parse(raw) as { fixture_acts?: Array<Record<string, unknown>> };
+    const body = JSON.parse(raw) as {
+      fixture_acts?: Array<Record<string, unknown>>;
+      fixture_plans?: Array<Record<string, unknown>>;
+    };
     assert.deepEqual(body.fixture_acts, [{ step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap" }]);
+    // CQ-AA15: the overwritten first plan is still on record.
+    assert.deepEqual(body.fixture_plans, [{ candidate_ids: ["c1"] }, { candidate_ids: ["c2"] }]);
     assert.equal(raw.includes("hello"), false);
+    assert.equal(raw.includes("Tap it."), false);
   });
 });
 
-test("a non-fixture run has no fixture_acts key", async () => {
+test("a fixture that changes after the gate ends the run before the helper reads it", async () => {
   await inWorld(async (box) => {
-    const fake = scripted(async function* () {
+    const fixture = path.join(box.subjects, "runs", "screen.xml");
+    fs.writeFileSync(fixture, "<hierarchy/>\n");
+    const helper = helpers();
+    const fake = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-fix" };
+      fs.writeFileSync(fixture, '<hierarchy changed="1"/>\n');
+      const seen = await call("observe", { step_index: 0 });
+      assert.equal(seen.isError, true);
+      assert.match(seen.text, /fixture source changed after the gate/);
+      yield result("success", { session_id: "sess-fix", num_turns: 1, total_cost_usd: 0.1 });
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query }, fixture);
+    assert.equal(code, 1);
+    assert.equal(helper.spawned.length, 0);
+    assert.equal(session(box.run).ended_by, "runner_error");
+  });
+});
+
+test("a non-fixture run has no fixture_acts or fixture_plans key", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* (call) {
+      const step = { step_index: 0, prose: "Tap it.", candidate_id: "c1", authored_rung: "id" };
+      assert.equal((await call("write_plan", { steps: [step] })).isError, false);
       yield result("success");
     });
     const code = await run(box, { execFile: helpers().execFile, query: fake.query });
     assert.equal(code, 3);
     const body = JSON.parse(fs.readFileSync(path.join(box.run, "agent-session.json"), "utf8")) as Record<string, unknown>;
     assert.equal(Object.hasOwn(body, "fixture_acts"), false);
+    assert.equal(Object.hasOwn(body, "fixture_plans"), false);
   });
 });
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -373,5 +374,74 @@ test("a fixture path outside runs, a folder, a missing file, or an escaping syml
   } finally {
     fs.rmSync(box.root, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("an unreadable fixture or a run folder that already holds author output refuses, and an allowed fixture carries its sha256", async () => {
+  const box = world();
+  try {
+    writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose }));
+    const good = path.join(box.subjects, "runs", "good.xml");
+    fs.writeFileSync(good, "<hierarchy/>\n");
+    const decideWith = (fixtureSource?: string) =>
+      decide({
+        runDir: box.run,
+        subjectsRoot: box.subjects,
+        allowlistPath: box.allow,
+        pythonCmd: "python3 -B",
+        helpersDir: "/helpers",
+        execFile: spy().execFile,
+        ...(fixtureSource !== undefined ? { fixtureSource } : {}),
+      });
+
+    // The observe handler re-checks these bytes before each spawn.
+    const yes = await decideWith(good);
+    assert.equal(yes.decision, "allow");
+    if (yes.decision === "allow") {
+      assert.equal(yes.fixtureSha256, createHash("sha256").update(fs.readFileSync(good)).digest("hex"));
+    }
+
+    // A file the helper can't read would fail every observe while the model spends turns.
+    const locked = path.join(box.subjects, "runs", "locked.xml");
+    fs.writeFileSync(locked, "<hierarchy/>\n");
+    fs.chmodSync(locked, 0o000);
+    try {
+      const no = await decideWith(locked);
+      assert.equal(no.decision, "refuse");
+      assert.match(no.reason, /^fixture source can't be read/);
+    } finally {
+      fs.chmodSync(locked, 0o600);
+    }
+
+    // AC-AA11.4: an old run folder could end authored or keep an author-session.json.
+    for (const name of [
+      "author-steps.jsonl",
+      "author-plan.json",
+      "author-ir.json",
+      "author-session.json",
+      "author-meta.json",
+      "agent-session.json",
+      "flow.py",
+      "sources",
+    ]) {
+      const target = path.join(box.run, name);
+      if (name === "sources") fs.mkdirSync(target);
+      else fs.writeFileSync(target, "{}\n");
+      const stale = await decideWith(good);
+      assert.equal(stale.decision, "refuse", name);
+      assert.equal(stale.reason, `fixture run folder is not fresh: it already holds ${name}`, name);
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+
+    // The launcher's own files are not author output.
+    fs.writeFileSync(path.join(box.run, "launch.log"), "");
+    fs.writeFileSync(path.join(box.run, "launch.pid"), "1\n");
+    assert.equal((await decideWith(good)).decision, "allow");
+
+    // A live run is not held to this.
+    fs.writeFileSync(path.join(box.run, "author-steps.jsonl"), "");
+    assert.equal((await decideWith()).decision, "allow");
+  } finally {
+    fs.rmSync(box.root, { recursive: true, force: true });
   }
 });

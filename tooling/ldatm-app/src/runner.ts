@@ -12,7 +12,7 @@ import { AUTHOR_SERVER, authorOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
 import { buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
-import type { ExecFileFn, FixtureAct, ToolContext } from "./tools.js";
+import type { ExecFileFn, FixtureAct, FixturePlan, ToolContext } from "./tools.js";
 import { userPrompt, type PromptIntake } from "./user-prompt.js";
 
 export type ResultSubtype = SDKResultMessage["subtype"];
@@ -147,6 +147,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   const abort = new AbortController();
   const toolCalls: Array<{ name: string; exit_code: number }> = [];
   const fixtureActs: FixtureAct[] = [];
+  const fixturePlans: FixturePlan[] = [];
   const captured = { sessionId: "", turns: 0, spend: 0 };
   const state: { ending?: Ending; sawFinalize: boolean } = { sawFinalize: false };
 
@@ -159,11 +160,12 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   };
 
   const host: ToolHost = {
-    ctx: toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource),
+    ctx: toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource, gate.fixtureSha256),
     stopped: () => state.ending !== undefined,
     onResult: (name, result) => {
       toolCalls.push({ name, exit_code: result.exit_code });
       if (result.fixtureAct) fixtureActs.push(result.fixtureAct);
+      if (result.fixturePlan) fixturePlans.push(result.fixturePlan);
       if (name === "finalize" && result.exit_code === 0) state.sawFinalize = true;
       const reasonInMeta = metaReason(args.runDir);
       const prefix = terminalReason(name, result.exit_code, result.stdout, reasonInMeta);
@@ -236,7 +238,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       spend_usd: captured.spend,
       ended_by: endedBy(ending),
       tool_calls: toolCalls,
-      ...(args.fixtureSource !== undefined ? { fixture_acts: fixtureActs } : {}),
+      ...(args.fixtureSource !== undefined ? { fixture_acts: fixtureActs, fixture_plans: fixturePlans } : {}),
     });
   } catch (err) {
     log(`agent-session.json was not written: ${err instanceof Error ? err.message : "write failed"}`);
@@ -346,6 +348,7 @@ function toolContext(
   intake: RunIntake,
   signal: AbortSignal,
   fixtureSource?: string,
+  fixtureSha256?: string,
 ): ToolContext {
   return {
     runDir: args.runDir,
@@ -357,6 +360,7 @@ function toolContext(
     execFile: exec,
     signal,
     ...(fixtureSource !== undefined ? { fixtureSource } : {}),
+    ...(fixtureSha256 !== undefined ? { fixtureSha256 } : {}),
   };
 }
 

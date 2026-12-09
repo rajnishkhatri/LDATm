@@ -145,12 +145,15 @@ async function run(
   }
   host.onResult?.(name, result);
   const failed = result.exit_code !== 0 || result.error !== undefined;
+  // A fixture act is recorded, not refused for something the model can fix. In a fixture run every act ends
+  // here, so advice to try another candidate would steer the model into more rows (AC-AA11.3, DR-AA3).
+  const advice = result.fixtureAct === undefined ? " Try a different candidate, or stop; do not repeat this refused call." : "";
   const text = failed
     ? `${name} failed: ${result.error ?? `the helper exited ${result.exit_code}`}. ${JSON.stringify({
         exit_code: result.exit_code,
         stdout: result.stdout,
         record: result.record ?? null,
-      })} Try a different candidate, or stop; do not repeat this refused call.`
+      })}${advice}`
     : JSON.stringify({ exit_code: result.exit_code, stdout: result.stdout, record: result.record ?? null });
   return { content: [{ type: "text", text }], isError: failed };
 }

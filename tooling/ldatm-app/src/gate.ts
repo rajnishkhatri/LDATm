@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -21,7 +22,7 @@ export interface GateInput {
 }
 
 export type GateDecision =
-  | { decision: "allow"; reason: ""; fixtureSource?: string }
+  | { decision: "allow"; reason: ""; fixtureSource?: string; fixtureSha256?: string }
   | { decision: "refuse"; reason: string };
 
 /** AC-AA1. Refuse before any model call. This function does not call a tool handler. */
@@ -107,7 +108,35 @@ export async function decide(input: GateInput): Promise<GateDecision> {
   if (input.fixtureSource === undefined) return { decision: "allow", reason: "" };
   const fixture = fixtureFile(subjects.path, input.fixtureSource);
   if ("error" in fixture) return { decision: "refuse", reason: fixture.error };
-  return { decision: "allow", reason: "", fixtureSource: fixture.path };
+  const stale = staleRunFolder(run.path);
+  if (stale !== null) return { decision: "refuse", reason: stale };
+  return { decision: "allow", reason: "", fixtureSource: fixture.path, fixtureSha256: fixture.sha256 };
+}
+
+/** Files the Author stage writes. The launcher's own files and intake.json are not among them. */
+const AUTHOR_OUTPUTS = new Set([
+  "author-steps.jsonl",
+  "author-plan.json",
+  "author-ir.json",
+  "author-session.json",
+  "author-meta.json",
+  "agent-session.json",
+  "sources",
+]);
+
+/**
+ * AC-AA11.4: a fixture run can't end authored and leaves no author-session.json only in a new folder, so a
+ * folder that already holds Author output, or any script, is refused. Returns the refusal, or null.
+ */
+function staleRunFolder(runReal: string): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(runReal).sort();
+  } catch (err) {
+    return `fixture run folder can't be listed (${(err as NodeJS.ErrnoException).code ?? "readdir failed"})`;
+  }
+  const held = names.find((name) => AUTHOR_OUTPUTS.has(name) || name.endsWith(".py"));
+  return held === undefined ? null : `fixture run folder is not fresh: it already holds ${held}`;
 }
 
 function readAllowlist(filePath: string): { entries: string[] } | { error: string } {
@@ -145,8 +174,11 @@ function fieldRefusal(intake: unknown): string | null {
   return null;
 }
 
-/** AC-AA11.1. The resolved path must be a file under `<subjects root>/runs/`. A symlink is followed. */
-function fixtureFile(subjectsReal: string, fixtureSource: string): { path: string } | { error: string } {
+/**
+ * AC-AA11.1. The resolved path must be a readable file under `<subjects root>/runs/`. A symlink is followed.
+ * The bytes read here are hashed, so each observe can check it still sees them.
+ */
+function fixtureFile(subjectsReal: string, fixtureSource: string): { path: string; sha256: string } | { error: string } {
   let real: string;
   try {
     real = fs.realpathSync(fixtureSource);
@@ -166,7 +198,13 @@ function fixtureFile(subjectsReal: string, fixtureSource: string): { path: strin
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || !rel.startsWith(`runs${path.sep}`)) {
     return { error: "fixture source is not a file inside the subjects root runs directory" };
   }
-  return { path: real };
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(real);
+  } catch (err) {
+    return { error: `fixture source can't be read (${(err as NodeJS.ErrnoException).code ?? "read failed"})` };
+  }
+  return { path: real, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
 function resolved(filePath: string): { path: string } | { error: string } {

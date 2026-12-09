@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,6 +45,10 @@ function writeObserve(run: string, stepIndex: number, candidates: Array<{ candid
     path.join(run, "author-steps.jsonl"),
     `${JSON.stringify({ phase: "observe", step_index: stepIndex, candidates })}\n`,
   );
+}
+
+function sha256(file: string): string {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
 function flagValue(args: readonly string[], flag: string): string | undefined {
@@ -336,6 +341,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
   try {
     const observe = harness(run);
     observe.ctx.fixtureSource = fixture;
+    observe.ctx.fixtureSha256 = sha256(fixture);
     await callTool("observe", { step_index: 0 }, observe.ctx);
     const xmls = observe.calls[0].args.filter((arg) => arg === "--xml" || arg.startsWith("--xml="));
     assert.equal(xmls.length, 1);
@@ -343,6 +349,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
 
     const sent = harness(run);
     sent.ctx.fixtureSource = fixture;
+    sent.ctx.fixtureSha256 = sha256(fixture);
     const modelXml = await callTool("observe", { step_index: 0, xml: fixture }, sent.ctx);
     assert.equal(sent.calls.length, 0);
     assert.notEqual(modelXml.exit_code, 0);
@@ -395,6 +402,101 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
       assert.equal(refused.calls.length, 0);
       assert.equal(result.fixtureAct, undefined);
     }
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a fixture observe re-checks the fixture bytes, and a changed or unhashed fixture spawns nothing", async () => {
+  const run = runDir();
+  const fixture = path.join(run, "screen.xml");
+  fs.writeFileSync(fixture, "<hierarchy/>\n");
+  const gated = sha256(fixture);
+  try {
+    const same = harness(run);
+    same.ctx.fixtureSource = fixture;
+    same.ctx.fixtureSha256 = gated;
+    await callTool("observe", { step_index: 0 }, same.ctx);
+    assert.equal(same.calls.length, 1);
+
+    // A runner fault, not a refusal: the run ends rather than observing another screen.
+    fs.writeFileSync(fixture, '<hierarchy changed="1"/>\n');
+    const changed = harness(run);
+    changed.ctx.fixtureSource = fixture;
+    changed.ctx.fixtureSha256 = gated;
+    await assert.rejects(callTool("observe", { step_index: 0 }, changed.ctx), /fixture source changed after the gate/);
+    assert.equal(changed.calls.length, 0);
+
+    const unhashed = harness(run);
+    unhashed.ctx.fixtureSource = fixture;
+    await assert.rejects(callTool("observe", { step_index: 0 }, unhashed.ctx), /fixture source/);
+    assert.equal(unhashed.calls.length, 0);
+
+    fs.rmSync(fixture);
+    const gone = harness(run);
+    gone.ctx.fixtureSource = fixture;
+    gone.ctx.fixtureSha256 = gated;
+    await assert.rejects(callTool("observe", { step_index: 0 }, gone.ctx), /fixture source/);
+    assert.equal(gone.calls.length, 0);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a fixture act or plan refuses a candidate_id that reads as a secret or a key name, and records nothing", async () => {
+  const run = runDir();
+  const fixture = path.join(run, "screen.xml");
+  try {
+    // AC-AA9.2 and AC-AA11.3: agent-session.json never holds a secret-like value or a key name.
+    for (const candidateId of ["WP_ADMIN_PASS", "password=hunter2", "API_TOKEN=abc"]) {
+      const acted = harness(run);
+      acted.ctx.fixtureSource = fixture;
+      const result = await callTool("act", { step_index: 0, candidate_id: candidateId, rung: "id", gesture: "tap" }, acted.ctx);
+      assert.equal(acted.calls.length, 0, candidateId);
+      assert.notEqual(result.exit_code, 0, candidateId);
+      assert.equal(result.fixtureAct, undefined, candidateId);
+      assert.equal(JSON.stringify(result).includes(candidateId), false, candidateId);
+
+      const planned = harness(run);
+      planned.ctx.fixtureSource = fixture;
+      const plan = await callTool(
+        "write_plan",
+        { steps: [{ step_index: 0, prose: "Tap it.", candidate_id: candidateId, authored_rung: "id" }] },
+        planned.ctx,
+      );
+      assert.notEqual(plan.exit_code, 0, candidateId);
+      assert.equal(plan.fixturePlan, undefined, candidateId);
+      assert.equal(fs.existsSync(path.join(run, "author-plan.json")), false, candidateId);
+      assert.equal(JSON.stringify(plan).includes(candidateId), false, candidateId);
+    }
+
+    // On a live run the act line goes to author-steps.jsonl, and the helper's own argv check applies.
+    const live = harness(run);
+    await callTool("act", { step_index: 0, candidate_id: "WP_ADMIN_PASS", rung: "id", gesture: "tap" }, live.ctx);
+    assert.equal(live.calls.length, 1);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("a fixture write_plan hands its candidate_ids to the session record, and a live one does not", async () => {
+  const run = runDir();
+  try {
+    const steps = [
+      { step_index: 0, prose: "Open the palette.", candidate_id: "c3", authored_rung: "id" },
+      { step_index: 1, prose: "Pick Default.", candidate_id: "c45", authored_rung: "text" },
+    ];
+    const fixture = harness(run);
+    fixture.ctx.fixtureSource = path.join(run, "screen.xml");
+    const planned = await callTool("write_plan", { steps }, fixture.ctx);
+    assert.equal(planned.exit_code, 0);
+    assert.deepEqual(planned.fixturePlan, { candidate_ids: ["c3", "c45"] });
+    assert.equal(fixture.calls.length, 0);
+
+    const live = harness(run);
+    const plain = await callTool("write_plan", { steps }, live.ctx);
+    assert.equal(plain.exit_code, 0);
+    assert.equal(plain.fixturePlan, undefined);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }

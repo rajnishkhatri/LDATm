@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -27,6 +28,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Resolved fixture page source. Absent on a live run. */
   fixtureSource?: string;
+  /** sha256 of the fixture bytes the gate read. Set whenever fixtureSource is. */
+  fixtureSha256?: string;
 }
 
 /** The four fields a fixture act may record. Never text, and never a key name. */
@@ -37,12 +40,18 @@ export interface FixtureAct {
   gesture: string;
 }
 
+/** One accepted write_plan of a fixture run (CQ-AA15): its steps' candidate_ids, in order, and nothing else. */
+export interface FixturePlan {
+  candidate_ids: string[];
+}
+
 export interface ToolResult {
   exit_code: number;
   stdout: string;
   record?: unknown;
   error?: string;
   fixtureAct?: FixtureAct;
+  fixturePlan?: FixturePlan;
 }
 
 export const TOOL_NAMES = ["observe", "act", "write_plan", "stamp", "lint", "finalize"] as const;
@@ -101,8 +110,28 @@ async function observe(input: Record<string, unknown>, ctx: ToolContext): Promis
   }
   const args = ["observe", "--run-dir", ctx.runDir, "--step-index", String(input.step_index)];
   // The handler adds --xml. A model-sent xml is already refused above (AC-AA11.2).
-  if (ctx.fixtureSource !== undefined) args.push("--xml", ctx.fixtureSource);
+  if (ctx.fixtureSource !== undefined) {
+    assertFixtureUnchanged(ctx.fixtureSource, ctx.fixtureSha256);
+    args.push("--xml", ctx.fixtureSource);
+  }
   return runLogged("author_observe_act.py", "appium", args, ctx);
+}
+
+/**
+ * AC-AA11.2: every observe shows the screen the gate checked. The helper reopens the path by name, so the
+ * bytes are hashed again before each spawn. A change is a runner fault, so the run ends instead of observing
+ * another screen.
+ */
+function assertFixtureUnchanged(fixtureSource: string, gated: string | undefined): void {
+  if (gated === undefined) throw new Error("fixture source has no gate sha256; no helper was spawned");
+  let now: string;
+  try {
+    now = createHash("sha256").update(fs.readFileSync(fixtureSource)).digest("hex");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "read failed";
+    throw new Error(`fixture source can't be read again (${code}); no helper was spawned`);
+  }
+  if (now !== gated) throw new Error("fixture source changed after the gate checked it; no helper was spawned");
 }
 
 async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
@@ -146,8 +175,12 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     if (input[key] === true) flags.push(key === "completion_claim" ? "--completion-claim" : "--write-claim");
     else if (input[key] !== false) return refused(`act refused: ${key} must be boolean`);
   }
-  // AC-AA11.3. The two refusals above already ran. act would open a live session, so a fixture run spawns nothing.
+  // AC-AA11.3. The AC-AA8.1, AC-AA8.4 and AC-AA10.3 refusals above already ran. act would open a live session,
+  // so a fixture run spawns nothing.
   if (ctx.fixtureSource !== undefined) {
+    if (unrecordable(input.candidate_id as string, ctx)) {
+      return refused("act refused: candidate_id reads as a secret or a key name, so a fixture run can't record it; no helper was spawned");
+    }
     return {
       exit_code: 2,
       stdout: "",
@@ -192,12 +225,33 @@ function secureFieldRefusal(runDir: string, stepIndex: number, candidateId: stri
 }
 
 async function plan(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const fixture = ctx.fixtureSource !== undefined;
+  const steps = Array.isArray(input.steps) ? input.steps : [];
+  if (fixture && steps.some((step) => isRecord(step) && typeof step.candidate_id === "string" && unrecordable(step.candidate_id, ctx))) {
+    return refused("write_plan refused: a candidate_id reads as a secret or a key name, so a fixture run can't record it; no plan was written");
+  }
   try {
     writePlan(ctx.runDir, input, ctx.intake);
   } catch (err) {
     return refused(err instanceof Error ? err.message : "write_plan refused");
   }
-  return { exit_code: 0, stdout: "" };
+  if (!fixture) return { exit_code: 0, stdout: "" };
+  // CQ-AA15: writePlan accepted the plan, so every step is a record with a candidate_id string.
+  const candidateIds = steps.map((step) => (step as { candidate_id: string }).candidate_id);
+  return { exit_code: 0, stdout: "", fixturePlan: { candidate_ids: candidateIds } };
+}
+
+// schema_check.py `_SECRET_ASSIGN` and `_ENV_ASSIGN`, the check the helper runs on every argv item.
+const SECRET_ASSIGN = /\b(pass(word|wd)?|secret|token|api[_-]?key)\b\s*[:=]\s*\S+/i;
+const ENV_ASSIGN = /\b[A-Z][A-Z0-9_]{2,}=\S/;
+
+/**
+ * AC-AA9.2 and AC-AA11.3: a fixture run copies candidate_id into agent-session.json, and no helper runs to
+ * refuse it, so a value the secret-like check would refuse, or a key name, is not recorded.
+ */
+function unrecordable(candidateId: string, ctx: ToolContext): boolean {
+  const keys = ctx.intake.credentials?.keys_present ?? [];
+  return SECRET_ASSIGN.test(candidateId) || ENV_ASSIGN.test(candidateId) || keys.includes(candidateId);
 }
 
 async function empty(
