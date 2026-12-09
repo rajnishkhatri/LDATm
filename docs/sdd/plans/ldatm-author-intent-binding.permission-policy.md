@@ -14,7 +14,7 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions,
 
 **Approval:** approved by the owner on 2026-12-09, quoted in §5. This line is the record. Written 2026-12-09 for the spec [`../specs/ldatm-author-intent-binding.spec.md`](../specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09; AC-IB4.6, AC-IB6.7, AC-IB10.2) and [ADR 0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted 2026-12-09). Accepting the spec and the ADR did not approve this table; the separate approval in §5 did (task `IB21`). Arm C tasks `IB30`–`IB35` may now start once their other dependencies are done.
 
-**Status: provisional** (`IB34`, 2026-12-09). The arm C code exists (`IB30`, `IB31`) and its exit checks pass (`IB34`, the block in §4), but no live defer-and-resume run has happened (task `IB35`). **`IB20` done 2026-12-09:** the mirror now holds Claude Code's hooks page as `claude-code-hooks.md` (retrieved 2026-12-09, body byte-identical to upstream). Its "Defer a tool call for later" section documents the round trip, and the rows below cite it. These are vendor documentation, not a run on this app. Two points stay open until `IB35`:
+**Status: provisional** (`IB34`, 2026-12-09). The arm C code exists (`IB30`, `IB31`) and its exit checks pass (`IB34`, the block in §4), but no live defer-and-resume run has happened. On 2026-12-09 the owner replanned that run ("Split: SDK probe, then device"), because AC-AA11.4 forbids a fixture run an Appium session and every resume opens one: `IB35` is a probe of the SDK round trip and `IB36` one arm C run on the simulator. §4's "Live run" line is left as approved. **`IB20` done 2026-12-09:** the mirror now holds Claude Code's hooks page as `claude-code-hooks.md` (retrieved 2026-12-09, body byte-identical to upstream). Its "Defer a tool call for later" section documents the round trip, and the rows below cite it. These are vendor documentation, not a run on this app. Two points stay open until `IB35`:
 - how the TypeScript `query()` resumes with no prompt;
 - whether the resumed call reaches the gate as this design assumes.
 
@@ -74,7 +74,7 @@ Anti-patterns: cas_ap_check.mjs → exit 0; 0 findings; 1 info (runner.ts query(
 Guard checker: cas_guard_check.mjs → exit 0; 0 errors, 0 warnings; suppressed: none
 Version gates hit: none (onFailure "block" needs 0.3.317, and 0.3.337 is installed; the prompt-less resume rule for `tool_deferred_unavailable` changed in Claude Code v2.1.319, and the bundled CLI is 2.1.337)
 Probe: node tooling/ldatm-app/dist/src/guard-probe.js → exit 0 (23 pass: no answer → defer; bound answer → allow, no updatedInput; altered input → defer; store throw → blocked); no-key app tests 100 pass, 0 fail; live run: not run (IB35 needs the owner's approval and a cost cap)
-Status: provisional: live defer-and-resume run (IB35) not run; the prompt-less TypeScript resume (`prompt: ""`) and the resumed call reaching the gate are unverified until it runs
+Status: provisional: live defer-and-resume runs (IB35 SDK probe, IB36 simulator run) not run; the prompt-less TypeScript resume (`prompt: ""`) and the resumed call reaching the gate are unverified until it runs
 ```
 
 ## 5. Approval
