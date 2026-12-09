@@ -40,7 +40,8 @@ Governance: OSS / synthetic subjects in `~/Documents/LDATm-subjects/` only. No A
 | AA90 | AA11, AA28, AA43, AA44 | agent. The repo gate; no device. |
 | AA85, AA86 | AA90 | agent. AA86 writes only in `~/Documents/LDATm-subjects/measurers/`. |
 | AA91–AA98, AA99 | AA85, AA86, AA04 | **owner asks** for each run. The owner makes each fixture run folder and byte-copies its `intake.json`. Each run can bill up to $24. |
-| AA60, AA61 (Wave 5) | AA90, AA04 | **owner asks.** Boots the one simulator; one run at a time. |
+| AA60 (Wave 5) | AA90, AA45, AA04 | **owner asks.** Boots the one simulator; one run at a time. Its secret checker reads the SDK's session transcript under `~/.claude/projects/` (replan 2026-12-08). |
+| AA61 (Wave 5) | AA60 | **owner asks.** Boots the one simulator; one run at a time. |
 | AA62 (Wave 5) | AA11, AA28 | **owner asks.** The eval-pin edit in the subjects workspace; no key and no simulator. |
 | AA70 (Wave 5) | AA61, AA62, AA86, AA04 | **owner asks.** The arm-C pilot; boots the simulator and bills. |
 

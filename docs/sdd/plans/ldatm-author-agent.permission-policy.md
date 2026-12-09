@@ -12,7 +12,7 @@ tags: [sdd, plan, mobile-test-automation, ldatm, agent-sdk, author, permissions]
 
 **Approval:** approved by the owner on 2026-12-08, quoted below. The approval chose option 1 for `act`: a `text_env` secret is typed only into a secure text field. This line is the record. The `PERMISSION_APPROVAL` constant that `65cdb30` put in `src/options.ts` asserted an approval nobody quoted, so it was removed. `options.test` accepts only "NOT approved" or this form.
 
-**Status:** provisional. No live `query()` has run, because AA04's API key is not approved yet. So nothing has shown the CLI turning a guard throw into a block, or a deny reaching the model. The offline probe and the no-key tests pass. The approved `text_env` guard on `act` is built (AC-AA8.4, task AA45).
+**Status:** provisional. The eight Wave 4b fixture runs (AA91–AA98, 2026-12-08, `claude-sonnet-5`) called `query()` live. Every tool call in their session transcripts names one of the six tools, and none drew a guard deny. So nothing live has shown the CLI turning a guard throw into a block, or a deny reaching the model. AA04's confirmation of the key and the account it bills is not recorded in this repository. The offline probe and the no-key tests pass. The approved `text_env` guard on `act` is built (AC-AA8.4, task AA45).
 
 **What the code enforces.** The model can call only the six `mcp__ldatm__*` tools; every other tool is removed or denied in every mode. A listed secret is typed only into a field the latest observe of the step lists as a secure text field (AC-AA8.4). Inside `act`, an instruction in observed page text can still steer any other tap, type or scroll on the subject app, destructive ones included (the `act` row).
 
@@ -62,7 +62,7 @@ The code narrows the second part (the model never sees a value). With AC-AA8.4 i
 
 - Offline probe: `node tooling/ldatm-app/dist/src/guard-probe.js`, after `npm --prefix tooling/ldatm-app run build`. It calls the PreToolUse hook the options register, not an exported copy, with all six allowed names, a denied `Bash`, an altered `mcp__ldatm__observe_extra`, and an allowed name with no input, which must throw.
 - No-key tests: `options.test` checks the same decisions through the registered hook, that the hook is the closed-set guard, and that this table has both rows for each of the six tools. `tools.test` checks AC-AA8.4: a key name on a plain field, a missing candidate, a step with no observe, a missing jsonl, a later plain row after a secure one, or a line that isn't JSON spawns nothing; a secure field spawns once with `--text-env`; `text` on a plain field still spawns.
-- Live run: not run. When AA04's key is approved, one `query()` with `authorOptions` should show: a `Bash` request denied with the guard's reason; `observe` run once; no call to a seventh name served.
+- Live run: the Wave 4b fixture runs never asked for a seventh tool, so they don't show the deny path. Still to run, once AA04 is recorded: one `query()` with `authorOptions` should show a `Bash` request denied with the guard's reason; `observe` run once; no call to a seventh name served.
 
 ## Approval
 
