@@ -24,9 +24,10 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from author_stamp import lint_text
+from author_stamp import AA60_SIGN_IN_XML, AA60_SITE_XML, _page_xml, arrival_reason, lint_text
 from intake_form import xcuitest_session_capabilities
 from ladder_index import STUDIO_FIXTURE_XML, candidate_table
+from replay_runtime import SEAL_MANIFEST, ledger_append, seal_manifest
 from schema_check import _looks_secret
 
 UNSAFE_SNAPSHOT_KEYS = ("useFirstMatch", "snapshotMaxDepth", "snapshotMaxChildren")
@@ -729,7 +730,8 @@ def _observes_after_act(rows: list, position: int) -> list[dict]:
 
 def _completion_pair_holds(own: dict | None, later: list[dict], finished_query, in_progress_query) -> bool:
     """AC-OA6.1: the finished query is a unique row on the after-tap observe and not on the step's own;
-    the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it."""
+    the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it.
+    AC-IB1.2: the in-progress half is checked only when the step declares one."""
     if not later:
         return False
     after = later[-1]
@@ -738,6 +740,8 @@ def _completion_pair_holds(own: dict | None, later: list[dict], finished_query, 
         return False
     if _row_for_query(own, finished_query) is not None:
         return False
+    if in_progress_query is None or in_progress_query == "":
+        return True
     if all(_row_for_query(observe, in_progress_query) is None for observe in [own, *later[:-1]]):
         return False
     return _row_for_query(after, in_progress_query) is None
@@ -793,13 +797,97 @@ def _accepted_ir(run_dir: Path, rows: list[dict], meta: dict) -> dict | None:
     return ir
 
 
-def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
+def _refused(reason: str) -> int:
+    print(json.dumps({"result": "refused", "reason": reason}))
+    return 2
+
+
+def _arrival_refusal(run_dir: Path, rows: list[dict], ir: dict) -> str | None:
+    """AC-IB1.1, AC-IB1.2: the stamp's arrival checks, again on the committed acts.
+
+    The IR holds one step per committed act, in order (``_accepted_ir``), so the k-th committed act
+    reads the k-th IR step's anchor.
+    """
+    latest_observe: dict = {}
+    committed = 0
+    for position, row in enumerate(rows):
+        if row.get("phase") == "observe":
+            latest_observe[row.get("step_index")] = row
+            continue
+        if row.get("phase") != "act" or row.get("committed") is not True:
+            continue
+        step = ir["steps"][committed]
+        committed += 1
+        query = step.get("arrival_query") if isinstance(step, dict) else None
+        if query is None or query == "":
+            if row.get("settle_outcome") == "departed":
+                return "arrival_missing"
+            continue
+        later = _observes_after_act(rows, position)
+        if not later:
+            return "arrival_query"
+        after_xml, reason = _page_xml(run_dir, later[-1])
+        if reason:
+            return reason
+        own = latest_observe.get(row.get("step_index")) or {}
+        reason = arrival_reason(own.get("candidates") or [], after_xml, query)
+        if reason:
+            return reason
+    return None
+
+
+def _folded(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _terminal_anchor_rows(run_dir: Path, rows: list[dict], ir: dict) -> list[str]:
+    """AC-IB1.7: the terminal step's arrival or finished row whose text neither the prose nor the
+    intake's test title names. Before Wave B no binding can confirm one, so this is recorded only.
+
+    A row with no text is listed: it names nothing the prose could confirm.
+    """
+    step = ir["steps"][-1] if isinstance(ir["steps"][-1], dict) else {}
+    queries = [step.get("arrival_query")]
+    if step.get("completion_claim") is True:
+        queries.append(step.get("finished_query"))
+    queries = [query for query in queries if isinstance(query, str) and query != ""]
+    if not queries:
+        return []
+    last = max(index for index, row in enumerate(rows) if row.get("phase") == "act" and row.get("committed") is True)
+    later = _observes_after_act(rows, last)
+    after = later[-1] if later else None
+    # An unreadable intake or prose names nothing here; seal_manifest then refuses the run, so this
+    # list never reaches the meta for such a run.
+    try:
+        intake = json.loads((run_dir / "intake.json").read_text(encoding="utf-8"))
+        source = intake.get("test_source") if isinstance(intake, dict) else None
+        source = source if isinstance(source, dict) else {}
+        known = [Path(source["path"]).read_text(encoding="utf-8")] if isinstance(source.get("path"), str) else []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        source, known = {}, []
+    if isinstance(source.get("title"), str):
+        known.append(source["title"])
+    haystack = _folded("\n".join(known))
+    unproven = []
+    for query in queries:
+        found = _row_for_query(after, query)
+        text = found.get("text") if found else None
+        if not isinstance(text, str) or _folded(text) == "" or _folded(text) not in haystack:
+            unproven.append(query)
+    return unproven
+
+
+def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, **_ignored) -> int:
     """Write helper-owned author-meta. Caller clocks and hashes are ignored.
 
     A missing jsonl fails before any duration is written. A script that names
     this module, a bad finished-state claim, or a secret-like descriptor exits 2
     and does not set status to authored. A run whose stamp does not match the
     script and the IR does not become authored. This function does not open a database.
+
+    AC-IB1.1, AC-IB1.2: a departed act needs an arrival anchor that only the after-tap observe shows.
+    AC-IB7.3: an authored run is sealed: ``seal-manifest.json`` plus one line on ``ledger``. With no
+    ledger, or a broken chain, nothing is sealed and the run is not authored.
     """
     run_dir = Path(run_dir)
     meta_path = run_dir / "author-meta.json"
@@ -868,16 +956,34 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
     ir = _accepted_ir(run_dir, rows, existing)
     if ir is None:
         return 2
+    reason = _arrival_refusal(run_dir, rows, ir)
+    if reason:
+        return _refused(reason)
+    if ledger is None or str(ledger) == "":
+        return _refused("ledger_missing")
+    unproven = _terminal_anchor_rows(run_dir, rows, ir)
     clock = clock or _SystemClock()
+    finished_at = _stamp(clock.now())
     bundle = Path(__file__).resolve().parent / "replay_runtime.py"
     blob = bundle.read_bytes()
     (run_dir / "replay_runtime.py").write_bytes(blob)
+    sealed, reason = seal_manifest(run_dir, "none", sealed_at=finished_at)
+    if reason:
+        return _refused(reason)
+    line, reason = ledger_append(Path(ledger), sealed)
+    if reason:
+        (run_dir / SEAL_MANIFEST).unlink(missing_ok=True)
+        return _refused(reason)
     meta = existing
     meta.update(
         {
             "status": "authored",
             "started_at": earliest_text,
-            "finished_at": _stamp(clock.now()),
+            "finished_at": finished_at,
+            "seal": {"manifest_sha256": line["manifest_sha256"], "sealed_at": line["sealed_at"],
+                     "ledger_prev_sha256": line["prev_sha256"], "review": "none"},
+            "terminal_anchor_unproven": bool(unproven),
+            "terminal_anchor_unproven_rows": unproven,
             "duration_s": total,
             "runtime_sha256": hashlib.sha256(blob).hexdigest(),
             "rung_counts": counts,
@@ -1268,6 +1374,7 @@ def main(argv: list[str] | None = None) -> int:
     done.add_argument("--run-dir", required=True)
     done.add_argument("--agent", default=None)
     done.add_argument("--model", default=None)
+    done.add_argument("--ledger", default=None, help="the provenance ledger: {{subjects_root}}/ledger/authored.jsonl")
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
@@ -1303,7 +1410,7 @@ def main(argv: list[str] | None = None) -> int:
             transport=AppiumTransport(args.run_dir),
         )
     if args.cmd == "finalize":
-        return finalize(args.run_dir, agent=args.agent, model=args.model)
+        return finalize(args.run_dir, agent=args.agent, model=args.model, ledger=args.ledger)
     return 2
 
 
@@ -2266,6 +2373,10 @@ def _selftest_finalize() -> None:
             }
         )
         meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        # AC-IB7.3: what seal_manifest reads. Synthetic prose and intake, no credentials file.
+        (run_dir / "prose.md").write_text("1. Tap Create.\n", encoding="utf-8")
+        intake = {"run_id": run_dir.name, "test_source": {"kind": "prose", "path": str(run_dir / "prose.md")}}
+        (run_dir / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
 
     real_connect = sqlite3.connect
 
@@ -2276,6 +2387,7 @@ def _selftest_finalize() -> None:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            ledger = root / "subjects" / "ledger" / "authored.jsonl"
             happy = root / "happy"
             planted(happy, [observe, act])
             clock = _Clock()
@@ -2299,6 +2411,7 @@ def _selftest_finalize() -> None:
             install_stamp(stamped, clean_script, 1)
             rc = finalize(
                 stamped,
+                ledger=ledger,
                 clock=clock,
                 started_at="1999-01-01T00:00:00+00:00",
                 finished_at="1999-01-01T01:00:00+00:00",
@@ -2402,7 +2515,7 @@ def _selftest_finalize() -> None:
                 ), after_observe],
             )
             install_stamp(honest, clean_script, 1)
-            rc = finalize(honest)
+            rc = finalize(honest, ledger=ledger)
             honest_meta = json.loads((honest / "author-meta.json").read_text(encoding="utf-8"))
             _expect(
                 rc == 0 and honest_meta.get("server_check") == "not_checked",
@@ -2450,13 +2563,203 @@ def _selftest_finalize() -> None:
                     "STEPS = " + repr([{"step_index": index} for index in range(1, n_steps + 1)]),
                 )
                 install_stamp(run, steps_script, n_steps)
-                rc = finalize(run)
+                rc = finalize(run, ledger=ledger)
                 authored = _status_of(run) == "authored"
                 if rc != want or authored != (want == 0):
                     failures.append(f"{label}: want rc {want}, got rc {rc} status {_status_of(run)!r}")
             _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
     finally:
         sqlite3.connect = real_connect
+
+
+# Synthetic, AA60-shaped screens shared with the stamp's must-fail fixtures.
+_AA60_SIGN_IN = AA60_SIGN_IN_XML
+_AA60_SITE = AA60_SITE_XML
+
+def _observed(run_dir: Path, step_index: int, xml: str, name: str) -> dict:
+    """An observe row with its candidates inline and its page source on disk, as run_observe writes it."""
+    (run_dir / "sources").mkdir(parents=True, exist_ok=True)
+    (run_dir / "sources" / name).write_text(xml, encoding="utf-8")
+    return {
+        "phase": "observe",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:00+00:00",
+        "duration_s": 1.0,
+        "candidates": candidate_table(xml)["candidates"],
+        "page_source_path": f"sources/{name}",
+    }
+
+
+def _committed(step_index: int = 1, **extra) -> dict:
+    row = {
+        "phase": "act",
+        "step_index": step_index,
+        "started_at": "2026-12-03T12:00:01+00:00",
+        "duration_s": 1.0,
+        "committed": True,
+        "authored_rung": "id",
+        "candidate_id": "c0",
+    }
+    row.update(extra)
+    return row
+
+
+def _sealable(run_dir: Path, records: list[dict], ir_steps: list[dict], prose: str = "1. Tap Create.\n") -> None:
+    """A stamped run folder that lint accepts: jsonl, IR, script, meta, intake and prose. All synthetic."""
+    import hashlib
+
+    _write_lines(run_dir / "author-steps.jsonl", records)
+    (run_dir / "prose.md").write_text(prose, encoding="utf-8")
+    intake = {
+        "run_id": run_dir.name,
+        "test_source": {"kind": "prose", "path": str(run_dir / "prose.md")},
+        "target": {"build": {"tree_sha256": "a" * 64}},
+        "credentials": {"env_path": str(run_dir / "missing.env"), "keys_present": []},
+    }
+    (run_dir / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+    ir_bytes = (json.dumps({"setup_steps": [], "steps": ir_steps}, sort_keys=True) + "\n").encode("utf-8")
+    script = (
+        "import replay_runtime as rt\nSETUP_STEPS = []\nSTEPS = " + repr(ir_steps)
+        + "\n\ndef replay():\n    return rt.outcome_of([], {})\n"
+    ).encode("utf-8")
+    (run_dir / "author-ir.json").write_bytes(ir_bytes)
+    (run_dir / "flow.py").write_bytes(script)
+    meta = {
+        "status": "draft",
+        "script_path": "flow.py",
+        "script_stamped_by": "author_stamp",
+        "script_sha256": hashlib.sha256(script).hexdigest(),
+        "ir_sha256": hashlib.sha256(ir_bytes).hexdigest(),
+    }
+    (run_dir / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+
+
+def _finalize_out(run_dir: Path, **kwargs) -> tuple[int, dict]:
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = finalize(run_dir, **kwargs)
+    text = buf.getvalue().strip()
+    return rc, (json.loads(text) if text else {})
+
+
+def _selftest_finalize_arrival_seal() -> None:
+    """AC-IB1.1, AC-IB1.2, AC-IB1.7, AC-IB7.3: finalize checks arrival, flags an unproven anchor, and seals."""
+    import hashlib
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "subjects" / "ledger" / "authored.jsonl"
+
+        finished_only = root / "finished-only"
+        finished_only.mkdir()
+        _sealable(finished_only, [
+            _observed(finished_only, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(completion_claim=True, finished_query="publishedNotice"),
+            _observed(finished_only, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1}])
+        rc, out = _finalize_out(finished_only, ledger=ledger)
+        _expect(rc == 0 and _status_of(finished_only) == "authored",
+                f"AC-IB1.2: a completion claim with only a finished query must finalize, rc={rc} out={out!r}")
+
+        bare = root / "departed-bare"
+        bare.mkdir()
+        _sealable(bare, [
+            _observed(bare, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(bare, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1}])
+        lines_before = ledger.read_bytes()
+        rc, out = _finalize_out(bare, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "arrival_missing" and _status_of(bare) != "authored"
+                and not (bare / "seal-manifest.json").exists() and ledger.read_bytes() == lines_before,
+                f"AC-IB1.1: a departed act with no anchor must refuse arrival_missing and seal nothing, rc={rc} out={out!r}")
+
+        own = root / "departed-own"
+        own.mkdir()
+        _sealable(own, [
+            _observed(own, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(own, 2, _after_tap_xml(), "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "floatingCreateButton"}])
+        rc, out = _finalize_out(own, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "arrival_query" and _status_of(own) != "authored",
+                f"AC-IB1.2: an anchor also on the own observe must refuse arrival_query, rc={rc} out={out!r}")
+
+        aa60 = root / "aa60-shaped"
+        aa60.mkdir()
+        _sealable(aa60, [
+            _observed(aa60, 1, _AA60_SIGN_IN, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(aa60, 2, _AA60_SITE, "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "site-title-button"}],
+            prose="1. Sign in.\n2. Land on the My Site screen.\n")
+        rc, out = _finalize_out(aa60, ledger=ledger)
+        meta = json.loads((aa60 / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("status") == "authored" and meta.get("terminal_anchor_unproven") is True,
+                f"AC-IB1.7: an anchor whose text the prose never names must record terminal_anchor_unproven, "
+                f"rc={rc} out={out!r} meta={meta!r}")
+
+        named = root / "anchor-in-prose"
+        named.mkdir()
+        _sealable(named, [
+            _observed(named, 1, _AA60_SIGN_IN, "observe-0001.xml"),
+            _committed(settle_outcome="departed"),
+            _observed(named, 2, _AA60_SITE, "observe-0002.xml"),
+        ], [{"step_index": 1, "arrival_query": "site-title-button"}],
+            prose="1. Sign in.\n2. See the  ldatm localhost test site title.\n")
+        rc, out = _finalize_out(named, ledger=ledger)
+        meta = json.loads((named / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("terminal_anchor_unproven") is False,
+                f"AC-IB1.7: an anchor the prose names must not be flagged, rc={rc} out={out!r} meta={meta!r}")
+
+        raw = ledger.read_bytes().split(b"\n")
+        first, second, third = (json.loads(line) for line in raw[:3])
+        manifest_sha = hashlib.sha256((aa60 / "seal-manifest.json").read_bytes()).hexdigest()
+        _expect(len(raw) == 4 and raw[3] == b""
+                and first["run_id"] == "finished-only" and first["prev_sha256"] == "0" * 64
+                and second["run_id"] == "aa60-shaped" and second["manifest_sha256"] == manifest_sha
+                and second["prev_sha256"] == hashlib.sha256(raw[0]).hexdigest()
+                and third["prev_sha256"] == hashlib.sha256(raw[1]).hexdigest(),
+                f"AC-IB7.3: each authored finalize writes a manifest and one chained ledger line, got {raw!r}")
+        seal = json.loads((aa60 / "seal-manifest.json").read_text(encoding="utf-8"))
+        _expect(seal.get("review") == "none" and seal.get("run_id") == "aa60-shaped",
+                f"AC-IB6.5 before Wave B: every seal records review none, got {seal!r}")
+
+        missing = root / "no-ledger"
+        missing.mkdir()
+        _sealable(missing, [
+            _observed(missing, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(),
+        ], [{"step_index": 1}])
+        rc, out = _finalize_out(missing)
+        _expect(rc == 2 and out.get("reason") == "ledger_missing" and _status_of(missing) != "authored",
+                f"AC-IB7.3: finalize without --ledger must not author an unsealed test, rc={rc} out={out!r}")
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["finalize", "--run-dir", str(missing)])
+            rc_ledger = main(["finalize", "--run-dir", str(missing), "--ledger", str(ledger)])
+        _expect(rc == 2 and '"ledger_missing"' in buf.getvalue() and rc_ledger == 0 and _status_of(missing) == "authored",
+                f"AC-IB7.3: the finalize CLI takes --ledger, rc={rc} rc_ledger={rc_ledger} out={buf.getvalue()!r}")
+
+        broken = root / "broken-chain"
+        broken.mkdir()
+        _sealable(broken, [
+            _observed(broken, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+            _committed(),
+        ], [{"step_index": 1}])
+        chain = ledger.read_bytes()
+        ledger.write_bytes(chain.replace(b'"run_id":"finished-only"', b'"run_id":"finished-0nly"', 1))
+        edited = ledger.read_bytes()
+        rc, out = _finalize_out(broken, ledger=ledger)
+        _expect(rc == 2 and out.get("reason") == "ledger_chain_broken" and _status_of(broken) != "authored"
+                and not (broken / "seal-manifest.json").exists() and ledger.read_bytes() == edited,
+                f"AC-IB7.2: a broken chain must refuse, write no line and leave status unchanged, rc={rc} out={out!r}")
 
 
 def _selftest_measure() -> None:
@@ -3078,6 +3381,7 @@ def selftest() -> int:
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
+    _selftest_finalize_arrival_seal()
     _selftest_measure()
     _selftest_type_transport()
     _selftest_text_flag()

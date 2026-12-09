@@ -272,6 +272,25 @@ test("an authored run exits 0, writes no meta, and records the ordered tool call
   });
 });
 
+test("finalize seals onto the ledger under --subjects-root (AC-IB7.3)", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers();
+    const finalizeArgs: string[][] = [];
+    const execFile: ExecFileFn = async (file, args, options) => {
+      if (args.includes("finalize")) finalizeArgs.push([...args]);
+      return helper.execFile(file, args, options);
+    };
+    const fake = scripted(async function* (call) {
+      assert.equal((await call("finalize")).isError, false);
+      yield result("success");
+    });
+    assert.equal(await run(box, { execFile, query: fake.query }), 0);
+    assert.equal(finalizeArgs.length, 1);
+    const at = finalizeArgs[0].indexOf("--ledger");
+    assert.equal(finalizeArgs[0][at + 1], path.join(box.subjects, "ledger", "authored.jsonl"));
+  });
+});
+
 test("resolve_studio from a handler aborts the query, refuses the next call, and keeps its reason", async () => {
   await inWorld(async (box) => {
     const helper = helpers({ observe: { code: 4, stdout: "resolve_studio: blind control\n" } });

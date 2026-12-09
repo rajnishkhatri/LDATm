@@ -24,6 +24,7 @@ function harness(run: string): { ctx: ToolContext; calls: Call[] } {
     pythonCmd: "python3 -B",
     appiumPython: "/opt/venv/bin/python -B",
     modelId: "ldatm-test-model",
+    ledgerPath: "/subjects/ledger/authored.jsonl",
     intake: {
       target: { login_profile: null },
       credentials: { keys_present: ["WP_ADMIN_PASS"] },
@@ -221,6 +222,9 @@ test("stamp adds --profile only when a profile is set, and finalize names ldatm-
     const args = fin.calls[0].args;
     assert.equal(flagValue(args, "--agent"), "ldatm-app");
     assert.equal(flagValue(args, "--model"), "ldatm-test-model");
+    // AC-IB7.3: finalize seals onto the ledger the binding names; the run folder never chooses it.
+    assert.equal(flagValue(args, "--ledger"), "/subjects/ledger/authored.jsonl");
+    assert.equal(args.filter((arg) => arg === "--ledger").length, 1);
     assert.equal(args.includes("cursor"), false);
     assert.equal(args.includes("claude"), false);
     for (const box of [plain, profiled, fin]) {

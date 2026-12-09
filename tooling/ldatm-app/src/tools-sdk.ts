@@ -22,6 +22,8 @@ const stepShape = {
   end_state_block_query: z.string().optional(),
   write_claim: z.boolean().optional(),
   server_check: z.string().optional(),
+  arrival_query: z.string().optional(),
+  deadline_s: z.number().optional(),
 };
 
 /**

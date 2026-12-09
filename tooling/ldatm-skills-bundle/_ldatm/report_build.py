@@ -194,6 +194,43 @@ def row_duration_s(row: dict) -> float:
     return round(total, 3)
 
 
+def _seal_projection(rows: list[dict]) -> dict:
+    """AC-IB7.1, AC-IB7.4, AC-IB7.5: the seal state replay recorded, projected onto the verdict.
+
+    A mismatch on any replay row wins. ``sealed`` needs every row sealed under one manifest hash. Anything
+    else (legacy rows with no seal record, or no rows) is ``unsealed``. The seal is a record, not a signature.
+    """
+    sealed_hashes = set()
+    all_sealed = bool(rows)
+    for row in rows:
+        record = row.get("provenance") if isinstance(row.get("provenance"), dict) else {}
+        refused = row.get("refused")
+        if record.get("seal") == "mismatch" or (isinstance(refused, str) and refused.startswith("provenance_mismatch")):
+            digest = record.get("manifest_sha256")
+            return {"seal": "mismatch", "manifest_sha256": digest if isinstance(digest, str) else None}
+        if record.get("seal") == "sealed" and isinstance(record.get("manifest_sha256"), str):
+            sealed_hashes.add(record["manifest_sha256"])
+        else:
+            all_sealed = False
+    if all_sealed and len(sealed_hashes) == 1:
+        return {"seal": "sealed", "manifest_sha256": next(iter(sealed_hashes))}
+    return {"seal": "unsealed", "manifest_sha256": None}
+
+
+WAIT_TIMEOUT_CODES = ("arrival_timeout", "finished_timeout")
+
+
+def _wait_timeouts(rows: list[dict]) -> dict:
+    """AC-IB1.4: how many replay runs ended a wait at its bound, by code."""
+    counts = {code: 0 for code in WAIT_TIMEOUT_CODES}
+    for row in rows:
+        gaps = row.get("evidence_gaps") if isinstance(row.get("evidence_gaps"), list) else []
+        for code in WAIT_TIMEOUT_CODES:
+            if code in gaps:
+                counts[code] += 1
+    return counts
+
+
 def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
     t0 = time.perf_counter()
     started_at = utc_now()
@@ -324,6 +361,10 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             verdict_str = "AMBER"
         else:
             verdict_str = "FAIL"
+    seal = _seal_projection(rows)
+    # AC-IB7.1: a run whose seal does not verify is never a pass.
+    if seal["seal"] == "mismatch":
+        verdict_str = "FAIL"
 
     intake_dur = round(float(intake.get("duration_s", 0.0)), 3)
     resolve_dur = round(float(trace["duration_s"]), 3) if trace and "duration_s" in trace else None
@@ -360,6 +401,7 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
         "three_consecutive_green": three_green,
         "cause_breakdown": causes,
         "evidence_gaps": sorted(overridden_gaps),
+        "wait_timeouts": _wait_timeouts(rows),
         "rung_breakdown": rungs,
         "stage_durations_s": {
             "intake": intake_dur,
@@ -376,7 +418,7 @@ def build_verdict(run_dir: Path) -> tuple[dict, str, str]:
             "screenshot_s": round(statistics.median(screenshots), 3) if screenshots else None,
             "stalls_total": stalls_total,
         },
-        "provenance": _run_provenance(intake, author, run_dir),
+        "provenance": {**_run_provenance(intake, author, run_dir), **seal},
         "authoring_window": authoring_window(run_dir, intake, author, rows, trace, author_present),
     }
 
@@ -567,8 +609,14 @@ def _provenance_line(v: dict) -> str:
         f"agent `{p['agent']}` · model `{p['model']}` · skill `{p['skill_commit']}` · "
         f"script `{script}` · script_portable {_fmt_flag(p.get('script_portable'))} · "
         f"skill_head `{p.get('skill_head')}` · skill_tree_dirty {_fmt_flag(p.get('skill_tree_dirty'))} · "
+        f"seal `{p.get('seal')}` (manifest `{p.get('manifest_sha256')}`) · "
         f"build `{b.get('version')}` (`{b.get('bundle_id')}` / `{b.get('build_number')}` / `{b.get('tree_sha256')}`)"
     )
+
+
+def _wait_line(v: dict) -> str:
+    w = v.get("wait_timeouts") if isinstance(v.get("wait_timeouts"), dict) else {}
+    return f"arrival_timeout {w.get('arrival_timeout')} · finished_timeout {w.get('finished_timeout')}"
 
 
 def _review_md(v: dict) -> str:
@@ -593,6 +641,7 @@ def render_markdown(v: dict, intake: dict) -> str:
 - **Runs Executed:** `{v['runs_executed']}` — Pass `{v['pass_count']}` (`{v['pass_rate_pct']}%`) · Pass+Deviation `{v.get('pass_with_deviation_count', 0)}` · Amber `{v['amber_count']}` (`{v['amber_rate_pct']}%`) · Fail `{v['fail_count']}` (`{v['fail_rate_pct']}%`)
 - **Three Consecutive Green:** `{v['three_consecutive_green']}`{_review_md(v)}
 - **Provenance:** {_provenance_line(v)}
+- **Runs that hit a wait bound:** {_wait_line(v)}
 - **Observed authoring window:** {_fmt_window(v)}
 
 ## Stage Durations
@@ -658,6 +707,7 @@ def render_html(v: dict, intake: dict) -> str:
     <h1 style="margin:8px 0 4px;font-size:18px;">{html.escape(v['test_id'])} ({html.escape(v['run_profile'])})</h1>
     <p style="margin:0;">Runs: <strong>{v['runs_executed']}</strong> · Pass: <strong>{v['pass_count']} ({v['pass_rate_pct']}%)</strong> · Pass+Deviation: <strong>{v.get('pass_with_deviation_count', 0)}</strong> · Amber: <strong>{v['amber_count']} ({v['amber_rate_pct']}%)</strong> · Fail: <strong>{v['fail_count']} ({v['fail_rate_pct']}%)</strong></p>
     <p style="margin:8px 0 0;">Provenance: {html.escape(_provenance_line(v))}</p>
+    <p style="margin:8px 0 0;">Runs that hit a wait bound: {html.escape(_wait_line(v))}</p>
     <p style="margin:8px 0 0;">Observed authoring window: {html.escape(_fmt_window(v))}</p>
   </div>
   <div class="card">
@@ -682,6 +732,69 @@ def resolve_run_dir(run_dir_arg: str | None, subjects_root_arg: str | None) -> P
     if pointer.is_file():
         return Path(pointer.read_text(encoding="utf-8").strip()).resolve()
     raise FileNotFoundError("No --run-dir provided and no runs/.active-run pointer found.")
+
+
+def _selftest_seal_projection(expect) -> None:
+    """AC-IB7.1, AC-IB7.4, AC-IB7.5, AC-IB1.4: the verdict projects the replay rows' seal and wait timeouts."""
+    from schema_check import sample_intake
+
+    def green(run: int, seal: dict | None) -> dict:
+        row = {
+            "run": run, "replay": True, "duration_s": 10.0, "result": "pass", "cause_class": None,
+            "terminal_signal_defined": True, "success_signal_observed": True,
+            "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": False}],
+        }
+        if seal is not None:
+            row["provenance"] = seal
+            row["evidence_gaps"] = []
+        return row
+
+    sealed = {"seal": "sealed", "manifest_sha256": "e" * 64, "reason": None}
+    refused = {
+        "run": 4, "replay": True, "result": "fail", "cause": "test",
+        "refused": "provenance_mismatch: author-ir.json",
+        "provenance": {"seal": "mismatch", "manifest_sha256": "e" * 64, "reason": "provenance_mismatch: author-ir.json"},
+        "setup_steps": [], "steps": [], "failure_source_path": None,
+    }
+    timed_out = dict(green(5, sealed), result="fail", evidence_gaps=["arrival_timeout"])
+    both = dict(green(6, sealed), result="fail", evidence_gaps=["finished_timeout", "arrival_timeout"])
+    cases = {
+        "one sealed green run": ("single", [green(1, sealed)], "sealed", "e" * 64, "PASS", (0, 0)),
+        "a legacy row with no seal record": ("single", [green(1, None)], "unsealed", None, "PASS", (0, 0)),
+        "a refused mismatch row": ("single", [refused], "mismatch", "e" * 64, "FAIL", (0, 0)),
+        "three greens then a mismatch": (
+            "rehearsal", [green(1, sealed), green(2, sealed), green(3, sealed), refused], "mismatch", "e" * 64, "FAIL", (0, 0)),
+        "wait timeouts are counted": (
+            "rehearsal", [green(1, sealed), timed_out, both], "sealed", "e" * 64, "FAIL", (2, 1)),
+        "no replay rows": ("single", [], "unsealed", None, "FAIL", (0, 0)),
+    }
+    with tempfile.TemporaryDirectory() as td:
+        for number, (label, (profile, rows, seal, manifest, verdict, timeouts)) in enumerate(cases.items()):
+            run_dir = Path(td) / f"seal-{number}"
+            run_dir.mkdir()
+            intake = sample_intake()
+            intake["run_profile"] = profile
+            (run_dir / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+            (run_dir / "author-meta.json").write_text(json.dumps({"status": "authored", "duration_s": 1.0}), encoding="utf-8")
+            (run_dir / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            try:
+                v, md, html_doc = build_verdict(run_dir)
+            except (ValueError, KeyError) as exc:
+                expect(False, f"{label}: build_verdict raised {exc!r}")
+                continue
+            p = v.get("provenance") or {}
+            got = (p.get("seal"), p.get("manifest_sha256"), v.get("verdict"),
+                   ((v.get("wait_timeouts") or {}).get("arrival_timeout"), (v.get("wait_timeouts") or {}).get("finished_timeout")))
+            expect(got == (seal, manifest, verdict, timeouts),
+                   f"AC-IB7: {label}: want seal/manifest/verdict/timeouts {(seal, manifest, verdict, timeouts)!r}, got {got!r}")
+            for name, doc in (("verdict.md", md), ("verdict.html", html_doc)):
+                expect(f"seal {seal}" in doc.replace("`", "").replace("<code>", "").replace("</code>", ""),
+                       f"AC-IB7.4: {label}: {name} must show the seal")
+                expect("signed" not in doc.lower() and "signature" not in doc.lower(),
+                       f"AC-IB7.6: {label}: {name} must not claim a signature")
+                expect(f"arrival_timeout {timeouts[0]} · finished_timeout {timeouts[1]}" in doc,
+                       f"AC-IB1.4: {label}: {name} must show the wait timeouts")
+
 
 
 def run_selftest() -> int:
@@ -1417,6 +1530,8 @@ def run_selftest() -> int:
             bool(validate_payload("verdict", lacking_window)),
             "AC-MB4: a verdict lacking authoring_window was accepted by schema_check",
         )
+
+    _selftest_seal_projection(expect)
 
     if failures:
         for f in failures:

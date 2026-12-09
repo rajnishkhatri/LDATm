@@ -20,7 +20,8 @@ description: >-
 
 1. **Zero model calls:** Replay executes `<run_dir>/<test-slug>.py` via
    `{{appium_python}}` — no LLM calls during replay.
-2. **Profile run counts (AC-4.3):**
+2. **Profile run counts (AC-4.3):** every replay passes
+   `--ledger {{subjects_root}}/ledger/authored.jsonl` (AC-IB7.4).
    - `run_profile == "single"`: `--runs 1 --replay` (clean app install + state reset
      when `target.reset_script` is configured).
    - `run_profile == "rehearsal"`: `--runs 20 --replay` (each run starts from fresh
@@ -69,7 +70,20 @@ description: >-
      unreachable, or a request that left the device the server never persisted.
    - `"app"` — in-app error dialog or device-log refusal (e.g. `remoteAPIUnavailable` /
      `post-publish-failed` with zero server write).
-6. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
+6. **Seal check before the first gesture (AC-IB7.1, AC-IB7.4, AC-IB7.5):** the
+   script recomputes every hash in `seal-manifest.json` and verifies the ledger
+   chain up to the run's line. A difference, a broken chain, or a run id that is in
+   the ledger with its manifest missing logs one `fail` line with `refused:
+   provenance_mismatch: <first differing item>` and exits 3 without a gesture; the
+   verdict records `provenance.seal` `mismatch` and is never a pass. A run with no
+   manifest and no ledger line replays as `unsealed`. The seal is a record kept on
+   this host: it detects a change made after `authored`, and it does not stop
+   someone who rewrites both the run folder and the ledger (AC-IB7.6).
+7. **Arrival waits (AC-IB1.3, AC-IB1.4):** after each gesture the script waits for
+   the step's `arrival_query`, then for a claimed `finished_query`, each bounded by
+   the step's `deadline_s` and read at least `min_polls` times. A wait never passes
+   at its bound: it fails the run with `arrival_timeout` or `finished_timeout`.
+8. **No silent auto-rewrite loop:** Do NOT modify `<test-slug>.py` to hide a failed
    replay. Log the run honestly in `<run_dir>/replay-log.jsonl` and advance to
    `ldatm-report`.
 
@@ -80,7 +94,8 @@ Each line records: `run`, `replay: true`, `started_at`, `finished_at`, `duration
 `result` (`"pass" | "pass_with_deviation" | "amber" | "fail"`), `cause_class`,
 `setup_steps[]` and `steps[]` (`name`, `authored_rung`, `resolving_rung`, `amber`,
 `skipped`, `latency_s`, `page_source_s`, `screenshot_s`), `terminal_signal_defined`,
-`success_signal_observed`, `evidence_gaps` when that list is non-empty,
+`success_signal_observed`, `evidence_gaps` when that list is non-empty, `provenance`
+(the seal check: `seal`, `manifest_sha256`, `reason`),
 `failure_source_path` (null when the session is dead), and an optional `review`
 object (`reviewed`, `reviewer`, `justification`, `token`) when a deviation was
 reviewed. Outcome fields that were never evaluated (`post_created`, `confirmed`,
@@ -94,9 +109,10 @@ gap codes are `no_terminal_signal` (evidence lacks `terminal_signal_defined == t
 `no_step_records` (the record list is empty), `step_missing_amber` (a non-skipped
 record lacks a boolean `amber`), and `unknown_rung` (a non-skipped record's
 `authored_rung` or `resolving_rung` is absent or not in `RANK`).
-`no_in_progress_negation` is added only when `completion_claim` is true and
-`in_progress_negation` is not true; a claim that is absent or false does not
-gain that code. When a gap is the
+`no_in_progress_negation` is added only when `completion_claim` is true,
+an in-progress query was declared, and `in_progress_negation` is not true; a
+claim that is absent or false, or one with no in-progress query, does not gain
+that code. `arrival_timeout` and `finished_timeout` are gaps too. When a gap is the
 reason for the fail, the cause is the evidence-based class if the evidence carries a
 classifying signal, otherwise `test` (AC-MB1.3). Every existing fail path keeps its
 result and its cause, including `session_crash`. `rt.weaker` does not raise on an

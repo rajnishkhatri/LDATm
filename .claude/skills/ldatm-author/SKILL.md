@@ -63,20 +63,40 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    the finished-state pair in `author-plan.json`, after you observe the screen
    the tap leads to (AC-OA6.1). `finished_query` is a unique row on that screen
    (the success signal), and not a row on the step's own observe.
-   `in_progress_query` is a row on the step's own observe, or on an observe
-   taken before that screen, and not a row on that screen (unique or ambiguous —
-   a spinner need not be unique). Name the pair in the plan, not on `act`:
-   `act` runs before that screen exists. Replay fails a pass when
+   Name `in_progress_query` only when you observed one (AC-IB1.2): it is a row on
+   the step's own observe, or on an observe taken before that screen, and not a
+   row on that screen (unique or ambiguous — a spinner need not be unique). Name
+   the claim in the plan, not on `act`: `act` runs before that screen exists.
+   When an in-progress query is named, replay fails a pass whose
    `in_progress_negation` is not true.
+   **Arrival anchor (AC-IB1.1, AC-IB1.2).** When `act` reports
+   `settle_outcome: departed`, the tap left its screen: set `arrival_query` on that
+   plan step. It is a row unique on the screen the tap leads to, not a row on the
+   step's own observe, and not a keyboard key; prefer a row the prose names.
+   `stamp` and `finalize` refuse `arrival_missing` (no anchor) and `arrival_query`
+   (an anchor that fails those checks). `deadline_s` (15 to 120, default 15)
+   lengthens the wait only when that screen is slow. Replay waits for the anchor,
+   and for a claimed finished row, after the gesture; a wait that ends at its bound
+   fails the run with `arrival_timeout` or `finished_timeout`.
 4. When the prose asserts a collection of N items, pass `--expected-count N`
    and `--end-state-block-query` chosen from the step's own observe (AC-H1.2).
 5. When the step is a write and `completion_claim` is set, pass
    `--write-claim --server-check not_checked` unless a non-secret check was
    actually run. Do not substitute true or false for `not_checked`.
-6. `finalize --run-dir <run_dir> --agent <cursor|claude> --model <model>`
+6. `finalize --run-dir <run_dir> --agent <cursor|claude> --model <model> --ledger {{subjects_root}}/ledger/authored.jsonl`
    writes the clocks, `runtime_sha256`, `rung_counts`, `stamped_by`, and
    `steps_sha256`. Do not type those measurement fields yourself. The replay
    script imports `replay_runtime` only. It must not import `author_observe_act`.
+   On `authored`, finalize seals the run (AC-IB7.3): it writes
+   `seal-manifest.json` (the hashes of what replay reads and what the test was
+   authored from, `review: none`, and the eval version) and appends one line to
+   the ledger, chained to the line before it. It refuses `ledger_missing` without
+   `--ledger` and `ledger_chain_broken` when the chain does not verify; either
+   leaves `status` not `authored`. The seal detects a change made after
+   `authored`; it does not prove who wrote the test (AC-IB7.6). Finalize also
+   records `terminal_anchor_unproven` when the last step's anchor names a row
+   that neither the prose nor the test title names (AC-IB1.7); before Wave B
+   this is recorded only.
 
 ## Stamp (`author-plan.json`)
 

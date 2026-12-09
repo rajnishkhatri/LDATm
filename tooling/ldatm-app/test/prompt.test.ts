@@ -42,3 +42,18 @@ test("the collection block query goes only with expected_count, from the step's 
   assert.match(block, /only with expected_count/);
   assert.match(block, /step's own observe/);
 });
+
+test("a step that leaves its screen names its arrival row, and the in-progress query is optional (AC-IB1.1, AC-IB1.2)", () => {
+  const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+  const parts = fs.readFileSync(prompt, "utf8").split("\n\n");
+  const arrival = parts.find((part) => part.includes("arrival_query"));
+  assert.ok(arrival, "an arrival rule must exist");
+  assert.match(arrival, /departed/);
+  assert.match(arrival, /screen the tap leads to/);
+  assert.match(arrival, /not a row on the step's own observe/);
+  assert.match(arrival, /keyboard/);
+  assert.match(arrival, /deadline_s/);
+  const pair = parts.find((part) => part.includes("completion claim"));
+  assert.ok(pair, "a completion claim rule must exist");
+  assert.match(pair, /only when/);
+});

@@ -34,6 +34,7 @@ from schema_check import _looks_secret
 RUNG_RANK = {"id": 4, "text": 3, "structural": 2, "offset+under-tap": 1, "vision_crop": 0}
 TABLE_RUNGS = ("id", "text", "structural", "offset+under-tap")
 DISAGREE_KEYS = (
+    "arrival_query",
     "completion_claim",
     "finished_query",
     "in_progress_query",
@@ -51,6 +52,10 @@ SEMANTIC_KEYS = (
     "text",
     "text_env",
 )
+# AC-IB1.5: a plan step may lengthen its arrival wait to at most 120 s. 15 s is the default (spec §4).
+DEADLINE_RANGE_S = (15, 120)
+DEFAULT_DEADLINE_S = 15
+KEYBOARD_TAGS = ("XCUIElementTypeKey", "XCUIElementTypeKeyboard")
 
 
 def _emit(payload: dict) -> None:
@@ -242,14 +247,76 @@ def _observes_after_act(rows: list, act: dict) -> list[dict]:
     return found
 
 
+def keyboard_candidate_ids(xml: str) -> set[str]:
+    """Candidate ids of keyboard rows: an XCUIElementTypeKey, or any row inside an XCUIElementTypeKeyboard.
+
+    The ids line up with ``candidate_table``: both count the same visible, positive-bounds nodes in order.
+    """
+    parent_map, _ids, _area, elements = _visible_elements(xml)
+    found = set()
+    for index, (elem, _box) in enumerate(elements):
+        node = elem
+        while node is not None:
+            if node.tag.rsplit("}", 1)[-1] in KEYBOARD_TAGS:
+                found.add(f"c{index}")
+                break
+            node = parent_map.get(node)
+    return found
+
+
+def matching_rows(rows: list[dict], query) -> list[dict]:
+    """Every row a query names, by candidate id, accessibility id, or label."""
+    if not isinstance(query, str) or query == "":
+        return []
+    return [row for row in rows if query in (row.get("candidate_id"), row.get("node_id"), row.get("text"))]
+
+
+def arrival_reason(own_rows: list[dict], after_xml: str | None, query) -> str | None:
+    """AC-IB1.2: the anchor is exactly one visible row on the after-tap observe, not a keyboard key, and no
+    row on the step's own observe. Returns ``arrival_query`` when it is not; a person cannot waive this."""
+    if not isinstance(after_xml, str):
+        return "arrival_query"
+    try:
+        after_rows = candidate_table(after_xml)["candidates"]
+        keys = keyboard_candidate_ids(after_xml)
+    except ET.ParseError:
+        return "page_source"
+    named = matching_rows(after_rows, query)
+    if len(named) != 1 or named[0].get("candidate_id") in keys:
+        return "arrival_query"
+    if matching_rows(own_rows, query):
+        return "arrival_query"
+    return None
+
+
+def _after_tap_source(run_dir: Path, rows: list, act: dict) -> tuple[str | None, str | None]:
+    """The page source of the step's after-tap observe, or (None, None) when there is no such observe."""
+    later = _observes_after_act(rows, act)
+    if not later:
+        return None, None
+    return _page_xml(run_dir, later[-1])
+
+
+def _deadline(step: dict, act: dict) -> tuple[object, str | None]:
+    """AC-IB1.5: a plan step's deadline_s is a number from 15 to 120; otherwise the act's settle deadline."""
+    if _missing(step, "deadline_s"):
+        return act.get("deadline_s"), None
+    value = step.get("deadline_s")
+    low, high = DEADLINE_RANGE_S
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not (low <= value <= high):
+        return None, "deadline_s"
+    return value, None
+
+
 def _completion_pair_reason(run_dir: Path, rows: list, act: dict, merged: dict, own_rows: list) -> str | None:
     """AC-SA1.3 as amended: the finished query is a row on the after-tap observe and not on the step's own;
     the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it.
+    AC-IB1.2: a completion claim needs the finished query; the in-progress query is checked only when declared.
     """
     finished_set = not _missing(merged, "finished_query")
     progress_set = not _missing(merged, "in_progress_query")
     claim = merged.get("completion_claim") is True
-    if claim and not (finished_set and progress_set):
+    if claim and not finished_set:
         return "completion_pair"
     if not (finished_set or progress_set):
         return None
@@ -308,10 +375,13 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
         selector, selector_reason = _derive_selector(xml, step.get("candidate_id"), step.get("authored_rung"), act)
         if selector_reason:
             return None, selector_reason
+        deadline, deadline_reason = _deadline(step, act)
+        if deadline_reason:
+            return None, deadline_reason
         merged["gesture"] = act.get("gesture")
         merged["match_count"] = act.get("match_count")
         merged["min_polls"] = act.get("min_polls")
-        merged["deadline_s"] = act.get("deadline_s")
+        merged["deadline_s"] = deadline
         merged["selector"] = selector
         try:
             table_rows = candidate_table(xml)["candidates"]
@@ -323,6 +393,18 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
         pair_reason = _completion_pair_reason(run_dir, rows, act, merged, table_rows)
         if pair_reason:
             return None, pair_reason
+        # AC-IB1.1, AC-IB1.2: a navigating step names the row that proves it arrived.
+        if act.get("settle_outcome") == "departed" and _missing(merged, "arrival_query"):
+            return None, "arrival_missing"
+        if not _missing(merged, "arrival_query"):
+            after_xml, after_reason = _after_tap_source(run_dir, rows, act)
+            if after_reason:
+                return None, after_reason
+            reason = arrival_reason(table_rows, after_xml, merged.get("arrival_query"))
+            if reason:
+                return None, reason
+            if _missing(merged, "deadline_s"):
+                merged["deadline_s"] = DEFAULT_DEADLINE_S
         if merged.get("completion_claim") is True:
             if merged.get("write_claim") is True and _missing(merged, "server_check"):
                 return None, "server_check"
@@ -624,11 +706,34 @@ def apply_server_check(step, intake):
     return rt.honest(observed, True)
 
 
+def await_step(step, driver, evidence):
+    # AC-IB1.3, AC-IB1.4: after the gesture, wait for the arrival row, then for a claimed finished row, each
+    # bounded by the step's deadline_s. A miss is evidence, never a pass, and the gesture is not repeated.
+    page_xml = None
+    waits = [("arrival_query", "arrival_timeout")]
+    if step.get("completion_claim") is True:
+        waits.append(("finished_query", "finished_timeout"))
+    for key, code in waits:
+        query = step.get(key)
+        if not query:
+            continue
+        waited = rt.wait_unique(
+            driver, query, step.get("deadline_s"), step.get("min_polls"), timeout_code=code, read=_read_page
+        )
+        page_xml = waited.get("page_xml")
+        if waited.get("result") != "hit":
+            evidence[code] = True
+            break
+    return page_xml
+
+
 def note_evidence(step, evidence, page_xml, intake):
     if step.get("finished_query"):
         prior_defined = evidence.get("terminal_signal_defined") is True
         prior_miss = prior_defined and evidence.get("success_signal_observed") is not True
         observed = query_present(page_xml, step.get("finished_query"))
+        # AC-IB1.6: the in-progress gap applies only when some step declared an in-progress query.
+        evidence["in_progress_declared"] = evidence.get("in_progress_declared") is True or bool(step.get("in_progress_query"))
         if step.get("in_progress_query"):
             still_there = query_present(page_xml, step.get("in_progress_query"))
             negation = not still_there
@@ -718,7 +823,11 @@ def replay_once(run_index):
         if record.get("missed"):
             evidence["locator_miss"] = True
         try:
-            page_xml = _read_page(driver)
+            page_xml = None
+            if not record.get("missed"):
+                page_xml = await_step(step, driver, evidence)
+            if page_xml is None:
+                page_xml = _read_page(driver)
         except SessionDead:
             evidence["session_crash"] = True
             break
@@ -728,6 +837,8 @@ def replay_once(run_index):
             or record.get("missed")
             or record.get("amber") is True
             or (bool(step.get("finished_query")) and evidence.get("success_signal_observed") is not True)
+            or evidence.get("arrival_timeout") is True
+            or evidence.get("finished_timeout") is True
         )
         if failure_source_path is None and step_failed and not evidence.get("session_crash"):
             failure_source_path = capture_failure_source(driver, run_dir, run_index, page_xml)
@@ -738,7 +849,7 @@ def replay_once(run_index):
             item["kind"] = "write"
         viewed.append(item)
     result, cause = rt.outcome_of(records, evidence, steps=viewed)
-    rt.evidence_gaps(records, evidence)
+    gaps = rt.evidence_gaps(records, evidence)
     rt.classify_write(evidence)
     if evidence.get("session_crash") or cause == "session_crash":
         failure_source_path = None
@@ -746,30 +857,52 @@ def replay_once(run_index):
         "setup_steps": list(SETUP_STEPS),
         "steps": records,
         "failure_source_path": failure_source_path,
+        "evidence_gaps": gaps,
     }
     return result, cause, row
+
+
+def _log_line(run_dir, line):
+    redacted = rt.redact(json.dumps(line), [])
+    with (run_dir / "replay-log.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(redacted + "\\n")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--ledger", required=True)
     args = parser.parse_args(argv)
     run_dir = run_folder()
+    # AC-IB7.4: check the seal before the first gesture. A mismatch replays nothing (AC-IB7.1).
+    seal = rt.verify_seal(run_dir, Path(args.ledger))
+    if seal.get("seal") == "mismatch":
+        _log_line(run_dir, {
+            "run": 1,
+            "result": "fail",
+            "cause": "test",
+            "refused": seal.get("reason"),
+            "provenance": seal,
+            "setup_steps": [],
+            "steps": [],
+            "failure_source_path": None,
+            "replay": args.replay,
+        })
+        return 3
     for index in range(1, args.runs + 1):
         result, cause, row = replay_once(index)
-        line = {
+        _log_line(run_dir, {
             "run": index,
             "result": result,
             "cause": cause,
             "setup_steps": row["setup_steps"],
             "steps": row["steps"],
             "failure_source_path": row["failure_source_path"],
+            "evidence_gaps": row["evidence_gaps"],
+            "provenance": seal,
             "replay": args.replay,
-        }
-        redacted = rt.redact(json.dumps(line), [])
-        with (run_dir / "replay-log.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(redacted + "\\n")
+        })
     return 0
 
 
@@ -1472,19 +1605,19 @@ def _selftest_accept() -> None:
         )
 
         departed = root / "departed"
-        _prepare(departed, [_observe(), _act(settle_outcome="departed")], [_plan_step()])
-        (departed / "sources" / "after-gesture.xml").write_text(
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" visible="true"/>\n',
-            encoding="utf-8",
+        _prepare(
+            departed,
+            [_observe(), _act(settle_outcome="departed"), _observe(2, "observe-0002.xml")],
+            [_plan_step(arrival_query="publishedNotice")],
         )
+        (departed / "sources" / "observe-0002.xml").write_text(_after_tap_xml(), encoding="utf-8")
         code, out = _invoke(["stamp", "--run-dir", str(departed)])
-        ir = json.loads((departed / "author-ir.json").read_text(encoding="utf-8"))
+        ir = json.loads((departed / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
         _expect(
             code == 0
             and (departed / "flow.py").is_file()
             and ir["steps"][0]["selector"] == {"kind": "id", "node_id": "floatingCreateButton"},
-            f"a departed commit must stamp from the observe source, code={code} out={out!r} ir={ir!r}",
+            f"a departed commit with an arrival anchor must stamp from the observe source, code={code} out={out!r} ir={ir!r}",
         )
 
         missing_count = root / "departed-no-count"
@@ -2199,6 +2332,9 @@ class _RecordingRuntime:
         self.evidence = None
         self.steps = None
 
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
     def docker_exec_sql(self, *args, **kwargs):
         self.sql.append(args)
         return self.result
@@ -2418,6 +2554,391 @@ def _selftest_after_tap() -> None:
     _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
 
 
+def _keyboard_xml() -> str:
+    """An after-tap screen whose new rows are keyboard keys: one key, one button inside the keyboard."""
+    return _screen_with(
+        '<XCUIElementTypeKeyboard type="XCUIElementTypeKeyboard" x="0" y="560" width="393" height="290" visible="true">'
+        '<XCUIElementTypeKey type="XCUIElementTypeKey" name="continueKey" label="continue"'
+        ' x="300" y="800" width="80" height="40" visible="true"/>'
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="shiftKey" label="shift"'
+        ' x="10" y="760" width="40" height="40" visible="true"/>'
+        "</XCUIElementTypeKeyboard>"
+    )
+
+
+def _twin_notice_xml() -> str:
+    """An after-tap screen with two visible Published notices: the anchor is not unique."""
+    notice = (
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="publishedNotice" label="Published"'
+        ' x="16" y="{y}" width="80" height="36" visible="true"/>'
+    )
+    return _screen_with(notice.format(y=540) + notice.format(y=600))
+
+
+# Synthetic, AA60-shaped screens (not copied from a run folder): a sign-in screen, then a signed-in screen
+# that names the site and has no row saying "My Site".
+AA60_SIGN_IN_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" x="0" y="0" width="393" height="852" visible="true">'
+    '<XCUIElementTypeTextField type="XCUIElementTypeTextField" name="usernameField" label="Username"'
+    ' x="16" y="300" width="361" height="44" visible="true"/>'
+    '<XCUIElementTypeButton type="XCUIElementTypeButton" name="continueButton" label="Continue"'
+    ' x="16" y="700" width="361" height="44" visible="true"/>'
+    "</XCUIElementTypeApplication>\n"
+)
+AA60_SITE_TITLE_ROW = (
+    '<XCUIElementTypeButton type="XCUIElementTypeButton" name="site-title-button" label="LDATm Localhost Test Site"'
+    ' x="16" y="120" width="300" height="30" visible="true"/>'
+)
+AA60_SITE_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" x="0" y="0" width="393" height="852" visible="true">'
+    + AA60_SITE_TITLE_ROW
+    + '<XCUIElementTypeTable type="XCUIElementTypeTable" name="Blog Details Table"'
+    ' x="0" y="200" width="393" height="600" visible="true"/>'
+    "</XCUIElementTypeApplication>\n"
+)
+
+
+def _spinner_and_notice_xml() -> str:
+    """F02-like: the finished row shows, and the in-progress row never leaves."""
+    return _screen_with(
+        '<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" name="uploadSpinner"'
+        ' label="In progress" x="16" y="500" width="80" height="36" visible="true"/>'
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="publishedNotice" label="Published"'
+        ' x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
+def _chrome_only_xml() -> str:
+    """F05-like: after the tap only chrome remains; the content row is missing."""
+    return _screen_with("")
+
+
+def _stamp_then_replay(run: Path, own: str, after: list[str], act: dict, step: dict, pages: list[str]) -> tuple[str, object]:
+    """Stamp from the authoring screens; if it stamps, replay once against ``pages`` (the last page repeats).
+
+    Returns ("refused", reason) or (replay result, evidence gaps).
+    """
+    names = [f"observe-{index:04d}.xml" for index in range(2, len(after) + 2)]
+    _prepare(run, [_observe(), _act(**act), *(_observe(2, name) for name in names)], [_plan_step(**step)])
+    (run / "sources" / "observe-0001.xml").write_text(own, encoding="utf-8")
+    for name, xml in zip(names, after):
+        (run / "sources" / name).write_text(xml, encoding="utf-8")
+    code, out = _invoke(["stamp", "--run-dir", str(run)])
+    if code != 0:
+        return "refused", _one_object(out).get("reason")
+    intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+    intake["target"]["reset_script"] = "/usr/bin/true"
+    _write_json(run / "intake.json", intake)
+    namespace = _load_emitted(run / "flow.py", _FastRuntime())
+    element = _GestureElement("tapped")
+
+    class _PagedDriver(_GestureDriver):
+        reads = 0
+
+        @property
+        def page_source(self):
+            page = pages[min(_PagedDriver.reads, len(pages) - 1)]
+            _PagedDriver.reads += 1
+            return page
+
+        def find_elements(self, by, value):
+            self.finds.append((by, value))
+            return [element]
+
+    namespace["build_driver"] = lambda _intake: _PagedDriver(lambda _by, _value: [element])
+    result, _cause, row = namespace["replay_once"](1)
+    return result, row.get("evidence_gaps")
+
+
+def _selftest_must_fail() -> None:
+    """AC-IB8.1, DR-IB2: three must-fail fixtures each end in a stamp refusal or a replay that is not pass.
+
+    The positive controls run the same chain on good pages and must pass (or stamp), so a fixture that
+    ends in fail proves a guard fired, not that the harness never passes.
+    """
+    claim = {"completion_claim": True, "finished_query": "publishedNotice", "in_progress_query": "uploadSpinner",
+             "arrival_query": "publishedNotice"}
+    departed = {"settle_outcome": "departed"}
+    good_after = [_mid_tap_xml(), _after_tap_xml()]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        control = _stamp_then_replay(root / "control-claim", STUDIO_FIXTURE_XML, good_after, departed, claim,
+                                     [STUDIO_FIXTURE_XML, _mid_tap_xml(), _after_tap_xml()])
+        _expect(control == ("pass", []), f"DR-IB2: the claim chain must pass on good pages, got {control!r}")
+        # AA60's terminal claim: the signed-in screen's site title is both the arrival and the finished row.
+        aa60_step = {"candidate_id": "c2", "arrival_query": "site-title-button", "completion_claim": True,
+                     "finished_query": "site-title-button"}
+        aa60_act = dict(departed, candidate_id="c2")
+        control = _stamp_then_replay(root / "control-aa60", AA60_SIGN_IN_XML, [AA60_SITE_XML], aa60_act, aa60_step,
+                                     [AA60_SIGN_IN_XML, AA60_SITE_XML])
+        _expect(control == ("pass", []), f"DR-IB2: the AA60-shaped chain must pass on its own screens, got {control!r}")
+        no_anchor = AA60_SITE_XML.replace(AA60_SITE_TITLE_ROW, "")
+
+        fixtures = {
+            "F02-like: the in-progress row never leaves": [
+                (STUDIO_FIXTURE_XML, good_after, departed, claim, [STUDIO_FIXTURE_XML, _spinner_and_notice_xml()]),
+                (STUDIO_FIXTURE_XML, good_after, departed, claim, [STUDIO_FIXTURE_XML, _mid_tap_xml()]),
+            ],
+            "F05-like: chrome only, the content row missing": [
+                (STUDIO_FIXTURE_XML, [_chrome_only_xml()], departed,
+                 dict(claim, finished_query="floatingCreateButton", arrival_query="floatingCreateButton",
+                      in_progress_query=None), [STUDIO_FIXTURE_XML, _chrome_only_xml()]),
+                (STUDIO_FIXTURE_XML, good_after, departed, claim, [STUDIO_FIXTURE_XML, _chrome_only_xml()]),
+            ],
+            "AA60 with the anchor removed from the after-tap observe": [
+                (AA60_SIGN_IN_XML, [no_anchor], aa60_act, aa60_step, [AA60_SIGN_IN_XML, no_anchor]),
+                (AA60_SIGN_IN_XML, [AA60_SITE_XML], aa60_act, aa60_step, [AA60_SIGN_IN_XML, no_anchor]),
+            ],
+        }
+        held = []
+        for number, (label, chains) in enumerate(fixtures.items()):
+            outcomes = [
+                _stamp_then_replay(root / f"must-fail-{number}-{index}", *chain) for index, chain in enumerate(chains)
+            ]
+            if all(outcome[0] != "pass" for outcome in outcomes):
+                held.append(label)
+            else:
+                _expect(False, f"AC-IB8.1: {label} reached pass: {outcomes!r}")
+        _expect(len(held) == 3, f"AC-IB8.1: 3 of 3 must-fail fixtures must hold, held {held!r}")
+
+
+def _selftest_arrival() -> None:
+    """AC-IB1.1, AC-IB1.2, AC-IB1.3, AC-IB1.5: a navigating step needs an anchor that tells the screens apart."""
+    departed = _act(settle_outcome="departed")
+    two_screens = [_observe(), departed, _observe(2, "observe-0002.xml")]
+    after = {"observe-0002.xml": _after_tap_xml()}
+    claim = {"completion_claim": True, "finished_query": "publishedNotice"}
+    cases = {
+        "a departed act with no anchor": (two_screens, [_plan_step()], after, "arrival_missing"),
+        "an anchor also on the own observe": (
+            two_screens, [_plan_step(arrival_query="floatingCreateButton")], after, "arrival_query"),
+        "an anchor not on the after-tap observe": (
+            two_screens, [_plan_step(arrival_query="no-such-row")], after, "arrival_query"),
+        "an anchor with no after-tap observe": (
+            [_observe(), departed], [_plan_step(arrival_query="publishedNotice")], {}, "arrival_query"),
+        "an anchor that is not unique after the tap": (
+            two_screens, [_plan_step(arrival_query="publishedNotice")],
+            {"observe-0002.xml": _twin_notice_xml()}, "arrival_query"),
+        "an anchor that is a keyboard key": (
+            two_screens, [_plan_step(arrival_query="continue")],
+            {"observe-0002.xml": _keyboard_xml()}, "arrival_query"),
+        "an anchor that is a button inside the keyboard": (
+            two_screens, [_plan_step(arrival_query="shiftKey")],
+            {"observe-0002.xml": _keyboard_xml()}, "arrival_query"),
+        "a deadline above 120": (
+            two_screens, [_plan_step(arrival_query="publishedNotice", deadline_s=121)], after, "deadline_s"),
+        "a deadline below 15": (
+            two_screens, [_plan_step(arrival_query="publishedNotice", deadline_s=14)], after, "deadline_s"),
+        "a boolean deadline": (
+            two_screens, [_plan_step(arrival_query="publishedNotice", deadline_s=True)], after, "deadline_s"),
+        "a completion claim with no finished query": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")],
+            [_plan_step(completion_claim=True, in_progress_query="dualSave")], after, "completion_pair"),
+        "a valid anchor": (two_screens, [_plan_step(arrival_query="publishedNotice")], after, "stamped"),
+        "a valid anchor at deadline 120": (
+            two_screens, [_plan_step(arrival_query="publishedNotice", deadline_s=120)], after, "stamped"),
+        "a completion pair with no in-progress query": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")], [_plan_step(**claim)], after, "stamped"),
+    }
+    failures = []
+    stamped_irs = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for number, (label, (rows, steps, sources, want)) in enumerate(cases.items()):
+            run = Path(tmp) / f"arrival-{number}"
+            _prepare(run, rows, steps)
+            for name, xml in sources.items():
+                (run / "sources" / name).write_text(xml, encoding="utf-8")
+            before = _snapshot(run)
+            code, out = _invoke(["stamp", "--run-dir", str(run)])
+            payload = _one_object(out)
+            if want == "stamped":
+                ok = code == 0 and (run / "flow.py").is_file()
+                if ok:
+                    stamped_irs[label] = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+            else:
+                ok = (
+                    code == 2
+                    and payload.get("reason") == want
+                    and _snapshot(run) == before
+                    and not (run / "flow.py").exists()
+                )
+            if not ok:
+                failures.append(f"{label}: want {want}, got code={code} out={out.strip()}")
+    _expect(not failures, "arrival anchor (AC-IB1.1, AC-IB1.2, AC-IB1.5):\n  " + "\n  ".join(failures))
+    step = stamped_irs["a valid anchor"]["steps"][0]
+    _expect(
+        step.get("arrival_query") == "publishedNotice" and step.get("deadline_s") == 15,
+        f"AC-IB1.3: a valid anchor and the default deadline must reach the IR, got {step!r}",
+    )
+    step = stamped_irs["a valid anchor at deadline 120"]["steps"][0]
+    _expect(step.get("deadline_s") == 120, f"AC-IB1.5: the authored deadline must reach the IR, got {step!r}")
+    step = stamped_irs["a completion pair with no in-progress query"]["steps"][0]
+    _expect(
+        step.get("finished_query") == "publishedNotice" and "in_progress_query" not in step,
+        f"AC-IB1.2: a pair without the in-progress query must stamp as given, got {step!r}",
+    )
+
+
+class _FastRuntime:
+    """The real runtime, with a fake clock inside wait_unique, so a 15 s bound costs no real time."""
+
+    def __init__(self) -> None:
+        import replay_runtime as real_runtime
+
+        self._real = real_runtime
+        self.waits: list[tuple] = []
+        self.now = 0.0
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def _clock(self) -> float:
+        return self.now
+
+    def _sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def wait_unique(self, driver, query, deadline_s, min_polls, **kwargs):
+        self.waits.append((query, deadline_s, kwargs.get("timeout_code", "arrival_timeout")))
+        kwargs.setdefault("clock", self._clock)
+        kwargs.setdefault("sleep", self._sleep)
+        return self._real.wait_unique(driver, query, deadline_s, min_polls, **kwargs)
+
+
+def _call_lines(node: ast.AST, name: str) -> list[int]:
+    lines = []
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            func = sub.func
+            if (isinstance(func, ast.Name) and func.id == name) or (isinstance(func, ast.Attribute) and func.attr == name):
+                lines.append(sub.lineno)
+    return sorted(lines)
+
+
+def _anchored_run(run: Path) -> None:
+    """A departed tap whose after-tap observe shows publishedNotice, stamped with that anchor."""
+    _prepare(
+        run,
+        [_observe(), _act(settle_outcome="departed"), _observe(2, "observe-0002.xml")],
+        [_plan_step(arrival_query="publishedNotice")],
+    )
+    (run / "sources" / "observe-0002.xml").write_text(_after_tap_xml(), encoding="utf-8")
+    code, out = _invoke(["stamp", "--run-dir", str(run)])
+    _expect(code == 0, f"the anchored fixture must stamp, code={code} out={out!r}")
+    intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+    intake["target"]["reset_script"] = "/usr/bin/true"
+    _write_json(run / "intake.json", intake)
+
+
+def _selftest_template_wait_seal() -> None:
+    """AC-IB1.3, AC-IB1.4, AC-IB7.1, AC-IB7.4: the script waits after the gesture and checks the seal first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "anchored"
+        _anchored_run(run)
+        source = (run / "flow.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        defs = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        replay = defs.get("replay_once")
+        perform_lines = _call_lines(replay, "perform_step") if replay else []
+        await_lines = _call_lines(replay, "await_step") if replay else []
+        _expect(
+            perform_lines and await_lines and perform_lines[0] < await_lines[0]
+            and "await_step" in defs and _call_lines(defs["await_step"], "wait_unique"),
+            f"AC-IB1.3: replay_once must call await_step, which calls rt.wait_unique, after perform_step, "
+            f"perform={perform_lines} await={await_lines}",
+        )
+        main_def = defs.get("main")
+        seal_lines = _call_lines(main_def, "verify_seal") if main_def else []
+        run_lines = _call_lines(main_def, "replay_once") if main_def else []
+        _expect(
+            seal_lines and run_lines and seal_lines[0] < run_lines[0],
+            f"AC-IB7.4: main must call rt.verify_seal before replay_once, seal={seal_lines} replay={run_lines}",
+        )
+
+        runtime = _FastRuntime()
+        namespace = _load_emitted(run / "flow.py", runtime)
+        element = _GestureElement("create")
+        built = []
+
+        class _StillDriver(_GestureDriver):
+            @property
+            def page_source(self):
+                return STUDIO_FIXTURE_XML
+
+            def find_elements(self, by, value):
+                self.finds.append((by, value))
+                return [element]
+
+        def _build(_intake):
+            built.append(True)
+            return _StillDriver(lambda _by, _value: [element])
+
+        namespace["build_driver"] = _build
+        result, _cause, row = namespace["replay_once"](1)
+        _expect(
+            element.clicked
+            and runtime.waits == [("publishedNotice", 15, "arrival_timeout")]
+            and result == "fail"
+            and "arrival_timeout" in (row.get("evidence_gaps") or []),
+            f"AC-IB1.4: an anchor that never shows must fail with arrival_timeout after the tap, "
+            f"result={result!r} waits={runtime.waits!r} row={row!r}",
+        )
+
+        class _ArrivingDriver(_StillDriver):
+            reads = 0
+
+            @property
+            def page_source(self):
+                _ArrivingDriver.reads += 1
+                return STUDIO_FIXTURE_XML if _ArrivingDriver.reads == 1 else _after_tap_xml()
+
+        runtime.waits.clear()
+        namespace["build_driver"] = lambda _intake: _ArrivingDriver(lambda _by, _value: [element])
+        _result, _cause, row = namespace["replay_once"](1)
+        _expect(
+            runtime.waits == [("publishedNotice", 15, "arrival_timeout")]
+            and "arrival_timeout" not in (row.get("evidence_gaps") or []),
+            f"an anchor that shows after the tap must not time out, waits={runtime.waits!r} row={row!r}",
+        )
+
+        _write_json(run / "seal-manifest.json", {"run_id": run.name, "files": []})
+        built.clear()
+        namespace["build_driver"] = _build
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = namespace["main"](["--runs", "1"])
+        except SystemExit as exc:
+            code = exc.code
+        _expect(
+            code not in (0, None) and not built and not (run / "replay-log.jsonl").exists(),
+            f"AC-IB7.4: a sealed script run with no --ledger must exit non-zero before any gesture, code={code!r} built={built!r}",
+        )
+
+        ledger = root / "ledger" / "authored.jsonl"
+        code = namespace["main"](["--runs", "1", "--ledger", str(ledger)])
+        logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
+        _expect(
+            code not in (0, None) and not built and len(logged) == 1
+            and logged[0].get("result") == "fail"
+            and (logged[0].get("provenance") or {}).get("seal") == "mismatch"
+            and logged[0].get("refused") == "provenance_mismatch: ledger",
+            f"AC-IB7.1: a manifest on no ledger must refuse before any gesture and log the mismatch, "
+            f"code={code!r} built={built!r} logged={logged!r}",
+        )
+
+        (run / "seal-manifest.json").unlink()
+        (run / "replay-log.jsonl").unlink()
+        code = namespace["main"](["--runs", "1", "--ledger", str(ledger)])
+        logged = [json.loads(line) for line in (run / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()]
+        _expect(
+            code == 0 and built and (logged[0].get("provenance") or {}).get("seal") == "unsealed",
+            f"AC-IB7.5: a run with no manifest and no ledger line must replay as unsealed, code={code!r} logged={logged!r}",
+        )
+
+
 def _selftest_indexes() -> None:
     """Plan and act indexes are one-to-one. A non-scalar index is a refusal, not a traceback."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -2496,7 +3017,7 @@ def _selftest_redact_log() -> None:
                 return [element]
 
         namespace["build_driver"] = lambda _intake: _PageDriver(lambda _by, _value: [element])
-        namespace["main"](["--runs", "1"])
+        namespace["main"](["--runs", "1", "--ledger", str(Path(tmp) / "ledger" / "authored.jsonl")])
         log = (run / "replay-log.jsonl").read_text(encoding="utf-8")
         _expect(
             log.startswith("REDACTED:") and log.endswith("\n"),
@@ -2624,6 +3145,9 @@ def selftest() -> int:
     _selftest_sticky_signal()
     _selftest_query_fields()
     _selftest_after_tap()
+    _selftest_arrival()
+    _selftest_template_wait_seal()
+    _selftest_must_fail()
     _selftest_indexes()
     _selftest_profile_type()
     _selftest_redact_log()

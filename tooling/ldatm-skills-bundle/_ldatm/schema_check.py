@@ -133,6 +133,9 @@ def validate_payload(kind: str, data: object) -> list[str]:
                 errs.append("AC-4.1/4.3: rehearsal profile PASS requires three_consecutive_green=true")
         if data["pass_count"] == 0 and data["verdict"] == "PASS":
             errs.append("AC-4.1: verdict cannot be PASS when pass_count == 0")
+        # AC-IB7.1: a run whose seal does not verify is never a pass.
+        if data["provenance"]["seal"] == "mismatch" and data["verdict"] in ("PASS", "PASS_WITH_DEVIATION"):
+            errs.append("AC-IB7.1: a provenance mismatch cannot be PASS or PASS_WITH_DEVIATION")
 
     if kind == "intake":
         creds = data.get("credentials", {}) if isinstance(data.get("credentials"), dict) else {}
@@ -255,6 +258,7 @@ def sample_verdict() -> dict:
         "cause_breakdown": {"runner": 0, "test": 0, "data": 0, "environment": 0,
                             "infra": 0, "app": 0, "session_crash": 0},
         "evidence_gaps": [],
+        "wait_timeouts": {"arrival_timeout": 0, "finished_timeout": 0},
         "rung_breakdown": {"id": 8, "text": 2, "structural": 1, "offset+under-tap": 0, "vision_crop": 0},
         "stage_durations_s": {
             "intake": 12.0,
@@ -277,6 +281,8 @@ def sample_verdict() -> dict:
             "skill_head": "abc1234",
             "skill_tree_dirty": False,
             "script_portable": True,
+            "seal": "sealed",
+            "manifest_sha256": "e" * 64,
             "build": {
                 "bundle_id": "org.example.sample",
                 "version": "1.0",
@@ -311,6 +317,29 @@ def run_selftest() -> int:
     expect(validate_payload("intake", sample_intake()) == [], "valid intake rejected")
     expect(validate_payload("navigation-trace", sample_trace()) == [], "valid trace rejected")
     expect(validate_payload("verdict", sample_verdict()) == [], "valid verdict rejected")
+
+    # AC-IB7.1, AC-IB7.4, AC-IB7.5: the three seal values, and a mismatch is never a pass.
+    for seal in ("sealed", "mismatch", "unsealed"):
+        sealed = copy.deepcopy(sample_verdict())
+        sealed["provenance"]["seal"] = seal
+        if seal == "mismatch":
+            sealed.update(verdict="FAIL", pass_count=0, fail_count=1, pass_rate_pct=0.0, fail_rate_pct=100.0)
+        expect(validate_payload("verdict", sealed) == [], f"AC-IB7: seal {seal} rejected: {validate_payload('verdict', sealed)}")
+    odd_seal = copy.deepcopy(sample_verdict())
+    odd_seal["provenance"]["seal"] = "signed"
+    expect(bool(validate_payload("verdict", odd_seal)), "AC-IB7: a fourth seal value was accepted")
+    no_seal = copy.deepcopy(sample_verdict())
+    no_seal["provenance"].pop("seal", None)
+    expect(bool(validate_payload("verdict", no_seal)), "AC-IB7.4: a verdict with no provenance.seal was accepted")
+    for claim in ("PASS", "PASS_WITH_DEVIATION"):
+        mismatch_pass = copy.deepcopy(sample_verdict())
+        mismatch_pass["provenance"]["seal"] = "mismatch"
+        mismatch_pass["verdict"] = claim
+        mismatch_pass["review"] = {"reviewed": True, "reviewer": "r", "justification": "j", "token": "t"}
+        expect(bool(validate_payload("verdict", mismatch_pass)), f"AC-IB7.1: a mismatch verdict {claim} was accepted")
+    no_waits = copy.deepcopy(sample_verdict())
+    no_waits.pop("wait_timeouts", None)
+    expect(bool(validate_payload("verdict", no_waits)), "AC-IB1.4: a verdict with no wait_timeouts was accepted")
 
     bad_approver = copy.deepcopy(sample_intake())
     bad_approver["approval"]["approved_by"] = "agent"

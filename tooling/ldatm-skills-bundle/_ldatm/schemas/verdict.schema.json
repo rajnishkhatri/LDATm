@@ -22,6 +22,7 @@
     "three_consecutive_green",
     "cause_breakdown",
     "evidence_gaps",
+    "wait_timeouts",
     "rung_breakdown",
     "stage_durations_s",
     "provenance",
@@ -64,6 +65,15 @@
     "evidence_gaps": {
       "type": "array",
       "items": { "type": "string" }
+    },
+    "wait_timeouts": {
+      "type": "object",
+      "required": ["arrival_timeout", "finished_timeout"],
+      "additionalProperties": false,
+      "properties": {
+        "arrival_timeout": { "type": "integer", "minimum": 0 },
+        "finished_timeout": { "type": "integer", "minimum": 0 }
+      }
     },
     "rung_breakdown": {
       "type": "object",
@@ -124,7 +134,9 @@
         "skill_head",
         "skill_tree_dirty",
         "script_portable",
-        "build"
+        "build",
+        "seal",
+        "manifest_sha256"
       ],
       "additionalProperties": false,
       "properties": {
@@ -138,6 +150,8 @@
         "skill_head": { "type": ["string", "null"] },
         "skill_tree_dirty": { "type": ["boolean", "null"] },
         "script_portable": { "type": ["boolean", "null"] },
+        "seal": { "enum": ["sealed", "mismatch", "unsealed"] },
+        "manifest_sha256": { "type": ["string", "null"] },
         "build": {
           "type": "object",
           "required": ["bundle_id", "version", "build_number", "tree_sha256"],

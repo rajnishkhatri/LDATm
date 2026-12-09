@@ -24,6 +24,8 @@ export interface ToolContext {
   pythonCmd: string;
   appiumPython: string;
   modelId: string;
+  /** AC-IB7.3: the provenance ledger, `<subjects_root>/ledger/authored.jsonl`, from the runner's arguments. */
+  ledgerPath: string;
   intake: ToolIntake;
   execFile: ExecFileFn;
   signal?: AbortSignal;
@@ -64,7 +66,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   act:
     "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
   write_plan:
-    "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
+    "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. A step whose act departed its screen also has arrival_query. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
   stamp: "Stamp the plan into the replay script. Pass no fields.",
   lint: "Lint the stamped plan. Pass no fields.",
   finalize: "Finish the run and write the measurement clocks. Pass no fields.",
@@ -103,7 +105,14 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   }
   if (name === "lint") return empty("lint", "author_stamp.py", "python", input, ctx, []);
   if (name === "finalize") {
-    return empty("finalize", "author_observe_act.py", "appium", input, ctx, ["--agent", "ldatm-app", "--model", ctx.modelId]);
+    return empty("finalize", "author_observe_act.py", "appium", input, ctx, [
+      "--agent",
+      "ldatm-app",
+      "--model",
+      ctx.modelId,
+      "--ledger",
+      ctx.ledgerPath,
+    ]);
   }
   return refused(`${name} refused: not one of the six tools`);
 }

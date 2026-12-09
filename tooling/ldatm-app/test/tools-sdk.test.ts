@@ -10,6 +10,7 @@ const ctx: ToolContext = {
   pythonCmd: "python3 -B",
   appiumPython: "/opt/venv/bin/python -B",
   modelId: "model-m",
+  ledgerPath: "/subjects/ledger/authored.jsonl",
   intake: { target: { login_profile: null }, credentials: { keys_present: [] } },
   execFile: async () => ({ code: 0, stdout: "", stderr: "" }),
 };
@@ -32,6 +33,19 @@ test("each input schema rejects a field outside the plan table", () => {
   assert.equal(authorSchemas.stamp.safeParse({ profile: "/tmp/p" }).success, false);
   assert.equal(authorSchemas.lint.safeParse({ run: "/tmp" }).success, false);
   assert.equal(authorSchemas.finalize.safeParse({ agent: "cursor" }).success, false);
+});
+
+test("a plan step may carry arrival_query and deadline_s, and an act still may not (AC-IB1.1, AC-IB1.5)", () => {
+  const planStep = { step_index: 0, prose: "tap publish", candidate_id: "c1", authored_rung: "id" };
+  assert.equal(
+    authorSchemas.write_plan.safeParse({ steps: [{ ...planStep, arrival_query: "publishedNotice", deadline_s: 30 }] }).success,
+    true,
+  );
+  assert.equal(authorSchemas.write_plan.safeParse({ steps: [{ ...planStep, arrival_query: 7 }] }).success, false);
+  assert.equal(
+    authorSchemas.act.safeParse({ step_index: 0, candidate_id: "c", rung: "id", gesture: "tap", arrival_query: "x" }).success,
+    false,
+  );
 });
 
 test("the registered input schemas are the shapes the strict schemas are built from", () => {

@@ -356,6 +356,7 @@ function toolContext(
     pythonCmd: binding.python_cmd,
     appiumPython: binding.appium_python,
     modelId: args.model,
+    ledgerPath: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
     intake,
     execFile: exec,
     signal,
