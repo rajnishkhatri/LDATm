@@ -10,7 +10,7 @@ tags: [sdd, tasks, mobile-test-automation, ldatm-skills, authoring, measurement]
 
 # Tasks: Seam A stamp + carry-forward
 
-**Status: TASKS-OK 2026-12-03.** Law: [`../specs/ldatm-author-seam-a-carry-forward.spec.md`](../specs/ldatm-author-seam-a-carry-forward.spec.md). Plan: [`ldatm-author-seam-a-carry-forward.plan.md`](ldatm-author-seam-a-carry-forward.plan.md). Ids `SA10`–`SA90` are disjoint from `OA`, `P`, `H`, `MB`, `T`, `A`, and `R`. Implementation has not started.
+**Status: TASKS-OK 2026-12-03.** Amendment 2026-12-08, from the author-agent spec's `CQ-AA16` (SPEC-OK): AC-SA1.3 changes. In [`ldatm-author-agent.tasks.md`](ldatm-author-agent.tasks.md) Wave 4c, AA46 carries it. Law: [`../specs/ldatm-author-seam-a-carry-forward.spec.md`](../specs/ldatm-author-seam-a-carry-forward.spec.md). Plan: [`ldatm-author-seam-a-carry-forward.plan.md`](ldatm-author-seam-a-carry-forward.plan.md). Ids `SA10`–`SA90` are disjoint from `OA`, `P`, `H`, `MB`, `T`, `A`, and `R`. Implementation has not started.
 
 Paths under `tooling/ldatm-skills-bundle/` unless noted. One branch. No second worktree. `SA10` and `SA20` may run together. Everything that edits `author_stamp.py` is serial. Everything that edits `author_observe_act.py` is serial. The fresh batch (`SA51`) starts only after the owner asks and the skill tree is clean. Commit only when the owner asks.
 

@@ -72,13 +72,19 @@ Build once after any change:
 npm --prefix tooling/ldatm-app run build
 ```
 
-One run, with the API key in the process environment only:
+One run goes through the launcher (added 2026-12-08, outside Git). It reads `runner/.env` as text and calls Anthropic directly:
 
 ```bash
-node tooling/ldatm-app/dist/src/cli.js --run-dir <run-dir> --subjects-root ~/Documents/LDATm-subjects --model <model-id>
+python3 -I -B ~/Documents/LDATm-subjects/runner/launch_author.py --run-dir <run-dir> --model <model-id>
 ```
 
-Exit codes: `0` authored, `1` runner fault, `2` refused before any model call, `3` stopped (see `tooling/ldatm-app/README.md`). The run writes `author-*.json`, `author-steps.jsonl`, `sources/` and `agent-session.json` in the run folder. The SDK writes the session transcript to `~/.claude/projects/<run folder path, each non-alphanumeric character as ->/<session_id>.jsonl`, or under `CLAUDE_CONFIG_DIR` if that is set. The Wave 4b runs were launched in the background with `launch.log`, `launch.pid` and `launch-exit.txt` beside them.
+Never load `runner/.env` through a shell (`. runner/.env`, `source`, `set -a`). Its key line has a space after `=`, so a shell sets an empty key, runs the value as a command and prints it. That is how the key leaked on 2026-12-08. The launcher passes only `ANTHROPIC_API_KEY` and `APPIUM_HOME` from the file. It removes `ANTHROPIC_BASE_URL` and every other credential variable (owner: "Call Anthropic directly"), and sets `CLAUDE_CONFIG_DIR` to `~/Documents/LDATm-subjects/runner/claude-config` (mode 700), so a claude.ai login can't take the bill. `--dry-run` prints the argv and which variables are set, and starts nothing. Its self-check is `runner/test_launch_author.py`.
+
+Exit codes: `0` authored, `1` runner fault, `2` refused before any model call, `3` stopped (see `tooling/ldatm-app/README.md`). The launcher writes `launch.log`, `launch.pid` and `launch-exit.txt` into the run folder, as the Wave 4b runs had. The run writes `author-*.json`, `author-steps.jsonl`, `sources/` and `agent-session.json` there too. The SDK writes the session transcript to `projects/<run folder path, each non-alphanumeric character as ->/<session_id>.jsonl` under `CLAUDE_CONFIG_DIR`, so run AA60's checker with that variable:
+
+```bash
+CLAUDE_CONFIG_DIR=~/Documents/LDATm-subjects/runner/claude-config python3 -I -B ~/Documents/LDATm-subjects/measurers/check_secret_absent.py --run-dir <run-dir>
+```
 
 ## What done looks like
 

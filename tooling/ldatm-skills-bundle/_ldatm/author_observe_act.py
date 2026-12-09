@@ -713,6 +713,36 @@ def _row_for_query(observe: dict | None, query) -> dict | None:
     return None
 
 
+def _observes_after_act(rows: list, position: int) -> list[dict]:
+    """Observe rows after the committed act at `position` and before the next committed act.
+
+    The last of them is the step's after-tap observe (AC-OA6.1 as amended 2026-12-08, CQ-AA16).
+    """
+    found = []
+    for row in rows[position + 1:]:
+        if row.get("phase") == "act" and row.get("committed") is True:
+            break
+        if row.get("phase") == "observe":
+            found.append(row)
+    return found
+
+
+def _completion_pair_holds(own: dict | None, later: list[dict], finished_query, in_progress_query) -> bool:
+    """AC-OA6.1: the finished query is a unique row on the after-tap observe and not on the step's own;
+    the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it."""
+    if not later:
+        return False
+    after = later[-1]
+    finished = _row_for_query(after, finished_query)
+    if finished is None or finished.get("strongest_unique") is None:
+        return False
+    if _row_for_query(own, finished_query) is not None:
+        return False
+    if all(_row_for_query(observe, in_progress_query) is None for observe in [own, *later[:-1]]):
+        return False
+    return _row_for_query(after, in_progress_query) is None
+
+
 def _secret_text(value) -> bool:
     if isinstance(value, str):
         return _looks_secret(value)
@@ -797,7 +827,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
             return 2
     latest_observe: dict = {}
     server_check = None
-    for row in rows:
+    for position, row in enumerate(rows):
         if row.get("phase") == "observe":
             latest_observe[row.get("step_index")] = row
             continue
@@ -805,9 +835,8 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, **_ignored) -> int:
             continue
         observe = latest_observe.get(row.get("step_index"))
         if row.get("completion_claim") is True:
-            finished = _row_for_query(observe, row.get("finished_query"))
-            progress = _row_for_query(observe, row.get("in_progress_query"))
-            if finished is None or finished.get("strongest_unique") is None or progress is None:
+            later = _observes_after_act(rows, position)
+            if not _completion_pair_holds(observe, later, row.get("finished_query"), row.get("in_progress_query")):
                 return 2
             if row.get("write_claim") is True and "server_check" not in row:
                 return 2
@@ -2140,6 +2169,32 @@ def _write_lines(path: Path, records: list[dict]) -> None:
     path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
 
 
+_VISIBLE_SAVE_ROW = (
+    '<XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save"'
+    ' x="16" y="540" width="80" height="36" visible="true"/>'
+)
+
+
+def _screen_with(row: str) -> str:
+    """The fixture screen with its visible Save button swapped for `row`: a screen after a tap."""
+    _expect(STUDIO_FIXTURE_XML.count(_VISIBLE_SAVE_ROW) == 1, "the fixture's visible Save row moved")
+    return STUDIO_FIXTURE_XML.replace(_VISIBLE_SAVE_ROW, row)
+
+
+def _after_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="publishedNotice" label="Published"'
+        ' x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
+def _mid_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" name="uploadSpinner"'
+        ' label="In progress" x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
 def _status_of(run_dir: Path):
     path = run_dir / "author-meta.json"
     if not path.is_file():
@@ -2171,6 +2226,8 @@ def _selftest_finalize() -> None:
         "authored_rung": "id",
         "candidate_id": create["candidate_id"],
     }
+    after_observe = dict(observe, step_index=2, candidates=candidate_table(_after_tap_xml())["candidates"])
+    mid_observe = dict(observe, step_index=2, candidates=candidate_table(_mid_tap_xml())["candidates"])
 
     clean_script = (
         "import replay_runtime as rt\n"
@@ -2327,7 +2384,7 @@ def _selftest_finalize() -> None:
             no_server = root / "no-server"
             planted(
                 no_server,
-                [observe, dict(act, completion_claim=True, finished_query="floatingCreateButton", in_progress_query="dualSave", write_claim=True)],
+                [observe, dict(act, completion_claim=True, finished_query="publishedNotice", in_progress_query="dualSave", write_claim=True), after_observe],
             )
             install_stamp(no_server, clean_script, 1)
             _expect(finalize(no_server) == 2, "write_claim without server_check must exit 2")
@@ -2338,11 +2395,11 @@ def _selftest_finalize() -> None:
                 [observe, dict(
                     act,
                     completion_claim=True,
-                    finished_query="floatingCreateButton",
+                    finished_query="publishedNotice",
                     in_progress_query="dualSave",
                     write_claim=True,
                     server_check="not_checked",
-                )],
+                ), after_observe],
             )
             install_stamp(honest, clean_script, 1)
             rc = finalize(honest)
@@ -2358,14 +2415,46 @@ def _selftest_finalize() -> None:
                 [observe, dict(
                     act,
                     completion_claim=True,
-                    finished_query="floatingCreateButton",
+                    finished_query="publishedNotice",
                     in_progress_query="dualSave",
                     write_claim=True,
                     server_check="password=hunter2",
-                )],
+                ), after_observe],
             )
             install_stamp(secret_claim, clean_script, 1)
             _expect(finalize(secret_claim) == 2, "a secret-like server descriptor must exit 2")
+
+            # AC-OA6.1 as amended 2026-12-08 (CQ-AA16): the screens around the step's tap.
+            claim = dict(act, completion_claim=True, finished_query="publishedNotice", in_progress_query="dualSave")
+            second = dict(act, step_index=2)
+            screen_cases = {
+                "finished on the after-tap observe": ([observe, claim, after_observe], 1, 0),
+                "no after-tap observe": ([observe, claim], 1, 2),
+                "finished already on the step's own observe": (
+                    [observe, dict(claim, finished_query="floatingCreateButton"), after_observe], 1, 2),
+                "in-progress still on the after-tap observe": (
+                    [observe, dict(claim, in_progress_query="floatingCreateButton"), after_observe], 1, 2),
+                "in-progress from an observe between the tap and the after-tap observe": (
+                    [observe, dict(claim, in_progress_query="uploadSpinner"), mid_observe, after_observe], 1, 0),
+                "an observe after the next committed act is not the after-tap observe": (
+                    [observe, claim, dict(observe, step_index=2), second, dict(after_observe, step_index=3)], 2, 2),
+                "the observe before the next committed act is the after-tap observe": (
+                    [observe, claim, after_observe, second, dict(observe, step_index=3)], 2, 0),
+            }
+            failures = []
+            for number, (label, (records, n_steps, want)) in enumerate(screen_cases.items()):
+                run = root / f"screen-case-{number}"
+                planted(run, records)
+                steps_script = clean_script.replace(
+                    "STEPS = [{'step_index': 1}]",
+                    "STEPS = " + repr([{"step_index": index} for index in range(1, n_steps + 1)]),
+                )
+                install_stamp(run, steps_script, n_steps)
+                rc = finalize(run)
+                authored = _status_of(run) == "authored"
+                if rc != want or authored != (want == 0):
+                    failures.append(f"{label}: want rc {want}, got rc {rc} status {_status_of(run)!r}")
+            _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
     finally:
         sqlite3.connect = real_connect
 

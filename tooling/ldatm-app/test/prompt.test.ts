@@ -18,3 +18,27 @@ test("the author system prompt states the contract and no handler flags", () => 
     assert.equal(text.includes(flag), false, flag);
   }
 });
+
+test("the completion pair comes from the screen the tap leads to, and lint follows stamp (AC-AA4.4, CQ-AA16)", () => {
+  const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+  const parts = fs.readFileSync(prompt, "utf8").split("\n\n");
+  const pair = parts.find((part) => part.includes("completion claim"));
+  assert.ok(pair, "a completion claim rule must exist");
+  assert.match(pair, /in the plan/);
+  assert.match(pair, /screen the tap leads to/);
+  assert.match(pair, /not a row on the step's own observe/);
+  assert.match(pair, /in-progress query/);
+  assert.match(pair, /not a row on that screen/);
+  const lint = parts.find((part) => part.includes("lint"));
+  assert.ok(lint, "a lint rule must exist");
+  assert.match(lint, /after stamp succeeds/);
+});
+
+test("the collection block query goes only with expected_count, from the step's own observe (AC-AA4.4, CQ-AA17)", () => {
+  const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
+  const parts = fs.readFileSync(prompt, "utf8").split("\n\n");
+  const block = parts.find((part) => part.includes("end_state_block_query"));
+  assert.ok(block, "a collection block rule must exist");
+  assert.match(block, /only with expected_count/);
+  assert.match(block, /step's own observe/);
+});

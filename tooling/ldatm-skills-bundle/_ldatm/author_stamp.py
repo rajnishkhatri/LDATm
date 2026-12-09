@@ -225,6 +225,64 @@ def _derive_selector(xml: str, candidate_id, rung: str, act: dict) -> tuple[dict
     return None, "rung"
 
 
+def _observes_after_act(rows: list, act: dict) -> list[dict]:
+    """Observe rows after `act` (a committed act row of `rows`) and before the next committed act.
+
+    The last of them is the step's after-tap observe (AC-SA1.3, AC-OA6.1 as amended 2026-12-08, CQ-AA16).
+    """
+    position = next(index for index, row in enumerate(rows) if row is act)
+    found = []
+    for row in rows[position + 1:]:
+        if not isinstance(row, dict):
+            continue
+        if row.get("phase") == "act" and row.get("committed") is True:
+            break
+        if row.get("phase") == "observe":
+            found.append(row)
+    return found
+
+
+def _completion_pair_reason(run_dir: Path, rows: list, act: dict, merged: dict, own_rows: list) -> str | None:
+    """AC-SA1.3 as amended: the finished query is a row on the after-tap observe and not on the step's own;
+    the in-progress query is a row on the step's own observe or one before the after-tap observe, and not on it.
+    """
+    finished_set = not _missing(merged, "finished_query")
+    progress_set = not _missing(merged, "in_progress_query")
+    claim = merged.get("completion_claim") is True
+    if claim and not (finished_set and progress_set):
+        return "completion_pair"
+    if not (finished_set or progress_set):
+        return None
+    screens = []
+    for observe in _observes_after_act(rows, act):
+        xml, reason = _page_xml(run_dir, observe)
+        if reason:
+            return reason
+        try:
+            screens.append(candidate_table(xml)["candidates"])
+        except ET.ParseError:
+            return "page_source"
+    if not screens:
+        return "after_tap_observe"
+    after_rows = screens[-1]
+    if finished_set:
+        query = merged.get("finished_query")
+        finished = _row_for_query(after_rows, query)
+        if finished is None:
+            return "finished_query"
+        if claim and finished.get("strongest_unique") is None:
+            return "completion_pair"
+        if _row_for_query(own_rows, query) is not None:
+            return "finished_before_tap"
+    if progress_set:
+        query = merged.get("in_progress_query")
+        if all(_row_for_query(rows_seen, query) is None for rows_seen in [own_rows, *screens[:-1]]):
+            return "in_progress_query"
+        if _row_for_query(after_rows, query) is not None:
+            return "in_progress_after_tap"
+    return None
+
+
 def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_index: dict) -> tuple[list | None, str | None]:
     merged_steps = []
     for step in plan_steps:
@@ -259,14 +317,13 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
             table_rows = candidate_table(xml)["candidates"]
         except ET.ParseError:
             return None, "page_source"
-        for key in ("precondition_query", "finished_query", "in_progress_query", "end_state_block_query"):
+        for key in ("precondition_query", "end_state_block_query"):
             if key in merged and not _missing(merged, key) and _row_for_query(table_rows, merged.get(key)) is None:
                 return None, key
+        pair_reason = _completion_pair_reason(run_dir, rows, act, merged, table_rows)
+        if pair_reason:
+            return None, pair_reason
         if merged.get("completion_claim") is True:
-            finished = _row_for_query(table_rows, merged.get("finished_query"))
-            progress = _row_for_query(table_rows, merged.get("in_progress_query"))
-            if finished is None or finished.get("strongest_unique") is None or progress is None:
-                return None, "completion_pair"
             if merged.get("write_claim") is True and _missing(merged, "server_check"):
                 return None, "server_check"
         if "expected_count" in merged and not _missing(merged, "expected_count"):
@@ -1077,14 +1134,40 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
-def _observe(step_index: int = 1) -> dict:
+def _observe(step_index: int = 1, source: str = "observe-0001.xml") -> dict:
     return {
         "phase": "observe",
         "step_index": step_index,
         "started_at": "2026-12-03T12:00:00+00:00",
         "duration_s": 1.0,
-        "page_source_path": "sources/observe-0001.xml",
+        "page_source_path": f"sources/{source}",
     }
+
+
+_VISIBLE_SAVE_ROW = (
+    '<XCUIElementTypeButton type="XCUIElementTypeButton" name="dualSave" label="Save"'
+    ' x="16" y="540" width="80" height="36" visible="true"/>'
+)
+
+
+def _screen_with(row: str) -> str:
+    """The fixture screen with its visible Save button swapped for `row`: a screen after a tap."""
+    _expect(STUDIO_FIXTURE_XML.count(_VISIBLE_SAVE_ROW) == 1, "the fixture's visible Save row moved")
+    return STUDIO_FIXTURE_XML.replace(_VISIBLE_SAVE_ROW, row)
+
+
+def _after_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="publishedNotice" label="Published"'
+        ' x="16" y="540" width="80" height="36" visible="true"/>'
+    )
+
+
+def _mid_tap_xml() -> str:
+    return _screen_with(
+        '<XCUIElementTypeActivityIndicator type="XCUIElementTypeActivityIndicator" name="uploadSpinner"'
+        ' label="In progress" x="16" y="540" width="80" height="36" visible="true"/>'
+    )
 
 
 def _act(step_index: int = 1, gesture: str = "tap", **extra) -> dict:
@@ -2147,9 +2230,14 @@ def _selftest_write_claim() -> None:
         run = Path(tmp) / "write"
         _prepare(
             run,
-            [_observe(), _act(finished_query="floatingCreateButton", write_claim=True, server_check="select 1")],
-            [_plan_step(finished_query="floatingCreateButton", write_claim=True, server_check="select 1")],
+            [
+                _observe(),
+                _act(finished_query="publishedNotice", write_claim=True, server_check="select 1"),
+                _observe(2, "observe-0002.xml"),
+            ],
+            [_plan_step(finished_query="publishedNotice", write_claim=True, server_check="select 1")],
         )
+        (run / "sources" / "observe-0002.xml").write_text(_after_tap_xml(), encoding="utf-8")
         code, out = _invoke(["stamp", "--run-dir", str(run)])
         _expect(code == 0, f"write fixture must stamp, code={code} out={out!r}")
         intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
@@ -2163,7 +2251,7 @@ def _selftest_write_claim() -> None:
         class _PageDriver(_GestureDriver):
             @property
             def page_source(self):
-                return STUDIO_FIXTURE_XML
+                return _after_tap_xml()
 
             def find_elements(self, by, value):
                 self.finds.append((by, value))
@@ -2275,6 +2363,59 @@ def _selftest_query_fields() -> None:
         block = root / "block-off-row"
         _prepare(block, [_observe(), _act()], [_plan_step(end_state_block_query="no-such-row")])
         _refuse_case(block, "end_state_block_query off the observe")
+
+
+def _selftest_after_tap() -> None:
+    """A completion pair is checked on the screens around its step's tap (AC-SA1.3, CQ-AA16)."""
+    claim = {"completion_claim": True, "finished_query": "publishedNotice", "in_progress_query": "dualSave"}
+    after = {"observe-0002.xml": _after_tap_xml()}
+    cases = {
+        "finished on the after-tap observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")], [_plan_step(**claim)], after, "stamped"),
+        "no after-tap observe": ([_observe(), _act()], [_plan_step(**claim)], {}, "after_tap_observe"),
+        "finished already on the step's own observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")],
+            [_plan_step(**dict(claim, finished_query="floatingCreateButton"))], after, "finished_before_tap"),
+        "in-progress still on the after-tap observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")],
+            [_plan_step(**dict(claim, in_progress_query="floatingCreateButton"))], after, "in_progress_after_tap"),
+        "in-progress from an observe between the tap and the after-tap observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml"), _observe(2, "observe-0003.xml")],
+            [_plan_step(**dict(claim, in_progress_query="uploadSpinner"))],
+            {"observe-0002.xml": _mid_tap_xml(), "observe-0003.xml": _after_tap_xml()}, "stamped"),
+        "an observe after the next committed act is not the after-tap observe": (
+            [_observe(), _act(), _observe(2), _act(2), _observe(3, "observe-0002.xml")],
+            [_plan_step(**claim), _plan_step(2, prose="tap create again")], after, "finished_query"),
+        "the observe before the next committed act is the after-tap observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml"), _act(2), _observe(3)],
+            [_plan_step(**claim), _plan_step(2, prose="tap create again")], after, "stamped"),
+        "precondition and block queries stay on the step's own observe": (
+            [_observe(), _act(), _observe(2, "observe-0002.xml")],
+            [_plan_step(**dict(claim, precondition_query="dualSave", end_state_block_query="dualSave"))],
+            after, "stamped"),
+    }
+    failures = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for number, (label, (rows, steps, sources, want)) in enumerate(cases.items()):
+            run = Path(tmp) / f"case-{number}"
+            _prepare(run, rows, steps)
+            for name, xml in sources.items():
+                (run / "sources" / name).write_text(xml, encoding="utf-8")
+            before = _snapshot(run)
+            code, out = _invoke(["stamp", "--run-dir", str(run)])
+            payload = _one_object(out)
+            if want == "stamped":
+                ok = code == 0
+            else:
+                ok = (
+                    code == 2
+                    and payload.get("result") == "refused"
+                    and payload.get("reason") == want
+                    and _snapshot(run) == before
+                )
+            if not ok:
+                failures.append(f"{label}: want {want}, got code={code} out={out.strip()}")
+    _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
 
 
 def _selftest_indexes() -> None:
@@ -2482,6 +2623,7 @@ def selftest() -> int:
     _selftest_collection()
     _selftest_sticky_signal()
     _selftest_query_fields()
+    _selftest_after_tap()
     _selftest_indexes()
     _selftest_profile_type()
     _selftest_redact_log()

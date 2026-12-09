@@ -33,6 +33,27 @@ function harness(run: string): { ctx: ToolContext; calls: Call[] } {
   return { ctx, calls };
 }
 
+/** An intake for `stamp` with `test_source.path` set to `testPath`, or with no `test_source` when it is undefined. */
+function stampIntake(testPath?: unknown): ToolContext["intake"] {
+  const intake: Record<string, unknown> = { target: { login_profile: null }, credentials: { keys_present: [] } };
+  if (testPath !== undefined) intake.test_source = { kind: "prose", path: testPath };
+  return intake as ToolContext["intake"];
+}
+
+/** A harness whose fake spawn records what `author-meta.json` held at the moment of the spawn. */
+function stampHarness(run: string, testPath?: unknown): { ctx: ToolContext; calls: Call[]; metaAtSpawn: Array<string | null> } {
+  const { ctx, calls } = harness(run);
+  const metaAtSpawn: Array<string | null> = [];
+  const meta = path.join(run, "author-meta.json");
+  ctx.execFile = async (file, args, options) => {
+    calls.push({ file, args, options });
+    metaAtSpawn.push(fs.existsSync(meta) ? fs.readFileSync(meta, "utf8") : null);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  ctx.intake = stampIntake(testPath);
+  return { ctx, calls, metaAtSpawn };
+}
+
 function runDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "aa-tools-"));
 }
@@ -64,7 +85,7 @@ test("spawns are execFile arrays and interpreters keep their -B prefix", async (
   const binding = readBinding(appDir);
   try {
     const stamp = harness(run);
-    await callTool("stamp", {}, { ...stamp.ctx, intake: { target: { login_profile: null }, credentials: { keys_present: [] } } });
+    await callTool("stamp", {}, { ...stamp.ctx, intake: stampIntake("/corpus/seed-test.md") });
     assert.equal(stamp.calls.length, 1);
     assert.equal(Array.isArray(stamp.calls[0].args), true);
     assert.equal(stamp.calls[0].options.shell, false);
@@ -182,6 +203,7 @@ test("stamp adds --profile only when a profile is set, and finalize names ldatm-
   const run = runDir();
   try {
     const plain = harness(run);
+    plain.ctx.intake = stampIntake("/corpus/seed-test.md");
     await callTool("stamp", {}, plain.ctx);
     assert.equal(plain.calls[0].args.includes("--profile"), false);
 
@@ -189,6 +211,7 @@ test("stamp adds --profile only when a profile is set, and finalize names ldatm-
     profiled.ctx.intake = {
       target: { login_profile: "/tmp/pin-login.json" },
       credentials: { keys_present: [] },
+      test_source: { path: "/corpus/seed-test.md" },
     };
     await callTool("stamp", {}, profiled.ctx);
     assert.equal(flagValue(profiled.calls[0].args, "--profile"), "/tmp/pin-login.json");
@@ -499,5 +522,51 @@ test("a fixture write_plan hands its candidate_ids to the session record, and a 
     assert.equal(plain.fixturePlan, undefined);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("stamp writes a draft author-meta.json named after the intake's test file before it spawns (AC-AA4.6)", async () => {
+  const run = runDir();
+  try {
+    const stamp = stampHarness(run, "/corpus/ldatm-seed-tests/seed8-self-hosted-login.md");
+    const result = await callTool("stamp", {}, stamp.ctx);
+    assert.equal(result.exit_code, 0);
+    assert.equal(stamp.calls.length, 1);
+    assert.equal(stamp.metaAtSpawn.length, 1);
+    assert.deepEqual(JSON.parse(stamp.metaAtSpawn[0] ?? "null"), { script_path: "seed8-self-hosted-login.py", status: "draft" });
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("stamp leaves an existing author-meta.json byte for byte and still spawns (AC-AA4.6)", async () => {
+  const run = runDir();
+  try {
+    const meta = path.join(run, "author-meta.json");
+    const before = '{"script_path": "chosen-earlier.py", "status": "draft", "note": 1}\n';
+    fs.writeFileSync(meta, before);
+    const stamp = stampHarness(run, "/corpus/seed8-self-hosted-login.md");
+    await callTool("stamp", {}, stamp.ctx);
+    assert.equal(stamp.calls.length, 1);
+    assert.equal(fs.readFileSync(meta, "utf8"), before);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("stamp refuses without spawning or writing when the intake gives no usable script name (AC-AA4.5)", async () => {
+  for (const testPath of [undefined, "", 42, "/corpus/replay_runtime.md", "/corpus/Replay_Runtime.md"]) {
+    const run = runDir();
+    try {
+      const stamp = stampHarness(run, testPath);
+      const result = await callTool("stamp", {}, stamp.ctx);
+      const label = JSON.stringify(testPath ?? null);
+      assert.equal(stamp.calls.length, 0, label);
+      assert.notEqual(result.exit_code, 0, label);
+      assert.match(result.error ?? "", /test_source\.path/, label);
+      assert.equal(fs.existsSync(path.join(run, "author-meta.json")), false, label);
+    } finally {
+      fs.rmSync(run, { recursive: true, force: true });
+    }
   }
 });

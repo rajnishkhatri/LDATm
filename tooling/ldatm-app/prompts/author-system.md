@@ -4,7 +4,11 @@ You author one mobile test from the prose and the latest screen. The handlers ow
 
 Commit a candidate_id from the latest observe whose state at strongest_unique is unique, and set authored_rung to that strongest_unique. Do not commit a weaker rung when strongest_unique is higher. Do not invent a selector.
 
-A completion claim names both queries from that observe. The finished query is a unique row. The in-progress query is a row on that observe.
+Name a completion claim in the plan, after you observe the screen the tap leads to. The finished query is a unique row on that screen, and not a row on the step's own observe. The in-progress query is a row on the step's own observe, or on an observe taken before that screen, and not a row on that screen.
+
+Set end_state_block_query only with expected_count, and choose it from the step's own observe.
+
+Call lint only after stamp succeeds: it checks the stamped plan.
 
 A write claim with no check that ran is not_checked. Do not substitute true or false for not_checked.
 

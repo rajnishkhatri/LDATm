@@ -15,6 +15,7 @@ export type ExecFileFn = (
 export interface ToolIntake extends PlanIntake {
   target?: { login_profile?: string | null };
   credentials?: { keys_present?: string[] };
+  test_source?: { path?: unknown };
 }
 
 export interface ToolContext {
@@ -94,7 +95,12 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   if (name === "observe") return observe(input, ctx);
   if (name === "act") return act(input, ctx);
   if (name === "write_plan") return plan(input, ctx);
-  if (name === "stamp") return empty("stamp", "author_stamp.py", "python", input, ctx, profileFlag(ctx));
+  if (name === "stamp") {
+    if (Object.keys(input).length > 0) return refused("stamp refused: it takes no fields");
+    const noName = draftMeta(ctx);
+    if (noName) return noName;
+    return empty("stamp", "author_stamp.py", "python", input, ctx, profileFlag(ctx));
+  }
   if (name === "lint") return empty("lint", "author_stamp.py", "python", input, ctx, []);
   if (name === "finalize") {
     return empty("finalize", "author_observe_act.py", "appium", input, ctx, ["--agent", "ldatm-app", "--model", ctx.modelId]);
@@ -265,6 +271,29 @@ async function empty(
   if (Object.keys(input).length > 0) return refused(`${name} refused: it takes no fields`);
   const ran = await spawn(script, python, [name, "--run-dir", ctx.runDir, ...flags], ctx);
   return { exit_code: ran.code, stdout: capStdout(ran.stdout) };
+}
+
+/**
+ * AC-AA4.5, AC-AA4.6 (CQ-AA17): stamp reads the script's file name from author-meta.json, and arm C's
+ * model has no write tool, so the handler names the script after the intake's test file. An existing
+ * author-meta.json is never changed. A write failure other than EEXIST throws: that is a runner fault.
+ */
+function draftMeta(ctx: ToolContext): ToolResult | undefined {
+  const file = path.join(ctx.runDir, "author-meta.json");
+  const source = ctx.intake.test_source?.path;
+  const script = typeof source === "string" && source !== "" ? `${path.parse(source).name}.py` : "";
+  // The helper's _script_name rule: a bare file name that ends .py and is not replay_runtime.py.
+  const usable = script !== ".py" && script === path.basename(script) && script.toLowerCase() !== "replay_runtime.py";
+  if (script === "" || !usable) {
+    if (fs.existsSync(file)) return undefined;
+    return refused("stamp refused: intake field test_source.path gives no usable script name; no helper was spawned");
+  }
+  try {
+    fs.writeFileSync(file, `${JSON.stringify({ script_path: script, status: "draft" })}\n`, { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  return undefined;
 }
 
 function profileFlag(ctx: ToolContext): string[] {

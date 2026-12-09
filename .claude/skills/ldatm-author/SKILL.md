@@ -60,12 +60,16 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    Non-secret text uses `act --text`; a secret uses `--text-env` with a key name, never the value.
    The jsonl stores `text_input_redacted` `[typed]`.
 3. When the prose step completes an operation, set `completion_claim` and name
-   the finished-state pair from that observe: `--finished-query` is a unique
-   row (the success signal) and `--in-progress-query` is a row on that observe
-   (unique or ambiguous — a spinner need not be unique). Replay fails a pass
-   when `in_progress_negation` is not true.
+   the finished-state pair in `author-plan.json`, after you observe the screen
+   the tap leads to (AC-OA6.1). `finished_query` is a unique row on that screen
+   (the success signal), and not a row on the step's own observe.
+   `in_progress_query` is a row on the step's own observe, or on an observe
+   taken before that screen, and not a row on that screen (unique or ambiguous —
+   a spinner need not be unique). Name the pair in the plan, not on `act`:
+   `act` runs before that screen exists. Replay fails a pass when
+   `in_progress_negation` is not true.
 4. When the prose asserts a collection of N items, pass `--expected-count N`
-   and `--end-state-block-query` chosen from that same observe (AC-H1.2).
+   and `--end-state-block-query` chosen from the step's own observe (AC-H1.2).
 5. When the step is a write and `completion_claim` is set, pass
    `--write-claim --server-check not_checked` unless a non-secret check was
    actually run. Do not substitute true or false for `not_checked`.
