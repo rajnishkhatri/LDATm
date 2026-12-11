@@ -4439,6 +4439,54 @@ def _selftest_step_acts_stamp() -> None:
         _expect(code == 0 and (folder / "author-ir.json").exists(),
                 f"F13: once the word is cleared, stamp goes on, code={code} out={out!r}")
 
+        # AS67 (AC-AS8.8, Table R5 wrong_tap): the ask_answer record names the leave lock's act by act_line, in
+        # the shape the helper writes it. That act is then no step: neither the IR's steps nor its locks hold it.
+        go_a, go_b = ["XCUIElementTypeButton", "goWrong", "Go", 0], ["XCUIElementTypeButton", "floatingCreateButton", "Go", 0]
+
+        def after_wrong_tap(name: str, told: dict) -> tuple[int, dict, dict]:
+            lines = [
+                dict(_observe(2), act_line=2, trial_result="worked", arrival_pending_set=[[1, "Home"]],
+                     lock=[{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": go_a, "act_line": 2}]),
+                {"phase": "ask", "form": "decision", "ask_id": "ask-0001", "observe_path": "sources/observe-0001.xml",
+                 "step_index": 2, "late": False, "decisions": [{
+                     "phrase": "Home", "word": "Home", "prose_ref": 1, "step_index": 2, "rows": [], "pick": None,
+                     "cause": "no_candidate", "cited_observe_path": "sources/observe-0001.xml"}]},
+                told,
+                {"phase": "resume", "result": "matched", "resumed_at": "2026-12-03T12:01:01+00:00"},
+                dict(_observe(1), return_check="passed", rebuild="rebuilt"),
+                _act(prose_ref=1, expect="leave", trial_for=[1, "Go"], row_identity=go_b),
+                dict(_observe(2), act_line=8, trial_result="worked", settled=[[1, "Home"]],
+                     lock=[{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": go_b, "act_line": 8}]),
+            ]
+            folder = root / name
+            _prepare(folder, [_observe(), _act(candidate_id="c9", prose_ref=1, expect="leave", trial_for=[1, "Go"],
+                                               row_identity=go_a), *lines], [_plan_step()])
+            (folder / "author-start.json").write_text(json.dumps({
+                "prose_path": str(folder / "prose.md"), "prose_sha256": "ab", "word_table": [
+                    {"prose_ref": "1", "text": 'Tap "Go". The "Home" screen opens.', "targets": [
+                        {"word": "Go", "normalised": "go", "position": 0, "role": "own", "dont_tap": False, "conflicting": False},
+                        {"word": "Home", "normalised": "home", "position": 1, "role": "arrival", "dont_tap": False,
+                         "conflicting": False}]}],
+            }) + "\n", encoding="utf-8")
+            code, out = _invoke(["stamp", "--run-dir", str(folder)])
+            ir = json.loads((folder / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+            return code, _one_object(out) if code != 0 else {}, ir
+
+        answered = {"phase": "ask_answer", "ask_id": "ask-0001", "answered_at": "2026-12-03T12:01:00Z",
+                    "token_sha256": "0" * 64, "note": "", "answers": [{"position": 0, "answer": "wrong_tap", "row": None}]}
+        code, out, ir = after_wrong_tap("wrong-tap", dict(answered, act_line=2, lock_withdrawn=[
+            {"prose_ref": 1, "word": "Go", "act_line": 2}]))
+        locks = ir.get("locks") or []
+        _expect(code == 0 and [step.get("candidate_id") for step in ir.get("steps") or []] == ["c2"]
+                and [(lock.get("word"), lock.get("row_identity"), lock.get("evidence")) for lock in locks]
+                == [("Go", go_b, {"act_line": 8, "observe_line": 9})] and "goWrong" not in json.dumps(ir),
+                f"AC-AS8.8: stamp drops the act a wrong_tap answer withdrew, by act_line, and the IR holds only the "
+                f"later act and its lock, code={code} out={out!r} ir={ir!r}")
+        code, out, ir = after_wrong_tap("wrong-tap-unrecorded", answered)
+        _expect(code == 2 and out.get("reason") == "step_index",
+                f"CQ-AS119: it is the answer record's lock_withdrawn that drops the act; without it two acts share "
+                f"the step, code={code} out={out!r}")
+
 
 _PLAIN_IR = (
     b'{"setup_steps":[],"steps":[{"authored_rung":"id","candidate_id":"c2","deadline_s":15,'

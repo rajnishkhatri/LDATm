@@ -1802,13 +1802,7 @@ def _fold_answer(state, row) -> None:
     if any(act == "stop" for _key, act, _row in answers):
         state["end"] = "stopped"
         return
-    for key, act, _row in answers:
-        if act == "back" and row.get("resume_check") == "passed":
-            due = dict(state["due"])
-            due.pop(key, None)
-            state["due"] = due
-            state["off_path"] = None
-            state["seen"] = None
+    # A back answer changes nothing here: its resume check has not run yet (_fold_resume).
     for key, act, _row in answers:
         if act == "wrong_tap" and isinstance(key, tuple):
             _fold_wrong_tap(state, key, row)
@@ -1843,6 +1837,18 @@ def _fold_answer(state, row) -> None:
     state["late"] = frozenset()
 
 
+def _fold_resume(state, row) -> None:
+    """Table R5 back: the resume after a back answer ran the return check against the detour's start. A
+    pass clears the device's ask_due and off_path, and the next act needs a new observe."""
+    if row.get("return_check") != "passed":
+        return
+    due = dict(state["due"])
+    due.pop("device", None)
+    state["due"] = due
+    state["off_path"] = None
+    state["seen"] = None
+
+
 def fold(rows, start, memory) -> dict:
     """Rebuild the walk's state from the lines of author-steps.jsonl alone (plan §1).
 
@@ -1851,8 +1857,8 @@ def fold(rows, start, memory) -> dict:
     `row_identity` and `probe_for`; the observe's `trial_result` and `probe_result` with `act_line`, `lock`,
     `lock_withdrawn`, `settled`, `arrival_pending_set`, `arrival_pending_cleared`, `ask_due_set`,
     `off_path_set`, `return_check` and `alert`; the refusal's `word` and `ask_due_set`; the ask's decisions;
-    the answer's `answers`, `resume_check`, `failed_cleared` and `ask_due_set`. Row ids are what the
-    lines record. `seen`, the judge's start and the detour's start are 1-based observe line numbers.
+    the answer's `answers`, `failed_cleared`, `lock_withdrawn` and `ask_due_set`; the `return_check` of a
+    resume after a back answer. Row ids are what the lines record. `seen`, the judge's start and the detour's start are 1-based observe line numbers.
     """
     if not isinstance(rows, list):
         raise TypeError("fold rows must be the author-steps.jsonl records")
@@ -1886,6 +1892,8 @@ def fold(rows, start, memory) -> dict:
             state["paused"] = row.get("ask_id")
         elif phase == "ask_answer":
             _fold_answer(state, row)
+        elif phase == "resume":
+            _fold_resume(state, row)
         if state["locks"] != held:
             state["lock_lines"] = _lock_lines(state["lock_lines"], held, state["locks"], line_no)
     return state
@@ -3137,6 +3145,32 @@ def _fold_failures() -> list[str]:
     stay = [waiting[0], dict(waiting[1], expect="stay"), waiting[2]]
     if fold(stay, table, {}).get("judge") is not None:
         out.append("F8: only a leave trial waits; a stay trial is judged by its next observe")
+    # AS66 (Table R5 back, AC-AS6.13(d)): the back answer changes nothing; the resume record's return check does.
+    lost = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "row_identity": a, "trial_for": [1, "Go"]},
+        {"phase": "observe", "act_line": 2, "trial_result": "failed",
+         "off_path_set": {"start_line": 1, "return_taken": False, "word": [1, "Go"]}},
+        {"phase": "observe", "return_check": "failed", "rebuild": "not_started", "ask_due_set": "device"},
+        {"phase": "ask", "form": "decision", "ask_id": "q3", "decisions": [
+            {"prose_ref": 1, "phrase": "Go", "cause": "device_off_path"}]},
+        {"phase": "ask_answer", "ask_id": "q3", "answers": [{"position": 0, "answer": "back", "row": None}]},
+    ]
+    told = fold(lost, table, {})
+    if told.get("due", {}).get("device") != "device_off_path" or told.get("off_path") is None or told.get("paused") is not None:
+        out.append(f"fold back: the answer alone cleared the device, due {told.get('due')!r} off_path {told.get('off_path')!r}")
+    missed = fold(lost + [{"phase": "resume", "result": "blocked", "return_check": "failed"}], table, {})
+    if missed.get("due", {}).get("device") != "device_off_path" or missed.get("off_path") is None:
+        out.append(f"fold back: a failed resume check cleared the device, due {missed.get('due')!r}")
+    put_back = fold(lost + [{"phase": "resume", "result": "blocked", "return_check": "failed"},
+                            {"phase": "resume", "result": "matched", "return_check": "passed"}], table, {})
+    if put_back.get("due") or put_back.get("off_path") is not None or put_back.get("seen") is not None \
+            or put_back.get("failed") != {(1, "Go"): frozenset({tuple(a)})}:
+        out.append(f"fold back: a passed resume check must clear the device's ask_due and off_path only, "
+                   f"due {put_back.get('due')!r} off_path {put_back.get('off_path')!r} seen {put_back.get('seen')!r}")
+    plain = fold(lost[:4] + [{"phase": "resume", "result": "matched"}], table, {})
+    if plain.get("due", {}).get("device") != "device_off_path" or plain.get("off_path") is None:
+        out.append("fold resume: a resume with no return check clears nothing")
     return out
 
 

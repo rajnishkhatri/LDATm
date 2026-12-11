@@ -427,7 +427,8 @@ _ANSWER_LABELS = {
 _HOW_LOCKED = {"trial": "a trial that worked", "probe": "found by a probe", "shown": "shown by several items on its screen",
                "person": "a person's answer"}
 _TRIAL_OUTCOMES = {"screen_unchanged": "stayed on this screen", "left_screen": "left this screen",
-                   "check_failed": "its check did not pass"}
+                   "check_failed": "its check did not pass",
+                   "wrong_tap": "left this screen, and a person said it was the wrong tap"}
 
 
 def _quoted(text) -> str:
@@ -468,12 +469,17 @@ def _identity_item(identity) -> str:
 
 def reproduce_steps(lines: list[dict], keys) -> list[str]:
     """AC-AS7.4: the steps to reproduce, written by code from the run's records with no model text: each
-    prose step's lock so far, then the trials and probes of the words asked about, with their outcomes."""
+    prose step's lock so far, then the trials and probes of the words asked about, with their outcomes. A
+    lock a later record withdrew is not listed, and a leave tap a person called wrong (Table R5 wrong_tap)
+    is told as that."""
     wanted = {(str(key[0]), key[1]) for key in keys if isinstance(key, (list, tuple)) and len(key) == 2}
+    withdrawn = {(str(item.get("prose_ref")), item.get("word"), item.get("act_line"))
+                 for row in lines for item in row.get("lock_withdrawn") or [] if isinstance(item, dict)}
+    wrong_taps = {row.get("act_line") for row in lines if row.get("phase") == "ask_answer" and row.get("lock_withdrawn")}
     out = []
     for row in lines:
         for lock in (row.get("lock") or []) if row.get("phase") == "observe" else []:
-            if not isinstance(lock, dict):
+            if not isinstance(lock, dict) or (str(lock.get("prose_ref")), lock.get("word"), lock.get("act_line")) in withdrawn:
                 continue
             where = "The Expected block" if lock.get("prose_ref") == "E" else f'Prose step {lock.get("prose_ref")}'
             out.append(f'{where}: {_quoted(lock.get("word"))} is {_identity_item(lock.get("row_identity"))} '
@@ -489,6 +495,8 @@ def reproduce_steps(lines: list[dict], keys) -> list[str]:
         item = _identity_item(act.get("row_identity"))
         if row.get("trial_result") in ("failed", "worked"):
             outcome = "it worked" if row["trial_result"] == "worked" else _TRIAL_OUTCOMES.get(row.get("trial_outcome"), "it did not work")
+            if act_line in wrong_taps:
+                outcome = _TRIAL_OUTCOMES["wrong_tap"]
             out.append(f"For {_quoted(key[1])}: tapped {item}: {outcome}.")
         elif row.get("probe_result") in ("found", "failed"):
             found = "it was found" if row["probe_result"] == "found" else "it was not found"
@@ -554,8 +562,11 @@ function chosen() {
   return out;
 }
 f.addEventListener('change', () => {
-  document.getElementById('after').textContent = chosen().some((a) => a.answer === 'stop')
+  const picked = chosen();
+  document.getElementById('after').textContent = picked.some((a) => a.answer === 'stop')
     ? 'The run stops: a decision is set to stop the run, and no answer is bound.'
+    : picked.some((a) => a.answer === 'back')
+    ? 'The run reads the device again and goes on only if it shows the screen in the picture. Otherwise it stays paused.'
     : 'The run resumes with your answers once you send them.';
 });
 f.addEventListener('submit', async (e) => {
@@ -577,7 +588,10 @@ document.querySelectorAll('[data-mark]').forEach((el) => {
 def _decision_html(position: int, decision: dict, request: dict, screen: dict, marks: list[str]) -> str:
     by_id = {row["candidate_id"]: row for row in screen["rows"]}
     offered = {(item[0], item[1]) for item in decision.get("offered") or [] if isinstance(item, (list, tuple)) and len(item) == 2}
-    cands = [item for item in decision.get("candidates") or [] if isinstance(item, dict) and item.get("candidate_id") in by_id]
+    device = decision.get("device") is True
+    # AC-AS7.6(i): the device's decision names no row, so it shows no candidate line and draws no marker.
+    cands = [] if device else [item for item in decision.get("candidates") or []
+                               if isinstance(item, dict) and item.get("candidate_id") in by_id]
     texts = [_describe(by_id[item["candidate_id"]], screen["size"]) for item in cands]
     lines = []
     for number, (item, text) in enumerate(zip(cands, texts), start=1):
@@ -607,7 +621,7 @@ def _decision_html(position: int, decision: dict, request: dict, screen: dict, m
         else:
             lines.append(f"<li><span{point}>{said} (no choice)</span></li>")
     phrase = _esc(_quoted(decision.get("phrase")))
-    if decision.get("device"):
+    if device:
         rows_html = "<p>The device is not on the screen in the picture. Put it back on that screen, then answer.</p>"
     elif not cands:
         rows_html = f"<p>No item on this screen shows {phrase}.</p>"
@@ -624,12 +638,13 @@ def _decision_html(position: int, decision: dict, request: dict, screen: dict, m
     ref = decision.get("prose_ref")
     place = "the Expected block" if ref == "E" else f'step {_esc(str(ref))} of {_esc(str(request.get("steps_total")))}'
     role = "the step expects it" if decision.get("role") == "arrival" or ref == "E" else "the step taps it"
+    head = f"Put the device back on the screen it left while looking for {phrase}" if device else f"{phrase}: {role}"
     return f"""<section class="decision" id="d-{position}">
-<h2>{position + 1}. {phrase}: {role}</h2>
+<h2>{position + 1}. {head}</h2>
 <p>From {_esc(request.get("test_file") or "the test file")}, {place}:</p><pre>{_esc(decision.get("prose_text") or "")}</pre>
 {rows_html}
 {_agent_block("Agent's reasoning", decision.get("reasoning"))}
-<fieldset><legend>Your answer for {phrase}</legend>{"".join(others)}</fieldset>
+<fieldset><legend>Your answer{"" if device else f" for {phrase}"}</legend>{"".join(others)}</fieldset>
 </section>"""
 
 
@@ -639,17 +654,32 @@ def render_decision_html(request: dict, screens: dict, token: str) -> str:
     decisions = [item for item in request.get("decisions") or [] if isinstance(item, dict)]
     marks: dict = {rel: [] for rel in screens}
     sections = []
+    starts: dict = {}
+    device_only = bool(decisions) and all(item.get("device") is True for item in decisions)
+    # AC-AS6.13(b): the device's decision is shown on the observe its detour started from. An ask that holds
+    # nothing else shows that screen alone: the screen the ask cites is the one the device must leave.
+    shown = [] if device_only else [request.get("observe_path")]
     for position, decision in enumerate(decisions):
         rel = decision.get("cited_observe_path") if decision.get("cited_observe_path") in screens else request.get("observe_path")
+        if rel not in shown:
+            shown.append(rel)
+        if decision.get("device") is True:
+            starts.setdefault(rel, position)
         sections.append(_decision_html(position, decision, request, screens[rel], marks[rel]))
     pictures = []
-    for rel, screen in screens.items():
+    for rel in shown:
+        screen = screens[rel]
+        back = f"Put the device back on this screen (decision {starts[rel] + 1})." if rel in starts else ""
         if screen["png"] is None:
-            pictures.append(_no_picture(screen["reason"]) + "<p>The choices below are read from the screen's page source.</p>")
+            pictures.append(_no_picture(screen["reason"]) + (
+                f"<p>Put the device back on the screen its detour started from (decision {starts[rel] + 1}). "
+                "The steps to reproduce below lead to it.</p>" if back
+                else "<p>The choices below are read from the screen's page source.</p>"))
             continue
         data = base64.b64encode(screen["png"]).decode("ascii")
+        caption = f"<figcaption>{_esc(back)}</figcaption>" if back else ""
         pictures.append(f'<figure><div class="pic"><img class="shot" src="data:image/png;base64,{data}" alt="the screen as the '
-                        f'agent saw it">{"".join(marks[rel])}</div></figure>')
+                        f'agent saw it">{"".join(marks[rel])}</div>{caption}</figure>')
     moved = ("<p><b>The app has moved on from this screen</b> since the agent read it. Your answer still binds the "
              "word.</p>") if request.get("moved_on") else ""
     steps = "".join(f"<li>{_esc(step)}</li>" for step in request.get("reproduce") or [])
@@ -657,7 +687,7 @@ def render_decision_html(request: dict, screens: dict, token: str) -> str:
                "The run cannot rebuild this screen: the app must be back on this screen before the run resumes.")
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>LDATm ask {_esc(request.get("ask_id"))}</title>
 <style>{_STYLE}{_DECISION_STYLE}</style></head><body>
-<h1>Ask {_esc(request.get("ask_id"))}: which item does the test mean?</h1>
+<h1>Ask {_esc(request.get("ask_id"))}: {"put the device back on the screen it left" if device_only else "which item does the test mean?"}</h1>
 {moved}
 <h2>The screen</h2>{"".join(pictures)}
 <h2>Steps to reproduce</h2><ol class="reproduce">{steps}</ol>
@@ -1519,6 +1549,15 @@ def _selftest_decision_form() -> None:
     mine = reproduce_steps(log[:3], [(1, "Go")])
     _expect(mine == ['For “Go”: tapped the button “Go”: stayed on this screen.'],
             f"AC-AS7.4: this step's trials come with their outcomes, got {mine!r}")
+    # AS67 (Table R5 wrong_tap): a person called the leave tap wrong, so the device ask that follows names that
+    # tap as a failed trial, and lists no lock for its step (AC-AS7.4, AC-AS6.13(b)).
+    wrong = log[:5] + [{"phase": "ask_answer", "answers": [{"position": 0, "answer": "wrong_tap", "row": None}],
+                        "act_line": 4, "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 4}]}]
+    after = reproduce_steps(wrong, [(1, "Go")])
+    _expect(after == ['For “Go”: tapped the button “Go”: stayed on this screen.',
+                      'For “Go”: tapped the button “Go”: left this screen, and a person said it was the wrong tap.'],
+            f"AC-AS7.4: a lock a wrong_tap answer withdrew is not listed as locked, and its trial is not said to "
+            f"have worked, got {after!r}")
 
 
 def _selftest_decision_answers() -> None:
@@ -1611,6 +1650,81 @@ def _selftest_decision_answers() -> None:
             httpd.server_close()
 
 
+def _selftest_device_form() -> None:
+    """AS65 (AC-AS6.13(b), (c), AC-AS7.4, AC-AS7.6(i), AC-AS7.7(e)): the device's decision on the form."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        request, ids = _decision_fixture(run)
+        # The detour started on observe-0001. The ask cites observe-0003, the screen the device is on now.
+        start_xml = ('<?xml version="1.0" encoding="UTF-8"?><XCUIElementTypeApplication type="XCUIElementTypeApplication" '
+                     'name="Fixture" x="0" y="0" width="390" height="844" visible="true"><XCUIElementTypeButton '
+                     'type="XCUIElementTypeButton" name="go0" label="Go" x="20" y="100" width="100" height="40" visible="true"/>'
+                     "</XCUIElementTypeApplication>")
+        (run / "sources" / "observe-0001.xml").write_text(start_xml, encoding="utf-8")
+        (run / "sources" / "observe-0001.png").write_bytes(_fake_png(776, 1688))
+        start_png = base64.b64encode(_fake_png(776, 1688)).decode("ascii")
+        now_png = base64.b64encode(_fake_png()).decode("ascii")
+        device = {"phrase": "Go", "prose_ref": 1, "step_index": 1, "prose_text": request["word_table"][0]["text"],
+                  "device": True, "cause": "device_off_path", "trigger": "T5", "cited_observe_path": "sources/observe-0001.xml",
+                  "reasoning": "the return tap did not bring the first screen back", "pick": None, "confidence": None,
+                  # A device decision names no row. A row that reached the request is still never shown.
+                  "candidates": [{"candidate_id": "c1", "tappable": True, "result": "failed"}], "probed": [], "avoided": [],
+                  "offered": [["back", None], ["stop", None]]}
+        screens_noted = {"sources/observe-0001.xml": {"screenshot": "sources/observe-0001.png", "screenshot_reason": None},
+                         "sources/observe-0003.xml": {"screenshot": "sources/observe-0003.png", "screenshot_reason": None}}
+        lost = dict(request, decisions=[device], screens=screens_noted, rebuild_can_run=False,
+                    reproduce=["For “Go”: tapped the button “Go”: left this screen."])
+        screens = decision_screens(run, lost)
+        page = render_decision_html(lost, screens, "tok")
+        text = _page_text(page)
+        section = page.split('<section class="decision')[1]
+        _expect(page.count("<img") == 1 and start_png in page and now_png not in page
+                and "Put the device back on this screen" in text,
+                "AC-AS6.13(b): a device ask shows the screenshot of the observe the detour started from, and says so")
+        _expect("The device is not on the screen in the picture" in _page_text(section)
+                and "must be back on this screen before the run resumes" in text and "rebuilds this screen" not in text,
+                "AC-AS6.13(b): the form says the device is not on that screen and must be put back on it")
+        steps = page.split('<ol class="reproduce">')[1].split("</ol>")[0]
+        _expect(steps.count("<li>") == 1 and "left this screen" in steps, "AC-AS6.13(b): the steps to reproduce are shown")
+        _expect('class="rows"' not in section and 'value="pick:' not in section and 'class="mark"' not in page
+                and "The agent picked none" not in section and "No item on this screen shows" not in section,
+                "AC-AS7.6(i): the device's decision shows no candidate line")
+        offered = sorted(re.findall(r'name="d\d+" value="([^"]+)"', section))
+        _expect(offered == ["back", "stop"] and _ANSWER_LABELS["back"] in _page_text(section)
+                and _ANSWER_LABELS["stop"] in _page_text(section),
+                f"AC-AS6.13(c), AC-AS7.7(e): the device's decision offers back and stop only, got {offered!r}")
+        _expect("the step taps it" not in _page_text(section) and "the step expects it" not in _page_text(section)
+                and "put the device back" in page.split("<h1>")[1].split("</h1>")[0],
+                "the device's decision is headed as a device ask, not as a choice of item")
+        _expect("'back'" in page and "goes on only if" in page,
+                "AC-AS7.4(d): the line that says what happens next follows a back answer")
+
+        def check(*answers):
+            return decision_answer_reason(lost, screens, {"answers": list(answers), "note": ""})
+
+        reason, _why, bound = check({"position": 0, "answer": "back"})
+        _expect(reason is None and bound == {"answers": [{"position": 0, "answer": "back"}], "note": ""},
+                f"AC-AS6.13(c): back is bound as it is, with no row, got {reason!r} {bound!r}")
+        for answer in ({"answer": "pick", "row": "c1"}, {"answer": "typed", "text": "Go"}, {"answer": "note"},
+                       {"answer": "go_on"}, {"answer": "wrong_tap"}):
+            reason, _why, bound = check(dict(answer, position=0))
+            _expect(reason == "answer" and bound is None,
+                    f"AC-AS6.13(c): a device ask takes back or stop only; {answer['answer']} gave {reason!r}")
+
+        blind = dict(lost, screens={"sources/observe-0001.xml": {"screenshot": None, "screenshot_reason": "screen_moving"}})
+        bare = _page_text(render_decision_html(blind, decision_screens(run, blind), "tok"))
+        _expect("No picture: the screen was still moving" in bare and "The steps to reproduce below lead to it" in bare
+                and "choices below" not in bare,
+                "AC-AS7.2(a): with no picture of the detour's start, the form says why and points at the steps")
+
+        # One ask may hold the device's decision and a word's (AC-AS6.3): each is shown on its own screen.
+        both = dict(lost, decisions=[request["decisions"][3], device])
+        mixed = render_decision_html(both, decision_screens(run, both), "tok")
+        _expect(mixed.count("<img") == 2 and start_png in mixed and now_png in mixed
+                and mixed.index(now_png) < mixed.index(start_png),
+                "an ask with a word's decision and the device's shows both screens, each decision's own")
+
+
 def _selftest() -> None:
     from author_stamp import AA60_SITE_XML
 
@@ -1626,6 +1740,7 @@ def _selftest() -> None:
     _selftest_review_locks()
     _selftest_decision_form()
     _selftest_decision_answers()
+    _selftest_device_form()
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -772,9 +772,12 @@ def _line_answer(lr, call):
     for key, (act, row) in call["choice"]:
         choice.append((key, (act, None if row is None else _row_key(lr.test, row))))
     rows = lr.lines()
-    record = lr.M._answer_record(lr.run, rows, f"ask-{lr.asks}", tuple(choice), resume_check="passed")
+    record = lr.M._answer_record(lr.run, rows, f"ask-{lr.asks}", tuple(choice))
     record.setdefault("answered_at", lr.stamp())
     lr.append(record)
+    if any(act == "back" for _key, (act, _row) in choice):
+        # The model's back is an honest person's: the device is on the detour's start, so the resume check passes.
+        lr.append({"phase": "resume", "result": "matched", "resumed_at": lr.stamp(), "return_check": "passed"})
     return None
 
 

@@ -1270,12 +1270,13 @@ def _walk_engage(run_dir: Path, step_index: int, call: dict, rows: list[dict], c
     return None, fields
 
 
-def _answer_record(run_dir: Path, rows: list[dict], ask_id: str, choice, *, resume_check: str = "passed") -> dict:
+def _answer_record(run_dir: Path, rows: list[dict], ask_id: str, choice) -> dict:
     """The decision form's ask_answer line for one choice of (word, (answer, row or typed text)) pairs.
 
     Each answer names its decision by position. The line also records the changes the fold cannot work
     out without the cited screen: the failed rows a note clears, the ask_due a wrong_tap sets, and the
-    lock a wrong_tap withdraws, with that act's line. Typed text is never written."""
+    lock a wrong_tap withdraws, with that act's line. Typed text is never written. A back answer changes
+    nothing on this line: its check runs at resume, and the resume record holds the result."""
     from author_walk import answer
 
     state = _walk_state(run_dir, rows)
@@ -1293,7 +1294,7 @@ def _answer_record(run_dir: Path, rows: list[dict], ask_id: str, choice, *, resu
         if row.get("phase") == "observe" and row.get("page_source_path") == ask.get("observe_path"):
             cited = line
     screen = _line_rows(run_dir, rows, cited, _start_table(run_dir), {}) if cited else (state.get("rows") or [])
-    after = answer(state, choice, rows=screen, check_passed=resume_check == "passed")
+    after = answer(state, choice, rows=screen, check_passed=False)
     answers = []
     for key, (act, row) in choice:
         position = keys.index(key) if key in keys else None
@@ -1302,7 +1303,7 @@ def _answer_record(run_dir: Path, rows: list[dict], ask_id: str, choice, *, resu
             lock = (after.get("locks") or {}).get(key)
             item["row"] = _json_value(lock[1]) if lock and lock[0] == "person" else None
         answers.append(item)
-    record = {"phase": "ask_answer", "ask_id": ask_id, "answers": answers, "resume_check": resume_check}
+    record = {"phase": "ask_answer", "ask_id": ask_id, "answers": answers}
     cleared = [
         key for key, rows_failed in (state.get("failed") or {}).items()
         if rows_failed and not (after.get("failed") or {}).get(key)
@@ -2676,7 +2677,7 @@ def _decision_parts(state: dict, ask: dict, observes: dict, rows: list[dict]) ->
     for position, decision in enumerate(ask["decisions"]):
         n = decision.get("prose_ref")
         if position == device_at:
-            parts.append({"decision": decision, "key": "device", "word": off[2][1], "device": True,
+            parts.append({"decision": decision, "key": "device", "word": off[2][1], "device": True, "detour": off[2],
                           "path": start if start in observes else ask["observe_path"], "own_cite": False})
             continue
         word = _table_word(state, n, decision["phrase"])
@@ -2770,8 +2771,10 @@ def _decision_request(run_dir: Path, rows: list[dict], state: dict, ask: dict, o
         "test_file": Path(str((start or {}).get("prose_path") or "")).name,
         "steps_total": sum(1 for row in table if str(row.get("prose_ref")).isdigit()),
         "word_table": table,
-        "reproduce": reproduce_steps(rows, [part["key"] if not part["device"] else (None, part["word"]) for part in parts]),
-        "rebuild_can_run": _rebuild_can_run(run_dir, rows),
+        # AC-AS6.13(b): the device's decision shows its detour's own trials and probes.
+        "reproduce": reproduce_steps(rows, [part["detour"] if part["device"] else part["key"] for part in parts]),
+        # AC-AS6.11(d): after a back answer the run does not rebuild, so a device ask promises none (AC-AS7.4(c)).
+        "rebuild_can_run": not any(part["device"] for part in parts) and _rebuild_can_run(run_dir, rows),
         "screens": {path: {"screenshot": seen.get("screenshot"), "screenshot_reason": seen.get("screenshot_reason")}
                     for path, seen in observes.items() if path in {part["path"] for part in parts} | {ask["observe_path"]}},
         "decisions": shown,
@@ -2995,15 +2998,13 @@ def _decision_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) 
                 if row is None:
                     return {"result": "refused", "reason": "answer_row_unknown", "ask_id": ask_id}, 2
             choice.append((key, (item.get("answer"), row)))
-        built = _answer_record(run_dir, rows, ask_id, tuple(choice), resume_check="pending")
+        built = _answer_record(run_dir, rows, ask_id, tuple(choice))
         for item, written in zip(given, built["answers"]):
             if item.get("typed") is True:
                 written["typed"] = True
         record = {"phase": "ask_answer", "ask_id": ask_id, "answered_at": bound.get("answered_at"),
                   "token_sha256": bound.get("token_sha256"), "note": note, "answers": built["answers"]}
-        # The resume check of a back answer has not run yet; resume records its result.
-        skip = {"phase", "ask_id", "answers"} | (set() if any(act == "back" for _key, (act, _row) in choice) else {"resume_check"})
-        record.update({key: value for key, value in built.items() if key not in skip})
+        record.update({key: value for key, value in built.items() if key not in ("phase", "ask_id", "answers")})
         _append_jsonl(run_dir / "author-steps.jsonl", record)
     answers = []
     for item in given:
@@ -3234,6 +3235,38 @@ def _resume_anchor(run_dir: Path, rows: list[dict]):
     return _row_set_anchor(rows)
 
 
+def _back_answered(rows: list[dict], ask_id) -> bool:
+    """Whether the ask's bound answer holds back: the device's decision, put back by the person (Table R5)."""
+    line = next((row for row in rows if row.get("phase") == "ask_answer" and row.get("ask_id") == ask_id), None) or {}
+    return any(isinstance(item, dict) and item.get("answer") == "back" for item in line.get("answers") or [])
+
+
+def _back_anchor(rows: list[dict], state: dict):
+    """AC-AS6.11(a), (b): after a back answer the resumed screen is compared with the detour's start observe."""
+    off = state.get("off_path")
+    line = off[0] if isinstance(off, tuple) and off else None
+    if type(line) is not int or not (1 <= line <= len(rows)) or not isinstance(rows[line - 1].get("page_source_path"), str):
+        return None
+    return {"row_set": rows[line - 1]["page_source_path"]}
+
+
+def _back_check(run_dir: Path, rows: list[dict], state: dict, page) -> str:
+    """AC-AS6.13(d): the return check of a resume after back, against the detour's start observe. It
+    rebuilds nothing (AC-AS6.11(d)). ``passed`` when author_walk.answer then clears the device's ask_due
+    and off_path (Table R5), else ``failed``."""
+    from author_walk import answer, return_check
+
+    off = state.get("off_path")
+    start = _start_identities(run_dir, rows, off)
+    if start is None or not isinstance(page, str):
+        return "failed"
+    current = frozenset(_row_identity(row) for row in candidate_table(page)["candidates"])
+    held = dict(state, off_path=(start, off[1], off[2]))
+    checked = return_check(held, [{"identity": item} for item in current], first=True)
+    after = answer(state, (("device", ("back", None)),), check_passed=checked.get("return_check") == "passed")
+    return "passed" if after.get("off_path") is None and not (after.get("due") or {}).get("device") else "failed"
+
+
 def _selector_hits(xml: str, selector: dict) -> tuple[list[dict] | None, str | None]:
     rows = candidate_table(xml)["candidates"]
     kind = selector.get("kind") if isinstance(selector, dict) else None
@@ -3399,6 +3432,8 @@ def _rebuild(run_dir: Path, rows: list[dict], transport, clock, run_script) -> t
 def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
     """AC-IB4.2, AC-IB4.4: once the open ask has a bound answer, open a new session (``noReset``), check the
     screen, rebuild it when it moved, and append ``resume`` with ``matched``, ``rebuilt`` or ``blocked``.
+    After a back answer (AC-AS6.13(d)) the check is the return check against the detour's start observe,
+    its result is the record's ``return_check``, and nothing is rebuilt.
 
     Exit 0 resumed; ``PAUSED_EXIT`` still paused (no answer yet, or the screen could not be rebuilt);
     2 refused (not paused, or the run ended).
@@ -3423,7 +3458,13 @@ def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
         print(json.dumps(answer))
         return 2
     rows = _read_jsonl(run_dir / "author-steps.jsonl")
-    anchor = _resume_anchor(run_dir, rows)
+    back = _back_answered(rows, opened.get("id"))
+    walk = _walk_state(run_dir, rows) if back else {}
+    # An answer does not move the device, so the screen is checked as the ask's pause left it: a wrong_tap
+    # answer makes the last step's act a detour, and the asked screen is still the one to resume on (AC-AS6.11(a)).
+    answered = next((index for index, row in enumerate(rows)
+                     if row.get("phase") == "ask_answer" and row.get("ask_id") == opened.get("id")), len(rows))
+    anchor = _back_anchor(rows, walk) if back else _resume_anchor(run_dir, rows[:answered])
     code, sid, status = prepare_session(run_dir, transport)
     if code != 0:
         print(json.dumps({"status": "paused", "reason": f"session: {status}"}))
@@ -3431,7 +3472,11 @@ def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
     page = transport.fetch_source(sid)
     detail = None
     setup = None
-    if _anchor_holds(run_dir, rows, anchor, page):
+    check = None
+    if back:
+        check = _back_check(run_dir, rows, walk, page)
+        result = "matched" if check == "passed" else "blocked"
+    elif _anchor_holds(run_dir, rows, anchor, page):
         result = "matched"
     else:
         outcome, extra = _rebuild(run_dir, rows, transport, clock, run_script)
@@ -3455,6 +3500,8 @@ def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
               "anchor": anchor, "page_source_path": relative, "setup": setup}
     if detail:
         record["detail"] = detail
+    if check:
+        record["return_check"] = check
     _append_jsonl(run_dir / "author-steps.jsonl", record)
     if result == "blocked":
         state["resume_blocked"] = "screen_mismatch"
@@ -3677,6 +3724,8 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
         seen = _latest_observe(rows[:line - 1], rows[line - 1].get("step_index"))
         return (seen or {}).get("page_source_path")
 
+    # Table R5 wrong_tap: a leave tap a person called wrong is a failed trial, whatever its judging observe says.
+    wrong_taps = {row.get("act_line") for row in rows if row.get("phase") == "ask_answer" and row.get("lock_withdrawn")}
     trials: dict = {}
     for line, act in enumerate(rows, start=1):
         named = act.get("trial_for") if act.get("phase") == "act" else None
@@ -3688,10 +3737,13 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
             continue
         path = own_path(line)
         screen(path)
+        result, outcome = judged["trial_result"], judged.get("trial_outcome")
+        if line in wrong_taps:
+            result, outcome = "failed", "wrong_tap"
         trials.setdefault((_ref_key(named[0]), named[1]), []).append({
             "candidate_id": act.get("candidate_id"), "observe_path": path, "reason": act.get("reason"),
             "reason_withheld": act.get("reason_withheld"), "instruction": act.get("instruction"),
-            "confidence": act.get("confidence"), "result": judged["trial_result"], "outcome": judged.get("trial_outcome"),
+            "confidence": act.get("confidence"), "result": result, "outcome": outcome,
             "row_identity": act.get("row_identity"),
         })
 
@@ -8369,6 +8421,39 @@ def _selftest_review_counts() -> None:
             _expect(triggers(run).count("R3") == 1 and rc == PAUSED_EXIT and _status_of(run) == "awaiting_review",
                     f"a {label} answer is one R3 and awaits review, rc={rc} out={out!r} items={triggers(run)!r}")
 
+        # AS68 (AC-AS8.3, AC-AS6.13(e)): an answered device ask, and an ask answered wrong_tap, each raise one R3,
+        # and a run with no other trigger still ends in the review. The ask and answer lines are in the shape the
+        # helper writes; _selftest_wrong_tap counts the same items on a walk the helper wrote itself.
+        def asked_on_form(cause: str) -> dict:
+            return {"phase": "ask", "form": "decision", "ask_id": "ask-0008", "step_index": 1, "late": False,
+                    "observe_path": "sources/observe-0001.xml", "decisions": [{
+                        "phrase": "Go", "word": "Go", "prose_ref": 1, "step_index": 1, "rows": [], "pick": None,
+                        "cause": cause, "trigger": "T5" if cause == "device_off_path" else "T1",
+                        "cited_observe_path": "sources/observe-0001.xml"}]}
+
+        def told(answer: str, **fields) -> dict:
+            return dict({"phase": "ask_answer", "ask_id": "ask-0008", "answered_at": "2026-12-03T12:01:00Z",
+                         "token_sha256": "0" * 64, "note": "", "answers": [{"position": 0, "answer": answer, "row": None}]},
+                        **fields)
+
+        for label, lines in (
+            ("back", [_committed(), asked_on_form("device_off_path"), told("back"),
+                      {"phase": "resume", "result": "matched", "resumed_at": "2026-12-03T12:01:01+00:00",
+                       "return_check": "passed"}]),
+            ("wrong_tap", [_committed(candidate_id="c-wrong"), asked_on_form("no_candidate"),
+                           told("wrong_tap", act_line=2, lock_withdrawn=[{"prose_ref": 1, "word": "Go", "act_line": 2}]),
+                           _committed()]),
+        ):
+            run = root / f"asked-{label}"
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), *lines],
+                      [{"step_index": 1, "prose_ref": [1]}])
+            rc, out = _finalize_out(run, ledger=root / "ledger.jsonl", start=_FakeForms())
+            items = [(item.get("trigger"), item.get("summary")) for item in out.get("items") or []]
+            _expect(rc == PAUSED_EXIT and _status_of(run) == "awaiting_review" and items == [("R3", f"ask-0008 answered {label}")],
+                    f"AS68: an ask answered {label} is one R3, and a run whose only trigger it is awaits review, "
+                    f"rc={rc} out={out!r}")
+
         withdrawn = root / "withdrawn"
         withdrawn.mkdir()
         first = _observed(withdrawn, 1, STUDIO_FIXTURE_XML, "observe-0001.xml")
@@ -8457,10 +8542,8 @@ def _selftest_review_counts() -> None:
                 f"an unplanned_screen answer raises one R2, got {triggers(alert_act)!r}")
 
 
-def _selftest_aa60_like() -> None:
-    """AC-AS1.3, AC-AS10.1, AC-AS11.2: a scripted sign-in. No model, no device, no ask before finalize."""
-    from author_stamp import _AA60_LIKE, stamp as stamp_run
-
+def _aa60_like_sign_in() -> str:
+    """The synthetic sign-in screen with the keyboard's "Continue" key and three "Log In" rows added."""
     extra = (
         '<XCUIElementTypeKeyboard type="XCUIElementTypeKeyboard" x="0" y="560" width="393" height="200" visible="true">'
         '<XCUIElementTypeKey type="XCUIElementTypeKey" name="continueKey" label="Continue"'
@@ -8473,7 +8556,14 @@ def _selftest_aa60_like() -> None:
         '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="logInTitle" label="Log In"'
         ' x="120" y="40" width="160" height="30" visible="true"/>'
     )
-    sign_in = AA60_SIGN_IN_XML.replace("</XCUIElementTypeApplication>", extra + "</XCUIElementTypeApplication>")
+    return AA60_SIGN_IN_XML.replace("</XCUIElementTypeApplication>", extra + "</XCUIElementTypeApplication>")
+
+
+def _selftest_aa60_like() -> None:
+    """AC-AS1.3, AC-AS10.1, AC-AS11.2: a scripted sign-in. No model, no device, no ask before finalize."""
+    from author_stamp import _AA60_LIKE, stamp as stamp_run
+
+    sign_in = _aa60_like_sign_in()
     screens = {"sign-in": sign_in, "site": AA60_SITE_XML, "posts": _POSTS_XML}
     moves = {
         ("sign-in", "continueButton"): "site",
@@ -8989,6 +9079,10 @@ def _selftest_decision_ask() -> None:
                 and record["decisions"][0].get("trigger") == "T5"
                 and record["decisions"][0].get("cited_observe_path") == "sources/observe-0001.xml",
                 f"AC-AS6.4: a device ask is never late, and it cites the detour's start, rc={rc} record={record!r}")
+        request = json.loads(form_paths(run, "ask", record["ask_id"])["request"].read_text(encoding="utf-8"))
+        _expect(_rebuild_can_run(run, _lines(run / "author-steps.jsonl")) and request.get("rebuild_can_run") is False,
+                "AC-AS6.11(d), AC-AS7.4(c): a device ask promises no rebuild even where one could run: after back "
+                "the run does not rebuild")
 
         # AC-AS6.4: the screen changed before the form opened.
         for name, source, late in (("still", twins, False), ("moved", elsewhere, True)):
@@ -9681,7 +9775,424 @@ def _selftest_failed_then_settled() -> None:
         _expect(isinstance(request, dict), "the review request is on the log")
 
 
+def _wave3_run(root: Path, name: str, key_fails: bool = False) -> dict:
+    """AS65 to AS68: an AA60-like walk on a fake device, read live, so each observe has a picture and a
+    rebuild can be tried. Step 3 types literal text that no plan holds, so no rebuild can run (AC-AS6.12).
+    "Continue" locks by a trial that left the sign-in screen, and "My Site" pends under E. With
+    ``key_fails`` the keyboard's "Continue" key is tried first and does nothing, so the button is the
+    word's last tappable candidate."""
+    from author_stamp import _AA60_LIKE
+
+    screens = {"sign-in": _aa60_like_sign_in(), "site": AA60_SITE_XML, "posts": _POSTS_XML,
+               "lost": _review_fixtures()["elsewhere"]}
+    moves = {("sign-in", "continueButton"): "site", ("sign-in", "continueKey"): "posts",
+             ("site", "site-title-button"): "posts", ("posts", "posts-back-button"): "lost"}
+    if key_fails:
+        del moves[("sign-in", "continueKey")]
+    (root / "toolchains" / "appium" / "wda-derived").mkdir(parents=True, exist_ok=True)
+    run = root / "runs" / name
+    run.mkdir(parents=True)
+    prose = run / "prose.md"
+    prose.write_text(_AA60_LIKE, encoding="utf-8")
+    intake = {
+        "run_id": name, "test_source": {"kind": "prose", "path": str(prose)},
+        "target": {"platform": "ios", "device_name": "iPhone 16", "platform_version": "18.0", "udid": "SIM-UDID-1",
+                   "app_path": "/tmp/fixture/WordPress.app", "appium_url": "http://127.0.0.1:4723",
+                   "build": {"tree_sha256": "a" * 64}},
+        "provision": {"status": "ready", "session_id": "provision-dead"},
+        "credentials": {"env_path": str(run / "missing.env"), "keys_present": []},
+    }
+    (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+    (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+    device = _FakeDevice(screens, "sign-in", moves)
+    device.alive.add("s")
+    (run / "author-session.json").write_text(json.dumps({"session_id": "s", "appium_url": "http://127.0.0.1:4723"}) + "\n",
+                                             encoding="utf-8")
+    clock = _Clock()
+
+    def lines() -> list[dict]:
+        return _lines(run / "author-steps.jsonl")
+
+    def see(step: int) -> int:
+        return run_observe(run, step, transport=device, clock=clock)
+
+    def node(name_: str) -> str:
+        observe = [row for row in lines() if row.get("phase") == "observe"][-1]
+        return next(row["candidate_id"] for row in observe["candidates"] if row.get("node_id") == name_)
+
+    def act(step: int, name_: str, gesture: str = "tap", **kwargs) -> int:
+        return run_act(run, step, candidate_id=node(name_), authored_rung="id", gesture=gesture, transport=device,
+                       clock=clock, min_polls=1, **kwargs)
+
+    def state() -> dict:
+        return _walk_state(run, lines())
+
+    # The observe an act is chosen from carries that act's step_index (CQ-AS77).
+    see(0)
+    act(0, "usernameField", "type", text="hello-literal", prose_ref=3, confidence=0.9, reason="the name field")
+    see(1)
+    if key_fails:
+        act(1, "continueKey", prose_ref=6, expect="leave", confidence=0.9, reason="the keyboard's Continue key")
+        see(1)
+    act(1, "continueButton", prose_ref=6, expect="leave", confidence=0.9, reason="the Continue button")
+    see(1)
+    arrived = lines()[-1]
+    phases = ["observe", "act", "observe"] + ["act", "observe"] * (2 if key_fails else 1)
+    _expect([row.get("phase") for row in lines()] == phases
+            and any(item.get("word") == "Continue" and item.get("source") == "trial" for item in arrived.get("lock") or [])
+            and ["E", "My Site"] in ((arrived.get("latches") or {}).get("arrival_pending") or [])
+            and arrived.get("screenshot") == f"sources/observe-{len(phases):04d}.png",
+            f"the Wave 3 walk starts with Continue locked by a trial and My Site pending under E, got {arrived!r}")
+    return {"run": run, "device": device, "clock": clock, "lines": lines, "see": see, "node": node, "act": act,
+            "state": state, "screens": screens}
+
+
+def _lose_device(w: dict) -> dict:
+    """A probe finds "My Site" and leaves the site screen; its return tap lands on another screen; the next
+    observe's return check fails and no rebuild can run. Returns that observe's line."""
+    w["act"](1, "site-title-button", helper="probe", probe_for=["E", "My Site"], confidence=0.9, reason="open the next screen")
+    w["see"](1)
+    w["act"](1, "posts-back-button", helper="return")
+    rc = w["see"](1)
+    lost = w["lines"]()[-1]
+    _expect(rc == 0 and lost.get("return_check") == "failed" and lost.get("rebuild") == "not_started"
+            and lost.get("rebuild_detail") == "rebuild_text_unknown" and lost.get("ask_due_set") == "device"
+            and w["device"].boots == [] and w["device"].at == "lost",
+            f"AC-AS4.2(b), AC-AS6.12(c): a return tap that misses, with no rebuild, sets the device's ask_due, got {lost!r}")
+    return lost
+
+
+def _device_ask(w: dict, phrase: str, prose_ref) -> dict:
+    """The agent's device ask on the latest observe: the detour's word, no rows, no pick (AC-AS6.2(d))."""
+    latest = [row for row in w["lines"]() if row.get("phase") == "observe"][-1]
+    return {"observe_path": latest["page_source_path"], "step_index": latest["step_index"], "decisions": [{
+        "phrase": phrase, "prose_ref": prose_ref, "step_index": latest["step_index"], "rows": [], "pick": None,
+        "confidence": None, "reasoning": "the return tap did not bring the screen back"}]}
+
+
+def _selftest_device_ask() -> None:
+    """AS65 (AC-AS6.13(a) to (c)): the device's decision, from the helper's own lines: ask_open takes it and
+    it is never late; its form shows the detour's start screenshot and offers back and stop only; back binds
+    nothing and keeps the lock."""
+    import base64
+    import contextlib
+    import io
+
+    from author_forms import decision_screens, form_paths, render_decision_html
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        w = _wave3_run(Path(tmp) / "subjects", "device-ask")
+        run = w["run"]
+        _lose_device(w)
+        before = w["state"]()
+        locks = dict(before["locks"])
+        _expect(before["due"].get("device") == "device_off_path" and before["off_path"][0] == 5
+                and locks.get(("E", "My Site"), ("",))[0] == "probe" and locks.get((6, "Continue"), ("",))[0] == "trial",
+                f"the device is lost on a detour that started on line 5, and its word holds a lock, got {before['off_path']!r}")
+        ask = _device_ask(w, "My Site", "E")
+        forms = _FakeForms()
+        rc, out = _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms, transport=w["device"])
+        record = w["lines"]()[-2]
+        decision = (record.get("decisions") or [{}])[0]
+        _expect(rc == 0 and out.get("status") == "pending" and forms.started == [("ask", "ask-0001")]
+                and record.get("phase") == "ask" and record.get("late") is False
+                and decision.get("cause") == "device_off_path" and decision.get("trigger") == "T5"
+                and decision.get("cited_observe_path") == "sources/observe-0005.xml" and decision.get("word") == "My Site",
+                f"AC-AS6.13(a): ask_open takes the device's decision, and it is never late, rc={rc} out={out!r} record={record!r}")
+        request = json.loads(form_paths(run, "ask", "ask-0001")["request"].read_text(encoding="utf-8"))
+        shown = request["decisions"][0]
+        _expect(shown.get("device") is True and shown.get("candidates") == [] and shown.get("probed") == []
+                and shown.get("offered") == [["back", None], ["stop", None]],
+                f"AC-AS6.13(c): the device's decision offers back and stop only, and names no row, got {shown!r}")
+        _expect(request["screens"].get("sources/observe-0005.xml") == {"screenshot": "sources/observe-0005.png",
+                                                                       "screenshot_reason": None}
+                and request.get("rebuild_can_run") is False,
+                f"AC-AS6.13(b): the request names the detour's start screenshot and promises no rebuild, got {request['screens']!r}")
+        _expect(any("My Site" in step and "to look for it: it was found" in step for step in request.get("reproduce") or []),
+                f"AC-AS6.13(b), AC-AS7.4: the steps to reproduce hold the detour's own probe, got {request.get('reproduce')!r}")
+        page = render_decision_html(request, decision_screens(run, request), "tok")
+        start_png = base64.b64encode((run / "sources" / "observe-0005.png").read_bytes()).decode("ascii")
+        _expect(page.count("<img") == 1 and start_png in page and 'value="back"' in page and 'value="pick:' not in page,
+                "AC-AS6.13(b): the form the helper's request renders shows the detour's start screenshot")
+
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "back"}])
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        answer = w["lines"]()[-1]
+        after = w["state"]()
+        _expect(rc == 0 and out.get("status") == "answered" and answer.get("phase") == "ask_answer"
+                and answer.get("answers") == [{"position": 0, "answer": "back", "row": None}]
+                and "lock_withdrawn" not in answer and "lock" not in answer and "ask_due_set" not in answer,
+                f"AC-AS6.13(c): back is recorded as it is, rc={rc} out={out!r} answer={answer!r}")
+        _expect(after["locks"] == locks and after["due"].get("device") == "device_off_path" and after["off_path"] is not None,
+                f"AC-AS6.13(c): back binds nothing and changes no lock; the device stays due until the resume check "
+                f"passes, got locks={after['locks']!r} due={after['due']!r}")
+
+
+def _resumes(run: Path) -> list[dict]:
+    return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "resume"]
+
+
+def _selftest_back_resume() -> None:
+    """AS66 (AC-AS6.13(d), AC-AS6.11(a), (d), (e); Table R5 back, end to end): a resume after back passes only
+    on the detour's start row set, with no rebuild; a pass clears the device's ask_due and off_path, and an
+    act is accepted again; on another screen the run stays paused."""
+    import contextlib
+    import io
+
+    from author_walk import step_acts
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        w = _wave3_run(Path(tmp) / "subjects", "back-resume")
+        run, device, clock = w["run"], w["device"], w["clock"]
+        _lose_device(w)
+        _out_of(ask_open, run, 1, _ask_file(run, _device_ask(w, "My Site", "E")), start=_FakeForms(), transport=device)
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "back"}])
+        taps = list(device.taps)
+
+        # The person answered back, yet the device is still where the return tap left it.
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        last = (_resumes(run) or [{}])[-1]
+        paused = json.loads((run / PAUSE_STATE).read_text(encoding="utf-8")) if (run / PAUSE_STATE).exists() else {}
+        state = w["state"]()
+        _expect(rc == PAUSED_EXIT and out.get("reason") == "resume_blocked: screen_mismatch" and last.get("result") == "blocked"
+                and last.get("anchor") == {"row_set": "sources/observe-0005.xml"} and last.get("return_check") == "failed"
+                and "detail" not in last and paused.get("resume_blocked") == "screen_mismatch",
+                f"AC-AS6.13(d), AC-AS6.11(e): after back, a resume on the screen the device was lost on stays paused, "
+                f"checked against the detour's start observe, rc={rc} out={out!r} last={last!r}")
+        _expect(len(device.boots) == 1 and device.taps == taps and last.get("setup") is None
+                and state["due"].get("device") == "device_off_path" and state["off_path"] is not None,
+                f"AC-AS6.11(d): after back the resume runs no rebuild (it would record rebuild_text_unknown here), "
+                f"and a failed check clears nothing, boots={len(device.boots)} taps={device.taps!r} due={state['due']!r}")
+
+        # Another screen that is not the detour's start: the same check, the same result.
+        device.at = "posts"
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        last = _resumes(run)[-1]
+        _expect(rc == PAUSED_EXIT and last.get("result") == "blocked" and last.get("return_check") == "failed"
+                and "detail" not in last and len(_resumes(run)) == 2 and len(device.boots) == 1 and device.taps == taps,
+                f"AC-AS6.11(e): each later resume runs the same check, rc={rc} out={out!r} last={last!r}")
+
+        # The detour's start screen: the check passes, and the device's ask_due and off_path clear.
+        device.at = "site"
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        last = _resumes(run)[-1]
+        state = w["state"]()
+        _expect(rc == 0 and out.get("resume") == "matched" and last.get("result") == "matched"
+                and last.get("anchor") == {"row_set": "sources/observe-0005.xml"} and last.get("return_check") == "passed"
+                and "detail" not in last and not (run / PAUSE_STATE).exists() and len(device.boots) == 1 and device.taps == taps,
+                f"AC-AS6.13(d): a resume after back passes on the detour's start row set, with no rebuild, "
+                f"rc={rc} out={out!r} last={last!r}")
+        _expect("device" not in state["due"] and state["off_path"] is None and state["seen"] is None
+                and dict(state["locks"]).get(("E", "My Site"), ("",))[0] == "probe"
+                and dict(state["locks"]).get((6, "Continue"), ("",))[0] == "trial",
+                f"Table R5 back: a passing check clears the device's ask_due and off_path and changes no lock, "
+                f"got due={state['due']!r} off_path={state['off_path']!r} seen={state['seen']!r}")
+        _expect([row.get("candidate_id") is not None and row.get("helper") for row in step_acts(w["lines"]())] == [None, None],
+                f"the probe and its return tap stay a closed detour: the steps' acts are the two before it, "
+                f"got {[(row.get('helper'), row.get('gesture')) for row in step_acts(w['lines']())]!r}")
+
+        # Then an act is accepted: no device_off_path and no off_path refusal is left.
+        rc = w["see"](1)
+        seen = w["lines"]()[-1]
+        _expect(rc == 0 and "return_check" not in seen and "rebuild" not in seen and "ask_due_set" not in seen,
+                f"after a passed back, the next observe runs no return check, got {seen!r}")
+        before = len(w["lines"]())
+        rc = w["act"](1, "site-title-button", prose_ref=6, confidence=0.9, reason="the walk goes on")
+        row = w["lines"]()[-1]
+        _expect(rc == 0 and len(w["lines"]()) == before + 1 and row.get("phase") == "act" and row.get("committed") is True,
+                f"AC-AS6.13(d): after the resume check passes an act is accepted, rc={rc} row={row!r}")
+
+
+def _my_site_ask(w: dict) -> dict:
+    """The agent's ask for the Expected block's "My Site" on step 6's arrival observe: no row shows it."""
+    latest = [row for row in w["lines"]() if row.get("phase") == "observe"][-1]
+    return {"observe_path": latest["page_source_path"], "step_index": 1, "decisions": [{
+        "phrase": "My Site", "prose_ref": "E", "step_index": 1, "rows": [], "pick": None, "confidence": None,
+        "reasoning": "no item on this screen reads My Site"}]}
+
+
+def _selftest_wrong_tap() -> None:
+    """AS67 (Table R5 wrong_tap end to end, AC-AS8.8, CQ-AS119), from the helper's own lines: the answer's
+    record withdraws the leave lock by act_line; the walk is on a detour from that act's observe; the device
+    ask that follows is answered back; then the keyboard's "Continue" key is accepted as a trial. stamp,
+    the IR and a rebuild hold the withdrawn act nowhere."""
+    import contextlib
+    import io
+
+    from author_forms import form_paths
+    from author_stamp import stamp as stamp_run
+    from author_walk import refusal, step_acts
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp) / "subjects"
+        w = _wave3_run(root, "wrong-tap")
+        run, device, clock = w["run"], w["device"], w["clock"]
+        button = w["lines"]()[3]
+        _expect(button.get("phase") == "act" and button.get("trial_for") == [6, "Continue"],
+                f"line 4 is the Continue button's trial, got {button!r}")
+
+        # The ask for "My Site" offers wrong_tap: step 6's last leave act holds a lock with source trial.
+        rc, out = _out_of(ask_open, run, 1, _ask_file(run, _my_site_ask(w)), start=_FakeForms(), transport=device)
+        request = json.loads(form_paths(run, "ask", "ask-0001")["request"].read_text(encoding="utf-8"))
+        _expect(rc == 0 and ["wrong_tap", None] in request["decisions"][0].get("offered", []),
+                f"Table R5: the arrival word's decision offers wrong_tap, rc={rc} out={out!r} "
+                f"offered={request['decisions'][0].get('offered')!r}")
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "wrong_tap"}])
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        answer = w["lines"]()[-1]
+        _expect(rc == 0 and out.get("status") == "answered" and answer.get("phase") == "ask_answer"
+                and answer.get("lock_withdrawn") == [{"prose_ref": 6, "word": "Continue", "act_line": 4}]
+                and answer.get("act_line") == 4 and "ask_due_set" not in answer,
+                f"CQ-AS119: the ask_answer record holds lock_withdrawn with the act's line, rc={rc} answer={answer!r}")
+        state = w["state"]()
+        rid = tuple(button.get("row_identity") or ())
+        _expect((6, "Continue") not in state["locks"] and rid in state["failed"].get((6, "Continue"), ())
+                and state["off_path"] == (3, False, (6, "Continue")) and ("E", "My Site") not in state["arrival_pending"]
+                and not state["due"] and state["seen"] is None,
+                f"Table R5: the lock is a failed trial, off_path is set from that act's observe, and the arrival word "
+                f"is no longer pending, got locks={state['locks']!r} failed={state['failed']!r} off_path={state['off_path']!r} "
+                f"pending={state['arrival_pending']!r} due={state['due']!r}")
+        _expect([row.get("gesture") for row in step_acts(w["lines"]())] == ["type"],
+                f"the withdrawn act is a detour by act_line: the steps' acts are {step_acts(w['lines']())!r}")
+        fresh = dict(state, seen={"step_index": 1, "line": 5})
+        call = {"call": "act", "prose_ref": 6, "row": rid, "gesture": "tap", "expect": "leave", "confidence": 0.9}
+        _expect((refusal(state, call) or ("",))[0] == "stale_observe" and (refusal(fresh, call) or ("",))[0] == "off_path",
+                f"Table R1: after a wrong_tap answer an act is refused, stale_observe first and off_path under it, "
+                f"got {refusal(state, call)!r} and {refusal(fresh, call)!r}")
+
+        # The person left the app on the asked screen: the resume check is the ask's own, as when it paused.
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        last = (_resumes(run) or [{}])[-1]
+        _expect(rc == 0 and out.get("resume") == "matched" and last.get("anchor") == {"row_set": "sources/observe-0005.xml"}
+                and "return_check" not in last and device.at == "site",
+                f"AC-AS6.11(a): after wrong_tap the resume checks the asked screen, rc={rc} out={out!r} last={last!r}")
+        before = len(w["lines"]())
+        rc = w["act"](1, "site-title-button", prose_ref=6, confidence=0.9, reason="go on")
+        refused = w["lines"]()[-1]
+        _expect(rc == 2 and len(w["lines"]()) == before + 1 and refused.get("phase") == "refusal"
+                and refused.get("cause") == "stale_observe" and refused.get("next") == "observe",
+                f"after a wrong_tap answer the next act is refused, and no act row is written, rc={rc} got {refused!r}")
+
+        # The observe's return check fails, and no rebuild can run: step 3 typed literal text (AC-AS6.12).
+        setup, committed, reason = _rebuild_items(run, w["lines"]())
+        _expect(reason is None and [item.get("gesture") for item in committed] == ["type"],
+                f"AC-AS8.8: a rebuild holds the steps' acts only, never the withdrawn tap, got {committed!r} reason={reason!r}")
+        rc = w["see"](1)
+        lost = w["lines"]()[-1]
+        _expect(rc == 0 and lost.get("return_check") == "failed" and lost.get("rebuild") == "not_started"
+                and lost.get("rebuild_detail") == "rebuild_text_unknown" and lost.get("ask_due_set") == "device"
+                and device.taps == ["usernameField", "continueButton"],
+                f"AC-AS4.2(b): the return check fails against the withdrawn act's observe and the device's ask_due "
+                f"is set, got {lost!r}")
+        w["act"](1, "site-title-button", prose_ref=6, confidence=0.9, reason="go on")
+        _expect(w["lines"]()[-1].get("cause") == "device_off_path",
+                f"with the device lost, an act is refused device_off_path, got {w['lines']()[-1]!r}")
+
+        # The device ask names the detour's word, and is cited on the withdrawn act's observe.
+        rc, out = _out_of(ask_open, run, 1, _ask_file(run, _device_ask(w, "Continue", 6), "ask-2.json"), start=_FakeForms(),
+                          transport=device)
+        record = w["lines"]()[-2]
+        decision = (record.get("decisions") or [{}])[0]
+        _expect(rc == 0 and decision.get("cause") == "device_off_path" and decision.get("word") == "Continue"
+                and decision.get("cited_observe_path") == "sources/observe-0003.xml",
+                f"AC-AS6.13: the device ask after a wrong_tap cites the withdrawn act's observe, rc={rc} out={out!r} "
+                f"record={record!r}")
+        request = json.loads(form_paths(run, "ask", "ask-0002")["request"].read_text(encoding="utf-8"))
+        _expect(len(request.get("reproduce") or []) == 1 and "a person said it was the wrong tap" in request["reproduce"][0]
+                and "sources/observe-0003.xml" in request.get("screens", {}),
+                f"AC-AS6.13(b), AC-AS7.4: the device ask shows the sign-in screen and tells the withdrawn tap as a wrong "
+                f"tap, never as a lock, got {request.get('reproduce')!r}")
+        _bind_decision(run, "ask-0002", [{"position": 0, "answer": "back"}])
+        _out_of(ask_status, run, "ask-0002")
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        _expect(rc == PAUSED_EXIT and _resumes(run)[-1].get("return_check") == "failed",
+                f"the person answered back with the app still signed in: the run stays paused, rc={rc} out={out!r}")
+        device.at = "sign-in"
+        rc, out = _out_of(resume, run, transport=device, clock=clock)
+        last = _resumes(run)[-1]
+        _expect(rc == 0 and last.get("anchor") == {"row_set": "sources/observe-0003.xml"} and last.get("return_check") == "passed"
+                and w["state"]()["off_path"] is None and not w["state"]()["due"],
+                f"AC-AS6.13(d): back on the sign-in screen the resume check passes, rc={rc} out={out!r} last={last!r}")
+
+        # The keyboard's "Continue" key is accepted as a trial; the button, a failed trial, is not tried again.
+        w["see"](1)
+        w["act"](1, "continueButton", prose_ref=6, expect="leave", confidence=0.9, reason="the Continue button")
+        _expect(w["lines"]()[-1].get("cause") == "trial_repeat",
+                f"the withdrawn row is barred as a failed trial, got {w['lines']()[-1]!r}")
+        rc = w["act"](1, "continueKey", prose_ref=6, expect="leave", confidence=0.9, reason="the keyboard's Continue key")
+        key = w["lines"]()[-1]
+        key_line = len(w["lines"]())
+        _expect(rc == 0 and key.get("phase") == "act" and key.get("committed") is True and key.get("trial_for") == [6, "Continue"]
+                and device.at == "posts",
+                f"Table R5, section 11: after back, the keyboard's Continue key is accepted as a trial, rc={rc} got {key!r}")
+        rc = w["see"](1)
+        arrived = w["lines"]()[-1]
+        state = w["state"]()
+        _expect(rc == 0 and state["locks"].get((6, "Continue"), ("", None))[:2] == ("trial", tuple(key.get("row_identity") or ()))
+                and ("E", "My Site") not in state["arrival_pending"] and not state["due"] and state["off_path"] is None,
+                f"the key's trial locks Continue, and the Expected block's word is shown, got {arrived!r}")
+
+        # AC-AS8.8: stamp drops the withdrawn act by act_line: one act per step index, and the IR names the key only.
+        (run / "author-plan.json").write_text(json.dumps({"steps": [
+            {"step_index": 0, "prose": "Type the name.", "candidate_id": w["lines"]()[1].get("candidate_id"),
+             "authored_rung": "id", "text": "hello-literal", "prose_ref": [1, 2, 3], "prose_targets": []},
+            {"step_index": 1, "prose": 'Tap "Continue".', "candidate_id": key.get("candidate_id"), "authored_rung": "id",
+             "prose_ref": [4, 5, 6, "E"], "arrival_query": "posts-back-button", "prose_targets": [
+                 {"phrase": "Continue", "on": "own"}, {"phrase": "Log In", "on": "own"}, {"phrase": "My Site", "on": "after"}]},
+        ]}) + "\n", encoding="utf-8")
+        (run / "author-meta.json").write_text(json.dumps({"status": "draft", "script_path": "flow.py"}) + "\n", encoding="utf-8")
+        stamped, said = _out_of(stamp_run, run)
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if stamped == 0 else {}
+        taps = [step for step in ir.get("steps") or [] if step.get("gesture") == "tap"]
+        named = [lock for lock in ir.get("locks") or [] if lock.get("word") == "Continue"]
+        _expect(stamped == 0 and len(ir.get("steps") or []) == 2 and len(taps) == 1
+                and taps[0].get("selector") == {"kind": "id", "node_id": "continueKey"}
+                and "continueButton" not in json.dumps(ir)
+                and len(named) == 1 and (named[0].get("evidence") or {}).get("act_line") == key_line,
+                f"AC-AS8.8: stamp drops the leave lock's act by act_line, and the IR holds only the key's act and lock, "
+                f"stamp={stamped} said={said!r} ir={ir!r}")
+        setup, committed, reason = _rebuild_items(run, w["lines"]())
+        _expect(reason is None and [item.get("selector") for item in committed if item.get("gesture") == "tap"]
+                == [{"kind": "id", "node_id": "continueKey"}],
+                f"AC-AS8.8: a rebuild replays the key's tap and never the withdrawn one, got {committed!r} reason={reason!r}")
+
+        # AS68 (AC-AS8.3, AC-AS6.13(e)): the review counts each of the two asks once, and under the word's lock it
+        # tells the withdrawn tap as a failed trial, never as one that worked.
+        rc, out = _finalize_out(run, ledger=root / "ledger.jsonl")
+        items = [(item.get("trigger"), item.get("summary")) for item in out.get("items") or []]
+        _expect(rc == PAUSED_EXIT and _status_of(run) == "awaiting_review"
+                and [item for item in items if "ask-" in str(item[1])]
+                == [("R3", "ask-0001 answered wrong_tap"), ("R3", "ask-0002 answered back")]
+                and ("R3", "lock trial Continue") in items,
+                f"AS68: one R3 for the ask answered wrong_tap and one for the answered device ask, rc={rc} out={out!r}")
+        locks, _opened, _screens = _review_locks(run, w["lines"]())
+        held = next((lock for lock in locks if lock.get("word") == "Continue"), {})
+        tried = [(trial.get("candidate_id"), trial.get("result"), trial.get("outcome")) for trial in held.get("trials") or []]
+        states = {row.get("candidate_id"): row.get("state") for row in held.get("rows") or []}
+        _expect(tried == [(button.get("candidate_id"), "failed", "wrong_tap"), (key.get("candidate_id"), "worked", None)]
+                and states.get(button.get("candidate_id")) == "failed" and states.get(key.get("candidate_id")) == "chosen",
+                f"AC-AS8.3: the lock's trials show the tap a person called wrong as failed, got trials={tried!r} rows={states!r}")
+
+        # Table R5: where the word's other tappable candidate had already failed, the own word's ask_due is set.
+        w = _wave3_run(root, "wrong-tap-last", key_fails=True)
+        run = w["run"]
+        _out_of(ask_open, run, 1, _ask_file(run, _my_site_ask(w)), start=_FakeForms(), transport=w["device"])
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "wrong_tap"}])
+        _out_of(ask_status, run, "ask-0001")
+        answer = w["lines"]()[-1]
+        state = w["state"]()
+        _expect(answer.get("ask_due_set") == [[6, "Continue", "all_failed"]]
+                and answer.get("lock_withdrawn") == [{"prose_ref": 6, "word": "Continue", "act_line": 6}]
+                and state["due"] == {(6, "Continue"): "all_failed"} and len(state["failed"].get((6, "Continue"), ())) == 2
+                and state["off_path"] == (5, False, (6, "Continue")),
+                f"Table R5: every tappable candidate has now failed, so the own word's ask_due is set on the "
+                f"ask_answer record, got {answer!r} due={state['due']!r}")
+
+
 def selftest() -> int:
+    _selftest_wrong_tap()
+    _selftest_back_resume()
+    _selftest_device_ask()
     _selftest_failed_then_settled()
     _selftest_one_lock_list()
     _selftest_aa60_like()
