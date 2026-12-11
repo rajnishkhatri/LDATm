@@ -81,7 +81,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   observe:
     "Read the current screen for one step_index (integer >= 0). The result is the candidate table from that observe. Commit a candidate_id whose state at strongest_unique is unique.",
   act:
-    "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
+    "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Name exactly one of prose_ref, the prose step this act carries out, and helper (dismiss, unplanned_screen, wait, probe, or return). Try candidates in order, each at most once, and lock and move on when one works. Never tap an avoided row or a row with tappable false. Probe once for an expected word that no item shows, through a row that opens a further screen, then return. Do not ask in place of a try or a probe. A quoted value the step types is typed, not tried or probed. On expect stay, declare text, text_env, or finished_query when the effect is not the tapped item's own value. reason and instruction are free text, not arguments. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
   write_plan:
     "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. A step whose act departed its screen also has arrival_query. A dismiss or unplanned_screen helper step also has assist_trigger, the type and label of the element that shows the notice. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
   stamp: "Stamp the plan into the replay script. Pass no fields.",
@@ -106,10 +106,15 @@ const ACT_VALUES: Array<[string, string]> = [
   ["expected_count", "--expected-count"],
   ["end_state_block_query", "--end-state-block-query"],
   ["server_check", "--server-check"],
+  ["prose_ref", "--prose-ref"],
+  ["helper", "--helper"],
+  ["expect", "--expect"],
+  ["confidence", "--confidence"],
 ];
 
 const ACT_BOOLS = ["completion_claim", "write_claim"] as const;
-const ACT_KEYS = new Set<string>([...ACT_VALUES.map(([key]) => key), ...ACT_BOOLS]);
+const ACT_FREE_TEXT = ["reason", "instruction"] as const;
+const ACT_KEYS = new Set<string>([...ACT_VALUES.map(([key]) => key), ...ACT_BOOLS, ...ACT_FREE_TEXT, "probe_for"]);
 
 export async function callTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolResult> {
   if (!isRecord(input)) return refused(`${name} refused: input is not an object`);
@@ -250,12 +255,32 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     const notSecure = secureFieldRefusal(ctx.runDir, input.step_index as number, input.candidate_id);
     if (notSecure !== undefined) return refused(notSecure);
   }
+  const hasProse = "prose_ref" in input;
+  const hasHelper = "helper" in input;
+  if (hasProse === hasHelper) return refused("act refused: name exactly one of prose_ref and helper");
   const flags: string[] = [];
   for (const [key, flag] of ACT_VALUES) {
     if (!(key in input)) continue;
     const value = input[key];
     // One argv item, `--flag=value`: argparse reads a separate item that starts with "-" as an option.
     if (typeof value === "string" || typeof value === "number") flags.push(`${flag}=${String(value)}`);
+  }
+  if ("probe_for" in input) {
+    const probeFor = input.probe_for;
+    if (!Array.isArray(probeFor) || probeFor.length !== 2) return refused("act refused: probe_for is a prose step and a word");
+    // One argv item: a word that starts with "-" would otherwise be read as an option.
+    flags.push(`--probe-for=${JSON.stringify([probeFor[0], probeFor[1]])}`);
+  }
+  let freeText: string | undefined;
+  if (ACT_FREE_TEXT.some((key) => key in input)) {
+    freeText = JSON.stringify({
+      reason: typeof input.reason === "string" ? input.reason : undefined,
+      instruction: typeof input.instruction === "string" ? input.instruction : undefined,
+    });
+    flags.push("--free-text=-");
+  }
+  if (flags.some((item) => SECRET_ASSIGN.test(item) || ENV_ASSIGN.test(item))) {
+    return refused("act refused: an argument looks like a secret; pass a key name in text_env instead");
   }
   for (const key of ACT_BOOLS) {
     if (!(key in input)) continue;
@@ -275,7 +300,7 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
       fixtureAct: fixtureAct(input),
     };
   }
-  return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx);
+  return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx, freeText);
 }
 
 const SECURE_TEXT_FIELD = "XCUIElementTypeSecureTextField";
@@ -383,10 +408,16 @@ function profileFlag(ctx: ToolContext): string[] {
   return [];
 }
 
-async function runLogged(script: string, python: "python" | "appium", args: string[], ctx: ToolContext): Promise<ToolResult> {
+async function runLogged(
+  script: string,
+  python: "python" | "appium",
+  args: string[],
+  ctx: ToolContext,
+  input?: string,
+): Promise<ToolResult> {
   const file = path.join(ctx.runDir, "author-steps.jsonl");
   const before = jsonlLines(file).length;
-  const ran = await spawn(script, python, args, ctx);
+  const ran = await spawn(script, python, args, ctx, input);
   const stdout = capStdout(ran.stdout);
   const lines = jsonlLines(file);
   if (lines.length === before) return { exit_code: ran.code, stdout };

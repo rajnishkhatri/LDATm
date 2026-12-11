@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,9 +9,9 @@ import { fileURLToPath } from "node:url";
 
 import { readBinding } from "../src/binding.js";
 import { writeSessionRecord } from "../src/session-record.js";
-import { callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
+import { TOOL_DESCRIPTIONS, callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
 
-type Call = { file: string; args: readonly string[]; options: { shell: boolean } };
+type Call = { file: string; args: readonly string[]; options: { shell: boolean; input?: string } };
 
 function harness(run: string): { ctx: ToolContext; calls: Call[] } {
   const calls: Call[] = [];
@@ -143,7 +144,7 @@ test("observe xml, an unknown key, and both text fields refuse with zero spawns"
 });
 
 test("AC-AA8.4: a key name is typed only into a secure text field from the latest observe of its step", async () => {
-  const keyed = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS" } as const;
+  const keyed = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1 } as const;
   const refusedCases: Array<[string, (run: string) => void]> = [
     ["a plain text field", (run) => writeObserve(run, 1, [{ candidate_id: "c1", type: "XCUIElementTypeTextField" }])],
     ["a candidate missing from that observe", (run) => writeObserve(run, 1, [{ candidate_id: "c2", type: SECURE }])],
@@ -192,7 +193,7 @@ test("AC-AA8.4: a key name is typed only into a secure text field from the lates
 
     // Non-secret text on a plain field is not affected.
     const plain = harness(run);
-    await callTool("act", { step_index: 1, candidate_id: "c0", rung: "id", gesture: "type", text: "hello" }, plain.ctx);
+    await callTool("act", { step_index: 1, candidate_id: "c0", rung: "id", gesture: "type", text: "hello", prose_ref: 1 }, plain.ctx);
     assert.equal(plain.calls.length, 1);
     assert.equal(flagValue(plain.calls[0].args, "--text"), "hello");
   } finally {
@@ -255,6 +256,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
         candidate_id: "c9",
         rung: "text",
         gesture: "tap",
+        prose_ref: 1,
         text: "hello",
         finished_query: "Saved",
         in_progress_query: "Saving",
@@ -290,7 +292,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     const dashed = harness(run);
     await callTool(
       "act",
-      { step_index: 0, candidate_id: "-c1", rung: "id", gesture: "type", text: "--draft -10%", finished_query: "-x" },
+      { step_index: 0, candidate_id: "-c1", rung: "id", gesture: "type", text: "--draft -10%", finished_query: "-x", prose_ref: 1 },
       dashed.ctx,
     );
     const dashedArgs = dashed.calls[0].args;
@@ -301,7 +303,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     // AC-AA8.4: a key name needs the candidate to be a secure text field in the latest observe of its step.
     writeObserve(run, 0, [{ candidate_id: "c1", type: SECURE }]);
     const keyed = harness(run);
-    await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS" }, keyed.ctx);
+    await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1 }, keyed.ctx);
     assert.equal(flagValue(keyed.calls[0].args, "--text-env"), "WP_ADMIN_PASS");
     assert.equal(flagValue(keyed.calls[0].args, "--text"), undefined);
   } finally {
@@ -335,7 +337,7 @@ test("observe and act return the appended jsonl line, none, or an error over 64 
     };
     const act = await callTool(
       "act",
-      { step_index: 0, candidate_id: "c-line", rung: "id", gesture: "tap" },
+      { step_index: 0, candidate_id: "c-line", rung: "id", gesture: "tap", prose_ref: 1 },
       { ...harness(run).ctx, execFile: actExec },
     );
     assert.equal(act.exit_code, 2);
@@ -365,6 +367,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
   const fixture = path.join(run, "screen.xml");
   fs.writeFileSync(fixture, "<hierarchy/>\n");
   const actInput = { step_index: 3, candidate_id: "c-named", rung: "text", gesture: "tap" as const };
+  const namedAct = { ...actInput, prose_ref: 1 };
   try {
     const observe = harness(run);
     observe.ctx.fixtureSource = fixture;
@@ -383,7 +386,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
 
     const literal = harness(run);
     literal.ctx.fixtureSource = fixture;
-    const typed = await callTool("act", { ...actInput, text: "hello" }, literal.ctx);
+    const typed = await callTool("act", { ...namedAct, text: "hello" }, literal.ctx);
     assert.equal(literal.calls.length, 0);
     assert.notEqual(typed.exit_code, 0);
     assert.match(typed.error ?? "", /recorded screen and no device/);
@@ -398,7 +401,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
     ]);
     const keyed = harness(run);
     keyed.ctx.fixtureSource = fixture;
-    const secret = await callTool("act", { ...actInput, text_env: "WP_ADMIN_PASS" }, keyed.ctx);
+    const secret = await callTool("act", { ...namedAct, text_env: "WP_ADMIN_PASS" }, keyed.ctx);
     assert.equal(keyed.calls.length, 0);
     assert.deepEqual(secret.fixtureAct, actInput);
     assert.equal(JSON.stringify(secret).includes("WP_ADMIN_PASS"), false);
@@ -419,9 +422,9 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
     assert.deepEqual(body.fixture_acts, [actInput, actInput]);
 
     for (const input of [
-      { ...actInput, text: "hello", text_env: "WP_ADMIN_PASS" },
-      { ...actInput, text_env: "NOT_A_KEY" },
-      { ...actInput, candidate_id: "c-plain", text_env: "WP_ADMIN_PASS" },
+      { ...namedAct, text: "hello", text_env: "WP_ADMIN_PASS" },
+      { ...namedAct, text_env: "NOT_A_KEY" },
+      { ...namedAct, candidate_id: "c-plain", text_env: "WP_ADMIN_PASS" },
     ]) {
       const refused = harness(run);
       refused.ctx.fixtureSource = fixture;
@@ -499,7 +502,7 @@ test("a fixture act or plan refuses a candidate_id that reads as a secret or a k
 
     // On a live run the act line goes to author-steps.jsonl, and the helper's own argv check applies.
     const live = harness(run);
-    await callTool("act", { step_index: 0, candidate_id: "WP_ADMIN_PASS", rung: "id", gesture: "tap" }, live.ctx);
+    await callTool("act", { step_index: 0, candidate_id: "WP_ADMIN_PASS", rung: "id", gesture: "tap", prose_ref: 1 }, live.ctx);
     assert.equal(live.calls.length, 1);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
@@ -572,5 +575,83 @@ test("stamp refuses without spawning or writing when the intake gives no usable 
     } finally {
       fs.rmSync(run, { recursive: true, force: true });
     }
+  }
+});
+
+test("act free text goes on stdin, and exactly one of prose_ref and helper is required (AC-AS10.1, AC-AS10.2, AC-AS10.4)", async () => {
+  const run = runDir();
+  try {
+    const box = harness(run);
+    const reason = "the visible label";
+    const instruction = "Tap the quoted Go";
+    await callTool(
+      "act",
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, reason, instruction },
+      box.ctx,
+    );
+    const args = box.calls[0]?.args ?? [];
+    const joined = args.join("\n");
+    assert.equal(joined.includes(reason), false);
+    assert.equal(joined.includes(instruction), false);
+    assert.deepEqual(JSON.parse(box.calls[0].options.input ?? "{}"), { reason, instruction });
+    assert.equal(args.includes("--free-text=-"), true);
+
+    for (const input of [
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap" },
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, helper: "probe" },
+    ]) {
+      const refused = harness(run);
+      const result = await callTool("act", input, refused.ctx);
+      assert.equal(refused.calls.length, 0);
+      assert.notEqual(result.exit_code, 0);
+    }
+
+    const secret = harness(run);
+    const hidden = await callTool(
+      "act",
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", prose_ref: 1, text: "password: hunter2" },
+      secret.ctx,
+    );
+    assert.equal(secret.calls.length, 0);
+    assert.notEqual(hidden.exit_code, 0);
+    assert.equal(JSON.stringify(hidden).includes("hunter2"), false);
+
+    const description = TOOL_DESCRIPTIONS.act;
+    assert.equal(description.includes("Try candidates"), true);
+    assert.equal(description.includes("Probe once"), true);
+    assert.equal(/ask (the person|which|for a word you should try)/i.test(description), false);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("probe_for reaches the helper as one --probe-for=<pair> item, so a word that starts with - is not an option", async () => {
+  const run = runDir();
+  try {
+    const box = harness(run);
+    const probeFor = ["E", "-My Site"];
+    await callTool(
+      "act",
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", helper: "probe", probe_for: probeFor, confidence: 0.8 },
+      box.ctx,
+    );
+    const args = box.calls[0]?.args ?? [];
+    assert.deepEqual(args.filter((item) => item.startsWith("--probe-for")), [`--probe-for=${JSON.stringify(probeFor)}`]);
+    assert.equal(args.includes("-My Site"), false);
+    // The helper's own parser reads the argv the app sends; run_act is replaced, so nothing runs.
+    const act = args.slice(args.indexOf("act"));
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+    const parsed = execFileSync(
+      "python3",
+      [
+        "-B",
+        "-c",
+        "import json,sys\nsys.path.insert(0,'tooling/ldatm-skills-bundle/_ldatm')\nimport author_observe_act as m\nseen={}\nm.run_act=lambda *a,**k: seen.update(k) or 0\nm.main(json.load(sys.stdin))\nprint(json.dumps(seen.get('probe_for')))",
+      ],
+      { cwd: root, input: JSON.stringify(act), encoding: "utf8" },
+    ).trim();
+    assert.deepEqual(JSON.parse(parsed), probeFor);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
   }
 });

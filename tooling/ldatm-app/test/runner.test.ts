@@ -199,7 +199,35 @@ async function inWorld(body: (box: World) => Promise<void>): Promise<void> {
   }
 }
 
-const ACT = { step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap" };
+const ACT = { step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1 };
+
+test("start-record runs after the gate and before the first model call (AC-AS12.4)", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers();
+    const fake = scripted(async function* () {
+      yield result("success");
+    });
+    await run(box, { execFile: helper.execFile, query: fake.query });
+    assert.equal(fake.seen.length, 1);
+    assert.equal(helper.spawned[0]?.sub, "start-record");
+    assert.ok(helper.spawned[0]?.args.includes(box.run));
+  });
+});
+
+test("a failing start-record ends start_record_unavailable with zero model calls (AC-AS12.2)", async () => {
+  await inWorld(async (box) => {
+    const helper = helpers({ "start-record": { code: 2, stdout: `${JSON.stringify({ failure_reason: "start_record_unavailable" })}\n` } });
+    const fake = scripted(async function* () {
+      yield result("success");
+    });
+    const code = await run(box, { execFile: helper.execFile, query: fake.query });
+    assert.equal(code, 3);
+    assert.equal(fake.seen.length, 0);
+    assert.equal(meta(box.run).status, "attempted_and_failed");
+    assert.equal(meta(box.run).failure_reason, "start_record_unavailable");
+    assert.equal(fs.existsSync(path.join(box.run, "agent-session.json")), false);
+  });
+});
 
 test("parseArgs takes run-dir, subjects-root and model", () => {
   assert.deepEqual(parseAuthorArgs(["--run-dir", "/r", "--subjects-root", "/s", "--model", "m"]), {
@@ -322,7 +350,7 @@ test("resolve_studio from a handler aborts the query, refuses the next call, and
     assert.match(second.text, /was not run: the run already ended/);
     assert.deepEqual(
       helper.spawned.map((item) => item.sub),
-      ["observe"],
+      ["start-record", "observe"],
     );
     assert.equal(meta(box.run).failure_reason, "resolve_studio: blind control");
     assert.equal(meta(box.run).status, "attempted_and_failed");
@@ -348,7 +376,7 @@ test("login_profile_miss from stamp aborts and the SDK's abort rejection does no
     assert.equal(code, 3);
     assert.deepEqual(
       helper.spawned.map((item) => item.sub),
-      ["stamp"],
+      ["start-record", "stamp"],
     );
     assert.equal(meta(box.run).failure_reason, "login_profile_miss: steps");
     assert.equal(session(box.run).ended_by, "login_profile_miss");
@@ -635,7 +663,7 @@ test("a fixture stream exits 3 with one fixture_acts row and no author-session.j
     assert.equal(fs.existsSync(path.join(box.run, "author-session.json")), false);
     assert.deepEqual(
       helper.spawned.map((item) => item.sub),
-      ["observe"],
+      ["start-record", "observe"],
     );
     assert.equal(observeArgs.length, 1);
     assert.equal(observeArgs[0]?.filter((arg) => arg === "--xml").length, 1);
@@ -669,7 +697,7 @@ test("a fixture that changes after the gate ends the run before the helper reads
     });
     const code = await run(box, { execFile: helper.execFile, query: fake.query }, fixture);
     assert.equal(code, 1);
-    assert.equal(helper.spawned.length, 0);
+    assert.deepEqual(helper.spawned.map((item) => item.sub), ["start-record"]);
     assert.equal(session(box.run).ended_by, "runner_error");
   });
 });
@@ -863,7 +891,7 @@ test("IB31/IB35: --resume with a bound answer resumes the stored session, skips 
     assert.equal(input.options.maxBudgetUsd, 24 - 1.5, "the spend cap minus the recorded spend");
     assert.equal(input.options.maxTurns, 150 - 4, "the turn cap minus the recorded turns");
     assert.deepEqual(clock.ms, [(60 + 2) * 60_000 - 600_000], "paused time is not on the clock; active time already used is");
-    assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status", "resume", "finalize"]);
+    assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status", "resume", "start-record", "finalize"]);
     const record = session(box.run);
     assert.equal(record.active_s, 660);
     assert.deepEqual(record.tool_calls, [{ name: "observe", exit_code: 0 }, { name: "finalize", exit_code: 0 }]);

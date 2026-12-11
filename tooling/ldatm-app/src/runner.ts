@@ -189,6 +189,12 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     if ("exit" in ready) return ready.exit;
     prior = ready.prior;
   }
+  const pinned = await spawnHelper("author_observe_act.py", "python", ["start-record", "--run-dir", args.runDir], ctx);
+  if (pinned.code !== 0) {
+    writeFailure(args.runDir, "start_record_unavailable");
+    log("start record unavailable; the run ended before a model call");
+    return 3;
+  }
   // The gate has already realpath-checked test_source.path inside the subjects root. A resume skips the
   // paused call (`SKIP_DEFERRED_ON_RESUME`, set by authorOptions) and sends the fixed recall prompt, so the
   // model calls ask again and the gate checks that new call against the bound answer.
@@ -563,6 +569,7 @@ function errorClass(err: unknown): string {
 function copiedReason(prefix: TerminalPrefix, stdout: string, metaReasonText: string | null): string {
   if (prefix === "resolve_studio:") return stdout.trim();
   if (prefix === "no_progress:") return metaReasonText ?? prefix;
+  if (prefix === "prose_changed:" || prefix === "start_record_unavailable:") return prefix.slice(0, -1);
   try {
     const parsed = JSON.parse(stdout) as { reason?: unknown };
     if (typeof parsed.reason === "string") return parsed.reason;

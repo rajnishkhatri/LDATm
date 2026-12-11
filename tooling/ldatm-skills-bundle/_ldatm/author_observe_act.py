@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -24,6 +25,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from author_walk import CONFIDENCE_MIN, _norm
 from author_stamp import (
     AA60_SIGN_IN_XML,
     AA60_SITE_XML,
@@ -38,6 +40,8 @@ from author_stamp import (
     page_rows,
     prose_steps,
     rows_matching,
+    word_table,
+    word_view,
 )
 from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256, xcuitest_session_capabilities
 from ladder_index import STUDIO_FIXTURE_XML, candidate_table
@@ -130,6 +134,182 @@ def _settings_from_args(args: argparse.Namespace) -> dict:
     return settings
 
 
+def _row_identity(row: dict):
+    """The screen-change identity: element type, name, and label."""
+    name = row.get("name") if isinstance(row.get("name"), str) and row.get("name") != "" else row.get("node_id")
+    label = row.get("label") if isinstance(row.get("label"), str) else row.get("text")
+    return (row.get("type"), name, label)
+
+
+def _identity_sha(rows: list[dict]) -> str:
+    packed = sorted(json.dumps(list(_row_identity(row)), ensure_ascii=False) for row in rows)
+    return hashlib.sha256("\n".join(packed).encode("utf-8")).hexdigest()
+
+
+def _json_value(value):
+    if isinstance(value, tuple):
+        return [_json_value(item) for item in value]
+    if isinstance(value, frozenset):
+        return [_json_value(item) for item in sorted(value, key=str)]
+    return value
+
+
+def _start_table(run_dir: Path) -> list[dict]:
+    path = Path(run_dir) / "author-start.json"
+    if not path.is_file():
+        return []
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    table = record.get("word_table") if isinstance(record, dict) else None
+    return [row for row in table or [] if isinstance(row, dict)]
+
+
+def _covered_words(rows: list[dict]) -> set:
+    covered = set()
+    for row in rows:
+        for lock in row.get("lock") or []:
+            if isinstance(lock, dict):
+                covered.add((lock.get("prose_ref"), lock.get("word")))
+    return covered
+
+
+def _observe_words(run_dir: Path, xml: str, rows: list[dict]) -> list[dict]:
+    """Named targets no lock covers. A planted table or locator map is not read."""
+    covered = _covered_words(rows)
+    listed = []
+    for item in _start_table(run_dir):
+        ref = item.get("prose_ref")
+        prose_ref: int | str | None = "E" if ref == "E" else int(ref) if isinstance(ref, str) and ref.isdigit() else ref
+        for entry in word_view(item, xml):
+            if (prose_ref, entry.get("word")) in covered:
+                continue
+            listed.append({
+                "prose_ref": prose_ref,
+                "word": entry.get("word"),
+                "role": entry.get("role"),
+                "dont_tap": entry.get("dont_tap"),
+                "conflicting": entry.get("conflicting"),
+                "candidates": entry.get("candidates") or [],
+                "avoided": entry.get("avoided") or [],
+            })
+    return listed
+
+
+def _words_on_rows(xml: str, table: list[dict]) -> dict:
+    found: dict = {}
+    for item in table:
+        for entry in word_view(item, xml):
+            for cand in entry.get("candidates") or []:
+                found.setdefault(cand.get("candidate_id"), []).append(entry.get("word"))
+            for cand_id in entry.get("avoided") or []:
+                if isinstance(cand_id, str):
+                    found.setdefault(cand_id, []).append(entry.get("word"))
+    return found
+
+
+def _walk_rows(xml: str, table: list[dict]) -> list[dict]:
+    """The walk's rows. A row's id is its identity and its rank among rows of that identity on the screen,
+    so a lock, a failed row or a probed row names the same row on every observe that shows it. Candidate
+    ids are per observe; only the call that names one is translated."""
+    words = _words_on_rows(xml, table)
+    attributes = {row["candidate_id"]: row for row in page_rows(xml)}
+    rows = []
+    seen: dict = {}
+    for cand in candidate_table(xml)["candidates"]:
+        identity = _row_identity(cand)
+        rank = seen.get(identity, 0)
+        seen[identity] = rank + 1
+        shown = attributes.get(cand.get("candidate_id")) or {}
+        rows.append({
+            "id": identity + (rank,),
+            "candidate_id": cand.get("candidate_id"),
+            "identity": identity,
+            "tappable": cand.get("strongest_unique") is not None,
+            "words": tuple(words.get(cand.get("candidate_id"), ())),
+            # The stay checks read these (AC-AS2.6(b)): the value check and finished_query.
+            "name": shown.get("name"),
+            "label": shown.get("label"),
+            "value": shown.get("value"),
+        })
+    return rows
+
+
+def _row_id_of(rows: list[dict], candidate_id):
+    """The walk's row id of a candidate id on these rows, or the candidate id when no row has it."""
+    for row in rows:
+        if row.get("candidate_id") == candidate_id:
+            return row["id"]
+    return candidate_id
+
+
+def _unnamed_alert(xml: str, table: list[dict]) -> dict | None:
+    """The first visible alert or sheet the test does not name (AC-AS2.6(a)): no named target matches
+    its name or label."""
+    named = set()
+    for item in table:
+        for target in item.get("targets") or []:
+            if isinstance(target, dict) and isinstance(target.get("word"), str):
+                named.add(_norm(target["word"]))
+    for node in alert_nodes(xml):
+        if _norm(node.get("label")) in named or _norm(node.get("name")) in named:
+            continue
+        return {"type": node.get("type"), "name": node.get("name"), "label": node.get("label"),
+                "candidate_ids": list(node.get("candidate_ids") or []), "buttons": node.get("buttons")}
+    return None
+
+
+def _open_act(rows: list[dict]) -> int | None:
+    """The latest unjudged prose act or probe. A later dismissal does not replace it."""
+    found = None
+    for index, row in enumerate(rows):
+        if row.get("phase") == "observe" and isinstance(row.get("act_line"), int) and not row.get("alert"):
+            found = None
+        elif (
+            row.get("phase") == "act" and row.get("committed") is True
+            and (row.get("prose_ref") is not None or row.get("helper") == "probe")
+        ):
+            found = index
+    return found
+
+
+def _judge_origin(rows: list[dict], act_index: int):
+    """The clock the steady-screen wait uses: the act, a later act, or a resume. A pause does not count."""
+    origin = parse_helper_stamp(rows[act_index].get("started_at"))
+    for row in rows[act_index + 1:]:
+        stamp = None
+        if row.get("phase") == "act":
+            stamp = parse_helper_stamp(row.get("started_at"))
+        elif row.get("phase") == "resume":
+            stamp = parse_helper_stamp(row.get("resumed_at"))
+        if stamp is not None and (origin is None or stamp > origin):
+            origin = stamp
+    return origin
+
+
+def _latches_of(state: dict) -> dict:
+    latches: dict = {}
+    if state.get("judge") is not None:
+        latches["judge_pending"] = True
+    off = state.get("off_path")
+    if isinstance(off, tuple) and len(off) >= 3:
+        word = list(off[2]) if isinstance(off[2], tuple) else off[2]
+        latches["off_path"] = {"return_taken": bool(off[1]), "word": word}
+    pending = state.get("arrival_pending") or ()
+    if pending:
+        latches["arrival_pending"] = [list(item) if isinstance(item, tuple) else item for item in sorted(pending, key=str)]
+    due = state.get("due") or {}
+    if due.get("device"):
+        latches["ask_due"] = "device"
+    elif due:
+        latches["ask_due"] = [
+            [key[0], key[1], cause] if isinstance(key, tuple) else [key, cause]
+            for key, cause in due.items()
+        ]
+    return latches
+
+
 def _load_source(xml_path, xml_text, transport, loader) -> str:
     if loader is not None:
         return loader()
@@ -140,6 +320,233 @@ def _load_source(xml_path, xml_text, transport, loader) -> str:
     if transport is not None:
         return transport.fetch_source()
     raise FileNotFoundError("observe has no fixture XML and no session transport")
+
+
+def _steady_screen(run_dir, prior, xml, clock, loader, transport, sid):
+    """Re-read a leave trial or a probe until the screen is steady, or its deadline passes."""
+    act_index = _open_act(prior)
+    if act_index is None:
+        return xml, None, False, None
+    act = prior[act_index]
+    if act.get("expect") != "leave" and act.get("helper") != "probe":
+        return xml, None, False, act_index
+    origin = _judge_origin(prior, act_index)
+    deadline = act.get("deadline_s") if isinstance(act.get("deadline_s"), (int, float)) else DEFAULT_DEADLINE_S
+    act_xml, _reason = _page_xml(run_dir, _act_observe(prior, act_index))
+    act_sha = _identity_sha(candidate_table(act_xml)["candidates"]) if isinstance(act_xml, str) else None
+    samples = [xml]
+    deadline_hit = False
+    while len(samples) < 8:
+        elapsed = (clock.now() - origin).total_seconds() if origin is not None else 0
+        if elapsed >= deadline:
+            deadline_hit = True
+            break
+        if len(samples) >= 2 and _identity_sha(candidate_table(samples[-1])["candidates"]) == _identity_sha(
+            candidate_table(samples[-2])["candidates"]
+        ) and _identity_sha(candidate_table(samples[-1])["candidates"]) != act_sha:
+            break
+        nxt = None
+        if loader is not None:
+            nxt = loader()
+        elif transport is not None and isinstance(sid, str):
+            nxt = transport.fetch_source(sid)
+        if not isinstance(nxt, str):
+            break
+        samples.append(nxt)
+    wait_s = (clock.now() - origin).total_seconds() if origin is not None else None
+    return samples[-1], wait_s, deadline_hit, act_index
+
+
+def _session_id(run_dir: Path) -> str | None:
+    path = Path(run_dir) / "author-session.json"
+    if not path.is_file():
+        return None
+    try:
+        sid = json.loads(path.read_text(encoding="utf-8")).get("session_id")
+    except (OSError, json.JSONDecodeError):
+        return None
+    return sid if isinstance(sid, str) else None
+
+
+def _start_identities(run_dir: Path, rows: list[dict], off) -> frozenset | None:
+    """The detour's start screen. off_path names the 1-based line of the act's observe (_act_observe)."""
+    if not isinstance(off, tuple) or not off:
+        return None
+    start = off[0]
+    if isinstance(start, frozenset):
+        return start
+    if type(start) is not int or not (1 <= start <= len(rows)):
+        return None
+    xml, reason = _page_xml(run_dir, rows[start - 1])
+    if reason or not isinstance(xml, str):
+        return None
+    return frozenset(_row_identity(row) for row in candidate_table(xml)["candidates"])
+
+
+def _key_list(items) -> list:
+    return [list(item) if isinstance(item, tuple) else item for item in sorted(items, key=str)]
+
+
+def _due_added(before: dict, after: dict):
+    """New ask_due entries, as an observe or answer line records them: [prose_ref, word, cause] each, or
+    "device" for the device."""
+    old = before.get("due") or {}
+    new = after.get("due") or {}
+    if new.get("device") and not old.get("device"):
+        return "device"
+    added = [[key[0], key[1], cause] for key, cause in new.items() if isinstance(key, tuple) and key not in old]
+    return sorted(added, key=str) or None
+
+
+def _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_deadline_hit, clock, transport) -> None:
+    """One observe line: judge the open act, then the return check. Never a second line.
+
+    The state is the fold over the earlier lines (_walk_state). Each change this observe makes is written
+    as a field on its own line, so the next fold sees it."""
+    from author_walk import observe, return_check
+
+    table = _start_table(run_dir)
+    state = _walk_state(run_dir, prior)
+    after = _walk_rows(xml, table)
+    judge = state.get("judge")
+    alert = _unnamed_alert(xml, table)
+    if alert is not None:
+        # judge_pending: an alert the test does not name judges nothing, checks no arrival, runs no return check.
+        record["alert"] = alert
+        if judge is not None:
+            record["probe_result" if judge[0] == "probe" else "trial_result"] = "alert"
+            record["act_line"] = judge[4]
+        record["latches"] = _latches_of(state)
+        return
+    judged = dict(state)
+    judged["rows"] = after
+    judged["seen"] = {"step_index": record.get("step_index", 0)}
+    if judge is not None:
+        act = prior[judge[4] - 1]
+        judged = observe(state, {
+            "rows": after,
+            "step_index": record.get("step_index", 0),
+            "settle_outcome": act.get("settle_outcome"),
+            "judge_deadline_hit": judge_deadline_hit,
+            "alert": False,
+        })
+        if judged.get("judge") is None:
+            record["act_line"] = judge[4]
+            record.update(judged.get("result") or {})
+            fresh = _lock_records(state, judged, judge[4], act)
+            if fresh:
+                record["lock"] = fresh
+            withdrawn = _withdrawn_records(state, judged, judge[4])
+            if withdrawn:
+                record["lock_withdrawn"] = withdrawn
+            if judged.get("off_path") is not None and state.get("off_path") != judged.get("off_path"):
+                record["off_path_set"] = {
+                    "start_line": state.get("judge_line"),
+                    "return_taken": False,
+                    "word": _json_value(judged["off_path"][2]),
+                }
+        if judge_wait_s is not None:
+            record["judge_wait_s"] = judge_wait_s
+            record["judge_deadline_hit"] = bool(judge_deadline_hit)
+    settled = (judged.get("settled") or frozenset()) - (state.get("settled") or frozenset())
+    if settled:
+        record["settled"] = _key_list(settled)
+    pending_now = judged.get("arrival_pending") or frozenset()
+    pending_before = state.get("arrival_pending") or frozenset()
+    if pending_now - pending_before:
+        record["arrival_pending_set"] = _key_list(pending_now - pending_before)
+    if pending_before - pending_now:
+        record["arrival_pending_cleared"] = _key_list(pending_before - pending_now)
+    due = _due_added(state, judged)
+    if due:
+        record["ask_due_set"] = due
+    record["latches"] = _latches_of(judged)
+    record["words"] = _observe_words(run_dir, xml, prior + [{"lock": record.get("lock") or []}])
+    off = judged.get("off_path")
+    opened_here = judge is not None and state.get("off_path") != off
+    if off is None or opened_here:
+        return
+    start = _start_identities(run_dir, prior, off)
+    if start is None:
+        return
+    current = frozenset(_row_identity(row) for row in candidate_table(xml)["candidates"])
+    held = dict(judged)
+    held["off_path"] = (start, off[1], off[2])
+    decision = return_check(held, [{"identity": item} for item in current], first=False, rebuild_ok=transport is not None)
+    record["return_check"] = decision.get("return_check")
+    if decision.get("rebuild") != "called":
+        record["latches"] = _latches_of(decision)
+        return
+    outcome, extra = _rebuild(run_dir, prior, transport, clock, None)
+    landing = None
+    if outcome == "not_started":
+        record["rebuild"] = "not_started"
+        record["rebuild_detail"] = extra
+        decision = return_check(held, [{"identity": item} for item in current], first=False, rebuild_ok=False)
+    elif outcome is None:
+        sid = _session_id(run_dir)
+        landing = transport.fetch_source(sid) if sid else xml
+        landing_ids = frozenset(_row_identity(row) for row in candidate_table(landing)["candidates"])
+        decision = return_check(
+            held, [{"identity": item} for item in current], first=False, rebuild_ok=True,
+            rebuilt_rows=[{"identity": item} for item in landing_ids],
+        )
+        record["rebuild"] = decision.get("rebuild")
+    else:
+        record["rebuild"] = "blocked"
+        record["rebuild_detail"] = outcome
+        decision = return_check(held, [{"identity": item} for item in current], first=False, rebuild_ok=False)
+    record["return_check"] = decision.get("return_check")
+    record["latches"] = _latches_of(decision)
+    if decision.get("due", {}).get("device"):
+        record["ask_due_set"] = "device"
+    if decision.get("rebuild") == "rebuilt" and isinstance(landing, str):
+        _describe_landing(run_dir, record, xml, landing, prior)
+
+
+def _describe_landing(run_dir: Path, record: dict, before_xml: str, landing: str, prior: list[dict]) -> None:
+    """After a rebuild lands, the line describes the landing screen: its source, rows, hash and words.
+    The screen the rebuild started from is kept beside it."""
+    rel = record.get("page_source_path")
+    if not isinstance(rel, str):
+        return
+    before_rel = rel[: -len(".xml")] + "-before-rebuild.xml" if rel.endswith(".xml") else rel + ".before-rebuild"
+    (Path(run_dir) / before_rel).write_text(before_xml, encoding="utf-8")
+    (Path(run_dir) / rel).write_text(landing, encoding="utf-8")
+    table = candidate_table(landing)
+    record["rebuild_from_path"] = before_rel
+    record["candidates"] = table["candidates"]
+    record["candidate_count"] = table["candidate_count"]
+    record["ambiguous_count"] = table["ambiguous_count"]
+    record["row_set_sha256"] = _identity_sha(table["candidates"])
+    record["words"] = _observe_words(run_dir, landing, prior + [{"lock": record.get("lock") or []}])
+
+
+def _lock_records(before: dict, after: dict, act_line: int, act: dict) -> list[dict]:
+    old = before.get("locks") or {}
+    new = after.get("locks") or {}
+    records = []
+    for key, lock in new.items():
+        if key in old and old[key] == lock:
+            continue
+        prose, word = key if isinstance(key, tuple) and len(key) == 2 else (None, key)
+        source = lock[0] if isinstance(lock, tuple) and lock else None
+        identity = _json_value(lock[1]) if isinstance(lock, tuple) and len(lock) > 1 else None
+        records.append({
+            "prose_ref": prose, "word": word, "row_identity": identity, "source": source,
+            "act_line": act_line, "confidence": act.get("confidence"),
+        })
+    return records
+
+
+def _withdrawn_records(before: dict, after: dict, act_line: int) -> list[dict]:
+    old = before.get("locks") or {}
+    new = after.get("locks") or {}
+    return [
+        {"prose_ref": key[0], "word": key[1], "act_line": act_line}
+        for key in old
+        if key not in new and isinstance(key, tuple)
+    ]
 
 
 def run_observe(
@@ -158,9 +565,13 @@ def run_observe(
     Exit 2: unsafe snapshot setting, or a source that does not carry visible.
     Exit 1: nothing to read. Exit 0: the jsonl line and the page source exist.
     Exit 3 or 4: the no-progress breaker, before any fetch.
+    Exit 2: the start record cannot be written (start_record_unavailable), before any fetch.
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
+    pinned = write_start_record(run_dir, clock)
+    if pinned != 0:
+        return pinned
     stopped = enforce_breaker(run_dir, step_index, clock.now())
     if stopped:
         return stopped
@@ -169,6 +580,7 @@ def run_observe(
     started_at = _stamp(clock.now())
     t0 = clock.monotonic()
     fetch_t = clock.monotonic()
+    sid = None
     try:
         if loader is None and xml_text is None and not xml_path:
             if transport is None:
@@ -185,11 +597,15 @@ def run_observe(
     page_source_s = clock.monotonic() - fetch_t
     if not source_carries_visible(xml):
         return 2
-    table = candidate_table(xml)
-    seq = 1
     jsonl_path = run_dir / "author-steps.jsonl"
-    if jsonl_path.is_file():
-        seq = sum(1 for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()) + 1
+    prior = _read_jsonl(jsonl_path)
+    xml, judge_wait_s, judge_deadline_hit, act_index = _steady_screen(
+        run_dir, prior, xml, clock, loader, transport, sid,
+    )
+    if not isinstance(xml, str) or not source_carries_visible(xml):
+        return 2
+    table = candidate_table(xml)
+    seq = len(prior) + 1
     rel = f"sources/observe-{seq:04d}.xml"
     dest = run_dir / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -204,7 +620,11 @@ def run_observe(
         "ambiguous_count": table["ambiguous_count"],
         "page_source_path": rel,
         "candidates": table["candidates"],
+        "row_set_sha256": _identity_sha(table["candidates"]),
+        "words": _observe_words(run_dir, xml, prior),
+        "latches": {},
     }
+    _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_deadline_hit, clock, transport)
     with jsonl_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
     return 0
@@ -250,6 +670,68 @@ def _trace_has_index(run_dir: Path, step_index: int) -> bool:
     if not isinstance(steps, list):
         return False
     return any(isinstance(step, dict) and step.get("step_index") == step_index for step in steps)
+
+
+def _author_prose_path(run_dir: Path) -> Path | None:
+    """The intake's prose file, or None when this run does not name one."""
+    path = run_dir / "intake.json"
+    if not path.is_file():
+        return None
+    try:
+        intake = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(intake, dict):
+        return None
+    source = intake.get("test_source")
+    if not isinstance(source, dict) or source.get("kind") != "prose":
+        return None
+    prose = source.get("path")
+    if not isinstance(prose, str) or prose == "":
+        return None
+    return Path(prose)
+
+
+def _start_record_failed(run_dir: Path) -> int:
+    """The pin could not be written. Name that failure; write no observe line."""
+    print(json.dumps({"failure_reason": "start_record_unavailable"}))
+    try:
+        _write_failed(run_dir, "start_record_unavailable")
+    except OSError:
+        pass
+    return 2
+
+
+def write_start_record(run_dir, clock=None) -> int:
+    """Pin the prose and its word table once. A second call does not rewrite either file."""
+    run_dir = Path(run_dir)
+    copy_path = run_dir / "author-start-prose.txt"
+    record_path = run_dir / "author-start.json"
+    if copy_path.is_file() and record_path.is_file():
+        return 0
+    prose = _author_prose_path(run_dir)
+    if prose is None:
+        return 0
+    if not prose.is_file() or not os.access(run_dir, os.W_OK):
+        return _start_record_failed(run_dir)
+    try:
+        data = prose.read_bytes()
+        if not copy_path.exists():
+            copy_path.write_bytes(data)
+        if not record_path.exists():
+            moment = (clock or _SystemClock()).now()
+            record_path.write_text(
+                json.dumps({
+                    "prose_path": str(prose),
+                    "prose_sha256": hashlib.sha256(data).hexdigest(),
+                    "written_at": _stamp(moment),
+                    "word_table": word_table(data.decode("utf-8")),
+                }) + "\n",
+                encoding="utf-8",
+            )
+    except OSError:
+        return _start_record_failed(run_dir)
+    return 0
 
 
 def _write_failed(run_dir: Path, reason: str) -> None:
@@ -435,6 +917,288 @@ def _type_locator(row: dict | None, rung: str) -> tuple[str, str] | None:
     return None
 
 
+def _act_observe(rows: list[dict], before: int | None = None) -> dict | None:
+    """The observe an act is made against: the last observe line before that act, not the latest at its index."""
+    limit = len(rows) if before is None else before
+    found = None
+    for row in rows[:limit]:
+        if isinstance(row, dict) and row.get("phase") == "observe":
+            found = row
+    return found
+
+
+def _walk_table(run_dir: Path) -> tuple[dict, dict, dict]:
+    """The start record's word table in the walk's shape, its target positions, and each step's text."""
+    table: dict = {}
+    target_at: dict = {}
+    prose_text: dict = {}
+    for item in _start_table(run_dir):
+        ref = item.get("prose_ref")
+        if ref == "E":
+            key: int | str | None = "E"
+        elif isinstance(ref, int) and not isinstance(ref, bool):
+            key = ref
+        elif isinstance(ref, str) and ref.isdigit():
+            key = int(ref)
+        else:
+            key = None
+        if key is None:
+            continue
+        own, arrival, dont, conflict = [], [], [], []
+        for target in item.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            shown = target.get("word")
+            normalised = target.get("normalised") if isinstance(target.get("normalised"), str) else shown
+            if isinstance(target.get("position"), int) and isinstance(normalised, str):
+                target_at[target["position"]] = (key, normalised)
+            word = shown if isinstance(shown, str) else normalised
+            if not isinstance(word, str):
+                continue
+            if target.get("dont_tap") and not target.get("conflicting"):
+                dont.append(word)
+                continue
+            if target.get("conflicting"):
+                conflict.append(word)
+            if target.get("role") == "arrival" or key == "E":
+                arrival.append(word)
+            else:
+                own.append(word)
+        table[key] = {"own": own, "arrival": arrival, "dont": dont, "conflict": conflict, "expect": None}
+        prose_text[key] = item.get("text") if isinstance(item.get("text"), str) else ""
+    return table, target_at, prose_text
+
+
+def _declared_expects(table: dict, rows: list[dict]) -> None:
+    """Each prose step's expect is the one its acts declare (AC-AS10.1(d)); the latest act line wins."""
+    for row in rows:
+        if not isinstance(row, dict) or row.get("phase") != "act":
+            continue
+        prose = row.get("prose_ref")
+        if type(prose) is int and prose in table and row.get("expect") in ("leave", "stay"):
+            table[prose]["expect"] = row["expect"]
+
+
+def _line_rows(run_dir: Path, rows: list[dict], line, table_rows: list[dict], cache: dict) -> list[dict]:
+    if type(line) is not int or not (1 <= line <= len(rows)):
+        return []
+    if line not in cache:
+        xml, reason = _page_xml(run_dir, rows[line - 1])
+        cache[line] = _walk_rows(xml, table_rows) if not reason and isinstance(xml, str) else []
+    return cache[line]
+
+
+def _act_call(act: dict, act_rows: list[dict]) -> dict:
+    """The call an act line records, as the walk judges it."""
+    call = {
+        "call": "probe" if act.get("helper") == "probe" or act.get("probe") is True else "act",
+        "row": _row_id_of(act_rows, act.get("candidate_id")),
+        "gesture": act.get("gesture") or "tap",
+        "expect": act.get("expect"),
+        "confidence": act.get("confidence"),
+        "screen_changed": act.get("screen_changed", True),
+        "reason": act.get("reason"),
+        "instruction": act.get("instruction"),
+    }
+    if act.get("prose_ref") is not None:
+        call["prose_ref"] = act["prose_ref"]
+    if act.get("helper"):
+        call["helper"] = act["helper"]
+    if isinstance(act.get("probe_for"), list):
+        call["probe_for"] = tuple(act["probe_for"])
+    if act.get("typed_word") is not None:
+        call["typed_word"] = act["typed_word"]
+        call["check"] = "text"
+    elif act.get("text_env"):
+        call["check"] = "text_env"
+    elif act.get("finished_query") is not None:
+        call["check"] = "finished_query"
+        call["finished_query"] = act["finished_query"]
+    return call
+
+
+def _with_row_ids(run_dir: Path, rows: list[dict], table_rows: list[dict], cache: dict) -> list[dict]:
+    """A committed act line written before row_identity existed gets it from its own observe."""
+    out = []
+    observe_line = None
+    for line, row in enumerate(rows, start=1):
+        if isinstance(row, dict) and row.get("phase") == "observe":
+            observe_line = line
+        if (
+            isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
+            and "row_identity" not in row and isinstance(row.get("candidate_id"), str)
+        ):
+            found = _row_id_of(_line_rows(run_dir, rows, observe_line, table_rows, cache), row["candidate_id"])
+            if isinstance(found, tuple):
+                row = dict(row, row_identity=list(found))
+        out.append(row)
+    return out
+
+
+def _walk_state(run_dir: Path, rows: list[dict], memory=None) -> dict:
+    """The walk's state: author_walk.fold over the lines, with the rows of the observes it names.
+
+    The fold gives line numbers; this reads those observes' page sources for the current rows, the judged
+    act's rows and start screen, and the last leave act's rows. Nothing else is read."""
+    from author_walk import fold
+
+    table, target_at, prose_text = _walk_table(run_dir)
+    _declared_expects(table, rows)
+    table_rows = _start_table(run_dir)
+    cache: dict = {}
+    rows = _with_row_ids(run_dir, rows, table_rows, cache)
+    folded = fold(rows, table, memory or {})
+    state = dict(folded)
+    state["word_table"] = table
+    state["target_at"] = target_at
+    state["prose_text"] = prose_text
+    state["memory"] = dict(memory or {})
+    seen_line = folded.get("seen")
+    shown_line = seen_line if seen_line is not None else folded.get("observe_line")
+    state["rows"] = _line_rows(run_dir, rows, shown_line, table_rows, cache)
+    state["seen"] = None if seen_line is None else {"step_index": rows[seen_line - 1].get("step_index"), "line": seen_line}
+    alert = folded.get("alert") if seen_line is not None else None
+    inside = set((alert or {}).get("candidate_ids") or [])
+    state["alert_rows"] = frozenset(row["id"] for row in state["rows"] if row.get("candidate_id") in inside)
+    judge = folded.get("judge")
+    state["judge_line"] = None
+    if judge is not None:
+        kind, key, rid, obs_line, act_line, person = judge
+        act_rows = _line_rows(run_dir, rows, obs_line, table_rows, cache)
+        state["judge"] = (kind, key, rid, frozenset(row["identity"] for row in act_rows), act_line, person)
+        state["judge_line"] = obs_line
+        state["act_rows"] = act_rows
+        state["pending_act"] = _act_call(rows[act_line - 1], act_rows)
+    state["leave_rows"] = {
+        step: _line_rows(run_dir, rows, entry[2], table_rows, cache)
+        for step, entry in (folded.get("last_leave") or {}).items()
+    }
+    return state
+
+
+def _typed_position(state: dict, prose_ref, text: str | None) -> int | None:
+    from author_walk import _norm
+
+    if prose_ref is None or not isinstance(text, str) or text == "":
+        return None
+    want = _norm(text)
+    for pos, key in (state.get("target_at") or {}).items():
+        if isinstance(key, tuple) and len(key) == 2 and key[0] == prose_ref and key[1] == want:
+            return pos
+    return None
+
+
+def _guard_sentence(cause: str) -> str:
+    from author_walk import GUARDS
+
+    for row in GUARDS:
+        if row[0] == cause:
+            return row[5]
+    return ""
+
+
+def _append_refusal(run_dir: Path, clock, step_index: int, call: dict, ref) -> int:
+    cause, hit, sets, nxt = ref
+    record = {
+        "phase": "refusal",
+        "started_at": _stamp(clock.now()),
+        "step_index": step_index,
+        "cause": cause,
+        "next": nxt,
+    }
+    if call.get("prose_ref") is not None:
+        record["prose_ref"] = call["prose_ref"]
+    if call.get("helper"):
+        record["helper"] = call["helper"]
+    if isinstance(hit, (list, tuple)) and len(hit) == 2:
+        record["word"] = [hit[0], hit[1]]
+    if call.get("row"):
+        record["candidate_id"] = call["row"]
+    if sets:
+        record["ask_due_set"] = sets
+    if cause == "arrival_pending" and isinstance(hit, (list, tuple)):
+        record["pending"] = [list(item) if isinstance(item, tuple) else item for item in hit]
+    print(json.dumps({"refused": cause, "next": nxt, "sentence": _guard_sentence(cause)}))
+    _append_jsonl(Path(run_dir) / "author-steps.jsonl", record)
+    return 2
+
+
+def _walk_engage(run_dir: Path, step_index: int, call: dict, rows: list[dict], clock, *, walk=None):
+    """Ask Table R1 before the gesture. Returns (exit code of the refusal, None) or (None, the act line's walk fields)."""
+    from author_walk import refusal
+
+    from author_walk import _table_call, do_act, trial_key
+
+    walk = _walk_state(run_dir, rows) if walk is None else walk
+    agent_row = call.get("row")
+    inner = dict(call)
+    inner["row"] = _row_id_of(walk.get("rows") or [], agent_row)
+    refused = refusal(walk, inner)
+    if refused:
+        return _append_refusal(run_dir, clock, step_index, call, refused), None
+    fields: dict = {}
+    if inner["row"] is not None and inner["row"] != agent_row:
+        fields["row_identity"] = _json_value(inner["row"])
+    if _table_call(inner) == "act":
+        key = trial_key(walk, inner)
+        if key is not None:
+            fields["trial_for"] = list(key)
+        settled = do_act(walk, inner).get("settled", frozenset()) - (walk.get("settled") or frozenset())
+        if settled:
+            fields["settled"] = _key_list(settled)
+    return None, fields
+
+
+def _answer_record(run_dir: Path, rows: list[dict], ask_id: str, choice, *, resume_check: str = "passed") -> dict:
+    """The decision form's ask_answer line for one choice of (word, (answer, row or typed text)) pairs.
+
+    Each answer names its decision by position. The line also records the changes the fold cannot work
+    out without the cited screen: the failed rows a note clears, the ask_due a wrong_tap sets, and the
+    lock a wrong_tap withdraws, with that act's line. Typed text is never written."""
+    from author_walk import answer
+
+    state = _walk_state(run_dir, rows)
+    ask = next((row for row in rows if row.get("phase") == "ask" and row.get("ask_id") == ask_id), {}) or {}
+    keys = []
+    for decision in ask.get("decisions") or []:
+        if decision.get("cause") == "device_off_path":
+            keys.append("device")
+        else:
+            prose = decision.get("prose_ref")
+            keys.append((int(prose) if isinstance(prose, str) and prose.isdigit() else prose, decision.get("phrase")))
+    cited = None
+    for line, row in enumerate(rows, start=1):
+        if row.get("phase") == "observe" and row.get("page_source_path") == ask.get("observe_path"):
+            cited = line
+    screen = _line_rows(run_dir, rows, cited, _start_table(run_dir), {}) if cited else (state.get("rows") or [])
+    after = answer(state, choice, rows=screen, check_passed=resume_check == "passed")
+    answers = []
+    for key, (act, row) in choice:
+        position = keys.index(key) if key in keys else None
+        item = {"position": position, "answer": act, "row": None if act == "typed" else _json_value(row)}
+        if act == "typed":
+            lock = (after.get("locks") or {}).get(key)
+            item["row"] = _json_value(lock[1]) if lock and lock[0] == "person" else None
+        answers.append(item)
+    record = {"phase": "ask_answer", "ask_id": ask_id, "answers": answers, "resume_check": resume_check}
+    cleared = [
+        key for key, rows_failed in (state.get("failed") or {}).items()
+        if rows_failed and not (after.get("failed") or {}).get(key)
+        and any(act == "note" and k == key for k, (act, _r) in choice)
+    ]
+    if cleared:
+        record["failed_cleared"] = _key_list(cleared)
+    due = _due_added(state, after)
+    if due and due != "device":
+        record["ask_due_set"] = due
+    withdrawn = _withdrawn_records(state, after, None)
+    tapped = after.get("withdrawn_act")
+    if any(act == "wrong_tap" for _k, (act, _r) in choice) and type(tapped) is int:
+        record["act_line"] = tapped
+        record["lock_withdrawn"] = [dict(item, act_line=tapped) for item in withdrawn if item.get("word")]
+    return record
+
+
 def run_act(
     run_dir,
     step_index: int,
@@ -458,6 +1222,13 @@ def run_act(
     write_claim: bool = False,
     server_check: str | None = None,
     probe: bool = False,
+    prose_ref: int | None = None,
+    helper: str | None = None,
+    probe_for=None,
+    expect: str | None = None,
+    confidence: float | None = None,
+    reason: str | None = None,
+    instruction: str | None = None,
 ) -> int:
     """One gesture, then settle. A refusal appends committed false and exits 2.
 
@@ -482,12 +1253,66 @@ def run_act(
     if literal and _matches_env_value(run_dir, text):
         print(json.dumps({"refused": "text matches a credentials value; pass its key name in text_env instead"}))
         return 2
+    # Free text is checked before any line. A credential value is written nowhere (AC-AS10.4).
+    if any(isinstance(item, str) and item != "" and _matches_env_value(run_dir, item) for item in (reason, instruction)):
+        print(json.dumps({
+            "refused": "free_text_credential",
+            "next": "fix_call",
+            "sentence": "Repeat the call with the field put right.",
+        }))
+        return 2
+    jsonl = run_dir / "author-steps.jsonl"
+    rows = _read_jsonl(jsonl)
+    walk = _walk_state(run_dir, rows)
+    typed_word = _typed_position(walk, prose_ref, text if literal else None)
+    engaged = prose_ref is not None or helper not in (None, "")
+    walk_fields: dict = {}
+    if engaged:
+        call = {
+            "call": "act",
+            "row": candidate_id,
+            "gesture": _one_gesture(gesture) or gesture,
+        }
+        if prose_ref is not None:
+            call["prose_ref"] = prose_ref
+        if helper not in (None, ""):
+            call["helper"] = helper
+        if probe_for is not None:
+            call["probe_for"] = tuple(probe_for) if isinstance(probe_for, (list, tuple)) else probe_for
+        if expect is not None:
+            call["expect"] = expect
+        if confidence is not None:
+            call["confidence"] = confidence
+        if reason is not None:
+            call["reason"] = reason
+        if instruction is not None:
+            call["instruction"] = instruction
+        if literal and text:
+            call["check"] = "text"
+        elif text_env:
+            call["check"] = "text_env"
+        elif finished_query is not None:
+            call["check"] = "finished_query"
+        if typed_word is not None:
+            call["typed_word"] = typed_word
+        refused, walk_fields = _walk_engage(run_dir, step_index, call, rows, clock, walk=walk)
+        if refused is not None:
+            return refused
+    if isinstance(reason, str) and _looks_secret(reason):
+        reason, reason_flag = "[withheld]", "secret_like"
+    else:
+        reason_flag = None
+    if isinstance(instruction, str) and _looks_secret(instruction):
+        instruction, instruction_flag = "[withheld]", "secret_like"
+    else:
+        instruction_flag = None
+    if helper == "probe":
+        probe = True
     polls_needed = DEFAULT_MIN_POLLS if min_polls is None else min_polls
     deadline = DEFAULT_DEADLINE_S if deadline_s is None else deadline_s
     started_at = _stamp(clock.now())
     t0 = clock.monotonic()
     kind = _one_gesture(gesture)
-    jsonl = run_dir / "author-steps.jsonl"
 
     def finish(committed: bool, code: int, *, match_count=None, polls_completed=0, settle_wait_s=0.0, deadline_hit=False, settle_outcome: str | None = None) -> int:
         record = {
@@ -508,12 +1333,32 @@ def run_act(
         }
         if kind == "type" and text:
             record["text_input_redacted"] = "[typed]"
+            if typed_word is not None:
+                record["typed_word"] = typed_word
         if kind == "type" and text_env:
             # The key's name only, so a rebuild can type it again (AC-IB4.2). Never its value.
             record["text_env"] = text_env
         if probe:
             # AC-IB5.4: evidence for an ask, never a plan step, never replayed.
             record["probe"] = True
+        if prose_ref is not None:
+            record["prose_ref"] = prose_ref
+        if helper not in (None, ""):
+            record["helper"] = helper
+        if probe_for is not None:
+            record["probe_for"] = list(probe_for) if isinstance(probe_for, (list, tuple)) else probe_for
+        if expect is not None:
+            record["expect"] = expect
+        if confidence is not None:
+            record["confidence"] = confidence
+        if reason is not None:
+            record["reason"] = reason
+        if reason_flag is not None:
+            record["reason_withheld"] = reason_flag
+        if instruction is not None:
+            record["instruction"] = instruction
+        if instruction_flag is not None:
+            record["instruction_withheld"] = instruction_flag
         if completion_claim:
             record["completion_claim"] = True
         if finished_query is not None:
@@ -532,12 +1377,14 @@ def run_act(
             record["vision_crop"] = vision_crop
         if settle_outcome is not None:
             record["settle_outcome"] = settle_outcome
+        record.update(walk_fields or {})
         _append_jsonl(jsonl, record)
         return code
 
-    if kind is None or _selector_refusal(_candidate_by_id(_latest_observe(_read_jsonl(jsonl), step_index), candidate_id), authored_rung):
+    act_observe = _act_observe(_read_jsonl(jsonl))
+    if kind is None or _selector_refusal(_candidate_by_id(act_observe, candidate_id), authored_rung):
         return finish(False, 2)
-    chosen = _candidate_by_id(_latest_observe(_read_jsonl(jsonl), step_index), candidate_id)
+    chosen = _candidate_by_id(act_observe, candidate_id)
     if fetch is None:
         if transport is None:
             return finish(False, 2)
@@ -735,12 +1582,11 @@ def prepare_session(run_dir, transport):
 RUNG_COUNT_KEYS = ("id", "text", "structural", "offset+under-tap", "vision_crop")
 
 
-def _step_act(row) -> bool:
-    """A committed act that is a plan step. A probe act (AC-IB5.4) is evidence for an ask, never a step."""
-    return (
-        isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
-        and row.get("probe") is not True
-    )
+def _step_ids(rows: list[dict]) -> set[int]:
+    """Steps' acts only. A failed trial, a probe and a return tap are detours (AC-AS8.8)."""
+    from author_walk import step_acts
+
+    return {id(row) for row in step_acts(rows)}
 
 
 def _row_for_query(observe: dict | None, query) -> dict | None:
@@ -819,7 +1665,7 @@ def _accepted_ir(run_dir: Path, rows: list[dict], meta: dict) -> dict | None:
         return None
     if not isinstance(ir, dict) or not isinstance(ir.get("steps"), list) or not ir["steps"]:
         return None
-    committed = [row for row in rows if _step_act(row)]
+    committed = [row for row in rows if id(row) in _step_ids(rows)]
     if not committed or len(committed) != len(ir["steps"]):
         return None
     if meta.get("script_stamped_by") != "author_stamp":
@@ -853,7 +1699,7 @@ def _arrival_reasons(run_dir: Path, rows: list[dict], ir: dict) -> list[str | No
         if row.get("phase") == "observe":
             latest_observe[row.get("step_index")] = row
             continue
-        if not _step_act(row):
+        if id(row) not in _step_ids(rows):
             continue
         step = ir["steps"][committed]
         committed += 1
@@ -905,13 +1751,14 @@ def _step_spans(rows: list[dict]) -> list[dict]:
         if row.get("phase") == "observe":
             latest[row.get("step_index")] = row
             continue
-        if not _step_act(row):
+        if id(row) not in _step_ids(rows):
             continue
         observes, probes = [], []
+        kept = _step_ids(rows)
         for later in rows[position + 1:]:
-            if _step_act(later):
+            if id(later) in kept:
                 break
-            if later.get("phase") == "act" and later.get("committed") is True:
+            if later.get("phase") == "act" and (later.get("probe") is True or later.get("helper") == "probe"):
                 probes.append(later)
             elif later.get("phase") == "observe":
                 observes.append(later)
@@ -936,44 +1783,155 @@ def _alert_key(alert: dict) -> tuple:
     return (alert["type"], _folded(alert.get("name") or ""), _folded(alert.get("label") or ""))
 
 
-def _reusable_bindings(run_dir: Path, ledger, tree) -> dict[str, dict]:
-    """CQ-IB4: bindings a person confirmed on another sealed run of the same app build, by folded phrase.
+def _ref_key(ref):
+    """A prose step as the word table stores it: an int, or ``E``."""
+    if ref == "E":
+        return "E"
+    if isinstance(ref, int):
+        return ref
+    if isinstance(ref, str) and ref.isdigit():
+        return int(ref)
+    return ref
 
-    Only runs on the ledger count, and only while their seal verifies, so an unsealed or edited folder
-    never lends a binding. A missing ``tree_sha256`` never reuses.
-    """
-    if not isinstance(tree, str) or tree == "" or ledger is None or str(ledger) == "":
+
+def _route_words(run_dir: Path) -> dict:
+    """The start record's word table, keyed by prose step. A missing prose file is an empty table."""
+    intake = _load_meta(run_dir / "intake.json")[0] or {}
+    source = intake.get("test_source") if isinstance(intake.get("test_source"), dict) else {}
+    path = source.get("path") if isinstance(source, dict) else None
+    if not isinstance(path, str) or path == "":
         return {}
     try:
-        lines = Path(ledger).read_text(encoding="utf-8").splitlines()
+        text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return {}
-    found: dict[str, dict] = {}
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
+    table = {}
+    for row in word_table(text):
+        key = _ref_key(row.get("prose_ref"))
+        words = {}
+        for target in row.get("targets") or []:
+            if isinstance(target, dict) and isinstance(target.get("word"), str):
+                words[_folded(target["word"])] = target
+        table[key] = {"text": row.get("text") or "", "words": words, "targets": row.get("targets") or []}
+    return table
+
+
+def _person_locks(rows: list[dict]) -> list[tuple]:
+    """Locks the log already holds, plus a signed-form A or B answer that names a phrase."""
+    found = []
+    for row in rows:
+        for lock in row.get("lock") or []:
+            if isinstance(lock, dict) and isinstance(lock.get("word"), str) and lock.get("word") != "":
+                found.append((_ref_key(lock.get("prose_ref")), _folded(lock["word"]), lock.get("source")))
+    for ask, answer in _answered_asks(rows):
+        if answer.get("choice") in BINDING_CHOICES and isinstance(ask.get("phrase"), str) and ask.get("phrase") != "":
+            found.append((_ref_key(ask.get("prose_step")), _folded(ask["phrase"]), "person"))
+    return found
+
+
+def _typed_pairs(rows: list[dict], table: dict) -> set[tuple]:
+    """(prose step, folded word) for each typed_word position a step's act recorded."""
+    at = {}
+    for key, info in table.items():
+        for target in info.get("targets") or []:
+            if isinstance(target, dict) and isinstance(target.get("position"), int):
+                at[target["position"]] = (key, _folded(target.get("word") or ""))
+    found = set()
+    for row in rows:
+        if row.get("phase") == "act" and isinstance(row.get("typed_word"), int):
+            pair = at.get(row["typed_word"])
+            if pair is not None and pair[0] == _ref_key(row.get("prose_ref")):
+                found.add(pair)
+    return found
+
+
+def _row_count(run_dir: Path, observe: dict | None, phrase: str):
+    if observe is None:
+        return None
+    xml, reason = _page_xml(run_dir, observe)
+    if reason or not isinstance(xml, str):
+        return None
+    return len(rows_matching(phrase, page_rows(xml)))
+
+
+def _c2_observe(span: dict, item: dict, target: dict | None, ref):
+    """Arrival words and ``E`` are read on the arrival observe. ``on`` governs a listed phrase only."""
+    after = span["after"][-1] if span.get("after") else None
+    if target is None:
+        return span.get("own") if item.get("on") == "own" else after
+    if ref == "E" or target.get("role") == "arrival":
+        return after
+    return span.get("own")
+
+
+def _target_covered(run_dir, steps, spans, span, item, key, phrase, folded, target, locks, typed) -> bool:
+    """One visible row, a lock, a don't-tap word, or a typed word. A listed or conflicting word is narrower."""
+    person = any(ref == key and word == folded and source == "person" for ref, word, source in locks)
+    if target is None:
+        return person or _row_count(run_dir, _c2_observe(span, item, None, key), phrase) == 1
+    if target.get("conflicting"):
+        return person
+    if target.get("dont_tap") or (key, folded) in typed:
+        return True
+    if any(ref == key and word == folded for ref, word, _source in locks):
+        return True
+    return _pooled_one_row(run_dir, steps, spans, key, phrase, folded, target)
+
+
+def _pooled_one_row(run_dir, steps, spans, key, phrase, folded, target) -> bool:
+    """A named target one plan step shows once is covered for every plan step that names it, unless conflicting."""
+    if target is not None and target.get("conflicting"):
+        return False
+    for step, span in zip(steps, spans):
+        refs = step.get("prose_ref") if isinstance(step.get("prose_ref"), list) else []
+        if key not in {_ref_key(ref) for ref in refs}:
             continue
-        run_id = record.get("run_id") if isinstance(record, dict) else None
-        if not isinstance(run_id, str) or run_id in ("", ".", "..") or run_id != Path(run_id).name:
+        item = next((entry for entry in step.get("prose_targets") or []
+                     if isinstance(entry, dict) and _folded(entry.get("phrase") or "") == folded), {})
+        if _row_count(run_dir, _c2_observe(span, item, target, key), phrase) == 1:
+            return True
+    return False
+
+
+def _avoided_tap(run_dir, span, refs, words) -> list[str]:
+    """The don't-tap words whose avoided row this step's act tapped. Nothing clears the condition."""
+    act = span.get("act") or {}
+    chosen = act.get("candidate_id")
+    xml, reason = _page_xml(run_dir, span.get("own"))
+    if reason or not isinstance(xml, str) or not isinstance(chosen, str):
+        return []
+    hits = []
+    for ref in refs:
+        info = words.get(_ref_key(ref)) or {}
+        for target in info.get("targets") or []:
+            if not isinstance(target, dict) or not target.get("dont_tap"):
+                continue
+            view = word_view({"targets": [target]}, xml)
+            avoided = view[0].get("avoided") if view else []
+            if chosen in (avoided or []):
+                hits.append(f"{target.get('word')!r} row {chosen}")
+    return hits
+
+
+def _detour_observes(rows: list[dict], step_index) -> list[dict]:
+    """Observes inside a detour whose first act carries this step index, up to the step's act."""
+    kept = _step_ids(rows)
+    found = []
+    for index, row in enumerate(rows):
+        if row.get("phase") != "act" or row.get("committed") is not True or id(row) in kept:
             continue
-        sibling = run_dir.parent / run_id
-        if sibling.resolve() == run_dir.resolve() or verify_seal(sibling, ledger).get("seal") != "sealed":
+        if row.get("step_index") != step_index or row.get("helper") == "return":
             continue
-        try:
-            sibling_ir = json.loads((sibling / "author-ir.json").read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        if row.get("probe") is not True and not any(
+            later.get("act_line") == index + 1 and later.get("trial_result") == "failed" for later in rows[index + 1:]
+        ):
             continue
-        for step in sibling_ir.get("steps") or [] if isinstance(sibling_ir, dict) else []:
-            binding = step.get("binding") if isinstance(step, dict) else None
-            if (
-                isinstance(binding, dict) and binding.get("source") == "ask" and binding.get("tree_sha256") == tree
-                and isinstance(binding.get("phrase"), str) and _folded(binding["phrase"]) != ""
-            ):
-                found.setdefault(_folded(binding["phrase"]), {
-                    "phrase": binding["phrase"], "rows": binding.get("rows"), "source": "reused",
-                    "source_run": run_id, "ask_id": binding.get("ask_id"), "tree_sha256": tree,
-                })
+        end = len(rows)
+        for later in range(index + 1, len(rows)):
+            if rows[later].get("return_check") == "passed" or id(rows[later]) in kept:
+                end = later
+                break
+        found.extend(item for item in rows[index + 1:end] if item.get("phase") == "observe")
     return found
 
 
@@ -1033,10 +1991,9 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
     bound_ids = set(ask["ask_id"] for ask, answer in answered if answer.get("choice") in BINDING_CHOICES)
     prose = _prose_of(run_dir)
     numbered = prose is not None and any(key != "E" for key in prose)
-    intake = _load_meta(run_dir / "intake.json")[0] or {}
-    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
-    build = target.get("build") if isinstance(target.get("build"), dict) else {}
-    reusable = _reusable_bindings(run_dir, ledger, build.get("tree_sha256"))
+    words = _route_words(run_dir)
+    locks = _person_locks(rows)
+    typed = _typed_pairs(rows, words)
     phrases = {
         _folded(item.get("phrase"))
         for step in steps if isinstance(step, dict)
@@ -1044,12 +2001,23 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
     }
     acted: set = set()
     state_changing: set = set()
+    kept = _step_ids(rows)
     for step, span in zip(steps, spans):
         for alert in _alerts_on(run_dir, span["own"]):
             if span["act"].get("candidate_id") in alert["candidate_ids"]:
                 acted.add(_alert_key(alert))
                 if step.get("prose_ref") == [] and alert["buttons"] > 1:
                     state_changing.add(step.get("step_index"))
+    for row in rows:
+        if row.get("phase") != "act" or row.get("committed") is not True or id(row) in kept:
+            continue
+        if row.get("helper") not in ("dismiss", "unplanned_screen", "wait"):
+            continue
+        for step, span in zip(steps, spans):
+            for observe in [span.get("own"), *span.get("observes", []), *_detour_observes(rows, step.get("step_index"))]:
+                for alert in _alerts_on(run_dir, observe):
+                    if row.get("candidate_id") in (alert.get("candidate_ids") or []) and (alert.get("buttons") or 0) <= 1:
+                        acted.add(_alert_key(alert))
     arrivals = _arrival_reasons(run_dir, rows, ir)
     routed = []
     uncertain = []
@@ -1061,33 +2029,33 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
                     if isinstance(item, dict) and isinstance(item.get("phrase"), str)}
         refs = step.get("prose_ref") if isinstance(step.get("prose_ref"), list) else []
         for ref in refs:
-            for phrase in named_targets((prose or {}).get(str(ref), "")):
+            key = _ref_key(ref)
+            text = (words.get(key) or {}).get("text") or (prose or {}).get(str(ref), "")
+            for phrase in named_targets(text):
                 if _folded(phrase) not in declared:
                     c2.append(f"{phrase!r} is not in prose_targets")
-        binding = step.get("binding") if isinstance(step.get("binding"), dict) else {}
         for item in step.get("prose_targets") or []:
             phrase = item.get("phrase") if isinstance(item, dict) else None
-            observe = span["own"] if item.get("on") == "own" else (span["after"][-1] if span["after"] else None)
-            count = None
-            if observe is not None:
-                xml, reason = _page_xml(run_dir, observe)
-                count = None if reason else len(rows_matching(phrase, page_rows(xml)))
-            if count == 1:
+            if not isinstance(phrase, str) or phrase == "":
                 continue
-            if (binding.get("source") == "ask" and binding.get("ask_id") in bound_ids
-                    and _folded(binding.get("phrase") or "") == _folded(phrase or "")):
-                continue
-            if _folded(phrase or "") in reusable:
-                reused.append(dict(reusable[_folded(phrase)]))
-                continue
-            seen = "no readable observe" if count is None else f"{count} rows"
-            c2.append(f"{phrase!r} matches {seen} on {item.get('on')}")
+            folded = _folded(phrase)
+            for ref in refs:
+                key = _ref_key(ref)
+                info = words.get(key) or {}
+                text = info.get("text") or (prose or {}).get(str(ref), "")
+                if folded not in _folded(text):
+                    continue
+                target = (info.get("words") or {}).get(folded)
+                if _target_covered(run_dir, steps, spans, span, item, key, phrase, folded, target, locks, typed):
+                    continue
+                seen = _row_count(run_dir, _c2_observe(span, item, target, key), phrase)
+                where = "no readable observe" if seen is None else f"{seen} rows"
+                c2.append(f"{phrase!r} matches {where} for prose {ref}")
+        avoided = _avoided_tap(run_dir, span, refs, words)
         c3: list[str] = []
-        if span["probes"]:
-            c3.append("a probe act in the step's span")
         if index in state_changing:
             c3.append("a helper step acted on a state-changing alert (T2)")
-        for observe in [span["own"], *span["observes"]]:
+        for observe in [span["own"], *span["observes"], *_detour_observes(rows, index)]:
             for alert in _alerts_on(run_dir, observe):
                 key = _alert_key(alert)
                 if key in acted or key[1] in phrases or key[2] in phrases:
@@ -1095,9 +2063,10 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
                 text = f"unnamed {alert['type']} {alert.get('label') or alert.get('name') or ''!r}"
                 if text not in c3:
                     c3.append(text)
-        conditions = {"C1": [arrival] if arrival else [], "C2": c2, "C3": c3}
+        conditions = {"C1": [arrival] if arrival else [], "C2": c2, "C3": c3, "dont_tap": avoided}
         resolved_by = resolving.get(index, [])
         for condition, details in conditions.items():
+            # A signed-form A or B answer resolves C3 only. A lock and an answer leave dont_tap set.
             if details and not (condition == "C3" and resolved_by):
                 uncertain.append({"step_index": index, "condition": condition, "detail": details})
         routed.append({"step_index": index, **{key: not value for key, value in conditions.items()},
@@ -1127,7 +2096,7 @@ def _terminal_anchor_rows(run_dir: Path, rows: list[dict], ir: dict, confirmed=(
     queries = [query for query in queries if isinstance(query, str) and query != ""]
     if not queries:
         return []
-    last = max(index for index, row in enumerate(rows) if _step_act(row))
+    last = max(index for index, row in enumerate(rows) if id(row) in _step_ids(rows))
     later = _observes_after_act(rows, last)
     after = later[-1] if later else None
     # An unreadable intake or prose names nothing here; seal_manifest then refuses the run, so this
@@ -1153,6 +2122,91 @@ def _terminal_anchor_rows(run_dir: Path, rows: list[dict], ir: dict, confirmed=(
     return unproven
 
 
+def _prose_changed(run_dir: Path) -> str | None:
+    """The prose path when its bytes no longer match the start record, else None."""
+    path = run_dir / "author-start.json"
+    if not path.is_file():
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    expected = record.get("prose_sha256")
+    prose = record.get("prose_path")
+    if not isinstance(expected, str) or not isinstance(prose, str) or prose == "":
+        return None
+    try:
+        actual = hashlib.sha256(Path(prose).read_bytes()).hexdigest()
+    except OSError:
+        return prose
+    if actual != expected:
+        return prose
+    return None
+
+
+def _c2_observes(rows: list[dict], state: dict) -> dict:
+    """The observe C2 reads for each named word (spec §3.1, C2 row): for an own word, the observe its prose
+    step's latest step's act was made against (`on: own`); for an arrival word or a word of E, the first
+    observe after that act (`on: after`). A word whose step has no step's act names the latest observe."""
+    from author_walk import last_n, step_acts
+
+    def path(row) -> str | None:
+        return row.get("page_source_path") if isinstance(row, dict) and isinstance(row.get("page_source_path"), str) else None
+
+    latest = None
+    for row in rows:
+        if row.get("phase") == "observe" and path(row):
+            latest = path(row)
+    kept = {id(row) for row in step_acts(rows)}
+    act_at: dict = {}
+    for index, row in enumerate(rows):
+        if id(row) in kept and type(row.get("prose_ref")) is int:
+            act_at[row["prose_ref"]] = index
+    table = state.get("word_table") or {}
+    try:
+        final = last_n(state)
+    except ValueError:
+        final = None
+    observes = {}
+    for key, info in table.items():
+        step = final if key == "E" else key
+        index = act_at.get(step)
+        for word in info.get("own") or []:
+            own = _act_observe(rows, index) if index is not None else None
+            observes[(key, word)] = path(own) or latest
+        for word in info.get("arrival") or []:
+            after = None
+            if index is not None:
+                after = next((row for row in rows[index + 1:] if row.get("phase") == "observe" and path(row)), None)
+            observes[(key, word)] = path(after) or latest
+    return observes
+
+
+def _walk_finalize(run_dir: Path, rows: list[dict], clock) -> int | None:
+    """Table R1's finalize rows, then one uncertain_step line. None when the walk has nothing to refuse."""
+    if not (run_dir / "author-start.json").is_file():
+        return None
+    from author_walk import evaluate_finalize
+
+    state = _walk_state(run_dir, rows)
+    verdict = evaluate_finalize(state, _c2_observes(rows, state))
+    if verdict.get("outcome") == "refused":
+        return _refused(verdict.get("cause"))
+    if verdict.get("outcome") != "uncertain_step":
+        return None
+    _append_jsonl(run_dir / "author-steps.jsonl", {
+        "phase": "refusal",
+        "cause": "uncertain_step",
+        "next": "ask",
+        "failing": verdict.get("failing") or [],
+        "started_at": _stamp((clock or _SystemClock()).now()),
+        "step_index": 0,
+    })
+    return _refused("uncertain_step", failing=verdict.get("failing") or [])
+
+
 def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=None, **_ignored) -> int:
     """Write helper-owned author-meta. Caller clocks and hashes are ignored.
 
@@ -1168,6 +2222,10 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     ledger, or a broken chain, nothing is sealed and the run is not authored.
     """
     run_dir = Path(run_dir)
+    changed = _prose_changed(run_dir)
+    if changed:
+        _write_failed(run_dir, "prose_changed")
+        return _refused("prose_changed", prose_path=changed)
     meta_path = run_dir / "author-meta.json"
     existing, unreadable = _load_meta(meta_path)
     if unreadable:
@@ -1183,7 +2241,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     counts = {key: 0 for key in RUNG_COUNT_KEYS}
     for row in rows:
-        if _step_act(row):
+        if id(row) in _step_ids(rows):
             rung = row.get("authored_rung")
             if rung not in counts:
                 return 2
@@ -1199,7 +2257,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         if row.get("phase") == "observe":
             latest_observe[row.get("step_index")] = row
             continue
-        if not _step_act(row):
+        if id(row) not in _step_ids(rows):
             continue
         observe = latest_observe.get(row.get("step_index"))
         if row.get("completion_claim") is True:
@@ -1241,6 +2299,9 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         return _refused(reason)
     if ledger is None or str(ledger) == "":
         return _refused("ledger_missing")
+    walked = _walk_finalize(run_dir, rows, clock)
+    if walked is not None:
+        return walked
     route = route_steps(run_dir, rows, ir, ledger=ledger)
     if route["uncertain"]:
         failing = [{"step_index": item["step_index"], "condition": item["condition"], "detail": item["detail"]}
@@ -1250,8 +2311,19 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         return _refused("unasked_deviation", **route["deviations"])
     terminal = ir["steps"][-1] if isinstance(ir["steps"][-1], dict) else {}
     binding = terminal.get("binding") if isinstance(terminal.get("binding"), dict) else {}
-    confirmed = set(binding.get("rows") or []) | {
-        row for reused in route["steps"][-1].get("bindings_reused", []) for row in reused.get("rows") or []}
+    confirmed = set()
+    for row in rows:
+        for lock in row.get("lock") or []:
+            if not isinstance(lock, dict) or lock.get("source") != "person":
+                continue
+            identity = lock.get("row_identity")
+            if isinstance(identity, str):
+                confirmed.add(identity)
+            elif isinstance(identity, list):
+                confirmed.update(item for item in identity if isinstance(item, str))
+    for ask, answer in _answered_asks(rows):
+        if answer.get("choice") in BINDING_CHOICES:
+            confirmed.update(item for item in ask.get("rows") or [] if isinstance(item, str))
     unproven = _terminal_anchor_rows(run_dir, rows, ir, confirmed)
     items = _review_items(run_dir, rows, ir, route, unproven)
     clock = clock or _SystemClock()
@@ -1274,6 +2346,7 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         "steps_authored": len(ir["steps"]),
         "agent": agent if agent is not None else None,
         "model": model if model is not None else None,
+        "confidence_min": CONFIDENCE_MIN,
     }
     if items:
         from author_forms import form_paths, form_token, set_aside
@@ -1592,7 +2665,7 @@ def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, s
         "open": {"kind": open_kind, "id": open_id},
         "arm": arm,
         "session_id": session_id,
-        "committed_steps": sum(1 for row in rows if _step_act(row)),
+        "committed_steps": len(_step_ids(rows)),
         "paused_at": previous.get("paused_at") or now,
         "spend_usd": spend_usd,
         "turns": turns,
@@ -1625,7 +2698,7 @@ def _stable_query(observe: dict | None, query):
 def _resume_anchor(run_dir: Path, rows: list[dict]):
     """AC-IB4.2: the row the resumed screen must show once: the last step's arrival anchor; before any
     navigation, its act's row; for a departed act with no planned anchor yet, the open ask's proposed row."""
-    acts = [(position, row) for position, row in enumerate(rows) if _step_act(row)]
+    acts = [(position, row) for position, row in enumerate(rows) if id(row) in _step_ids(rows)]
     if not acts:
         return None
     position, last = acts[-1]
@@ -1700,9 +2773,29 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
             return "rebuild_settle"
 
 
+def _rebuild_preflight(setup: list[dict], committed: list[dict], planned: dict) -> str | None:
+    """AC-AS6.12, before any reset or gesture. None when a rebuild is allowed to start."""
+    held = {
+        step.get("text") for step in planned.values()
+        if isinstance(step, dict) and isinstance(step.get("text"), str) and step.get("text") != ""
+    }
+    for item in [*setup, *committed]:
+        selector = item.get("selector") if isinstance(item.get("selector"), dict) else {}
+        kind = selector.get("kind")
+        if kind not in ("id", "text", "offset+under-tap"):
+            return f"rebuild_unsupported: {kind}"
+        if item.get("gesture") == "type" and not item.get("text_env"):
+            literal = item.get("literal")
+            if not isinstance(literal, str) or literal == "" or literal not in held:
+                return "rebuild_text_unknown"
+    return None
+
+
 def _rebuild_items(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dict], str | None]:
-    """Setup steps (the login profile, when the intake pins one) and the committed non-probe steps, each
-    through the selector ``stamp`` derives from its own observe (AC-IB4.2, AC-IB5.4)."""
+    """Setup steps (the login profile, when the intake pins one) and the steps' acts, each
+    through the selector ``stamp`` derives from its own observe (AC-IB4.2, AC-AS8.8)."""
+    from author_walk import step_acts
+
     intake = _load_meta(run_dir / "intake.json")[0] or {}
     target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
     setup = []
@@ -1712,9 +2805,10 @@ def _rebuild_items(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[di
             return [], [], miss
         setup = [dict(step) for step in steps]
     planned = _plan_steps_by_index(run_dir)
+    kept = {id(act) for act in step_acts(rows)}
     committed = []
     for position, act in enumerate(rows):
-        if not _step_act(act):
+        if id(act) not in kept:
             continue
         own = _latest_observe(rows[:position], act.get("step_index"))
         xml, reason = _page_xml(run_dir, own) if own else (None, "page_source")
@@ -1726,7 +2820,8 @@ def _rebuild_items(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[di
         plan_step = planned.get(act.get("step_index")) or {}
         committed.append({
             "selector": selector, "gesture": act.get("gesture"),
-            "text": plan_step.get("text"), "text_env": plan_step.get("text_env") or act.get("text_env"),
+            "text": plan_step.get("text"), "literal": act.get("text"),
+            "text_env": plan_step.get("text_env") or act.get("text_env"),
             "arrival_query": _stable_query(None, plan_step.get("arrival_query")),
             "settle_outcome": act.get("settle_outcome"),
             "min_polls": act.get("min_polls"), "deadline_s": act.get("deadline_s"),
@@ -1751,6 +2846,9 @@ def _rebuild(run_dir: Path, rows: list[dict], transport, clock, run_script) -> t
     setup, committed, reason = _rebuild_items(run_dir, rows)
     if reason:
         return reason, None
+    blocked = _rebuild_preflight(setup, committed, _plan_steps_by_index(run_dir))
+    if blocked:
+        return "not_started", blocked
     reset = target.get("reset_script")
     if reset not in (None, ""):
         try:
@@ -1819,7 +2917,11 @@ def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
     if anchor is None or query_count(page, anchor) == 1:
         result = "matched"
     else:
-        detail, setup = _rebuild(run_dir, rows, transport, clock, run_script)
+        outcome, extra = _rebuild(run_dir, rows, transport, clock, run_script)
+        if outcome == "not_started":
+            detail, setup = extra, None
+        else:
+            detail, setup = outcome, extra
         session = _load_meta(run_dir / "author-session.json")[0] or {}
         sid = session.get("session_id") or sid
         if detail is None:
@@ -1859,6 +2961,81 @@ def _distinguishing(run_dir: Path, observe: dict | None) -> list[dict]:
     return [row for row in page_rows(xml) if any(row.get(key) for key in ("name", "label", "value"))]
 
 
+def _standing_locks(rows: list[dict]) -> list[dict]:
+    """Locks that still stand. A signed-form A or B answer that names a phrase is a person lock."""
+    withdrawn = set()
+    for row in rows:
+        for item in row.get("lock_withdrawn") or []:
+            if isinstance(item, dict):
+                withdrawn.add((_ref_key(item.get("prose_ref")), _folded(str(item.get("word") or ""))))
+    found = []
+    seen = set()
+
+    def add(lock: dict) -> None:
+        key = (_ref_key(lock.get("prose_ref")), _folded(str(lock.get("word") or "")))
+        if not key[1] or key in withdrawn or key in seen:
+            return
+        seen.add(key)
+        found.append(lock)
+
+    for row in rows:
+        for lock in row.get("lock") or []:
+            if isinstance(lock, dict):
+                add(lock)
+    for ask, answer in _answered_asks(rows):
+        phrase = ask.get("phrase")
+        if answer.get("choice") in BINDING_CHOICES and isinstance(phrase, str) and phrase.strip():
+            add({"prose_ref": ask.get("prose_step"), "word": phrase, "source": "person"})
+    return found
+
+
+def _ask_has_lock(ask: dict, locks: list[dict]) -> bool:
+    phrase = ask.get("phrase")
+    if not isinstance(phrase, str) or not phrase.strip():
+        return False
+    key = (_ref_key(ask.get("prose_step")), _folded(phrase))
+    return any((_ref_key(lock.get("prose_ref")), _folded(str(lock.get("word") or ""))) == key for lock in locks)
+
+
+def _returns_of(rows: list[dict], probe: dict) -> list[dict]:
+    """Return taps of this probe's detour, up to the next step's act."""
+    try:
+        start = next(index for index, row in enumerate(rows) if row is probe)
+    except StopIteration:
+        return []
+    kept = _step_ids(rows)
+    found = []
+    for later in rows[start + 1:]:
+        if id(later) in kept:
+            break
+        if later.get("helper") == "return":
+            found.append(later)
+        if later.get("return_check") == "passed":
+            break
+    return found
+
+
+def _open_failed_words(rows: list[dict], locks: list[dict]) -> list[tuple]:
+    """Prose step and word whose failed trials end with no lock."""
+    standing = {(_ref_key(lock.get("prose_ref")), _folded(str(lock.get("word") or ""))) for lock in locks}
+    found = []
+    seen = set()
+    for row in rows:
+        if row.get("trial_result") != "failed":
+            continue
+        ref, word = row.get("prose_ref"), row.get("word")
+        if isinstance(word, (list, tuple)) and len(word) == 2:
+            ref, word = word
+        if not isinstance(word, str) or not word.strip():
+            continue
+        key = (_ref_key(ref), _folded(word))
+        if key in standing or key in seen:
+            continue
+        seen.add(key)
+        found.append((ref, word))
+    return found
+
+
 def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unproven: list[str]) -> list[dict]:
     """AC-IB6.1 (``CQ-IB5``): every R1-R5 item that holds. An empty list means the run seals with no review."""
     found: list[tuple[str, object, str, bool]] = []
@@ -1890,13 +3067,22 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         if strongest in RUNG_RANK and rung in RUNG_RANK and RUNG_RANK[rung] < RUNG_RANK[strongest]:
             found.append(("R4", index, f"authored on {rung}, weaker than the unique {strongest}", False))
         for probe in span["probes"]:
-            found.append(("R2", index, f"probe act on {probe.get('candidate_id')} (step {probe.get('step_index')})", True))
-    for item in route["steps"]:
-        for reused in item.get("bindings_reused", []):
-            found.append(("R3", item["step_index"],
-                          f"binding for {reused['phrase']!r} reused from {reused['source_run']} ({reused['ask_id']})", False))
+            returns = [row.get("candidate_id") for row in _returns_of(rows, probe)]
+            tail = f" return {', '.join(str(item) for item in returns)}" if returns else ""
+            found.append(("R2", index, f"probe act on {probe.get('candidate_id')}{tail}", True))
+    locks = _standing_locks(rows)
+    for lock in locks:
+        found.append(("R3", lock.get("prose_ref"), f"lock {lock.get('source')} {lock.get('word')}", False))
     for ask, answer in _answered_asks(rows):
-        found.append(("R3", ask.get("step_index"), f"{ask['ask_id']} answered {answer.get('choice')}", False))
+        if _ask_has_lock(ask, locks):
+            continue
+        how = answer.get("choice")
+        if how is None:
+            names = [item.get("answer") for item in answer.get("answers") or [] if isinstance(item, dict)]
+            how = ",".join(str(name) for name in names)
+        found.append(("R3", ask.get("step_index"), f"{ask['ask_id']} answered {how}", False))
+    for ref, word in _open_failed_words(rows, locks):
+        found.append(("R2", ref, f"failed trials of {word!r} on prose {ref} ended with no lock", False))
     if unproven:
         found.append(("R4", ir["steps"][-1].get("step_index"),
                       f"terminal anchor unproven: {', '.join(unproven)} (AC-IB1.7)", False))
@@ -2418,6 +3604,22 @@ class AppiumTransport:
         self._call("POST", f"/element/{element}/value", {"text": text, "value": list(text)})
 
 
+def _probe_for_arg(text: str) -> list:
+    """`--probe-for=<JSON pair>`: a prose step (an integer from 1, or "E") and a word."""
+    try:
+        pair = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError("probe_for is a JSON pair: a prose step and a word") from exc
+    if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[1], str) or pair[1] == "":
+        raise argparse.ArgumentTypeError("probe_for is a JSON pair: a prose step and a word")
+    step = pair[0]
+    if isinstance(step, str) and step.isdigit():
+        step = int(step)
+    if not (step == "E" or (type(step) is int and step >= 1)):
+        raise argparse.ArgumentTypeError("probe_for's prose step is an integer from 1, or E")
+    return [step, pair[1]]
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if any(_looks_secret(item) for item in raw):
@@ -2453,6 +3655,13 @@ def main(argv: list[str] | None = None) -> int:
     act.add_argument("--write-claim", action="store_true")
     act.add_argument("--server-check", default=None)
     act.add_argument("--probe", action="store_true", help="evidence for an ask; never a plan step (AC-IB5.4)")
+    act.add_argument("--prose-ref", type=int, default=None)
+    act.add_argument("--helper", choices=("dismiss", "unplanned_screen", "wait", "probe", "return"), default=None)
+    act.add_argument("--probe-for", type=_probe_for_arg, default=None, metavar='["STEP","WORD"]',
+                     help="one argv item, --probe-for=<JSON pair>, so a word that starts with - is not an option")
+    act.add_argument("--expect", choices=("leave", "stay"), default=None)
+    act.add_argument("--confidence", type=float, default=None)
+    act.add_argument("--free-text", choices=("-",), default=None, help="read {reason, instruction} as one JSON object on stdin")
     done = sub.add_parser("finalize")
     done.add_argument("--run-dir", required=True)
     done.add_argument("--agent", default=None)
@@ -2494,9 +3703,13 @@ def main(argv: list[str] | None = None) -> int:
     decided.add_argument("--run-dir", required=True)
     decided.add_argument("--ledger", default=None, help="the provenance ledger: {{subjects_root}}/ledger/authored.jsonl")
     sub.add_parser("selftest")
+    started = sub.add_parser("start-record")
+    started.add_argument("--run-dir", required=True)
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
         return selftest()
+    if args.cmd == "start-record":
+        return write_start_record(args.run_dir)
     if args.cmd == "ask-open":
         return ask_open(args.run_dir, args.step_index, args.proposal, transport=AppiumTransport(args.run_dir),
                         arm=args.arm, session_id=args.session_id, spend_usd=args.spend_usd, turns=args.turns,
@@ -2529,6 +3742,19 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.cmd == "act":
         gestures = args.gesture
+        reason = instruction = None
+        if args.free_text == "-":
+            try:
+                body = json.loads(sys.stdin.read() or "{}")
+            except json.JSONDecodeError:
+                print(json.dumps({"refused": "free_text_unreadable"}))
+                return 2
+            if not isinstance(body, dict):
+                print(json.dumps({"refused": "free_text_unreadable"}))
+                return 2
+            reason = body.get("reason") if isinstance(body.get("reason"), str) else None
+            instruction = body.get("instruction") if isinstance(body.get("instruction"), str) else None
+        probe_for = args.probe_for
         return run_act(
             args.run_dir,
             args.step_index,
@@ -2548,6 +3774,13 @@ def main(argv: list[str] | None = None) -> int:
             write_claim=args.write_claim,
             server_check=args.server_check,
             probe=args.probe,
+            prose_ref=args.prose_ref,
+            helper=args.helper,
+            probe_for=probe_for,
+            expect=args.expect,
+            confidence=args.confidence,
+            reason=reason,
+            instruction=instruction,
             transport=AppiumTransport(args.run_dir),
         )
     if args.cmd == "finalize":
@@ -4023,8 +5256,8 @@ def _selftest_route() -> None:
                       _observed(probed, 3, STUDIO_FIXTURE_XML, "observe-0003.xml")]
         _sealable(probed, probe_rows, [{"step_index": 1, "prose_ref": [1]}])
         route = _route_of(probed, ledger)
-        _expect([(item["step_index"], item["condition"]) for item in route["uncertain"]] == [(1, "C3")],
-                f"AC-IB5.4: a probe act in a step's span is a helper step, so C3 fails without an ask, route={route!r}")
+        _expect(route["uncertain"] == [],
+                f"AC-AS8.8: a probe in a step's span does not fail C3, route={route!r}")
 
         skipped = root / "skipped"
         skipped.mkdir()
@@ -4064,7 +5297,7 @@ def _selftest_route() -> None:
         _expect(route["prose_unnumbered"] is True and route["deviations"]["skipped"] == [] and route["deviations"]["backwards"] == [],
                 f"prose numbering: a file with no ordered list is prose_unnumbered, route={route!r}")
 
-        # CQ-IB4: a binding sealed on another run of the same build covers C2; another build's never does.
+        # AC-AS8.10: a sealed sibling run covers nothing. The same build and another build both leave C2 open.
         source = root / "sealed-source"
         source.mkdir()
         _sealable(source, _aa60_records(source, _asked("ask-0001", 1, "A")),
@@ -4072,20 +5305,14 @@ def _selftest_route() -> None:
         (source / "replay_runtime.py").write_bytes((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes())
         sealed, reason = seal_manifest(source, "none")
         _expect(reason is None and ledger_append(ledger, sealed)[1] is None, f"seal the source run, reason={reason!r}")
-        for label, tree, wanted in (("other-build", "c" * 64, ["C2"]), ("same-build", "a" * 64, [])):
+        for label, tree in (("other-build", "c" * 64), ("same-build", "a" * 64)):
             run = root / f"reuse-{label}"
             run.mkdir()
             _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE, tree=tree)
             route = _route_of(run, ledger)
-            _expect([item["condition"] for item in route["uncertain"]] == wanted,
-                    f"AC-IB3.7: reuse from a {label} binding, route={route!r}")
-        reused = _route_of(root / "reuse-same-build", ledger)["steps"][0]["bindings_reused"]
-        _expect(reused == [{"phrase": "My Site", "rows": ["site-title-button"], "source": "reused",
-                            "source_run": "sealed-source", "ask_id": "ask-0001", "tree_sha256": "a" * 64}],
-                f"AC-IB3.7: a reuse records its source run and ask id, got {reused!r}")
-        (source / "author-ir.json").write_text("{}\n", encoding="utf-8")
-        _expect([item["condition"] for item in _route_of(root / "reuse-same-build", ledger)["uncertain"]] == ["C2"],
-                "AC-IB3.7: a source run whose seal no longer verifies is never reused")
+            _expect([item["condition"] for item in route["uncertain"]] == ["C2"]
+                    and route["steps"][0]["bindings_reused"] == [],
+                    f"AC-AS8.10: a sealed {label} run covers nothing, route={route!r}")
 
 
 
@@ -4600,9 +5827,11 @@ def _selftest_review_assist() -> None:
     def held(run: Path, trigger: dict | None) -> list[dict]:
         run.mkdir()
         act = {"gesture": "tap", "min_polls": 2, "deadline_s": 15}
-        records = [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(1, candidate_id=create, **act),
+        records = [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                   _committed(1, candidate_id=create, prose_ref=1, **act),
                    _observed(run, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok, **act),
-                   _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"), _committed(3, candidate_id=create, **act)]
+                   _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"),
+                   _committed(3, candidate_id=create, prose_ref=2, **act)]
         helper = {"step_index": 2, "candidate_id": ok, "authored_rung": "id", "prose_ref": [], "helper_kind": "dismiss"}
         if trigger is not None:
             helper["assist_trigger"] = trigger
@@ -5179,7 +6408,1421 @@ def _selftest_text_guards() -> None:
         AppiumTransport = old_transport
 
 
+def _selftest_start_record() -> None:
+    """AC-AS12.4 and AC-AS12.2. The record is pinned before the first observe and never overwritten."""
+    prose = '6. Tap "Continue" to sign in. Do not tap "Log In".\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "run"
+        run.mkdir()
+        prose_path = run / "prose.md"
+        prose_path.write_bytes(prose.encode("utf-8"))
+        (run / "intake.json").write_text(
+            json.dumps({"test_source": {"kind": "prose", "path": str(prose_path)}}) + "\n",
+            encoding="utf-8",
+        )
+        seen = {"pinned": False}
+
+        def loader() -> str:
+            seen["pinned"] = (run / "author-start.json").is_file() and (run / "author-start-prose.txt").is_file()
+            return STUDIO_FIXTURE_XML
+
+        rc = run_observe(run, 1, clock=_Clock(), loader=loader, transport=_Boom())
+        record_path = run / "author-start.json"
+        copy_path = run / "author-start-prose.txt"
+        _expect(rc == 0 and seen["pinned"], f"start record must exist before the observe reads, rc={rc} pinned={seen}")
+        body = json.loads(record_path.read_text(encoding="utf-8"))
+        digest = hashlib.sha256(prose_path.read_bytes()).hexdigest()
+        _expect(body.get("prose_sha256") == digest and copy_path.read_bytes() == prose_path.read_bytes(),
+                f"prose pin mismatch: {body!r}")
+        _expect(isinstance(body.get("word_table"), list) and body["word_table"], "word table missing from the start record")
+        frozen_copy = copy_path.read_bytes()
+        frozen_record = record_path.read_bytes()
+        again = main(["start-record", "--run-dir", str(run)])
+        _expect(again == 0 and copy_path.read_bytes() == frozen_copy and record_path.read_bytes() == frozen_record,
+                "a second start-record must leave both files unchanged")
+        try:
+            main(["start-record", "--run-dir", str(run), "--word-table", "[]"])
+            took_table = True
+        except SystemExit as exc:
+            took_table = exc.code == 0
+        _expect(not took_table, "start-record must not take a word-table argument")
+
+        locked = Path(tmp) / "locked"
+        locked.mkdir()
+        (locked / "prose.md").write_text(prose, encoding="utf-8")
+        (locked / "intake.json").write_text(
+            json.dumps({"test_source": {"kind": "prose", "path": str(locked / "prose.md")}}) + "\n",
+            encoding="utf-8",
+        )
+        import io
+        from contextlib import redirect_stdout
+        captured = io.StringIO()
+        locked.chmod(0o555)
+        try:
+            with redirect_stdout(captured):
+                blocked = run_observe(
+                    locked, 1, clock=_Clock(),
+                    loader=lambda: (_ for _ in ()).throw(AssertionError("fetched")),
+                )
+        finally:
+            locked.chmod(0o755)
+        meta_path = locked / "author-meta.json"
+        reason = None
+        if meta_path.is_file():
+            reason = json.loads(meta_path.read_text(encoding="utf-8")).get("failure_reason")
+        reported = reason == "start_record_unavailable" or "start_record_unavailable" in captured.getvalue()
+        _expect(
+            blocked != 0 and not (locked / "author-steps.jsonl").exists() and reported,
+            f"a read-only run folder must end start_record_unavailable with no observe, rc={blocked} reason={reason!r} out={captured.getvalue()!r}",
+        )
+
+
+def _selftest_rebuild_block() -> None:
+    """AC-AS6.12: text and selector checks happen before any reset or gesture, and detours are not replayed."""
+    from author_stamp import canonical_bytes
+
+    class _Transport:
+        def __init__(self, xml: str) -> None:
+            self.xml = xml
+            self.gestures: list = []
+            self.session_id = "s"
+
+        def fetch_source(self, _sid: str) -> str:
+            return self.xml
+
+        def perform(self, *_args, **_kwargs) -> None:
+            self.gestures.append(_args)
+
+        def answers(self, _sid: str) -> bool:
+            return False
+
+        def boot(self, _caps, _script) -> str:
+            return "s"
+
+        def quit(self, _sid: str) -> None:
+            return None
+
+    def pinned(run: Path, xml: str, act: dict, plan: list[dict], *, profile: dict | None = None) -> None:
+        run.mkdir(parents=True)
+        (run / "sources").mkdir()
+        (run / "sources" / "observe-0001.xml").write_text(xml, encoding="utf-8")
+        observe = {
+            "phase": "observe", "step_index": act.get("step_index", 1),
+            "page_source_path": "sources/observe-0001.xml",
+            "candidates": candidate_table(xml)["candidates"],
+        }
+        _write_lines(run / "author-steps.jsonl", [observe, act])
+        (run / "author-plan.json").write_text(json.dumps({"steps": plan}) + "\n", encoding="utf-8")
+        target = {"build": {"tree_sha256": "a" * 64}}
+        if profile is not None:
+            path = run / "profile.json"
+            path.write_bytes(canonical_bytes(profile))
+            target["login_profile"] = str(path)
+        (run / "intake.json").write_text(json.dumps({"target": target, "provision": {"status": "ready"}}) + "\n",
+                                         encoding="utf-8")
+
+    script = root_ran = None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        button = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" '
+            'x="0" y="0" width="393" height="852" visible="true">'
+            '<XCUIElementTypeButton type="XCUIElementTypeButton" name="continueButton" label="Continue" '
+            'x="16" y="700" width="80" height="44" visible="true"/>'
+            "</XCUIElementTypeApplication>\n"
+        )
+        act = _committed(candidate_id="c1", authored_rung="id", gesture="type", text="hello-literal")
+        typed = root / "typed"
+        pinned(typed, button, act, [{"step_index": 1, "arrival_query": "elsewhere"}])
+        transport = _Transport(button)
+        ran: list[str] = []
+        outcome = _rebuild(typed, _read_jsonl(typed / "author-steps.jsonl"), transport, _Clock(), ran.append)
+        _expect(outcome[0] == "not_started" and outcome[1] == "rebuild_text_unknown" and ran == [] and transport.gestures == [],
+                f"literal text must not start a rebuild, outcome={outcome!r} ran={ran!r} gestures={transport.gestures!r}")
+
+        twin = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" '
+            'x="0" y="0" width="393" height="852" visible="true">'
+            '<XCUIElementTypeOther type="XCUIElementTypeOther" name="host" x="0" y="0" width="200" height="200" visible="true">'
+            '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" label="Twin" '
+            'x="10" y="10" width="40" height="20" visible="true"/>'
+            '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" label="Twin" '
+            'x="80" y="10" width="40" height="20" visible="true"/>'
+            "</XCUIElementTypeOther>"
+            "</XCUIElementTypeApplication>\n"
+        )
+        structural = root / "structural"
+        pinned(structural, twin, _committed(candidate_id="c2", authored_rung="structural", gesture="tap"),
+               [{"step_index": 1}])
+        transport = _Transport(twin)
+        ran = []
+        outcome = _rebuild(structural, _read_jsonl(structural / "author-steps.jsonl"), transport, _Clock(), ran.append)
+        _expect(outcome[0] == "not_started" and str(outcome[1]).startswith("rebuild_unsupported: structural")
+                and ran == [] and transport.gestures == [],
+                f"a structural selector must not start a rebuild, outcome={outcome!r}")
+
+        runtime = hashlib.sha256((Path(__file__).resolve().parent / "replay_runtime.py").read_bytes()).hexdigest()
+        setup_steps = [{"gesture": "tap", "selector": {"kind": "structural", "index": 0}}]
+        profile = {
+            "steps": setup_steps,
+            "ir_sha256": hashlib.sha256(canonical_bytes(setup_steps)).hexdigest(),
+            "runtime_sha256": runtime,
+            "tree_sha256": "a" * 64,
+        }
+        setup_run = root / "setup"
+        pinned(setup_run, button, _committed(candidate_id="c1", authored_rung="id", gesture="tap"),
+               [{"step_index": 1}], profile=profile)
+        transport = _Transport(button)
+        ran = []
+        outcome = _rebuild(setup_run, _read_jsonl(setup_run / "author-steps.jsonl"), transport, _Clock(), ran.append)
+        _expect(outcome[0] == "not_started" and str(outcome[1]).startswith("rebuild_unsupported:")
+                and ran == [] and transport.gestures == [],
+                f"an unsupported setup row must not start a rebuild, outcome={outcome!r}")
+
+        detour = root / "detour"
+        detour.mkdir()
+        (detour / "sources").mkdir()
+        (detour / "sources" / "observe-0001.xml").write_text(button, encoding="utf-8")
+        rows = [
+            {"phase": "observe", "step_index": 1, "page_source_path": "sources/observe-0001.xml"},
+            _committed(candidate_id="c1", authored_rung="id", gesture="tap"),
+            {"phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+             "page_source_path": "sources/observe-0001.xml"},
+            _committed(candidate_id="c9", probe=True, gesture="tap"),
+            _committed(candidate_id="c8", helper="return", gesture="tap"),
+            _committed(candidate_id="c1", authored_rung="id", gesture="tap"),
+        ]
+        _write_lines(detour / "author-steps.jsonl", rows)
+        (detour / "author-plan.json").write_text(json.dumps({"steps": [{"step_index": 1}]}) + "\n", encoding="utf-8")
+        (detour / "intake.json").write_text("{}\n", encoding="utf-8")
+        _setup, committed, reason = _rebuild_items(detour, rows)
+        ids = [item.get("selector", {}).get("node_id") for item in committed]
+        _expect(reason is None and ids == ["continueButton"],
+                f"a rebuild must replay steps' acts only, reason={reason!r} ids={ids!r}")
+
+        from author_forms import form_paths, form_token, write_answer
+        resumed_run = _paused_run(root, "text-blocked")
+        logged = _read_jsonl(resumed_run / "author-steps.jsonl")
+        for row in logged:
+            if row.get("phase") == "act" and row.get("probe") is not True:
+                row["gesture"] = "type"
+                row["text"] = "hello-literal"
+        _write_lines(resumed_run / "author-steps.jsonl", logged)
+        script = root / "reset-blocked.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        intake = json.loads((resumed_run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"]["reset_script"] = str(script)
+        intake.setdefault("provision", {})["reset_script_sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+        (resumed_run / "intake.json").write_text(json.dumps(intake), encoding="utf-8")
+        device = _FakeDevice(_SCREENS, "posts", _MOVES, launch="sign-in")
+        device.alive.add("live-1")
+        pause(resumed_run, open_kind="ask", open_id="ask-0001", arm="A", transport=device, clock=_Clock())
+        paths = form_paths(resumed_run, "ask", "ask-0001")
+        write_answer(paths, form_token(paths["token"]), {"ask_id": "ask-0001", "choice": "A"})
+        called: list[str] = []
+        rc, out = _out_of(resume, resumed_run, transport=device, clock=_Clock(),
+                          run_script=lambda path: called.append(path) or True)
+        state = json.loads((resumed_run / "pause-state.json").read_text(encoding="utf-8"))
+        record = [row for row in _read_jsonl(resumed_run / "author-steps.jsonl") if row.get("phase") == "resume"][-1]
+        _expect(rc == PAUSED_EXIT and record.get("result") == "blocked" and record.get("detail") == "rebuild_text_unknown"
+                and state.get("resume_blocked") == "screen_mismatch" and called == [] and device.taps == [],
+                f"resume must stay paused when the rebuild cannot start, rc={rc} out={out!r} record={record!r}")
+
+
+def _selftest_act_fields() -> None:
+    """AC-AS10.4 and AC-AS1.6: new act fields, stdin free text, and one refusal line."""
+    import io
+
+    candidate = {
+        "candidate_id": "c1", "node_id": "own-button", "type": "XCUIElementTypeButton",
+        "rungs": {"id": "unique"}, "strongest_unique": "id",
+        "bounds": {"x": 1, "y": 2, "width": 10, "height": 10},
+    }
+    later = dict(candidate, node_id="later-button", bounds={"x": 9, "y": 9, "width": 10, "height": 10})
+
+    def start(run: Path) -> None:
+        run.mkdir(parents=True)
+        (run / "author-start.json").write_text(json.dumps({
+            "prose_path": "prose.txt", "prose_sha256": "ab", "written_at": "2026-12-03T12:00:00+00:00",
+            "word_table": [
+                {"prose_ref": "1", "text": 'Type "Hello".', "targets": [
+                    {"word": "Hello", "normalised": "hello", "position": 0, "role": "own",
+                     "dont_tap": False, "conflicting": False},
+                ]},
+                {"prose_ref": "2", "text": "Open the Home screen.", "targets": [
+                    {"word": "Home", "normalised": "home", "position": 1, "role": "arrival",
+                     "dont_tap": False, "conflicting": False},
+                ]},
+            ],
+        }) + "\n", encoding="utf-8")
+
+    def observe(extra=None) -> dict:
+        row = {"phase": "observe", "step_index": 1, "started_at": "2026-12-03T12:00:00+00:00", "candidates": [candidate]}
+        if extra:
+            row.update(extra)
+        return row
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fields = root / "fields"
+        start(fields)
+        _write_lines(fields / "author-steps.jsonl", [observe()])
+        rc = run_act(fields, 2, candidate_id="c1", authored_rung="id", gesture="tap", clock=_Clock(),
+                     prose_ref=1, expect="leave", confidence=0.9, reason="the visible label",
+                     instruction="Type the quoted word")
+        line = _lines(fields / "author-steps.jsonl")[-1]
+        _expect(rc == 2 and line.get("phase") == "act" and line.get("step_index") == 2
+                and line.get("prose_ref") == 1 and line.get("expect") == "leave" and line.get("confidence") == 0.9
+                and line.get("reason") == "the visible label" and line.get("instruction") == "Type the quoted word"
+                and line.get("cause") != "stale_observe",
+                f"a fresh act at another index must keep its fields, rc={rc} line={line!r}")
+
+        probed = root / "probed"
+        start(probed)
+        _write_lines(probed / "author-steps.jsonl", [observe({"arrival_pending_set": [[2, "Home"]]})])
+        rc = run_act(probed, 1, candidate_id="c1", authored_rung="id", gesture="tap", clock=_Clock(),
+                     helper="probe", probe_for=[2, "Home"], confidence=0.8)
+        line = _lines(probed / "author-steps.jsonl")[-1]
+        _expect(rc == 2 and line.get("phase") == "act" and line.get("helper") == "probe"
+                and line.get("probe_for") == [2, "Home"] and line.get("confidence") == 0.8 and line.get("probe") is True,
+                f"a probe must keep its fields and stay a detour, rc={rc} line={line!r}")
+
+        returned = root / "returned"
+        start(returned)
+        _write_lines(returned / "author-steps.jsonl", [observe({
+            "off_path_set": {"start_line": 1, "return_taken": False, "word": [2, "Home"]},
+        })])
+        rc = run_act(returned, 1, candidate_id="c1", authored_rung="id", gesture="tap", clock=_Clock(),
+                     helper="return")
+        line = _lines(returned / "author-steps.jsonl")[-1]
+        from author_walk import step_acts
+        _expect(rc == 2 and line.get("phase") == "act" and line.get("helper") == "return" and line.get("probe") is not True
+                and step_acts(_lines(returned / "author-steps.jsonl")) == [],
+                f"a return tap must be recorded as a detour, rc={rc} line={line!r}")
+
+        typed = root / "typed"
+        start(typed)
+        _write_lines(typed / "author-steps.jsonl", [observe()])
+        rc = run_act(typed, 1, candidate_id="c1", authored_rung="id", gesture="type", text="Hello",
+                     clock=_Clock(), prose_ref=1, expect="stay", confidence=0.9)
+        line = _lines(typed / "author-steps.jsonl")[-1]
+        _expect(line.get("typed_word") == 0 and "Hello" not in json.dumps(line),
+                f"a typed act records the word's position and never the text, rc={rc} line={line!r}")
+
+        secret = root / "secret"
+        start(secret)
+        _write_lines(secret / "author-steps.jsonl", [observe()])
+        secret_reason = "password: hunter2"
+        secret_instruction = "token: abcdef"
+        rc = run_act(secret, 1, candidate_id="c1", authored_rung="id", gesture="tap", clock=_Clock(),
+                     prose_ref=1, reason=secret_reason, instruction=secret_instruction)
+        line = _lines(secret / "author-steps.jsonl")[-1]
+        held = json.dumps(line)
+        _expect(line.get("reason") == "[withheld]" and line.get("reason_withheld") == "secret_like"
+                and line.get("instruction") == "[withheld]" and line.get("instruction_withheld") == "secret_like"
+                and secret_reason not in held and secret_instruction not in held,
+                f"secret-like free text is withheld, rc={rc} line={line!r}")
+        argv_rc, argv_out = _out_of(main, ["act", "--run-dir", str(secret), "--step-index", "1",
+                                           "--candidate-id", "c1", "--rung", "id", "--gesture", "tap",
+                                           "--text", secret_reason])
+        _expect(argv_rc == 2 and "secret" in json.dumps(argv_out).casefold(),
+                f"the same text on argv is still refused, rc={argv_rc} out={argv_out!r}")
+
+        cred = root / "cred"
+        start(cred)
+        env = cred / "credentials.env"
+        planted = "cred-value-zz9"
+        env.write_text(f"PASSWORD={planted}\n", encoding="utf-8")
+        (cred / "intake.json").write_text(json.dumps({"credentials": {"env_path": str(env)}}) + "\n", encoding="utf-8")
+        cred_rc, cred_out = _out_of(
+            run_act, cred, 1, candidate_id="c1", authored_rung="id", gesture="tap", clock=_Clock(),
+            prose_ref=1, reason=f"use {planted}",
+        )
+        spilled = [path.name for path in cred.rglob("*") if path.is_file() and planted in path.read_text(encoding="utf-8")]
+        _expect(cred_rc == 2 and cred_out.get("refused") == "free_text_credential"
+                and not (cred / "author-steps.jsonl").is_file() and spilled == ["credentials.env"],
+                f"a credential in free text writes nothing, rc={cred_rc} out={cred_out!r} spilled={spilled!r}")
+
+        refused = root / "refused"
+        start(refused)
+        clock = _Clock()
+        for _ in range(3):
+            run_act(refused, 1, candidate_id="c1", authored_rung="id", gesture="tap", clock=clock, prose_ref=1)
+        rows = _lines(refused / "author-steps.jsonl")
+        _expect(len(rows) == 3 and all(row.get("phase") == "refusal" and row.get("next") for row in rows)
+                and not any(row.get("phase") == "act" for row in rows)
+                and enforce_breaker(refused, 1, clock.now()) is None,
+                f"a refusal is one line and no strike, rows={rows!r}")
+
+        owned = root / "owned"
+        start(owned)
+        rows = [
+            observe(),
+            {"phase": "act", "committed": False, "step_index": 1, "candidate_id": "c1", "prose_ref": 1},
+            {"phase": "act", "committed": True, "step_index": 1, "candidate_id": "c1", "prose_ref": 1},
+            observe({"candidates": [later]}),
+        ]
+        _write_lines(owned / "author-steps.jsonl", rows)
+        found = _act_observe(rows, 3)
+        _expect(found["candidates"][0]["node_id"] == "own-button"
+                and _latest_observe(rows, 1)["candidates"][0]["node_id"] == "later-button",
+                f"the retry is read from its own observe, found={found!r}")
+
+        stdin_run = root / "stdin"
+        start(stdin_run)
+        _write_lines(stdin_run / "author-steps.jsonl", [observe({"started_at": _stamp(datetime.now(timezone.utc))})])
+        payload = json.dumps({"reason": "the visible label", "instruction": "Type the quoted word"})
+        old = sys.stdin
+        sys.stdin = io.StringIO(payload)
+        try:
+            cli_rc, cli_out = _out_of(main, ["act", "--run-dir", str(stdin_run), "--step-index", "1",
+                                             "--candidate-id", "c1", "--rung", "id", "--gesture", "tap",
+                                             "--prose-ref", "1", "--free-text", "-"])
+        finally:
+            sys.stdin = old
+        recorded = _lines(stdin_run / "author-steps.jsonl")[-1]
+        _expect(recorded.get("reason") == "the visible label" and recorded.get("instruction") == "Type the quoted word"
+                and payload not in " ".join(sys.argv),
+                f"free text arrives on stdin, rc={cli_rc} out={cli_out!r} line={recorded!r}")
+
+
+def _review_fixtures() -> dict:
+    """Screens and word tables for the 2026-12-11 review round (F2 to F4)."""
+
+    def screen(*nodes: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" '
+            'visible="true" x="0" y="0" width="390" height="844">' + "".join(nodes) +
+            "</XCUIElementTypeApplication>\n"
+        )
+
+    def node(name: str, label: str, x: int, kind: str = "Button", value: str | None = None) -> str:
+        extra = "" if value is None else f' value="{value}"'
+        return (
+            f'<XCUIElementType{kind} type="XCUIElementType{kind}" name="{name}" label="{label}"{extra} '
+            f'visible="true" x="{x}" y="100" width="80" height="44"/>'
+        )
+
+    def pin(run: Path, steps: list[dict]) -> None:
+        run.mkdir(parents=True)
+        (run / "author-start.json").write_text(json.dumps({
+            "prose_path": "prose.txt", "prose_sha256": "ab", "written_at": "2026-12-03T12:00:00+00:00",
+            "word_table": steps,
+        }) + "\n", encoding="utf-8")
+
+    def target(word: str, position: int, role: str = "own") -> dict:
+        return {"word": word, "normalised": word.casefold(), "position": position, "role": role,
+                "dont_tap": False, "conflicting": False}
+
+    def cid(run: Path, name: str):
+        observe = [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "observe"][-1]
+        return next(row["candidate_id"] for row in observe["candidates"] if row.get("node_id") == name)
+
+    def then(before: str, after: str):
+        """The refetch before the gesture sees the act's screen; every poll after it sees the next one."""
+        queue = [before]
+        return lambda: queue.pop(0) if queue else after
+
+    go_steps = [{"prose_ref": "1", "text": 'Tap "Go".', "targets": [target("Go", 0)]},
+                {"prose_ref": "E", "text": "Welcome", "targets": [target("Welcome", 1, "arrival")]}]
+    twins = screen(node("goA", "Go", 16), node("goB", "Go", 120))
+    elsewhere = screen(node("other", "Other", 16), node("back", "Back", 120))
+    return {'screen': screen, 'node': node, 'pin': pin, 'target': target, 'cid': cid, 'then': then,
+            'go_steps': go_steps, 'twins': twins, 'elsewhere': elsewhere}
+
+
+def _review_start_line() -> None:
+    """F2: a failed trial that left its screen, with a refusal line between it and its observe: off_path_set
+    names the act's observe line (1-based), and the return check clears it."""
+    import contextlib
+    import io
+
+    import author_walk
+
+    f = _review_fixtures()
+    screen, node, pin, target, cid, then = f['screen'], f['node'], f['pin'], f['target'], f['cid'], f['then']
+    go_steps, twins, elsewhere = f['go_steps'], f['twins'], f['elsewhere']
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run = root / "start-line"
+        pin(run, go_steps)
+        run_observe(run, 1, xml_text=twins, clock=_Clock())
+        _append_jsonl(run / "author-steps.jsonl", {"phase": "refusal", "step_index": 1, "cause": "trial_repeat",
+                                                    "next": "other_row", "started_at": "2026-12-03T12:00:00+00:00"})
+        rc = run_act(run, 1, candidate_id=cid(run, "goA"), authored_rung="id", gesture="tap", clock=_Clock(),
+                     fetch=then(twins, elsewhere), min_polls=1, prose_ref=1, expect="stay", confidence=0.9,
+                     reason="the first Go")
+        run_observe(run, 1, xml_text=elsewhere, clock=_Clock())
+        judged = _lines(run / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and judged.get("trial_result") == "failed"
+                and (judged.get("off_path_set") or {}).get("start_line") == 1,
+                f"off_path_set must name the act's observe line, 1-based: {judged.get('off_path_set')!r}")
+        rc = run_act(run, 1, candidate_id=cid(run, "back"), authored_rung="id", gesture="tap", clock=_Clock(),
+                     fetch=then(elsewhere, twins), min_polls=1, helper="return")
+        run_observe(run, 1, xml_text=twins, clock=_Clock())
+        back = _lines(run / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and back.get("return_check") == "passed" and "off_path" not in (back.get("latches") or {}),
+                f"the return check must run and clear off_path past a refusal line, back={back!r}")
+        _expect(_walk_state(run, _lines(run / "author-steps.jsonl")).get("off_path") is None,
+                "the fold must clear off_path on the passed return check")
+
+
+def _review_landing() -> None:
+    """F3: after a rebuild lands, the observe line describes the landing screen; the screen it started from
+    is kept beside it."""
+    import contextlib
+    import io
+
+    import author_walk
+
+    f = _review_fixtures()
+    screen, node, pin, target, cid, then = f['screen'], f['node'], f['pin'], f['target'], f['cid'], f['then']
+    go_steps, twins, elsewhere = f['go_steps'], f['twins'], f['elsewhere']
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run = root / "rebuilt"
+        pin(run, go_steps)
+        (run / "author-session.json").write_text(json.dumps({"session_id": "s"}) + "\n", encoding="utf-8")
+        run_observe(run, 1, xml_text=twins, clock=_Clock())
+        run_act(run, 1, candidate_id=cid(run, "goA"), authored_rung="id", gesture="tap", clock=_Clock(),
+                fetch=then(twins, elsewhere), min_polls=1, prose_ref=1, expect="stay", confidence=0.9,
+                reason="the first Go")
+        run_observe(run, 1, xml_text=elsewhere, clock=_Clock())
+
+        class Landing:
+            def fetch_source(self, _sid=None):
+                return twins
+
+        saved = globals()["_rebuild"]
+        globals()["_rebuild"] = lambda *_args, **_kwargs: (None, "skipped")
+        try:
+            run_observe(run, 1, xml_text=elsewhere, clock=_Clock(), transport=Landing())
+        finally:
+            globals()["_rebuild"] = saved
+        lines = _lines(run / "author-steps.jsonl")
+        landed = lines[-1]
+        names = {row.get("node_id") for row in landed.get("candidates") or []}
+        source = (run / landed["page_source_path"]).read_text(encoding="utf-8")
+        go = next((item for item in landed.get("words") or [] if item.get("word") == "Go"), {})
+        _expect(landed.get("rebuild") == "rebuilt" and names == {"Fixture", "goA", "goB"}
+                and landed.get("row_set_sha256") == lines[0].get("row_set_sha256") and source == twins
+                and len(go.get("candidates") or []) == 2,
+                f"a rebuilt observe must describe the landing screen: rebuild={landed.get('rebuild')!r} names={names!r}")
+
+
+def _review_stay_omitted() -> None:
+    """F4: a stay trial that omits expect is judged by the stay its step declared."""
+    import contextlib
+    import io
+
+    import author_walk
+
+    f = _review_fixtures()
+    screen, node, pin, target, cid, then = f['screen'], f['node'], f['pin'], f['target'], f['cid'], f['then']
+    go_steps, twins, elsewhere = f['go_steps'], f['twins'], f['elsewhere']
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        switches = [{"prose_ref": "1", "text": 'Turn on "Wifi".', "targets": [target("Wifi", 0)]},
+                    {"prose_ref": "E", "text": "", "targets": []}]
+        run = root / "stay-omitted"
+        pin(run, switches)
+        off = screen(node("wifiA", "Wifi", 16, "Switch", "0"), node("wifiB", "Wifi", 120, "Switch", "0"))
+        on_b = screen(node("wifiA", "Wifi", 16, "Switch", "0"), node("wifiB", "Wifi", 120, "Switch", "1"))
+        run_observe(run, 1, xml_text=off, clock=_Clock())
+        run_act(run, 1, candidate_id=cid(run, "wifiA"), authored_rung="id", gesture="tap", clock=_Clock(),
+                fetch=then(off, off), min_polls=1, prose_ref=1, expect="stay", confidence=0.9, reason="the first")
+        run_observe(run, 1, xml_text=off, clock=_Clock())
+        first = _lines(run / "author-steps.jsonl")[-1]
+        rc = run_act(run, 1, candidate_id=cid(run, "wifiB"), authored_rung="id", gesture="tap", clock=_Clock(),
+                     fetch=then(off, on_b), min_polls=1, prose_ref=1, confidence=0.9, reason="the second")
+        run_observe(run, 1, xml_text=on_b, clock=_Clock())
+        second = _lines(run / "author-steps.jsonl")[-1]
+        _expect(first.get("trial_result") == "failed" and rc == 0 and second.get("trial_result") == "worked"
+                and any(item.get("source") == "trial" for item in second.get("lock") or []),
+                f"a stay trial with no expect must be judged as its step's stay: first={first.get('trial_result')!r} "
+                f"second={second.get('trial_result')!r}")
+
+
+def _review_stay_end() -> None:
+    """F4: a stay last step whose Expected word shows on one row seals."""
+    import contextlib
+    import io
+
+    import author_walk
+
+    f = _review_fixtures()
+    screen, node, pin, target, cid, then = f['screen'], f['node'], f['pin'], f['target'], f['cid'], f['then']
+    go_steps, twins, elsewhere = f['go_steps'], f['twins'], f['elsewhere']
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        shown = [{"prose_ref": "1", "text": 'Tap "Toggle".', "targets": [target("Toggle", 0)]},
+                 {"prose_ref": "E", "text": "Synced", "targets": [target("Synced", 1, "arrival")]}]
+        run = root / "stay-end"
+        pin(run, shown)
+        page = screen(node("toggle", "Toggle", 16, "Switch", "0"), node("state", "Synced", 120, "StaticText"))
+        flipped = screen(node("toggle", "Toggle", 16, "Switch", "1"), node("state", "Synced", 120, "StaticText"))
+        run_observe(run, 1, xml_text=page, clock=_Clock())
+        run_act(run, 1, candidate_id=cid(run, "toggle"), authored_rung="id", gesture="tap", clock=_Clock(),
+                fetch=then(page, flipped), min_polls=1, prose_ref=1, expect="stay", confidence=0.9, reason="the toggle")
+        run_observe(run, 1, xml_text=flipped, clock=_Clock())
+        verdict = author_walk.evaluate_finalize(_walk_state(run, _lines(run / "author-steps.jsonl")))
+        _expect(verdict.get("outcome") == "sealed",
+                f"a stay last step whose Expected word shows once must seal, got {verdict.get('outcome')!r} "
+                f"{verdict.get('failing')!r}")
+
+
+def _review_finalize_observes() -> None:
+    """F5: uncertain_step names, for each open word, the observe C2 reads for it: the step's act's own
+    observe for an own word, the observe after it for an arrival word, not the latest observe."""
+    import contextlib
+    import io
+
+    f = _review_fixtures()
+    screen, node, pin, target, cid, then = f['screen'], f['node'], f['pin'], f['target'], f['cid'], f['then']
+    steps = [{"prose_ref": "1", "text": 'Tap "Go" by "Name".', "targets": [target("Go", 0), target("Name", 1)]},
+             {"prose_ref": "E", "text": "Welcome", "targets": [target("Welcome", 2, "arrival")]}]
+    home = screen(node("go", "Go", 16), node("nameA", "Name", 120), node("nameB", "Name", 220))
+    later = screen(node("go", "Go", 16), node("nameA", "Name", 120), node("nameB", "Name", 220),
+                   node("welcomeA", "Welcome", 320), node("welcomeB", "Welcome", 420))
+    last = screen(node("more", "More", 16))
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        run = Path(tmp) / "finalize-observes"
+        pin(run, steps)
+        run_observe(run, 1, xml_text=home, clock=_Clock())
+        run_act(run, 1, candidate_id=cid(run, "go"), authored_rung="id", gesture="tap", clock=_Clock(),
+                fetch=then(home, later), min_polls=1, prose_ref=1, expect="stay", confidence=0.9, reason="Go")
+        run_observe(run, 1, xml_text=later, clock=_Clock())
+        _append_jsonl(run / "author-steps.jsonl", {"phase": "act", "committed": True, "helper": "wait",
+                                                    "step_index": 2, "started_at": "2026-12-03T12:00:00+00:00"})
+        run_observe(run, 2, xml_text=last, clock=_Clock())
+        rows = _lines(run / "author-steps.jsonl")
+        _walk_finalize(run, rows, _Clock())
+        refusal = _lines(run / "author-steps.jsonl")[-1]
+    named = {(item.get("prose_ref"), item.get("word")): item.get("observe_path") for item in refusal.get("failing") or []}
+    _expect(refusal.get("cause") == "uncertain_step"
+            and named.get((1, "Name")) == rows[0].get("page_source_path")
+            and named.get(("E", "Welcome")) == rows[2].get("page_source_path"),
+            f"uncertain_step must name the observe C2 reads for each word: {named!r}")
+
+
+def _selftest_observe_walk() -> None:
+    """AC-AS1.3 through AC-AS4.2: one observe line carries the words, the judgement and the return check."""
+
+    def screen(*nodes: str) -> str:
+        body = "".join(nodes)
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" '
+            'visible="true" x="0" y="0" width="390" height="844">' + body +
+            "</XCUIElementTypeApplication>\n"
+        )
+
+    def button(name: str, label: str, x: int) -> str:
+        return (
+            f'<XCUIElementTypeButton type="XCUIElementTypeButton" name="{name}" label="{label}" '
+            f'visible="true" x="{x}" y="100" width="80" height="44"/>'
+        )
+
+    def pin(run: Path) -> None:
+        run.mkdir(parents=True)
+        (run / "author-start.json").write_text(json.dumps({
+            "prose_path": "prose.txt", "prose_sha256": "ab", "written_at": "2026-12-03T12:00:00+00:00",
+            "word_table": [
+                {"prose_ref": "1", "text": 'Tap "Go".', "targets": [
+                    {"word": "Go", "normalised": "go", "position": 0, "role": "own",
+                     "dont_tap": False, "conflicting": False},
+                ]},
+                {"prose_ref": "E", "text": "My Site", "targets": [
+                    {"word": "My Site", "normalised": "my site", "position": 1, "role": "arrival",
+                     "dont_tap": False, "conflicting": False},
+                ]},
+            ],
+        }) + "\n", encoding="utf-8")
+
+    home = screen(button("goButton", "Go", 16))
+    arrived = screen(
+        button("siteA", "My Site", 16),
+        button("siteB", "My Site", 120),
+    )
+    twins = screen(button("goA", "Go", 16), button("goB", "Go", 120))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        listed = root / "listed"
+        pin(listed)
+        (listed / "planted-words.json").write_text(json.dumps({"words": ["Planted"]}) + "\n", encoding="utf-8")
+        (listed / "author-locator-map.json").write_text(json.dumps({"names": {"Planted": []}}) + "\n", encoding="utf-8")
+        rc = run_observe(listed, 1, xml_text=home, clock=_Clock())
+        line = _lines(listed / "author-steps.jsonl")[-1]
+        words = {item.get("word") for item in line.get("words") or []}
+        go = next(item for item in line["words"] if item.get("word") == "Go")
+        _expect(rc == 0 and words == {"Go", "My Site"} and "Planted" not in words
+                and go["candidates"] and "tappable" in go["candidates"][0] and "kind" in go["candidates"][0]
+                and "latches" in line and line.get("row_set_sha256"),
+                f"an observe must list the uncovered words and the latches, rc={rc} line_words={line.get('words')!r}")
+        try:
+            main(["observe", "--run-dir", str(listed), "--step-index", "1", "--words", "[]"])
+            raised = False
+        except SystemExit:
+            raised = True
+        _expect(raised, "observe must take no new argument")
+
+        clock = _Clock()
+        clock.wall = datetime(2026, 12, 3, 12, 30, 2, tzinfo=timezone.utc)
+        waited = root / "waited"
+        pin(waited)
+        run_observe(waited, 1, xml_text=home, clock=_Clock())
+        _append_jsonl(waited / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": "c1",
+            "authored_rung": "id", "gesture": "tap", "expect": "leave", "settle_outcome": "departed",
+            "started_at": "2026-12-03T12:00:00+00:00", "deadline_s": 15,
+        })
+        _append_jsonl(waited / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "helper": "dismiss", "step_index": 1, "candidate_id": "c1",
+            "gesture": "tap", "started_at": "2026-12-03T12:30:00+00:00",
+        })
+        _append_jsonl(waited / "author-steps.jsonl", {
+            "phase": "resume", "resumed_at": "2026-12-03T12:30:00+00:00",
+        })
+        queue = [home, arrived, arrived]
+        before = len(_lines(waited / "author-steps.jsonl"))
+        rc = run_observe(waited, 1, loader=lambda: queue.pop(0), clock=clock)
+        rows = _lines(waited / "author-steps.jsonl")
+        judged = rows[-1]
+        _expect(rc == 0 and len(rows) == before + 1 and judged.get("judge_wait_s", 99) < 15
+                and any(item.get("source") == "shown" for item in judged.get("lock") or [])
+                and not any(row.get("phase") == "resume" and row is not rows[3] for row in rows[-1:]),
+                f"a steady new screen locks on the one observe line, rc={rc} judged={judged!r}")
+
+        expired = root / "expired"
+        pin(expired)
+        run_observe(expired, 1, xml_text=twins, clock=_Clock())
+        own = _lines(expired / "author-steps.jsonl")[-1]
+        tapped = next(row["candidate_id"] for row in own["candidates"] if row.get("node_id") == "goA")
+        late_clock = _Clock()
+        late_clock.wall = datetime(2026, 12, 3, 12, 0, 1, tzinfo=timezone.utc)
+        _append_jsonl(expired / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": tapped,
+            "authored_rung": "id", "gesture": "tap", "expect": "leave", "settle_outcome": "present",
+            "started_at": "2026-12-03T12:00:00+00:00", "deadline_s": 15, "trial_for": [1, "Go"],
+        })
+
+        def same_and_late():
+            late_clock.wall += timedelta(seconds=20)
+            return twins
+
+        rc = run_observe(expired, 1, loader=same_and_late, clock=late_clock)
+        missed = _lines(expired / "author-steps.jsonl")[-1]
+        _expect(missed.get("judge_deadline_hit") is True and missed.get("trial_result") == "failed"
+                and missed.get("act_line") == 2 and len(_lines(expired / "author-steps.jsonl")) == 3,
+                f"an unchanged screen at the deadline fails on one line, rc={rc} missed={missed!r}")
+
+        pending = root / "pending"
+        pin(pending)
+        run_observe(pending, 1, xml_text=home, clock=_Clock())
+        _append_jsonl(pending / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1,
+            "candidate_id": _lines(pending / "author-steps.jsonl")[-1]["candidates"][0]["candidate_id"],
+            "gesture": "tap", "expect": "leave", "settle_outcome": "departed",
+            "started_at": "2026-12-03T12:00:00+00:00",
+        })
+        bare = screen(button("other", "Other", 16))
+        rc = run_observe(pending, 1, xml_text=bare, clock=_Clock())
+        held = _lines(pending / "author-steps.jsonl")[-1]
+        _expect(any(item == ["E", "My Site"] for item in (held.get("latches") or {}).get("arrival_pending") or []),
+                f"a missing arrival word pends under E, rc={rc} latches={held.get('latches')!r}")
+
+        probed = root / "probed"
+        pin(probed)
+        one_site = screen(button("siteA", "My Site", 16))
+        run_observe(probed, 1, xml_text=home, clock=_Clock())
+        _append_jsonl(probed / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "helper": "probe", "probe": True, "step_index": 1,
+            "probe_for": ["E", "My Site"], "candidate_id": "c1", "gesture": "tap",
+            "settle_outcome": "present", "started_at": "2026-12-03T12:00:00+00:00", "confidence": 0.9,
+        })
+        rc = run_observe(probed, 1, xml_text=one_site, clock=_Clock())
+        found = _lines(probed / "author-steps.jsonl")[-1]
+        act = _lines(probed / "author-steps.jsonl")[1]
+        _expect(found.get("probe_result") == "found" and found.get("act_line") == 2 and "probe_result" not in act,
+                f"a probe is judged on its observe, rc={rc} found={found!r}")
+
+        class _Boot:
+            def __init__(self, xml: str) -> None:
+                self.xml = xml
+                self.boots = 0
+                self.gestures: list = []
+
+            def answers(self, _sid: str) -> bool:
+                return False
+
+            def boot(self, _caps, _script) -> str:
+                self.boots += 1
+                return "live"
+
+            def quit(self, _sid: str) -> None:
+                return None
+
+            def fetch_source(self, _sid: str) -> str:
+                return self.xml
+
+            def perform(self, *args, **kwargs) -> None:
+                self.gestures.append(args)
+
+        rebuilt = root / "rebuilt"
+        pin(rebuilt)
+        run_observe(rebuilt, 1, xml_text=home, clock=_Clock())
+        _append_jsonl(rebuilt / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": "c9",
+            "gesture": "tap", "expect": "leave", "started_at": "2026-12-03T12:00:00+00:00",
+        })
+        _append_jsonl(rebuilt / "author-steps.jsonl", {
+            "phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "failed",
+            "started_at": "2026-12-03T12:00:01+00:00",
+            "off_path_set": {"start_line": 1, "return_taken": False, "word": [1, "Go"]},
+            "page_source_path": "sources/observe-0001.xml",
+        })
+        (rebuilt / "intake.json").write_text(json.dumps({
+            "provision": {"status": "ready"},
+            "target": {"platform": "ios", "device_name": "iPhone", "platform_version": "17.0",
+                       "app_path": "/tmp/Fixture.app", "appium_url": "http://127.0.0.1:4723"},
+        }) + "\n", encoding="utf-8")
+        device = _Boot(home)
+        rebuild_clock = _Clock()
+        rebuild_clock.wall = datetime(2026, 12, 3, 12, 0, 2, tzinfo=timezone.utc)
+        rc = run_observe(rebuilt, 1, loader=lambda: bare, transport=device, clock=rebuild_clock)
+        back = _lines(rebuilt / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and back.get("return_check") == "passed" and back.get("rebuild") == "rebuilt"
+                and device.gestures == [] and not any(row.get("phase") == "resume" for row in _lines(rebuilt / "author-steps.jsonl")),
+                f"a return check with no return tap rebuilds on the observe, rc={rc} back={back!r} boots={device.boots}")
+
+        blocked = root / "blocked"
+        pin(blocked)
+        run_observe(blocked, 1, xml_text=home, clock=_Clock())
+        first = _lines(blocked / "author-steps.jsonl")[-1]
+        button_id = next(row["candidate_id"] for row in first["candidates"] if row.get("node_id") == "goButton")
+        _append_jsonl(blocked / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": button_id,
+            "authored_rung": "id", "gesture": "type", "text": "hello-literal",
+            "started_at": "2026-12-03T12:00:00+00:00",
+        })
+        _append_jsonl(blocked / "author-steps.jsonl", {
+            "phase": "observe", "step_index": 1, "act_line": 2,
+            "started_at": "2026-12-03T12:00:01+00:00",
+            "off_path_set": {"start_line": 1, "return_taken": False, "word": [1, "Go"]},
+            "page_source_path": "sources/observe-0001.xml",
+        })
+        (blocked / "author-plan.json").write_text(json.dumps({"steps": [{"step_index": 1}]}) + "\n", encoding="utf-8")
+        stuck = _Boot(home)
+        block_clock = _Clock()
+        block_clock.wall = datetime(2026, 12, 3, 12, 0, 2, tzinfo=timezone.utc)
+        rc = run_observe(blocked, 1, loader=lambda: bare, transport=stuck, clock=block_clock)
+        stopped = _lines(blocked / "author-steps.jsonl")[-1]
+        rc_act = run_act(blocked, 1, candidate_id=button_id, authored_rung="id", gesture="tap",
+                         clock=_Clock(), prose_ref=1, transport=stuck)
+        refusal = _lines(blocked / "author-steps.jsonl")[-1]
+        _expect(stopped.get("rebuild") == "not_started" and stopped.get("rebuild_detail") == "rebuild_text_unknown"
+                and (stopped.get("latches") or {}).get("ask_due") == "device" and stuck.boots == 0 and stuck.gestures == []
+                and refusal.get("phase") == "refusal" and refusal.get("cause") == "device_off_path",
+                f"a rebuild that cannot start asks for the device, rc={rc} act={rc_act} stopped={stopped!r} refusal={refusal!r}")
+
+
+def _selftest_step_acts_only() -> None:
+    """AC-AS8.8: a failed trial, a probe and a return tap are not steps."""
+    import hashlib
+
+    table = candidate_table(STUDIO_FIXTURE_XML)
+    create = next(row for row in table["candidates"] if row["node_id"] == "floatingCreateButton")
+    observe = {
+        "phase": "observe", "step_index": 1, "started_at": "2026-12-03T12:00:00+00:00",
+        "duration_s": 1.0, "candidates": table["candidates"],
+    }
+    failed = {
+        "phase": "act", "committed": True, "step_index": 1, "candidate_id": "c-fail",
+        "authored_rung": "id", "started_at": "2026-12-03T12:00:01+00:00", "duration_s": 0.1,
+    }
+    failed_observe = {
+        "phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+        "started_at": "2026-12-03T12:00:02+00:00", "duration_s": 0.1,
+    }
+    probe = {
+        "phase": "act", "committed": True, "probe": True, "helper": "probe", "step_index": 1,
+        "candidate_id": "c-probe", "started_at": "2026-12-03T12:00:03+00:00", "duration_s": 0.1,
+    }
+    returned = {
+        "phase": "act", "committed": True, "helper": "return", "step_index": 1,
+        "candidate_id": "c-return", "started_at": "2026-12-03T12:00:04+00:00", "duration_s": 0.1,
+    }
+    act = {
+        "phase": "act", "committed": True, "step_index": 1, "candidate_id": create["candidate_id"],
+        "authored_rung": "id", "started_at": "2026-12-03T12:00:05+00:00", "duration_s": 0.1,
+    }
+    second = dict(act, step_index=2, started_at="2026-12-03T12:00:06+00:00")
+    script = "import replay_runtime as rt\nSETUP_STEPS = []\nSTEPS = [{'prose_ref': [1], 'step_index': 1}]\n\ndef replay():\n    return rt.outcome_of([], {})\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "detour"
+        run.mkdir()
+        rows = [observe, failed, failed_observe, probe, returned, act]
+        _write_lines(run / "author-steps.jsonl", rows)
+        ir = {"setup_steps": [], "steps": [{"step_index": 1, "prose_ref": [1]}]}
+        ir_bytes = (json.dumps(ir, sort_keys=True) + "\n").encode("utf-8")
+        script_bytes = script.encode("utf-8")
+        (run / "author-ir.json").write_bytes(ir_bytes)
+        (run / "flow.py").write_bytes(script_bytes)
+        (run / "author-meta.json").write_text(json.dumps({
+            "ir_sha256": hashlib.sha256(ir_bytes).hexdigest(),
+            "script_path": "flow.py",
+            "script_sha256": hashlib.sha256(script_bytes).hexdigest(),
+            "script_stamped_by": "author_stamp",
+        }) + "\n", encoding="utf-8")
+        (run / "prose.md").write_text("1. Tap Create.\n", encoding="utf-8")
+        intake = {"run_id": run.name, "test_source": {"kind": "prose", "path": str(run / "prose.md")}}
+        (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+        accepted = _accepted_ir(run, rows, json.loads((run / "author-meta.json").read_text(encoding="utf-8")))
+        clock = _Clock()
+        clock.wall = datetime(2026, 12, 3, 12, 5, tzinfo=timezone.utc)
+        ledger = Path(tmp) / "ledger" / "authored.jsonl"
+        rc = finalize(run, ledger=ledger, clock=clock)
+        state = pause(run, open_kind="review", clock=clock, transport=_Bootless())
+        span_fail = dict(failed_observe, act_line=3)
+        spanned = _step_spans([observe, act, failed, span_fail, probe, returned, second])
+        filed = [row.get("helper") or row.get("candidate_id") for row in spanned[0]["probes"]]
+        _expect(accepted is not None and rc == 0 and state["committed_steps"] == 1 and filed == ["probe"],
+                f"detours are not steps, accepted={accepted is not None} rc={rc} pause={state!r} filed={filed!r}")
+
+
+class _Bootless:
+    def quit(self, _sid) -> None:
+        return None
+
+
+def _selftest_route_cover() -> None:
+    """AC-AS8.2, AC-AS8.5, AC-AS8.8, AC-AS8.10, AC-AS8.11: what covers a target, and what a detour does not fail."""
+
+    def screen(*nodes: str) -> str:
+        body = "".join(nodes)
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" visible="true" '
+            'x="0" y="0" width="390" height="844">' + body + "</XCUIElementTypeApplication>\n"
+        )
+
+    def button(name: str, label: str, x: int) -> str:
+        return (
+            f'<XCUIElementTypeButton type="XCUIElementTypeButton" name="{name}" label="{label}" '
+            f'visible="true" x="{x}" y="80" width="90" height="40"/>'
+        )
+
+    def conditions(run: Path) -> list[tuple]:
+        route = _route_of(run, None)
+        return [(item.get("step_index"), item.get("condition")) for item in route["uncertain"]]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        other = screen(button("other", "Other", 10))
+        one_go = screen(button("go", "Go", 10))
+        home = screen(button("home", "Home", 10))
+        save = screen(button("go", "Go", 10), button("save", "Save", 120))
+
+        locked = root / "locked"
+        locked.mkdir()
+        own = _observed(locked, 1, other, "observe-0001.xml")
+        own["lock"] = [{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": "c1"}]
+        _sealable(locked, [own, _committed(prose_ref=1, candidate_id="c1")],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}],
+                  prose='1. Tap "Go".\n')
+        _expect((1, "C2") not in conditions(locked), f"a lock covers C2, got {conditions(locked)!r}")
+
+        banned = root / "banned"
+        banned.mkdir()
+        _sealable(banned, [_observed(banned, 1, other, "observe-0001.xml"), _committed(prose_ref=1)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Save", "on": "own"}]}],
+                  prose='1. Do not tap "Save".\n')
+        _expect((1, "C2") not in conditions(banned), f"a don't-tap word covers C2, got {conditions(banned)!r}")
+
+        typed = root / "typed"
+        typed.mkdir()
+        _sealable(typed, [_observed(typed, 1, other, "observe-0001.xml"),
+                          _committed(prose_ref=1, gesture="type", typed_word=0)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Hello", "on": "own"}]}],
+                  prose='1. Type "Hello".\n')
+        _expect((1, "C2") not in conditions(typed), f"a typed word covers C2, got {conditions(typed)!r}")
+
+        split = root / "split"
+        split.mkdir()
+        first = _observed(split, 1, other, "observe-0001.xml")
+        first["lock"] = [{"prose_ref": 1, "word": "Go", "source": "trial"}]
+        _sealable(split, [first, _committed(prose_ref=1),
+                          _observed(split, 2, other, "observe-0002.xml"), _committed(2, prose_ref=1)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]},
+                   {"step_index": 2, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}],
+                  prose='1. Tap "Go".\n')
+        _expect((1, "C2") not in conditions(split) and (2, "C2") not in conditions(split),
+                f"one lock covers a prose step split over two plan steps, got {conditions(split)!r}")
+
+        pooled = root / "pooled"
+        pooled.mkdir()
+        _sealable(pooled, [_observed(pooled, 1, one_go, "observe-0001.xml"), _committed(prose_ref=1, candidate_id="c1"),
+                           _observed(pooled, 2, other, "observe-0002.xml"), _committed(2, prose_ref=1)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]},
+                   {"step_index": 2, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}],
+                  prose='1. Tap "Go".\n')
+        _expect((1, "C2") not in conditions(pooled) and (2, "C2") not in conditions(pooled),
+                f"one visible row on one plan step covers both, got {conditions(pooled)!r}")
+
+        clash = root / "clash"
+        clash.mkdir()
+        _sealable(clash, [_observed(clash, 1, screen(button("x", "X", 10)), "observe-0001.xml"), _committed(prose_ref=1),
+                          _observed(clash, 2, other, "observe-0002.xml"), _committed(2, prose_ref=1)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "X", "on": "own"}]},
+                   {"step_index": 2, "prose_ref": [1], "prose_targets": [{"phrase": "X", "on": "own"}]}],
+                  prose='1. Do not tap "X". "X" goes back.\n')
+        _expect((1, "C2") in conditions(clash) and (2, "C2") in conditions(clash),
+                f"a conflicting word is not covered by one row, got {conditions(clash)!r}")
+
+        later = root / "later-only"
+        later.mkdir()
+        _sealable(later, [_observed(later, 1, other, "observe-0001.xml"),
+                          _committed(prose_ref=2, settle_outcome="departed"),
+                          _observed(later, 2, home, "observe-0002.xml")],
+                  [{"step_index": 1, "prose_ref": [2, "E"],
+                    "prose_targets": [{"phrase": "Go", "on": "own"}, {"phrase": "My Site", "on": "after"}],
+                    "arrival_query": "home"}],
+                  prose='1. Wait.\n2. Tap "Go".\n\nExpected\nMy Site screen\n')
+        # A trial lock under 2 does not cover E.
+        rows = _read_jsonl(later / "author-steps.jsonl")
+        rows[2]["lock"] = [{"prose_ref": 2, "word": "My Site", "source": "trial"}]
+        _write_lines(later / "author-steps.jsonl", rows)
+        _expect((1, "C2") in conditions(later), f"a lock under 2 does not cover E, got {conditions(later)!r}")
+
+        arrival = root / "arrival-own"
+        arrival.mkdir()
+        _sealable(arrival, [_observed(arrival, 1, other, "observe-0001.xml"),
+                            _committed(settle_outcome="departed"),
+                            _observed(arrival, 2, home, "observe-0002.xml")],
+                  [{"step_index": 1, "prose_ref": [1], "arrival_query": "home",
+                    "prose_targets": [{"phrase": "Home", "on": "own"}]}],
+                  prose="1. Open the Home screen.\n")
+        _expect((1, "C2") not in conditions(arrival),
+                f"an arrival word is read on the arrival observe, got {conditions(arrival)!r}")
+
+        tapped = root / "tapped-save"
+        tapped.mkdir()
+        _sealable(tapped, [_observed(tapped, 1, save, "observe-0001.xml"), _committed(prose_ref=1)],
+                  [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}],
+                  prose='1. Tap "Go". Do not tap "Save".\n')
+        save_id = next(row["candidate_id"] for row in page_rows(save) if row.get("label") == "Save" or row.get("name") == "save")
+        rows = _read_jsonl(tapped / "author-steps.jsonl")
+        rows[1]["candidate_id"] = save_id
+        _write_lines(tapped / "author-steps.jsonl", rows)
+        _expect((1, "dont_tap") in conditions(tapped), f"an avoided row is dont_tap, got {conditions(tapped)!r}")
+        rows.extend(_asked("ask-0009", 1, "A", prose_step=1, phrase="Save"))
+        rows[0]["lock"] = [{"prose_ref": 1, "word": "Save", "source": "person"}]
+        _write_lines(tapped / "author-steps.jsonl", rows)
+        _expect((1, "dont_tap") in conditions(tapped),
+                f"an answer and a person lock do not clear dont_tap, got {conditions(tapped)!r}")
+
+        probed = root / "probed"
+        probed.mkdir()
+        _sealable(probed, [_observed(probed, 1, other, "observe-0001.xml"), _committed(),
+                           _observed(probed, 2, other, "observe-0002.xml"),
+                           _committed(2, probe=True, helper="probe"),
+                           _observed(probed, 3, other, "observe-0003.xml")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect((1, "C3") not in conditions(probed), f"a probe in the span is not C3, got {conditions(probed)!r}")
+
+        alerted = root / "alerted"
+        alerted.mkdir()
+        tip = _alert_xml("Tip", ("OK",))
+        ok = next(row["candidate_id"] for row in page_rows(tip) if row.get("name") == "OK")
+        failed = _committed(candidate_id="c0")
+        judge = _observed(alerted, 1, tip, "observe-0002.xml")
+        judge["trial_result"] = "failed"
+        judge["act_line"] = 2
+        judge["off_path_set"] = {"start_line": 1, "return_taken": False, "word": [1, "Go"]}
+        _sealable(alerted, [_observed(alerted, 1, other, "observe-0001.xml"), failed, judge,
+                            _committed(1, candidate_id=ok, helper="dismiss"),
+                            _observed(alerted, 1, other, "observe-0003.xml"),
+                            _committed(1, candidate_id="c1")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect((1, "C3") not in conditions(alerted),
+                f"a dismiss inside the detour names the alert, got {conditions(alerted)!r}")
+
+        asked = root / "decision"
+        asked.mkdir()
+        _sealable(asked, [_observed(asked, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                          _observed(asked, 2, _alert_xml("Rate this app", ("Rate", "Later")), "observe-0002.xml"),
+                          {"phase": "ask", "ask_id": "ask-0004", "step_index": 1, "form": "decision",
+                           "decisions": [{"phrase": "Rate", "prose_ref": 1, "rows": ["c1"]}],
+                           "started_at": "2026-12-03T12:00:02+00:00"},
+                          {"phase": "ask_answer", "ask_id": "ask-0004",
+                           "answers": [{"answer": "pick", "row": "c1"}],
+                           "answered_at": "2026-12-03T12:00:03+00:00"}],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect((1, "C3") in conditions(asked),
+                f"a decision answer does not resolve C3, got {conditions(asked)!r}")
+        _expect(getattr(sys.modules[__name__], "_reusable_bindings", None) is None,
+                "a sealed sibling run is not read")
+
+
+def _selftest_finalize_order() -> None:
+    """AC-AS12.1, AC-AS1.8, AC-AS6.5, AC-AS8.9: prose_changed, then the walk, then one uncertain_step line."""
+    prose = '1. Tap "Go".\n2. Tap "Save".\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        changed = root / "changed"
+        changed.mkdir()
+        _sealable(changed, [_observed(changed, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                  [{"step_index": 1, "prose_ref": [1]}], prose=prose)
+        original = (changed / "prose.md").read_bytes()
+        (changed / "author-start.json").write_text(json.dumps({
+            "prose_path": str(changed / "prose.md"),
+            "prose_sha256": hashlib.sha256(original).hexdigest(),
+            "word_table": [],
+        }) + "\n", encoding="utf-8")
+        rows = _read_jsonl(changed / "author-steps.jsonl")
+        rows[0]["latches"] = {"ask_due": [[1, "Go", "all_failed"]]}
+        _write_lines(changed / "author-steps.jsonl", rows)
+        (changed / "prose.md").write_bytes(original + b"\n")
+        forms = _FakeForms()
+        rc, out = _finalize_out(changed, ledger=root / "ledger.jsonl", start=forms)
+        meta = json.loads((changed / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 2 and out.get("reason") == "prose_changed" and meta.get("failure_reason") == "prose_changed"
+                and meta.get("status") == "attempted_and_failed" and forms.started == [],
+                f"a changed prose file ends the run before any other refusal, rc={rc} out={out!r} meta={meta!r}")
+
+        stale = root / "stale"
+        stale.mkdir()
+        _sealable(stale, [_observed(stale, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                  [{"step_index": 1, "prose_ref": [1]}], prose=prose)
+        pinned = (stale / "prose.md").read_bytes()
+        (stale / "author-start.json").write_text(json.dumps({
+            "prose_path": str(stale / "prose.md"),
+            "prose_sha256": hashlib.sha256(pinned).hexdigest(),
+            "word_table": word_table(pinned.decode("utf-8")),
+        }) + "\n", encoding="utf-8")
+        rc, out = _finalize_out(stale, ledger=root / "ledger.jsonl")
+        _expect(rc == 2 and out.get("reason") == "stale_observe",
+                f"finalize with no observe after the act refuses stale_observe, rc={rc} out={out!r}")
+
+        open_words = root / "open"
+        open_words.mkdir()
+        _sealable(open_words, [_observed(open_words, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                               _observed(open_words, 2, STUDIO_FIXTURE_XML, "observe-0002.xml")],
+                  [{"step_index": 1, "prose_ref": [1]}], prose=prose)
+        pinned = (open_words / "prose.md").read_bytes()
+        (open_words / "author-start.json").write_text(json.dumps({
+            "prose_path": str(open_words / "prose.md"),
+            "prose_sha256": hashlib.sha256(pinned).hexdigest(),
+            "word_table": word_table(pinned.decode("utf-8")),
+        }) + "\n", encoding="utf-8")
+        forms = _FakeForms()
+        rc, out = _finalize_out(open_words, ledger=root / "ledger.jsonl", start=forms)
+        refusal = [row for row in _read_jsonl(open_words / "author-steps.jsonl") if row.get("phase") == "refusal"]
+        named = {(item.get("prose_ref"), item.get("word")) for item in (refusal[-1].get("failing") if refusal else [])}
+        _expect(rc == 2 and out.get("reason") == "uncertain_step" and len(refusal) == 1
+                and refusal[0].get("next") == "ask" and named == {(1, "Go"), (2, "Save")}
+                and all(item.get("observe_path") for item in refusal[0]["failing"])
+                and "ask_due_set" not in refusal[0] and forms.started == [],
+                f"two open words are one refusal and no form, rc={rc} out={out!r} refusal={refusal!r}")
+
+        for source in ("probe", "shown"):
+            anchored = root / f"anchor-{source}"
+            anchored.mkdir()
+            observed = _observed(anchored, 1, _AA60_SIGN_IN, "observe-0001.xml")
+            identity = "site-title-button" if source == "probe" else ["site-title-button", "c2"]
+            observed["lock"] = [{"prose_ref": "E", "word": "My Site", "source": source, "row_identity": identity}]
+            _sealable(anchored, [observed, _committed(settle_outcome="departed"),
+                                 _observed(anchored, 2, _AA60_SITE, "observe-0002.xml")],
+                      [{"step_index": 1, "arrival_query": "site-title-button", "prose_ref": [1],
+                        "binding": {"source": "ask", "rows": ["site-title-button"]}}],
+                      prose="1. Sign in.\n")
+            rc, out = _finalize_out(anchored, ledger=root / "ledger.jsonl")
+            meta = json.loads((anchored / "author-meta.json").read_text(encoding="utf-8"))
+            _expect(meta.get("terminal_anchor_unproven") is True and meta.get("confidence_min") == 0.6,
+                    f"a {source} lock leaves the anchor unproven, rc={rc} out={out!r} meta={meta!r}")
+
+
+def _item_triggers(run: Path) -> list[str]:
+    rows = _read_jsonl(run / "author-steps.jsonl")
+    ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+    route = {"prose_unnumbered": False, "deviations": {"asked": []}, "steps": []}
+    return [item["trigger"] for item in _review_items(run, rows, ir, route, [])]
+
+
+def _selftest_review_counts() -> None:
+    """AC-AS8.3: one item per lock, per unanswered-by-a-lock ask, and per failed word."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def triggers(run: Path) -> list[str]:
+            return _item_triggers(run)
+
+        locked = root / "two-locks"
+        locked.mkdir()
+        own = _observed(locked, 1, STUDIO_FIXTURE_XML, "observe-0001.xml")
+        own["lock"] = [
+            {"prose_ref": 1, "word": "Go", "source": "trial"},
+            {"prose_ref": 1, "word": "Save", "source": "probe"},
+        ]
+        _sealable(locked, [own, _committed()], [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(locked).count("R3") == 2, f"one R3 per lock, got {triggers(locked)!r}")
+
+        person = root / "person"
+        person.mkdir()
+        _sealable(person, [_observed(person, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                           *_asked("ask-0001", 1, "A", prose_step=1, phrase="Go")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(person).count("R3") == 1, f"a person's lock is one R3, got {triggers(person)!r}")
+
+        shown = root / "shown"
+        shown.mkdir()
+        screen = _observed(shown, 1, STUDIO_FIXTURE_XML, "observe-0001.xml")
+        screen["lock"] = [{"prose_ref": "E", "word": "My Site", "source": "shown", "row_identity": ["a", "b"]}]
+        _sealable(shown, [screen, _committed()], [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(shown).count("R3") == 1, f"a shown lock is one R3, got {triggers(shown)!r}")
+
+        for label, answer in (
+            ("note", {"phase": "ask_answer", "ask_id": "ask-0008", "answers": [{"answer": "note"}]}),
+            ("go_on", {"phase": "ask_answer", "ask_id": "ask-0008", "answers": [{"answer": "go_on"}]}),
+        ):
+            run = root / label
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            {"phase": "ask", "ask_id": "ask-0008", "step_index": 1, "phrase": "Go",
+                             "prose_step": 1, "rows": ["c1"]},
+                            answer],
+                      [{"step_index": 1, "prose_ref": [1]}])
+            rc, out = _finalize_out(run, ledger=root / "ledger.jsonl", start=_FakeForms())
+            _expect(triggers(run).count("R3") == 1 and rc == PAUSED_EXIT and _status_of(run) == "awaiting_review",
+                    f"a {label} answer is one R3 and awaits review, rc={rc} out={out!r} items={triggers(run)!r}")
+
+        withdrawn = root / "withdrawn"
+        withdrawn.mkdir()
+        first = _observed(withdrawn, 1, STUDIO_FIXTURE_XML, "observe-0001.xml")
+        first["lock"] = [{"prose_ref": 1, "word": "Go", "source": "person"}]
+        later = _observed(withdrawn, 2, STUDIO_FIXTURE_XML, "observe-0002.xml")
+        later["lock_withdrawn"] = [{"prose_ref": 1, "word": "Go"}]
+        _sealable(withdrawn, [first, _committed(), later, *_asked("ask-0001", 1, "A", prose_step=1, phrase="Go")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(withdrawn).count("R3") == 1, f"a withdrawn person lock is one R3, got {triggers(withdrawn)!r}")
+
+        probed = root / "probe-r2"
+        probed.mkdir()
+        _sealable(probed, [_observed(probed, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(prose_ref=1),
+                           _committed(1, probe=True, helper="probe", candidate_id="c-probe"),
+                           _committed(1, helper="return", candidate_id="c-return"),
+                           _committed(1, candidate_id="c-fail"),
+                           {"phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 5,
+                            "started_at": "2026-12-03T12:00:04+00:00", "duration_s": 0.1}],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        items = _review_items(probed, _read_jsonl(probed / "author-steps.jsonl"),
+                              json.loads((probed / "author-ir.json").read_text(encoding="utf-8")),
+                              {"prose_unnumbered": False, "deviations": {"asked": []}, "steps": []}, [])
+        probe_items = [item for item in items if item["trigger"] == "R2" and "probe" in item["summary"]]
+        _expect(len(probe_items) == 1 and "c-return" in probe_items[0]["summary"]
+                and not any("c-fail" in item["summary"] for item in items),
+                f"one R2 for a probe and its return, none for the failed trial, got {items!r}")
+
+        missed = root / "missed"
+        missed.mkdir()
+        _sealable(missed, [_observed(missed, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                           _committed(prose_ref=1, candidate_id="c-fail"),
+                           {"phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+                            "prose_ref": 1, "word": "Go", "started_at": "2026-12-03T12:00:02+00:00", "duration_s": 0.1},
+                           _committed(candidate_id="c-ok")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        rc, out = _finalize_out(missed, ledger=root / "ledger.jsonl", start=_FakeForms())
+        _expect(triggers(missed).count("R2") == 1 and rc == PAUSED_EXIT,
+                f"a word whose trials failed is one R2 and awaits review, rc={rc} items={triggers(missed)!r}")
+
+        two = root / "two-words"
+        two.mkdir()
+        _sealable(two, [_observed(two, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                        _committed(prose_ref=1, candidate_id="c1"),
+                        {"phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+                         "prose_ref": 1, "word": "Go", "started_at": "2026-12-03T12:00:02+00:00", "duration_s": 0.1},
+                        _committed(prose_ref=2, candidate_id="c2"),
+                        {"phase": "observe", "step_index": 2, "trial_result": "failed", "act_line": 4,
+                         "prose_ref": 2, "word": "Save", "started_at": "2026-12-03T12:00:04+00:00", "duration_s": 0.1},
+                        _committed(candidate_id="c-ok")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(two).count("R2") == 2, f"two failed words raise two R2s, got {triggers(two)!r}")
+
+        outside = root / "dismiss-out"
+        outside.mkdir()
+        screen = _alert_xml("Tip", ("OK",))
+        ok = next(row["candidate_id"] for row in page_rows(screen) if row.get("name") == "OK")
+        _sealable(outside, [_observed(outside, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            _observed(outside, 2, screen, "observe-0002.xml"),
+                            _committed(2, candidate_id=ok, helper="dismiss"),
+                            _observed(outside, 3, STUDIO_FIXTURE_XML, "observe-0003.xml")],
+                  [{"step_index": 1, "prose_ref": [1]},
+                   {"step_index": 2, "prose_ref": [], "helper_kind": "dismiss"}])
+        _expect(triggers(outside).count("R2") == 1, f"a dismiss outside a detour is one R2, got {triggers(outside)!r}")
+
+        inside = root / "dismiss-in"
+        inside.mkdir()
+        _sealable(inside, [_observed(inside, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                           _committed(candidate_id="c-fail"),
+                           {"phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+                            "started_at": "2026-12-03T12:00:02+00:00", "duration_s": 0.1,
+                            "page_source_path": "sources/observe-0001.xml"},
+                           _committed(helper="dismiss", candidate_id=ok),
+                           _committed(candidate_id="c-ok")],
+                  [{"step_index": 1, "prose_ref": [1]}])
+        _expect(triggers(inside).count("R2") == 0, f"a dismiss inside a detour is not an R2, got {triggers(inside)!r}")
+
+        alert_act = root / "unplanned"
+        alert_act.mkdir()
+        _sealable(alert_act, [_observed(alert_act, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                              _observed(alert_act, 2, screen, "observe-0002.xml"),
+                              _committed(2, candidate_id=ok, helper="unplanned_screen"),
+                              *_asked("ask-0003", 2, "A", prose_step=1, phrase=None, rows=(ok,))],
+                  [{"step_index": 1, "prose_ref": [1]},
+                   {"step_index": 2, "prose_ref": [], "helper_kind": "unplanned_screen"}])
+        _expect(triggers(alert_act).count("R2") == 1,
+                f"an unplanned_screen answer raises one R2, got {triggers(alert_act)!r}")
+
+
+def _selftest_aa60_like() -> None:
+    """AC-AS1.3, AC-AS10.1, AC-AS11.2: a scripted sign-in. No model, no device, no ask before finalize."""
+    from author_stamp import _AA60_LIKE, stamp as stamp_run
+
+    extra = (
+        '<XCUIElementTypeKeyboard type="XCUIElementTypeKeyboard" x="0" y="560" width="393" height="200" visible="true">'
+        '<XCUIElementTypeKey type="XCUIElementTypeKey" name="continueKey" label="Continue"'
+        ' x="300" y="700" width="80" height="40" visible="true"/>'
+        "</XCUIElementTypeKeyboard>"
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="logInNav" label="Log In"'
+        ' x="16" y="40" width="80" height="30" visible="true"/>'
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="logInBack" label="Log In"'
+        ' x="16" y="80" width="40" height="30" visible="true"/>'
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="logInTitle" label="Log In"'
+        ' x="120" y="40" width="160" height="30" visible="true"/>'
+    )
+    sign_in = AA60_SIGN_IN_XML.replace("</XCUIElementTypeApplication>", extra + "</XCUIElementTypeApplication>")
+    screens = {"sign-in": sign_in, "site": AA60_SITE_XML, "posts": _POSTS_XML}
+    moves = {
+        ("sign-in", "continueButton"): "site",
+        ("site", "site-title-button"): "posts",
+        ("posts", "posts-back-button"): "site",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "aa60-like"
+        run.mkdir()
+        prose = run / "prose.md"
+        prose.write_text(_AA60_LIKE, encoding="utf-8")
+        intake = {
+            "run_id": "aa60-like",
+            "test_source": {"kind": "prose", "path": str(prose)},
+            "target": {
+                "platform": "ios", "device_name": "iPhone 16", "platform_version": "18.0",
+                "udid": "SIM-UDID-1", "app_path": "/tmp/fixture/WordPress.app",
+                "appium_url": "http://127.0.0.1:4723", "build": {"tree_sha256": "a" * 64},
+            },
+            "provision": {"status": "ready", "session_id": "provision-dead"},
+            "credentials": {"env_path": str(run / "missing.env"), "keys_present": []},
+        }
+        (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+        device = _FakeDevice(screens, "sign-in", moves)
+        sid = device.boot({}, "")
+        clock = _Clock()
+
+        def see(step: int) -> int:
+            return run_observe(run, step, xml_text=device.fetch_source(sid), clock=clock)
+
+        def tap(step: int, candidate: str, **kwargs) -> int:
+            return run_act(
+                run, step, candidate_id=candidate, authored_rung="id", gesture="tap",
+                transport=device, fetch=lambda: device.fetch_source(sid), clock=clock, **kwargs,
+            )
+
+        rc = see(0)
+        first = _lines(run / "author-steps.jsonl")[-1]
+        by_node = {row.get("node_id"): row.get("candidate_id") for row in first.get("candidates") or []}
+        _expect(rc == 0 and by_node.get("usernameField") and by_node.get("continueButton"),
+                f"the sign-in observe must name the field and Continue, rc={rc} nodes={sorted(by_node)}")
+        name_id = by_node["usernameField"]
+        rc = tap(0, name_id, prose_ref=3, confidence=0.9, reason="the name field")
+        rc = see(0)
+        judged = _lines(run / "author-steps.jsonl")[-1]
+        named = [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "act" and row.get("prose_ref") == 3]
+        _expect(rc == 0 and len(named) == 1 and not judged.get("lock"),
+                f"step 3's tap names 3 and writes no lock, rc={rc} judged={judged!r}")
+        logins = [row.get("candidate_id") for row in first["candidates"] if row.get("text") == "Log In"]
+        refused = []
+        for candidate in logins:
+            tap(1, candidate, prose_ref=6, confidence=0.9, reason="not this row")
+            refused.append(_lines(run / "author-steps.jsonl")[-1])
+        _expect(len(logins) == 3 and all(row.get("phase") == "refusal" and row.get("cause") == "dont_tap" for row in refused),
+                f"each Log In row is refused dont_tap, rows={logins!r} refused={refused!r}")
+        rc = tap(1, by_node["continueButton"], prose_ref=6, expect="leave", confidence=0.9, reason="the Continue button")
+        rc = see(1)
+        arrived = _lines(run / "author-steps.jsonl")[-1]
+        trial = [item for item in arrived.get("lock") or [] if item.get("source") == "trial" and item.get("word") == "Continue"]
+        pending = (arrived.get("latches") or {}).get("arrival_pending") or []
+        _expect(rc == 0 and trial and any(item == ["E", "My Site"] for item in pending),
+                f"Continue locks trial and My Site pends under E, rc={rc} arrived={arrived!r}")
+        site = {row.get("node_id"): row.get("candidate_id") for row in arrived.get("candidates") or []}
+        rc = tap(1, site["site-title-button"], helper="probe", probe_for=["E", "My Site"], confidence=0.9, reason="open the next screen")
+        rc = see(1)
+        opened = _lines(run / "author-steps.jsonl")[-1]
+        probe_lock = [item for item in opened.get("lock") or [] if item.get("source") == "probe" and item.get("word") == "My Site"]
+        _expect(rc == 0 and probe_lock and (opened.get("latches") or {}).get("off_path"),
+                f"My Site locks probe and the detour is open, rc={rc} opened={opened!r}")
+        posts = {row.get("node_id"): row.get("candidate_id") for row in opened.get("candidates") or []}
+        rc = tap(1, posts["posts-back-button"], helper="return")
+        rc = see(1)
+        back = _lines(run / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and back.get("return_check") == "passed" and not (back.get("latches") or {}).get("off_path"),
+                f"one return tap clears off_path, rc={rc} back={back!r}")
+        rows = _lines(run / "author-steps.jsonl")
+        _expect(not any(row.get("phase") == "ask" for row in rows) and not (run / "pause-state.json").is_file(),
+                "zero asks and zero pauses before finalize")
+        (run / "author-plan.json").write_text(json.dumps({"steps": [
+            {"step_index": 0, "prose": "Type the name.", "candidate_id": name_id, "authored_rung": "id",
+             "prose_ref": [1, 2, 3], "prose_targets": []},
+            {"step_index": 1, "prose": 'Tap "Continue".', "candidate_id": by_node["continueButton"],
+             "authored_rung": "id", "prose_ref": [4, 5, 6, "E"], "arrival_query": "site-title-button",
+             "prose_targets": [
+                 {"phrase": "Continue", "on": "own"},
+                 {"phrase": "Log In", "on": "own"},
+                 {"phrase": "My Site", "on": "after"},
+             ]},
+        ]}) + "\n", encoding="utf-8")
+        (run / "author-meta.json").write_text(
+            json.dumps({"status": "draft", "script_path": "flow.py"}) + "\n", encoding="utf-8")
+        stamped = stamp_run(run)
+        rc, out = _finalize_out(run, ledger=root / "ledger.jsonl")
+        triggers = [item.get("trigger") for item in out.get("items") or []]
+        _expect(stamped == 0 and rc == PAUSED_EXIT and triggers.count("R3") == 2
+                and triggers.count("R2") == 1 and triggers.count("R4") == 1 and len(triggers) == 4,
+                f"the review holds R3 twice, R2 once and R4 once, stamp={stamped} rc={rc} out={out!r}")
+
+
 def selftest() -> int:
+    _selftest_aa60_like()
+    _selftest_start_record()
+    _selftest_rebuild_block()
+    _selftest_act_fields()
+    _selftest_observe_walk()
+    _review_start_line()
+    _review_landing()
+    _review_stay_omitted()
+    _review_stay_end()
+    _review_finalize_observes()
+    _selftest_step_acts_only()
+    _selftest_route_cover()
+    _selftest_finalize_order()
+    _selftest_review_counts()
     table = candidate_table(STUDIO_FIXTURE_XML)
     with tempfile.TemporaryDirectory() as tmp:
         run_dir = Path(tmp)

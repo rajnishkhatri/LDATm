@@ -79,6 +79,71 @@ test("the prompt states the target, binding and ask rules, and that a helper ref
   assert.match(refusals, /never work around/i);
 });
 
+test("the prompt and the skill state try, probe, then the refusal's next move (AC-AS10.2, AC-AS2.8)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const prompt = fs.readFileSync(path.resolve(here, "../../prompts/author-system.md"), "utf8");
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  const sentences = [
+    "Name the prose step on every act",
+    "the memory hit",
+    "the row an instruction in the test singles out",
+    "your own ranking",
+    "each candidate at most once",
+    "quote them in instruction",
+    "in one line",
+    "Never tap an avoided row",
+    "tappable false",
+    "Probe once for an expected word",
+    "Never withdraw a lock",
+    "wrong_tap",
+    "several rows show",
+    "the step types is not an item",
+    "exactly as the prose writes it",
+    "honest confidence",
+    "no plan step for a detour",
+    "helper unplanned_screen",
+    "no assist_trigger",
+    "expect: stay",
+    "finished_query",
+    "tapped item's value alone",
+  ];
+  const moves: Array<[string, string]> = [
+    ["stale_observe", "Observe"],
+    ["step_unnamed", "Repeat the call with the field put right"],
+    ["judge_pending", "Observe"],
+    ["off_path", "return tap"],
+    ["return_limit", "Observe"],
+    ["dont_tap", "Pick another row"],
+    ["device_off_path", "Ask now"],
+    ["ask_first", "Ask now"],
+    ["conflicting", "Ask now"],
+    ["low_confidence", "Ask now"],
+    ["trial_cap", "Ask now"],
+    ["probe_not_pending", "needs no probe"],
+    ["probe_limit", "Ask now"],
+    ["probe_repeat", "Pick another row"],
+    ["arrival_pending", "Probe once"],
+    ["step_done", "later step"],
+    ["word_locked", "locked row"],
+    ["trial_repeat", "Pick another row"],
+    ["untappable", "Pick another row"],
+    ["memory_first", "Pick another row"],
+    ["memory_rejected", "Pick another row"],
+    ["stay_unchecked", "Repeat the call with the field put right"],
+    ["uncertain_step", "words it names"],
+  ];
+  for (const text of [prompt, skill]) {
+    const flat = text.replace(/\s+/g, " ");
+    for (const sentence of sentences) assert.equal(flat.includes(sentence), true, sentence);
+    for (const [cause, move] of moves) {
+      assert.equal(flat.includes(cause), true, cause);
+      assert.equal(flat.includes(move), true, `${cause} ${move}`);
+    }
+    assert.equal(/named target that no row matches/.test(flat), false);
+    assert.equal(/phrase the prose names that no row on the observe matches/.test(flat), false);
+  }
+});
+
 test("the prompt states the assist trigger rule, and that a person, not the agent, makes an assist (IB54, AC-IB9.2)", () => {
   const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
   const text = fs.readFileSync(prompt, "utf8");

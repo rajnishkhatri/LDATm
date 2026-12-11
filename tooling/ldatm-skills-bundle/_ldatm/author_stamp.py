@@ -160,6 +160,19 @@ def _merged_value(step: dict, act: dict, key: str):
     return None, None
 
 
+def _act_observe(rows: list, act: dict) -> dict | None:
+    """The last observe line before this act, whatever its step index."""
+    try:
+        end = next(index for index, row in enumerate(rows) if row is act)
+    except StopIteration:
+        end = len(rows)
+    found = None
+    for row in rows[:end]:
+        if isinstance(row, dict) and row.get("phase") == "observe":
+            found = row
+    return found
+
+
 def _latest_observe(rows: list, step_index) -> dict | None:
     found = None
     for row in rows:
@@ -421,6 +434,152 @@ def alert_nodes(xml: str) -> list[dict]:
     return found
 
 
+_DONT_OPEN = re.compile(r"(?i)(?:^|[,;]|[.!?]\s+)(do not|don['\u2019]t|never)\b")
+_QUOTE_CHARS = {'"': '"', "\u201c": "\u201d", "'": "'"}
+_KIND_NAMES = {
+    "Button": "button",
+    "StaticText": "text",
+    "TextField": "text field",
+    "SecureTextField": "text field",
+    "TextView": "text",
+    "SearchField": "text field",
+    "Key": "keyboard key",
+    "Table": "list",
+    "Cell": "list",
+    "Switch": "switch",
+    "Image": "image",
+}
+_ARRIVAL_NOUNS = ("screen", "page")
+
+
+def _dont_spans(text: str) -> list[tuple[int, int]]:
+    """Don't-tap clauses. A mark inside quotes does not end one."""
+    spans = []
+    for match in _DONT_OPEN.finditer(text):
+        start = match.start(1)
+        quote = None
+        end = len(text)
+        index = match.end(1)
+        while index < len(text):
+            char = text[index]
+            if quote:
+                if char == quote:
+                    quote = None
+                index += 1
+                continue
+            if char in _QUOTE_CHARS:
+                quote = _QUOTE_CHARS[char]
+                index += 1
+                continue
+            if char in ".;:!?":
+                end = index
+                break
+            index += 1
+        spans.append((start, end))
+    return spans
+
+
+def _in_span(pos: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start <= pos < end for start, end in spans)
+
+
+def _step_targets(text: str, prose_ref: str) -> list[dict]:
+    """Named targets of one prose step, with role and don't-tap marks. Repeats are one target."""
+    spans = _dont_spans(text)
+    found = []
+    for match in _QUOTED.finditer(text):
+        phrase = next(group for group in match.groups() if group is not None).strip()
+        if phrase:
+            found.append((match.start(), phrase, "own"))
+    for match in _NAMED_RUN.finditer(text):
+        noun = match.group(0).rsplit(" ", 1)[-1].casefold()
+        role = "arrival" if noun in _ARRIVAL_NOUNS else "own"
+        found.append((match.start(1), match.group(1), role))
+    by_word: dict[str, dict] = {}
+    order = []
+    for pos, phrase, role in found:
+        if phrase not in by_word:
+            by_word[phrase] = {"word": phrase, "roles": [], "inside": [], "outside": []}
+            order.append(phrase)
+        item = by_word[phrase]
+        item["roles"].append(role)
+        (item["inside"] if _in_span(pos, spans) else item["outside"]).append(pos)
+    targets = []
+    for phrase in order:
+        item = by_word[phrase]
+        inside, outside = bool(item["inside"]), bool(item["outside"])
+        role = "arrival" if prose_ref == "E" or "arrival" in item["roles"] else "own"
+        targets.append({
+            "word": phrase,
+            "normalised": _norm(phrase),
+            "role": role,
+            "dont_tap": inside and not outside,
+            "conflicting": inside and outside,
+        })
+    return targets
+
+
+def word_table(prose_text: str) -> list[dict]:
+    """One row per prose step and one for the Expected block. Code derives it; nothing else edits it."""
+    if not isinstance(prose_text, str):
+        raise TypeError("word_table prose must be the test text")
+    steps = prose_steps(prose_text)
+    rows = []
+    position = 0
+    for prose_ref, text in steps.items():
+        targets = []
+        for target in _step_targets(text, prose_ref):
+            target["position"] = position
+            position += 1
+            targets.append(target)
+        rows.append({"prose_ref": prose_ref, "text": text, "targets": targets})
+    return rows
+
+
+def _row_kind(row: dict, keyboard_ids: set[str]) -> str:
+    if row.get("candidate_id") in keyboard_ids:
+        return "keyboard key"
+    tag = str(row.get("type") or "")
+    if tag.startswith("XCUIElementType"):
+        tag = tag[len("XCUIElementType"):]
+    return _KIND_NAMES.get(tag, tag.casefold() or "row")
+
+
+def word_view(table_row: dict, xml: str) -> list[dict]:
+    """Each named target on one observe: candidates with kind and tappable, and the avoided rows."""
+    if not isinstance(table_row, dict):
+        raise TypeError("word_view row must be a word-table row")
+    rows = page_rows(xml)
+    rung = {item["candidate_id"]: item.get("strongest_unique") for item in candidate_table(xml)["candidates"]}
+    keyboard_ids = keyboard_candidate_ids(xml)
+    view = []
+    for target in table_row.get("targets") or []:
+        matched = rows_matching(target["word"], rows)
+        if target.get("dont_tap"):
+            candidates = []
+            avoided = [row["candidate_id"] for row in matched]
+        else:
+            candidates = [
+                {
+                    "candidate_id": row["candidate_id"],
+                    "kind": _row_kind(row, keyboard_ids),
+                    "tappable": rung.get(row["candidate_id"]) is not None,
+                }
+                for row in matched
+            ]
+            avoided = []
+        view.append({
+            "word": target["word"],
+            "normalised": target["normalised"],
+            "role": target["role"],
+            "dont_tap": bool(target.get("dont_tap")),
+            "conflicting": bool(target.get("conflicting")),
+            "candidates": candidates,
+            "avoided": avoided,
+        })
+    return view
+
+
 def rows_matching(phrase, rows: list[dict]) -> list[dict]:
     """AC-IB2.1 C2: rows whose label, name or value equals the phrase, casefolded with whitespace collapsed."""
     wanted = _norm(phrase)
@@ -526,9 +685,19 @@ def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list |
             continue
         ask = asks.get(ref)
         answer = answers.get(ref)
-        if ask is None or answer is None or answer.get("choice") not in ("A", "B"):
+        if ask is None or answer is None:
             return None, "binding_unconfirmed"
-        bound = ask.get("rows") if answer["choice"] == "A" else [answer.get("picked_row")]
+        picked = [
+            item.get("row") for item in (answer.get("answers") or [])
+            if isinstance(item, dict) and item.get("answer") in ("pick", "typed")
+            and isinstance(item.get("row"), str) and item.get("row") != ""
+        ]
+        if answer.get("choice") not in ("A", "B") and not picked:
+            return None, "binding_unconfirmed"
+        if answer.get("choice") in ("A", "B"):
+            bound = ask.get("rows") if answer["choice"] == "A" else [answer.get("picked_row")]
+        else:
+            bound = picked
         if not isinstance(bound, list) or not bound or any(not isinstance(row, str) or row == "" for row in bound):
             return None, "binding_unconfirmed"
         records.append({
@@ -541,6 +710,61 @@ def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list |
             "source": "ask",
         })
     return records, None
+
+
+def _ir_locks(run_dir: Path, rows: list) -> list[dict]:
+    """Standing locks from the log, with line numbers and no free text."""
+    intake, _reason = _load_json_object(run_dir / "intake.json", "intake")
+    target = intake.get("target") if isinstance(intake, dict) and isinstance(intake.get("target"), dict) else {}
+    build = target.get("build") if isinstance(target, dict) else {}
+    tree = build.get("tree_sha256") if isinstance(build, dict) and isinstance(build.get("tree_sha256"), str) else None
+    records = []
+    seen = set()
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        for lock in row.get("lock") or []:
+            if not isinstance(lock, dict) or not isinstance(lock.get("word"), str) or lock.get("word") == "":
+                continue
+            key = (lock.get("prose_ref"), lock.get("word"))
+            if key in seen:
+                continue
+            seen.add(key)
+            source = lock.get("source")
+            if source == "shown":
+                evidence = {"observe_line": index}
+            elif source == "probe":
+                evidence = {
+                    "probe_line": lock.get("act_line"),
+                    "observe_line": index,
+                    "probed_row": lock.get("row_identity"),
+                    "found_rows": lock.get("found_rows") if isinstance(lock.get("found_rows"), list) else [],
+                }
+            else:
+                evidence = {"act_line": lock.get("act_line"), "observe_line": index}
+            records.append({
+                "prose_ref": lock.get("prose_ref"),
+                "word": lock.get("word"),
+                "row_identity": lock.get("row_identity"),
+                "source": source,
+                "evidence": evidence,
+                "confidence": lock.get("confidence"),
+                "locked_at": row.get("started_at"),
+                "tree_sha256": tree,
+            })
+
+    def sort_key(item: dict):
+        ref = item.get("prose_ref")
+        if ref == "E":
+            rank = (1, 0)
+        elif isinstance(ref, int) and not isinstance(ref, bool):
+            rank = (0, ref)
+        else:
+            rank = (2, str(ref))
+        return rank, str(item.get("word"))
+
+    records.sort(key=sort_key)
+    return records
 
 
 def _after_tap_source(run_dir: Path, rows: list, act: dict) -> tuple[str | None, str | None]:
@@ -623,7 +847,7 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
                 merged[key] = value
         if act.get("settle_outcome") == "departed" and _missing(act, "match_count"):
             return None, "match_count"
-        xml, xml_reason = _page_xml(run_dir, _latest_observe(rows, step.get("step_index")))
+        xml, xml_reason = _page_xml(run_dir, _act_observe(rows, act))
         if xml_reason:
             return None, xml_reason
         selector, selector_reason = _derive_selector(xml, step.get("candidate_id"), step.get("authored_rung"), act)
@@ -707,7 +931,9 @@ def _assist_limits(run_dir: Path, rows: list, step: dict, merged: dict) -> tuple
     if not isinstance(trigger, dict) or set(trigger) != {"type", "label"} or any(
             not isinstance(trigger[key], str) or trigger[key].strip() == "" for key in ("type", "label")):
         return None, "assist_limits"
-    observe = _latest_observe(rows, step.get("step_index"))
+    from author_walk import step_acts
+    acts = [row for row in step_acts(rows) if row.get("step_index") == step.get("step_index")]
+    observe = _act_observe(rows, acts[-1]) if acts else None
     xml, reason = _page_xml(run_dir, observe)
     if reason:
         return None, "assist_limits"
@@ -1525,12 +1751,28 @@ def stamp(run_dir, profile=None) -> int:
             plan_steps = steps
     if any(not isinstance(step, dict) for step in plan_steps):
         return _refuse("plan_unreadable")
-    # AC-IB5.4: a probe act gathers evidence; it never reaches the plan, the IR or the script.
-    committed = [
-        row for row in rows
-        if isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True
-        and row.get("probe") is not True
-    ]
+    # Steps' acts only. A failed trial, a probe, a return tap and a helper act inside a detour are not steps.
+    from author_walk import refusal, step_acts
+    committed = list(step_acts(rows))
+    if (run_dir / "author-start.json").is_file():
+        last_act = max((index for index, row in enumerate(rows) if isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True), default=None)
+        last_obs = max((index for index, row in enumerate(rows) if isinstance(row, dict) and row.get("phase") == "observe"), default=None)
+        fresh = last_act is None or (last_obs is not None and last_obs > last_act)
+        pending = []
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("arrival_pending"), list):
+                pending = row["arrival_pending"]
+        state = {
+            "seen": {"step_index": 0} if fresh else None,
+            "arrival_pending": frozenset(tuple(item) if isinstance(item, list) else item for item in pending),
+            "judge": None,
+            "off_path": None,
+            "due": {},
+            "word_table": {},
+        }
+        ref = refusal(state, {"call": "finalize"})
+        if ref is not None:
+            return _refuse(ref[0])
     act_indexes = [row.get("step_index") for row in committed]
     plan_indexes = [step.get("step_index") for step in plan_steps]
     if _index_conflict(act_indexes) or _index_conflict(plan_indexes):
@@ -1546,6 +1788,11 @@ def stamp(run_dir, profile=None) -> int:
     if _has_secret(plan_steps) or _has_secret(committed):
         return _refuse("secret")
     acts_by_index = {row.get("step_index"): row for row in committed}
+    for step in plan_steps:
+        refs = step.get("prose_ref")
+        named = acts_by_index[step.get("step_index")].get("prose_ref")
+        if isinstance(refs, list) and refs and (named is None or named not in refs):
+            return _refuse("prose_ref_mismatch", step_index=step.get("step_index"))
     for step in plan_steps:
         act = acts_by_index[step.get("step_index")]
         if not _is_type(act.get("gesture")):
@@ -1577,6 +1824,9 @@ def stamp(run_dir, profile=None) -> int:
         if miss:
             return _refuse(miss)
     document = {"setup_steps": setup_steps, "steps": merged}
+    locks = _ir_locks(run_dir, rows)
+    if locks:
+        document["locks"] = locks
     covers = plan.get("setup_covers") if plan is not None else None
     if covers is not None:
         if not isinstance(covers, list) or any(isinstance(ref, bool) or not isinstance(ref, (int, str)) for ref in covers):
@@ -3143,7 +3393,9 @@ def _ask_rows(ask_id: str = "ask-0001", choice: str | None = "A", **extra) -> li
 
 def _aa60_stamp(run: Path, step: dict, extra_rows: list[dict] | None = None, prose: str = _SEED8_LIKE_PROSE) -> tuple[int, dict]:
     """An AA60-shaped departed tap on the sign-in screen, landing on the site screen."""
-    act = _act(settle_outcome="departed", candidate_id="c2")
+    refs = step.get("prose_ref") if isinstance(step.get("prose_ref"), list) else []
+    named = next((ref for ref in refs if type(ref) is int), None)
+    act = _act(settle_outcome="departed", candidate_id="c2", **({} if named is None else {"prose_ref": named}))
     rows = [_observe(), act, _observe(2, "observe-0002.xml"), *(extra_rows or [])]
     _prepare(run, rows, [_plan_step(candidate_id="c2", arrival_query="site-title-button", **step)])
     (run / "sources" / "observe-0001.xml").write_text(AA60_SIGN_IN_XML, encoding="utf-8")
@@ -3940,7 +4192,233 @@ def _selftest_assist_replay() -> None:
                 f"AC-IB9.3: a sealed, approved assist replays and its firing is logged, code={code!r} logged={logged!r}")
 
 
+_AA60_LIKE = """\
+1. Open the app.
+2. Type the site.
+3. Type the name.
+4. Type the secret.
+5. Leave the field.
+6. Tap "Continue" to sign in. Do not tap "Log In": on this screen it goes back.
+Expected
+shows the My Site screen
+"""
+
+
+def _selftest_word_table() -> None:
+    table = {row["prose_ref"]: row for row in word_table(_AA60_LIKE)}
+    _expect(set(table) == {"1", "2", "3", "4", "5", "6", "E"}, f"word table rows: {sorted(table)}")
+    for step in ("1", "2", "3", "4", "5"):
+        _expect(table[step]["targets"] == [], f"step {step} should name nothing")
+    step6 = {item["word"]: item for item in table["6"]["targets"]}
+    _expect(step6["Continue"]["role"] == "own" and not step6["Continue"]["dont_tap"] and not step6["Continue"]["conflicting"],
+            f"Continue: {step6.get('Continue')}")
+    _expect(step6["Log In"]["dont_tap"] and step6["Log In"]["role"] == "own" and not step6["Log In"]["conflicting"],
+            f"Log In: {step6.get('Log In')}")
+    expected = table["E"]["targets"]
+    _expect(len(expected) == 1 and expected[0]["word"] == "My Site" and expected[0]["role"] == "arrival",
+            f"E: {expected}")
+    save = word_table('1. Don\'t forget to tap "Save".')
+    save_word = save[0]["targets"][0]
+    _expect(save_word["word"] == "Save" and save_word["dont_tap"] and not save_word["conflicting"], f"Save: {save_word}")
+    quoted = word_table('1. Don\'t tap "Save." or "Keep".')
+    marks = {item["word"]: item for item in quoted[0]["targets"]}
+    _expect(marks["Save." if "Save." in marks else "Save"]["dont_tap"] and marks["Keep"]["dont_tap"],
+            f"a mark inside quotes ended a clause: {marks}")
+    clash = word_table('1. Do not tap "X". "X" goes back.')
+    cross = clash[0]["targets"][0]
+    _expect(cross["word"] == "X" and cross["conflicting"] and not cross["dont_tap"], f"X: {cross}")
+
+    extra = (
+        '<XCUIElementTypeKeyboard type="XCUIElementTypeKeyboard" x="0" y="560" width="393" height="200" visible="true">'
+        '<XCUIElementTypeKey type="XCUIElementTypeKey" name="continueKey" label="Continue"'
+        ' x="300" y="700" width="80" height="40" visible="true"/>'
+        "</XCUIElementTypeKeyboard>"
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="logInNav" label="Log In"'
+        ' x="16" y="40" width="80" height="30" visible="true"/>'
+        '<XCUIElementTypeButton type="XCUIElementTypeButton" name="logInBack" label="Log In"'
+        ' x="16" y="80" width="40" height="30" visible="true"/>'
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="logInTitle" label="Log In"'
+        ' x="120" y="40" width="160" height="30" visible="true"/>'
+    )
+    xml = AA60_SIGN_IN_XML.replace("</XCUIElementTypeApplication>", extra + "</XCUIElementTypeApplication>")
+    view = {item["word"]: item for item in word_view(table["6"], xml)}
+    kinds = sorted(item["kind"] for item in view["Continue"]["candidates"])
+    _expect(kinds == ["button", "keyboard key"] and view["Continue"]["avoided"] == [], f"Continue view: {view['Continue']}")
+    _expect(view["Log In"]["candidates"] == [] and len(view["Log In"]["avoided"]) == 3, f"Log In view: {view['Log In']}")
+
+    ghost = word_table('1. Tap "Ghost".')[0]
+    huge = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" x="0" y="0" width="393" height="852" visible="true">'
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" label="Ghost"'
+        ' x="0" y="0" width="393" height="800" visible="true"/>'
+        '<XCUIElementTypeStaticText type="XCUIElementTypeStaticText" label="Ghost"'
+        ' x="0" y="0" width="393" height="800" visible="true"/>'
+        "</XCUIElementTypeApplication>\n"
+    )
+    ghost_view = word_view(ghost, huge)[0]
+    untried = [item["candidate_id"] for item in ghost_view["candidates"] if item["tappable"]]
+    _expect(len(ghost_view["candidates"]) == 2 and untried == [], f"untappable rows were counted untried: {ghost_view}")
+
+
+def _selftest_step_acts_stamp() -> None:
+    """AC-AS8.8 and AC-AS8.4: detours are not steps, and the act's observe supplies the selector."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shared = root / "shared"
+        failed = _act(candidate_id="c9")
+        judge = {
+            "phase": "observe", "step_index": 1, "trial_result": "failed", "act_line": 2,
+            "page_source_path": "sources/observe-0001.xml", "started_at": "2026-12-03T12:00:02+00:00",
+        }
+        _prepare(shared, [_observe(), failed, judge, _act(), _observe(source="observe-0002.xml")], [_plan_step()])
+        (shared / "sources" / "observe-0002.xml").write_text(
+            '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Later" visible="true" '
+            'x="0" y="0" width="200" height="400"/>\n',
+            encoding="utf-8",
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(shared)])
+        _expect(code == 0 and "step_index" not in out, f"a failed trial and its retry share an index, code={code} out={out!r}")
+        ir = json.loads((shared / "author-ir.json").read_text(encoding="utf-8"))
+        good, _reason = _derive_selector(STUDIO_FIXTURE_XML, "c2", "id", _act())
+        _expect(ir["steps"][0]["selector"] == good, f"the retry keeps its own observe's selector, got {ir['steps'][0].get('selector')!r}")
+
+        doubled = root / "doubled"
+        _prepare(doubled, [_observe(), _act(), _act(candidate_id="c3")], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(doubled)])
+        _expect(code == 2 and _one_object(out).get("reason") == "step_index",
+                f"two steps' acts on one index still refuse, code={code} out={out!r}")
+
+        returned = root / "returned"
+        _prepare(returned, [_observe(), _act(), _act(helper="return", candidate_id="c8")], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(returned)])
+        _expect(code == 0 and _one_object(out).get("reason") != "act_without_plan",
+                f"a return tap is not a step, code={code} out={out!r}")
+
+        dismissed = root / "dismissed"
+        open_judge = dict(judge, off_path_set={"start_line": 1, "return_taken": False, "word": [1, "Go"]})
+        _prepare(dismissed, [
+            _observe(), failed, open_judge,
+            _act(helper="dismiss", candidate_id="c7"),
+            _act(),
+        ], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(dismissed)])
+        ir = json.loads((dismissed / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        _expect(code == 0 and len(ir.get("steps", [])) == 1 and ir["steps"][0].get("candidate_id") == "c2",
+                f"a dismiss inside the detour is not a step, code={code} out={out!r} ir={ir!r}")
+
+        named = root / "named"
+        _prepare(named, [_observe(), _act(prose_ref=6)], [_plan_step(prose_ref=[6, "E"])])
+        (named / "prose.md").write_text(
+            "\n".join(f"{i}. Continue." for i in range(1, 7)) + "\n\nExpected\ndone\n",
+            encoding="utf-8",
+        )
+        code, out = _invoke(["stamp", "--run-dir", str(named)])
+        _expect(code == 0, f"[6, E] whose act names 6 stamps, code={code} out={out!r}")
+        mismatch = root / "mismatch"
+        _prepare(mismatch, [_observe(), _act(prose_ref=6)], [_plan_step(prose_ref=[5])])
+        (mismatch / "prose.md").write_text("5. Continue.\n6. Continue.\n", encoding="utf-8")
+        code, out = _invoke(["stamp", "--run-dir", str(mismatch)])
+        _expect(code == 2 and _one_object(out).get("reason") == "prose_ref_mismatch",
+                f"[5] whose act names 6 refuses prose_ref_mismatch, code={code} out={out!r}")
+
+        withheld = root / "withheld"
+        _prepare(withheld, [_observe(), _act(reason="[withheld]")], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(withheld)])
+        _expect(code == 0 and _one_object(out).get("reason") != "secret",
+                f"a withheld reason does not refuse secret, code={code} out={out!r}")
+        secret = root / "secret-plan"
+        _prepare(secret, [_observe(), _act()], [_plan_step(prose="password: hunter2")])
+        code, out = _invoke(["stamp", "--run-dir", str(secret)])
+        _expect(code == 2 and _one_object(out).get("reason") == "secret",
+                f"a secret-looking plan string still refuses secret, code={code} out={out!r}")
+
+        stale = root / "stale"
+        _prepare(stale, [_observe(), _act()], [_plan_step()])
+        (stale / "author-start.json").write_text(json.dumps({
+            "prose_path": str(stale / "prose.md"), "prose_sha256": "ab", "word_table": [],
+        }) + "\n", encoding="utf-8")
+        code, out = _invoke(["stamp", "--run-dir", str(stale)])
+        _expect(code == 2 and _one_object(out).get("reason") == "stale_observe",
+                f"no observe after the latest act refuses stale_observe, code={code} out={out!r}")
+
+
+_PLAIN_IR = (
+    b'{"setup_steps":[],"steps":[{"authored_rung":"id","candidate_id":"c2","deadline_s":15,'
+    b'"gesture":"tap","match_count":1,"min_polls":2,"prose":"tap create","selector":{"kind":"id",'
+    b'"node_id":"floatingCreateButton"},"step_index":1}]}\n'
+)
+_PLAIN_SCRIPT_SHA = "ca23987ed80dbe91de43c76a1f36d390859ab15faaf4ecd138a12d18452737c4"
+
+
+def _selftest_locks() -> None:
+    """AC-AS8.1: the IR lists standing locks and nothing of the free text."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plain = root / "plain"
+        _prepare(plain, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        ir_bytes = (plain / "author-ir.json").read_bytes()
+        script_sha = hashlib.sha256((plain / "flow.py").read_bytes()).hexdigest()
+        _expect(code == 0 and ir_bytes == _PLAIN_IR and script_sha == _PLAIN_SCRIPT_SHA and b"locks" not in ir_bytes,
+                f"a run with no lock keeps the previous IR and script, code={code} out={out!r}")
+
+        locked = root / "locked"
+        observe = _observe()
+        observe["lock"] = [
+            {"prose_ref": 1, "word": "Save", "source": "probe", "row_identity": "c4", "confidence": 0.8,
+             "act_line": 2, "reason": "because the label", "instruction": "Tap the quoted Save"},
+            {"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": "c2", "confidence": 0.9,
+             "act_line": 2, "reason": "the visible Go", "instruction": "Tap Go"},
+        ]
+        _prepare(locked, [observe, _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(locked)])
+        ir = json.loads((locked / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        text = (locked / "author-ir.json").read_text(encoding="utf-8") if code == 0 else ""
+        words = [item.get("word") for item in ir.get("locks") or []]
+        _expect(code == 0 and words == ["Go", "Save"]
+                and [item.get("source") for item in ir["locks"]] == ["trial", "probe"]
+                and "because the label" not in text and "Tap the quoted Save" not in text
+                and "instruction" not in text and "reason" not in text,
+                f"two locks, no free text, code={code} out={out!r} locks={ir.get('locks')!r}")
+        first = (locked / "author-ir.json").read_bytes()
+        code, _out = _invoke(["stamp", "--run-dir", str(locked)])
+        _expect(code == 0 and (locked / "author-ir.json").read_bytes() == first, "a second stamp writes the same bytes")
+
+        secret = root / "secret-label"
+        bad = _observe()
+        bad["lock"] = [{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": "password: hunter2", "act_line": 2}]
+        _prepare(secret, [bad, _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(secret)])
+        _expect(code == 2 and _one_object(out).get("reason") == "secret",
+                f"a secret-looking row label still refuses secret, code={code} out={out!r}")
+
+        unanswered = root / "unanswered"
+        _prepare(unanswered, [_observe(), _act(),
+                              {"phase": "ask", "ask_id": "ask-0009", "step_index": 1, "phrase": "Go", "rows": ["c2"]}],
+                 [_plan_step(binding_ref="ask-0009")])
+        code, out = _invoke(["stamp", "--run-dir", str(unanswered)])
+        _expect(code == 2 and _one_object(out).get("reason") == "binding_unconfirmed",
+                f"an unanswered binding_ref refuses binding_unconfirmed, code={code} out={out!r}")
+
+        decided = root / "decided"
+        _prepare(decided, [_observe(), _act(),
+                           {"phase": "ask", "ask_id": "ask-0004", "step_index": 1, "phrase": "Go",
+                            "token_sha256": "c" * 64, "rows": ["c2"]},
+                           {"phase": "ask_answer", "ask_id": "ask-0004",
+                            "answers": [{"answer": "pick", "row": "c2"}],
+                            "answered_at": "2026-12-03T12:00:03+00:00"}],
+                 [_plan_step(binding_ref="ask-0004")])
+        code, out = _invoke(["stamp", "--run-dir", str(decided)])
+        ir = json.loads((decided / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+        binding = (ir.get("steps") or [{}])[0].get("binding") or {}
+        _expect(code == 0 and binding.get("rows") == ["c2"],
+                f"a decision answered with a row confirms the binding, code={code} out={out!r} binding={binding!r}")
+
+
 def selftest() -> int:
+    _selftest_step_acts_stamp()
+    _selftest_locks()
     _selftest_substitution()
     _selftest_gestures()
     _selftest_query_guard()
@@ -3965,6 +4443,7 @@ def selftest() -> int:
     _selftest_emit()
     _selftest_lint()
     _selftest_profile()
+    _selftest_word_table()
     print("selftest: PASS (author_stamp refusals, accept, emit, lint, profile)")
     return 0
 

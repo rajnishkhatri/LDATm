@@ -71,6 +71,13 @@ export const toolShapes = {
     end_state_block_query: z.string().optional(),
     write_claim: z.boolean().optional(),
     server_check: z.string().optional(),
+    prose_ref: z.number().int().min(1).optional(),
+    helper: z.enum(["dismiss", "unplanned_screen", "wait", "probe", "return"]).optional(),
+    probe_for: z.tuple([z.union([z.number().int().min(1), z.literal("E")]), z.string().min(1)]).optional(),
+    expect: z.enum(["leave", "stay"]).optional(),
+    confidence: z.number().min(0).max(1).optional(),
+    reason: z.string().optional(),
+    instruction: z.string().optional(),
   },
   write_plan: {
     steps: z.array(z.object(stepShape).strict()),
@@ -202,6 +209,22 @@ function annotationsFor(name: (typeof TOOL_NAMES)[number]): {
   return { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
 }
 
+function refusalAdvice(result: ToolResult): string {
+  let parsed: { refused?: unknown; next?: unknown; sentence?: unknown } | undefined;
+  try {
+    const value = JSON.parse(result.stdout);
+    if (value && typeof value === "object") parsed = value as { refused?: unknown; next?: unknown; sentence?: unknown };
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed?.refused === "free_text_credential") return " Repeat the call with the field put right.";
+  if (typeof parsed?.next === "string") {
+    const sentence = typeof parsed.sentence === "string" ? ` ${parsed.sentence}` : "";
+    return ` Next: ${parsed.next}.${sentence}`;
+  }
+  return result.fixtureAct === undefined ? " Try a different candidate, or stop; do not repeat this refused call." : "";
+}
+
 async function run(
   name: string,
   args: Record<string, unknown>,
@@ -232,7 +255,8 @@ async function run(
   const failed = result.exit_code !== 0 || result.error !== undefined;
   // A fixture act is recorded, not refused for something the model can fix. In a fixture run every act ends
   // here, so advice to try another candidate would steer the model into more rows (AC-AA11.3, DR-AA3).
-  const advice = result.fixtureAct === undefined ? " Try a different candidate, or stop; do not repeat this refused call." : "";
+  // A helper refusal carries its own next move. That sentence replaces the fixed advice (AC-AS10.5).
+  const advice = refusalAdvice(result);
   const text = failed
     ? `${name} failed: ${result.error ?? `the helper exited ${result.exit_code}`}. ${JSON.stringify({
         exit_code: result.exit_code,

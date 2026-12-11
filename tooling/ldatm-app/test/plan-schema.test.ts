@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { writePlan } from "../src/plan-schema.js";
+import { stepActs, writePlan } from "../src/plan-schema.js";
 
 function step(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -252,6 +254,27 @@ test("a malformed or misplaced trigger, or a field that makes a step an assist, 
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+test("the plan's step filter matches the helper on a log with a detour (AC-AS8.8)", () => {
+  const log = [
+    { phase: "observe", step_index: 1 },
+    { phase: "act", committed: true, step_index: 1, candidate_id: "failed", prose_ref: 1 },
+    { phase: "observe", step_index: 1, trial_result: "failed", act_line: 2, off_path_set: { start_line: 1, return_taken: false, word: [1, "Go"] } },
+    { phase: "act", committed: true, step_index: 1, candidate_id: "retry", prose_ref: 1 },
+    { phase: "act", committed: true, step_index: 1, candidate_id: "probe", probe: true, helper: "probe" },
+    { phase: "act", committed: true, step_index: 1, candidate_id: "back", helper: "return" },
+    { phase: "act", committed: true, step_index: 1, candidate_id: "dismiss", helper: "dismiss" },
+  ];
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const python = execFileSync(
+    "python3",
+    ["-B", "-c", "import json,sys\nsys.path.insert(0,'tooling/ldatm-skills-bundle/_ldatm')\nimport author_walk\nrows=json.load(sys.stdin)\nprint(json.dumps([row.get('candidate_id') for row in author_walk.step_acts(rows)]))"],
+    { cwd: root, input: JSON.stringify(log), encoding: "utf8" },
+  ).trim();
+  const helper = JSON.parse(python) as string[];
+  const local = stepActs(log).map((row) => row.candidate_id);
+  assert.deepEqual(local, helper);
 });
 
 test("a probe act is evidence for an ask, not the step's act, so a departed probe needs no arrival_query (AC-IB5.4)", () => {
