@@ -34,17 +34,28 @@ def _names(table):
     return [row[0] for row in table]
 
 
-def _check_tables() -> str | None:
-    pairs = (
-        ("GUARDS", R.GUARDS, W.GUARDS),
-        ("ASK_REFUSALS", R.ASK_REFUSALS, W.ASK_REFUSALS),
-        ("LATCHES", R.LATCHES, W.LATCHES),
-        ("CAUSES", R.CAUSES, W.CAUSES),
-        ("ANSWERS", R.ANSWERS, W.ANSWERS),
-    )
-    for name, model, helper in pairs:
-        if _names(model) != _names(helper):
-            return f"{name} names differ\n  helper {_names(helper)}\n  model  {_names(model)}"
+# The cells code reads, by table: a row's name, and for Table R1 the calls it refuses, the ask_due cause it
+# sets and its next move; for Table R2 its next move; for Table R4 its trigger and the answers offered. The
+# "holds when" sentences are prose and the helper shortens them, so they are not compared. A next move on a
+# row no test reaches (trial_repeat, on 2026-12-11) is checked only here.
+_TABLE_CELLS = (
+    ("GUARDS", (0, 1, 3, 4)),
+    ("ASK_REFUSALS", (0, 2)),
+    ("LATCHES", (0,)),
+    ("CAUSES", (0, 2, 3)),
+    ("ANSWERS", (0,)),
+)
+
+
+def _check_tables(model=R, helper=W) -> str | None:
+    for name, cells in _TABLE_CELLS:
+        ours, theirs = getattr(model, name), getattr(helper, name)
+        if _names(ours) != _names(theirs):
+            return f"{name} names differ\n  helper {_names(theirs)}\n  model  {_names(ours)}"
+        for mine, other in zip(ours, theirs):
+            want, got = tuple(mine[cell] for cell in cells), tuple(other[cell] for cell in cells)
+            if want != got:
+                return f"{name} row {mine[0]} differs\n  helper {got}\n  model  {want}"
     return None
 
 
@@ -586,6 +597,13 @@ class _LineClock:
         self._mono += 0.001
         return self._mono
 
+    def sleep(self, seconds):
+        self.advance(seconds)
+
+    def advance(self, seconds):
+        from datetime import timedelta
+        self._now += timedelta(seconds=seconds)
+
 
 class _LineTransport:
     def __init__(self):
@@ -694,9 +712,11 @@ def _helper_act(test, pre, call):
     raise ValueError(kind)
 
 
-def _line_act(lr, pre, post, call):
+def _line_act(lr, pre, post, call, deadline_s=0):
     """One act through the helper's refusal check. A refused act appends the helper's refusal line; an act
-    that passes appends the act line with the walk fields the helper returns. Device facts come from the model."""
+    that passes appends the act line with the walk fields the helper returns. Device facts come from the model.
+
+    deadline_s is 0 so the act's first observe judges it, as the model does; the pending-leave case names 15."""
     test, M = lr.test, lr.M
     hcall = _helper_act(test, pre, call)
     rid = hcall.get("row")
@@ -714,7 +734,7 @@ def _line_act(lr, pre, post, call):
         "phase": "act", "step_index": len(rows) + 1, "started_at": lr.stamp(), "gesture": "tap",
         "candidate_id": agent["row"], "authored_rung": "id", "committed": True,
         "settle_outcome": "present" if rid is not None and R.on_screen(test, to, rid) else "departed",
-        "min_polls": 1, "deadline_s": 0,
+        "min_polls": 1, "deadline_s": deadline_s,
     }
     for name in ("prose_ref", "helper", "expect", "confidence", "reason"):
         if hcall.get(name) is not None:
@@ -851,12 +871,64 @@ def _line_differ(model, helper):
     return "; ".join(parts) or None
 
 
-def _replay_lines(test, parent, key, helper_module):
+PENDING_DEADLINE_S = 15
+
+
+def _pending_leave_key(test, seen, parent):
+    """The nearest state that waits on a leave trial whose tap left the screen as it was, or None."""
+    best, memo = {}, {}
+    for key, state in seen.items():
+        judge = state.get("judge")
+        prev = parent.get(key)
+        if (
+            judge is not None and judge[0] == "trial" and isinstance(judge[1], tuple) and type(judge[1][0]) is int
+            and _expect(test, judge[1][0]) == "leave" and state["screen"] == judge[3] and not state.get("alert")
+            and prev and prev[1][0].startswith("act") and not (len(prev[1]) > 1 and prev[1][1] == "refused")
+        ):
+            _keep(best, "pending", key, parent, memo)
+    return best["pending"][1] if best else None
+
+
+def _pending_leave_tail(lr, test, state, call):
+    """AC-AS2.14 over written lines (second review, item 1). The model judges a trial at its observe. The
+    helper may be asked to observe before the act's deadline, with nothing to read again: that observe
+    judges nothing, the trial stays open, and the next act is refused judge_pending. The observe at the
+    deadline then leaves the helper where the model's observe leaves the model."""
+    message = _line_observe(lr, state, None)
+    if message:
+        return message
+    early = lr.lines()[-1]
+    if early.get("trial_result") is not None or early.get("act_line") is not None or early.get("judge_deadline_hit"):
+        return f"pending leave: the observe before the deadline judged: {early.get('trial_result')!r}"
+    want = dict(_line_snap(state, model=True), seen=True)
+    got = _line_snap(lr.state(), model=False)
+    parts = [f"{key}: model {want[key]!r} helper {got[key]!r}" for key in want if want[key] != got[key]]
+    if parts:
+        return "pending leave, before the deadline: " + "; ".join(parts)
+    before = len(lr.lines())
+    _line_act(lr, dict(state, seen=state["screen"]), state, call, deadline_s=PENDING_DEADLINE_S)
+    refused = _line_refusal_seen(lr, before)
+    if refused is None or refused[0] != "judge_pending":
+        return f"pending leave: an act before the judging observe was not refused judge_pending: {refused!r}"
+    lr.clock.advance(PENDING_DEADLINE_S)
+    post = R.observe(test, state)
+    message = _line_observe(lr, state, None)
+    if message:
+        return message
+    late = lr.lines()[-1]
+    if late.get("judge_deadline_hit") is not True or late.get("trial_result") != "failed":
+        return f"pending leave: the observe at the deadline did not fail the trial: {late.get('trial_result')!r}"
+    diff = _line_differ(post, lr.state())
+    return None if not diff else "pending leave, at the deadline: " + diff
+
+
+def _replay_lines(test, parent, key, helper_module, pending_leave=False):
     trace = []
     state = R.initial(test)
     lr = _LineRun(test, helper_module)
     try:
-        for prev, label, nxt in _path(parent, key):
+        path = _path(parent, key)
+        for index, (prev, label, nxt) in enumerate(path):
             if R.key(state) != prev:
                 return f"replay left the trace at {trace[-1] if trace else 'start'}", trace
             call, _found = _recover(test, state, label, nxt)
@@ -878,7 +950,8 @@ def _replay_lines(test, parent, key, helper_module):
             if kind == "observe":
                 message = _line_observe(lr, state, outcome)
             elif kind in ("act", "probe", "return", "dismiss"):
-                message = _line_act(lr, state, post, call)
+                last = pending_leave and index == len(path) - 1
+                message = _line_act(lr, state, post, call, deadline_s=PENDING_DEADLINE_S if last else 0)
             elif kind == "ask":
                 message = _line_ask(lr, state, call)
             elif kind == "answer":
@@ -902,9 +975,15 @@ def _replay_lines(test, parent, key, helper_module):
             if diff:
                 return diff, trace
             state = post
+        if pending_leave:
+            trace.append(("observe before the deadline", "act", "observe at the deadline"))
+            return _pending_leave_tail(lr, test, state, call), trace
         return None, trace
     finally:
         lr.close()
+
+
+PENDING_LEAVE_RUNS: list[str] = []
 
 
 def check_test_lines(test) -> int:
@@ -921,6 +1000,12 @@ def check_test_lines(test) -> int:
         message, trace = _replay_lines(test, parent, key, M)
         if message:
             return _fail(test["name"] + " (lines)", message, trace)
+    pending = _pending_leave_key(test, seen, parent)
+    if pending is not None:
+        PENDING_LEAVE_RUNS.append(test["name"])
+        message, trace = _replay_lines(test, parent, pending, M, pending_leave=True)
+        if message:
+            return _fail(test["name"] + " (lines, pending leave)", message, trace)
     return 0
 
 
@@ -962,7 +1047,7 @@ def main(argv=None) -> int:
     if order:
         print(order)
         print("trace:")
-        print("   table order")
+        print("   tables: the names, their order and the cells code reads")
         return 1
     chosen = [test for test in T.TESTS if not argv or test["name"] in argv]
     if argv and len(chosen) != len(argv):
@@ -977,8 +1062,11 @@ def main(argv=None) -> int:
             code = check_test_lines(test)
             if code != 0:
                 return code
+    if mode in ("lines", "both") and not argv and not PENDING_LEAVE_RUNS:
+        print("no test reaches a leave trial whose tap left the screen as it was (the pending-leave case)")
+        return 1
     elapsed = time.perf_counter() - started
-    print(f"conformance: {len(chosen)} tests ({mode}) in {elapsed:.1f}s")
+    print(f"conformance: {len(chosen)} tests ({mode}) in {elapsed:.1f}s; pending-leave case on {len(PENDING_LEAVE_RUNS)}")
     return 0
 
 

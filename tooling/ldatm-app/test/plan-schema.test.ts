@@ -277,6 +277,64 @@ test("the plan's step filter matches the helper on a log with a detour (AC-AS8.8
   assert.deepEqual(local, helper);
 });
 
+test("the plan's step filter matches the helper where a detour closes (AC-AS8.8, second review items 2 and F10)", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const helperActs = (log: Array<Record<string, unknown>>): string[] =>
+    JSON.parse(
+      execFileSync(
+        "python3",
+        ["-B", "-c", "import json,sys\nsys.path.insert(0,'tooling/ldatm-skills-bundle/_ldatm')\nimport author_walk\nrows=json.load(sys.stdin)\nprint(json.dumps([row.get('candidate_id') for row in author_walk.step_acts(rows)]))"],
+        { cwd: root, input: JSON.stringify(log), encoding: "utf8" },
+      ).trim(),
+    ) as string[];
+  const cases: Array<{ name: string; log: Array<Record<string, unknown>>; want: string[] }> = [
+    {
+      name: "a failed trial that left its screen closes on the return check",
+      log: [
+        { phase: "observe", step_index: 1 },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "failed", prose_ref: 1 },
+        { phase: "observe", step_index: 1, trial_result: "failed", act_line: 2, off_path_set: { start_line: 1, return_taken: false, word: [1, "Go"] } },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "back", helper: "return" },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "inside", helper: "dismiss" },
+        { phase: "observe", step_index: 1, return_check: "passed" },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "outside", helper: "dismiss" },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "retry", prose_ref: 1 },
+      ],
+      want: ["outside", "retry"],
+    },
+    {
+      name: "a person's pick that fails on its own screen closes on the judging line",
+      log: [
+        { phase: "observe", step_index: 1 },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "pick", prose_ref: 1, trial_for: [1, "Go"] },
+        { phase: "observe", step_index: 1, trial_result: "failed", act_line: 2, lock_withdrawn: [{ prose_ref: 1, word: "Go", act_line: 2 }] },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "dismiss", helper: "dismiss" },
+        { phase: "observe", step_index: 1 },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "retry", prose_ref: 1 },
+      ],
+      want: ["dismiss", "retry"],
+    },
+    {
+      name: "a wrong_tap answer line waits for its return check",
+      log: [
+        { phase: "observe", step_index: 1 },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "left", prose_ref: 1, trial_for: [1, "Go"] },
+        { phase: "observe", step_index: 1, trial_result: "worked", act_line: 2 },
+        { phase: "ask_answer", ask_id: "q1", answers: [{ position: 0, answer: "wrong_tap", row: null }], act_line: 2, lock_withdrawn: [{ prose_ref: 1, word: "Go", act_line: 2 }] },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "inside", helper: "dismiss" },
+        { phase: "observe", step_index: 1, return_check: "passed" },
+        { phase: "act", committed: true, step_index: 1, candidate_id: "outside", helper: "dismiss" },
+      ],
+      want: ["outside"],
+    },
+  ];
+  for (const item of cases) {
+    const helper = helperActs(item.log);
+    assert.deepEqual(helper, item.want, `helper: ${item.name}`);
+    assert.deepEqual(stepActs(item.log).map((row) => row.candidate_id), helper, `app copy: ${item.name}`);
+  }
+});
+
 test("a probe act is evidence for an ask, not the step's act, so a departed probe needs no arrival_query (AC-IB5.4)", () => {
   const dir = runDir();
   try {

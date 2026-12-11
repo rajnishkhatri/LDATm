@@ -213,7 +213,8 @@ function detourClose(rows: Array<Record<string, unknown>>, opener: number): numb
     }
   }
   if (!mark || markAt < 0) return undefined;
-  const changed = (typeof mark.off_path_set === "object" && mark.off_path_set !== null) || pyTruthy(mark.lock_withdrawn);
+  // As author_walk._detour_close: the screen changed when the line sets off_path, or is a wrong_tap answer line.
+  const changed = (typeof mark.off_path_set === "object" && mark.off_path_set !== null) || mark.phase === "ask_answer";
   if (!changed) return markAt;
   for (let index = markAt + 1; index < rows.length; index += 1) {
     if (rows[index].return_check === "passed") return index;

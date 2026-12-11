@@ -60,6 +60,7 @@ from schema_check import _looks_secret
 UNSAFE_SNAPSHOT_KEYS = ("useFirstMatch", "snapshotMaxDepth", "snapshotMaxChildren")
 DEFAULT_MIN_POLLS = 2
 DEFAULT_DEADLINE_S = 15
+JUDGE_POLL_S = 0.5  # between two reads of the judge's wait (AC-AS2.14)
 RUNG_RANK = {"id": 4, "text": 3, "structural": 2, "offset+under-tap": 1, "vision_crop": 0}
 TABLE_RUNGS = ("id", "text", "structural", "offset+under-tap")
 GESTURES = ("tap", "type", "scroll")
@@ -83,6 +84,9 @@ class _SystemClock:
 
     def monotonic(self) -> float:
         return time.perf_counter()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
 
 
 def _stamp(moment: datetime) -> str:
@@ -323,39 +327,61 @@ def _load_source(xml_path, xml_text, transport, loader) -> str:
     raise FileNotFoundError("observe has no fixture XML and no session transport")
 
 
+def _waits_for_leave(prior: list[dict], act: dict) -> bool:
+    """A probe, or an act whose expect is leave: its own, else the one its prose step's acts declared."""
+    if act.get("helper") == "probe":
+        return True
+    if act.get("expect") in ("leave", "stay"):
+        return act["expect"] == "leave"
+    prose = act.get("prose_ref")
+    declared = None
+    for row in prior:
+        if (
+            type(prose) is int and row.get("phase") == "act" and row.get("prose_ref") == prose
+            and row.get("expect") in ("leave", "stay")
+        ):
+            declared = row["expect"]
+    return declared == "leave"
+
+
 def _steady_screen(run_dir, prior, xml, clock, loader, transport, sid):
-    """Re-read a leave trial or a probe until the screen is steady, or its deadline passes."""
+    """Re-read a leave trial or a probe until the screen is steady, or its deadline passes (AC-AS2.14(a)).
+
+    The wait ends on two reads in a row that show one set differing from the act's observe, or at the
+    act's deadline_s. It sleeps JUDGE_POLL_S between reads, through the injected clock. An observe that
+    has nothing to read again (a fixture) takes its one read and is judged only when the deadline passed."""
     act_index = _open_act(prior)
     if act_index is None:
         return xml, None, False, None
     act = prior[act_index]
-    if act.get("expect") != "leave" and act.get("helper") != "probe":
+    if not _waits_for_leave(prior, act):
         return xml, None, False, act_index
     origin = _judge_origin(prior, act_index)
     deadline = act.get("deadline_s") if isinstance(act.get("deadline_s"), (int, float)) else DEFAULT_DEADLINE_S
     act_xml, _reason = _page_xml(run_dir, _act_observe(prior, act_index))
     act_sha = _identity_sha(candidate_table(act_xml)["candidates"]) if isinstance(act_xml, str) else None
-    samples = [xml]
+    can_read = loader is not None or (transport is not None and isinstance(sid, str))
+    before = (clock.now() - origin).total_seconds() if origin is not None else 0
+    slept = 0.0
+    last, last_sha, same = xml, _identity_sha(candidate_table(xml)["candidates"]), False
     deadline_hit = False
-    while len(samples) < 8:
-        elapsed = (clock.now() - origin).total_seconds() if origin is not None else 0
+    while True:
+        # The time slept counts even on a clock that stands still, so the wait always ends.
+        elapsed = max((clock.now() - origin).total_seconds() if origin is not None else 0, before + slept)
         if elapsed >= deadline:
             deadline_hit = True
             break
-        if len(samples) >= 2 and _identity_sha(candidate_table(samples[-1])["candidates"]) == _identity_sha(
-            candidate_table(samples[-2])["candidates"]
-        ) and _identity_sha(candidate_table(samples[-1])["candidates"]) != act_sha:
+        if (same and last_sha != act_sha) or not can_read:
             break
-        nxt = None
-        if loader is not None:
-            nxt = loader()
-        elif transport is not None and isinstance(sid, str):
-            nxt = transport.fetch_source(sid)
+        clock.sleep(JUDGE_POLL_S)
+        slept += JUDGE_POLL_S
+        nxt = loader() if loader is not None else transport.fetch_source(sid)
         if not isinstance(nxt, str):
             break
-        samples.append(nxt)
-    wait_s = (clock.now() - origin).total_seconds() if origin is not None else None
-    return samples[-1], wait_s, deadline_hit, act_index
+        nxt_sha = _identity_sha(candidate_table(nxt)["candidates"])
+        last, last_sha, same = nxt, nxt_sha, nxt_sha == last_sha
+    wait_s = max((clock.now() - origin).total_seconds(), before + slept) if origin is not None else None
+    return last, wait_s, deadline_hit, act_index
 
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -373,22 +399,25 @@ def _capture(transport, sid: str, xml: str) -> tuple[bytes | None, str | None, s
     """AC-AS10.3: capture, then read the source again; when the two reads differ, retry once.
 
     Returns (png, reason, xml): the picture and the read it matches, or no picture, its reason and the
-    last read. A capture that fails is not retried, and no read follows it."""
+    read the observe was given. A screen still moving after the retry is not the screen to judge or save:
+    the line keeps the read taken before the capture (AC-AS2.14). A capture that fails is not retried,
+    and no read follows it."""
+    given = xml
     for _attempt in range(2):
         try:
             png = transport.screenshot(sid)
         except (OSError, RuntimeError, ValueError) as exc:
             # OSError: the socket; RuntimeError: Appium answered with no picture; ValueError: bad base64 or JSON.
-            return None, f"capture_failed: {exc.__class__.__name__}", xml
+            return None, f"capture_failed: {exc.__class__.__name__}", given
         if not isinstance(png, bytes) or not png.startswith(PNG_MAGIC):
-            return None, "capture_failed: not_png", xml
+            return None, "capture_failed: not_png", given
         again = transport.fetch_source(sid)
         if not isinstance(again, str) or not source_carries_visible(again):
-            return None, "screen_moving", xml
+            return None, "screen_moving", given
         if _screen_key(again) == _screen_key(xml):
             return png, None, again
         xml = again
-    return None, "screen_moving", xml
+    return None, "screen_moving", given
 
 
 def _save_shot(run_dir: Path, record: dict, png: bytes | None, reason: str | None) -> None:
@@ -1054,54 +1083,16 @@ def _act_observe(rows: list[dict], before: int | None = None) -> dict | None:
 
 def _walk_table(run_dir: Path) -> tuple[dict, dict, dict]:
     """The start record's word table in the walk's shape, its target positions, and each step's text."""
-    table: dict = {}
-    target_at: dict = {}
-    prose_text: dict = {}
-    for item in _start_table(run_dir):
-        ref = item.get("prose_ref")
-        if ref == "E":
-            key: int | str | None = "E"
-        elif isinstance(ref, int) and not isinstance(ref, bool):
-            key = ref
-        elif isinstance(ref, str) and ref.isdigit():
-            key = int(ref)
-        else:
-            key = None
-        if key is None:
-            continue
-        own, arrival, dont, conflict = [], [], [], []
-        for target in item.get("targets") or []:
-            if not isinstance(target, dict):
-                continue
-            shown = target.get("word")
-            normalised = target.get("normalised") if isinstance(target.get("normalised"), str) else shown
-            if isinstance(target.get("position"), int) and isinstance(normalised, str):
-                target_at[target["position"]] = (key, normalised)
-            word = shown if isinstance(shown, str) else normalised
-            if not isinstance(word, str):
-                continue
-            if target.get("dont_tap") and not target.get("conflicting"):
-                dont.append(word)
-                continue
-            if target.get("conflicting"):
-                conflict.append(word)
-            if target.get("role") == "arrival" or key == "E":
-                arrival.append(word)
-            else:
-                own.append(word)
-        table[key] = {"own": own, "arrival": arrival, "dont": dont, "conflict": conflict, "expect": None}
-        prose_text[key] = item.get("text") if isinstance(item.get("text"), str) else ""
-    return table, target_at, prose_text
+    from author_walk import walk_table
+
+    return walk_table(_start_table(run_dir))
 
 
 def _declared_expects(table: dict, rows: list[dict]) -> None:
     """Each prose step's expect is the one its acts declare (AC-AS10.1(d)); the latest act line wins."""
-    for row in rows:
-        if not isinstance(row, dict) or row.get("phase") != "act":
-            continue
-        prose = row.get("prose_ref")
-        if type(prose) is int and prose in table and row.get("expect") in ("leave", "stay"):
-            table[prose]["expect"] = row["expect"]
+    from author_walk import declared_expects
+
+    declared_expects(table, rows)
 
 
 def _line_rows(run_dir: Path, rows: list[dict], line, table_rows: list[dict], cache: dict) -> list[dict]:
@@ -1974,13 +1965,29 @@ def _route_words(run_dir: Path) -> dict:
     return table
 
 
-def _person_locks(rows: list[dict]) -> list[tuple]:
-    """Locks the log already holds, plus a signed-form A or B answer that names a phrase."""
-    found = []
-    for row in rows:
-        for lock in row.get("lock") or []:
-            if isinstance(lock, dict) and isinstance(lock.get("word"), str) and lock.get("word") != "":
-                found.append((_ref_key(lock.get("prose_ref")), _folded(lock["word"]), lock.get("source")))
+def _walk_locks(run_dir: Path, rows: list[dict]) -> list[dict]:
+    """The locks that stand: author_walk.standing_locks over the fold of the lines.
+
+    The route (C2), the review and, in author_stamp, the IR all ask this one list which locks stand, so a
+    withdrawn lock stands nowhere and a later lock of the same word stands everywhere (AC-AS8.2)."""
+    from author_walk import fold, standing_locks
+
+    table, _target_at, _prose_text = _walk_table(run_dir)
+    _declared_expects(table, rows)
+    lines = _with_row_ids(run_dir, rows, _start_table(run_dir), {})
+    return standing_locks(fold(lines, table, {}), lines)
+
+
+def _person_locks(run_dir: Path, rows: list[dict]) -> list[tuple]:
+    """The standing locks, plus a signed-form A or B answer that names a phrase (AC-IB3.2 as amended).
+
+    A decision-form pick is a standing lock with source person. The signed form's binding is not a walk
+    lock: no line withdraws it, and it is read here as it was."""
+    found = [
+        (_ref_key(lock["prose_ref"]), _folded(lock["word"]), lock["source"])
+        for lock in _walk_locks(run_dir, rows)
+        if isinstance(lock["word"], str) and lock["word"] != ""
+    ]
     for ask, answer in _answered_asks(rows):
         if answer.get("choice") in BINDING_CHOICES and isinstance(ask.get("phrase"), str) and ask.get("phrase") != "":
             found.append((_ref_key(ask.get("prose_step")), _folded(ask["phrase"]), "person"))
@@ -2150,7 +2157,7 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
     prose = _prose_of(run_dir)
     numbered = prose is not None and any(key != "E" for key in prose)
     words = _route_words(run_dir)
-    locks = _person_locks(rows)
+    locks = _person_locks(run_dir, rows)
     typed = _typed_pairs(rows, words)
     phrases = {
         _folded(item.get("phrase"))
@@ -2470,15 +2477,15 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     terminal = ir["steps"][-1] if isinstance(ir["steps"][-1], dict) else {}
     binding = terminal.get("binding") if isinstance(terminal.get("binding"), dict) else {}
     confirmed = set()
-    for row in rows:
-        for lock in row.get("lock") or []:
-            if not isinstance(lock, dict) or lock.get("source") != "person":
-                continue
-            identity = lock.get("row_identity")
-            if isinstance(identity, str):
-                confirmed.add(identity)
-            elif isinstance(identity, list):
-                confirmed.update(item for item in identity if isinstance(item, str))
+    for lock in _walk_locks(run_dir, rows):
+        # A person's standing lock: a pick, acted on or not. A withdrawn one confirms nothing (AC-IB1.7).
+        if lock["source"] != "person":
+            continue
+        identity = lock["row_identity"]
+        if isinstance(identity, str):
+            confirmed.add(identity)
+        elif isinstance(identity, list):
+            confirmed.update(item for item in identity if isinstance(item, str))
     for ask, answer in _answered_asks(rows):
         if answer.get("choice") in BINDING_CHOICES:
             confirmed.update(item for item in ask.get("rows") or [] if isinstance(item, str))
@@ -2718,7 +2725,7 @@ def _decision_record(state: dict, ask: dict, observes: dict, rows: list[dict], m
 def _rebuild_can_run(run_dir: Path, rows: list[dict]) -> bool:
     """AC-AS6.12: code decides before any reset or gesture whether a rebuild could run."""
     setup, committed, reason = _rebuild_items(run_dir, rows)
-    return reason is None and _rebuild_preflight(setup, committed, _plan_steps_by_index(run_dir)) is None
+    return reason is None and _rebuild_preflight(setup, committed) is None
 
 
 def _decision_request(run_dir: Path, rows: list[dict], state: dict, ask: dict, observes: dict, parts: list[dict],
@@ -3283,20 +3290,20 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
             return "rebuild_settle"
 
 
-def _rebuild_preflight(setup: list[dict], committed: list[dict], planned: dict) -> str | None:
-    """AC-AS6.12, before any reset or gesture. None when a rebuild is allowed to start."""
-    held = {
-        step.get("text") for step in planned.values()
-        if isinstance(step, dict) and isinstance(step.get("text"), str) and step.get("text") != ""
-    }
+def _rebuild_preflight(setup: list[dict], committed: list[dict]) -> str | None:
+    """AC-AS6.12, before any reset or gesture. None when a rebuild is allowed to start.
+
+    A step that types literal text is rebuilt from the text its plan step holds (`text` on the item): the
+    act line keeps only "[typed]". With no such text, no `text_env`, or text that looks like a secret, the
+    rebuild has nothing it may type: rebuild_text_unknown."""
     for item in [*setup, *committed]:
         selector = item.get("selector") if isinstance(item.get("selector"), dict) else {}
         kind = selector.get("kind")
         if kind not in ("id", "text", "offset+under-tap"):
             return f"rebuild_unsupported: {kind}"
         if item.get("gesture") == "type" and not item.get("text_env"):
-            literal = item.get("literal")
-            if not isinstance(literal, str) or literal == "" or literal not in held:
+            held = item.get("text")
+            if not isinstance(held, str) or held == "" or _looks_secret(held):
                 return "rebuild_text_unknown"
     return None
 
@@ -3330,7 +3337,7 @@ def _rebuild_items(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[di
         plan_step = planned.get(act.get("step_index")) or {}
         committed.append({
             "selector": selector, "gesture": act.get("gesture"),
-            "text": plan_step.get("text"), "literal": act.get("text"),
+            "text": plan_step.get("text"),
             "text_env": plan_step.get("text_env") or act.get("text_env"),
             "arrival_query": _stable_query(None, plan_step.get("arrival_query")),
             "settle_outcome": act.get("settle_outcome"),
@@ -3356,7 +3363,7 @@ def _rebuild(run_dir: Path, rows: list[dict], transport, clock, run_script) -> t
     setup, committed, reason = _rebuild_items(run_dir, rows)
     if reason:
         return reason, None
-    blocked = _rebuild_preflight(setup, committed, _plan_steps_by_index(run_dir))
+    blocked = _rebuild_preflight(setup, committed)
     if blocked:
         return "not_started", blocked
     reset = target.get("reset_script")
@@ -3471,42 +3478,51 @@ def _distinguishing(run_dir: Path, observe: dict | None) -> list[dict]:
     return [row for row in page_rows(xml) if any(row.get(key) for key in ("name", "label", "value"))]
 
 
-def _standing_locks(rows: list[dict]) -> list[dict]:
-    """Locks that still stand. A signed-form A or B answer that names a phrase is a person lock."""
-    withdrawn = set()
-    for row in rows:
-        for item in row.get("lock_withdrawn") or []:
-            if isinstance(item, dict):
-                withdrawn.add((_ref_key(item.get("prose_ref")), _folded(str(item.get("word") or ""))))
+def _pick_decision(rows: list[dict], answer: dict, lock: dict) -> tuple[dict, dict]:
+    """The ask and the decision a person's lock answers: the picked decision of this prose step and word."""
+    ask = next((row for row in rows if row.get("phase") == "ask" and row.get("ask_id") == answer.get("ask_id")), {})
+    decisions = ask.get("decisions") or []
+    for item in answer.get("answers") or []:
+        at = item.get("position") if isinstance(item, dict) else None
+        if type(at) is not int or not 0 <= at < len(decisions) or not isinstance(decisions[at], dict):
+            continue
+        decision = decisions[at]
+        word = decision.get("word") if "word" in decision else decision.get("phrase")
+        if _ref_key(decision.get("prose_ref")) == _ref_key(lock["prose_ref"]) and word == lock["word"]:
+            return ask, decision
+    return ask, {}
+
+
+def _standing_locks(run_dir: Path, rows: list[dict]) -> list[dict]:
+    """Locks that still stand, each with its line's evidence. A signed-form A or B answer that names a
+    phrase is a person lock too.
+
+    Which locks stand comes from _walk_locks. A trial, probe or shown lock is its observe line's `lock`
+    entry. A person's pick is its ask_answer record (spec, the lock entry): the ask id and the cited observe."""
     found = []
     seen = set()
 
     def add(lock: dict) -> None:
         key = (_ref_key(lock.get("prose_ref")), _folded(str(lock.get("word") or "")))
-        if not key[1] or key in withdrawn or key in seen:
+        if not key[1] or key in seen:
             return
         seen.add(key)
         found.append(lock)
 
-    for line, row in enumerate(rows, start=1):
-        for lock in row.get("lock") or []:
-            if isinstance(lock, dict):
-                add(dict(lock, line=line))
+    for lock in _walk_locks(run_dir, rows):
+        line = lock["line"]
+        row = rows[line - 1] if type(line) is int else {}
+        base = {"prose_ref": lock["prose_ref"], "word": lock["word"], "source": lock["source"],
+                "row_identity": lock["row_identity"]}
+        if row.get("phase") == "ask_answer":
+            ask, decision = _pick_decision(rows, row, lock)
+            add(dict(base, ask_id=ask.get("ask_id"), cited_observe_path=decision.get("cited_observe_path"),
+                     confidence=None, line=line))
+        else:
+            add(dict(lock["record"] or base, line=line))
     for ask, answer in _answered_asks(rows):
-        if ask.get("form") == "decision":
-            # Source person: the ask_answer record is the lock (spec, the lock entry). One lock per picked row.
-            decisions = ask.get("decisions") or []
-            for item in answer.get("answers") or []:
-                at = item.get("position") if isinstance(item, dict) else None
-                if type(at) is not int or not 0 <= at < len(decisions) or item.get("answer") != "pick" or item.get("row") is None:
-                    continue
-                decision = decisions[at]
-                add({"prose_ref": decision.get("prose_ref"), "word": decision.get("word") or decision.get("phrase"),
-                     "source": "person", "row_identity": item.get("row"), "ask_id": ask.get("ask_id"),
-                     "cited_observe_path": decision.get("cited_observe_path"), "confidence": None})
-            continue
         phrase = ask.get("phrase")
-        if answer.get("choice") in BINDING_CHOICES and isinstance(phrase, str) and phrase.strip():
+        if ask.get("form") != "decision" and answer.get("choice") in BINDING_CHOICES and isinstance(phrase, str) and phrase.strip():
             add({"prose_ref": ask.get("prose_step"), "word": phrase, "source": "person"})
     return found
 
@@ -3597,7 +3613,7 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
             returns = [row.get("candidate_id") for row in _returns_of(rows, probe)]
             tail = f" return {', '.join(str(item) for item in returns)}" if returns else ""
             found.append(("R2", index, f"probe act on {probe.get('candidate_id')}{tail}", True))
-    locks = _standing_locks(rows)
+    locks = _standing_locks(run_dir, rows)
     for lock in locks:
         found.append(("R3", lock.get("prose_ref"), f"lock {lock.get('source')} {lock.get('word')}", False))
     for ask, answer in _answered_asks(rows):
@@ -3684,7 +3700,7 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
 
     kept = _step_ids(rows)
     locks = []
-    for lock in _standing_locks(rows):
+    for lock in _standing_locks(run_dir, rows):
         ref, word, source = _ref_key(lock.get("prose_ref")), lock.get("word"), lock.get("source")
         key = (ref, word)
         act_line = lock.get("act_line") if type(lock.get("act_line")) is int and 1 <= lock["act_line"] <= len(rows) else None
@@ -3725,7 +3741,7 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
         })
     opened = [{"prose_ref": _ref_key(ref), "word": word,
                "trials": [shown(trial) for trial in trials.get((_ref_key(ref), word), []) if trial["result"] == "failed"]}
-              for ref, word in _open_failed_words(rows, _standing_locks(rows))]
+              for ref, word in _open_failed_words(rows, _standing_locks(run_dir, rows))]
     used = {lock["observe_path"] for lock in locks}
     used |= {trial["observe_path"] for item in [*locks, *opened] for trial in item["trials"]}
     return locks, opened, {path: note for path, note in screens.items() if path in used}
@@ -4453,6 +4469,10 @@ class _Clock:
 
     def now(self) -> datetime:
         return self.wall
+
+    def sleep(self, seconds: float) -> None:
+        self.mono += seconds
+        self.wall += timedelta(seconds=seconds)
 
 
 class _Boom:
@@ -7205,6 +7225,38 @@ def _selftest_rebuild_block() -> None:
         _expect(outcome[0] == "not_started" and outcome[1] == "rebuild_text_unknown" and ran == [] and transport.gestures == [],
                 f"literal text must not start a rebuild, outcome={outcome!r} ran={ran!r} gestures={transport.gestures!r}")
 
+        # F14 (second review, item 6): an act line never holds the typed text (it keeps "[typed]"). The plan
+        # step holds it, and that is where a rebuild takes it from (AC-AS6.12).
+        literal = root / "literal"
+        literal.mkdir()
+        (literal / "author-plan.json").write_text("{}\n", encoding="utf-8")
+        run_observe(literal, 1, xml_text=button, clock=_Clock())
+        field = _lines(literal / "author-steps.jsonl")[-1]["candidates"][0]["candidate_id"]
+        rc = run_act(literal, 1, candidate_id=field, authored_rung="id", gesture="type", text="hello-literal",
+                     clock=_Clock(), fetch=lambda: button, min_polls=1, transport=_Transport(button))
+        typed_line = _lines(literal / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and typed_line.get("committed") is True and "text" not in typed_line
+                and typed_line.get("text_input_redacted") == "[typed]", f"the act line keeps no typed text, line={typed_line!r}")
+        (literal / "intake.json").write_text(json.dumps({"target": {"build": {"tree_sha256": "a" * 64}},
+                                                         "provision": {"status": "ready"}}) + "\n", encoding="utf-8")
+        lines = _read_jsonl(literal / "author-steps.jsonl")
+        setup_items, committed_items, why = _rebuild_items(literal, lines)
+        _expect(why is None and _rebuild_preflight(setup_items, committed_items) == "rebuild_text_unknown"
+                and _rebuild_can_run(literal, lines) is False,
+                f"with no plan step that holds the text a rebuild cannot run (AS69 relies on it), why={why!r}")
+        (literal / "author-plan.json").write_text(json.dumps({"steps": [{"step_index": 1, "text": "hello-literal"}]}) + "\n",
+                                                  encoding="utf-8")
+        setup_items, committed_items, why = _rebuild_items(literal, lines)
+        _expect(why is None and _rebuild_preflight(setup_items, committed_items) is None
+                and _rebuild_can_run(literal, lines) is True,
+                f"F14: a typed step whose plan step holds its text can be rebuilt, why={why!r} "
+                f"preflight={_rebuild_preflight(setup_items, committed_items)!r}")
+        (literal / "author-plan.json").write_text(json.dumps({"steps": [{"step_index": 1, "text": "password: hunter2"}]}) + "\n",
+                                                  encoding="utf-8")
+        setup_items, committed_items, why = _rebuild_items(literal, lines)
+        _expect(_rebuild_preflight(setup_items, committed_items) == "rebuild_text_unknown",
+                "F14: plan text that looks like a secret is not typed by a rebuild")
+
         twin = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" '
@@ -7791,6 +7843,47 @@ def _selftest_observe_walk() -> None:
         _expect(missed.get("judge_deadline_hit") is True and missed.get("trial_result") == "failed"
                 and missed.get("act_line") == 2 and len(_lines(expired / "author-steps.jsonl")) == 3,
                 f"an unchanged screen at the deadline fails on one line, rc={rc} missed={missed!r}")
+
+        # F9 (second review, item 1): the wait runs to the deadline when the clock does not jump (AC-AS2.14(a)).
+        steady = root / "steady"
+        pin(steady)
+        run_observe(steady, 1, xml_text=twins, clock=_Clock())
+        own = _lines(steady / "author-steps.jsonl")[-1]
+        by_node = {row.get("node_id"): row["candidate_id"] for row in own["candidates"]}
+        steady_clock = _Clock()
+        steady_clock.wall = datetime(2026, 12, 3, 12, 0, 1, tzinfo=timezone.utc)
+        _append_jsonl(steady / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": by_node["goA"],
+            "authored_rung": "id", "gesture": "tap", "expect": "leave", "settle_outcome": "present",
+            "started_at": "2026-12-03T12:00:00+00:00", "deadline_s": 15, "trial_for": [1, "Go"],
+        })
+        reads = []
+
+        def same(read=reads):
+            read.append(steady_clock.wall)
+            return twins
+
+        rc = run_observe(steady, 1, loader=same, clock=steady_clock)
+        polled = _lines(steady / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and polled.get("judge_deadline_hit") is True and polled.get("trial_result") == "failed"
+                and polled.get("act_line") == 2 and len(reads) > 8 and polled.get("judge_wait_s", 0) >= 15
+                and len(set(reads)) > 8,
+                f"F9: an unchanged screen is read until the deadline, with a sleep between reads: "
+                f"reads={len(reads)} line={ {k: polled.get(k) for k in ('judge_deadline_hit', 'trial_result', 'judge_wait_s')} }")
+        # A later trial of the step names no expect: it takes the step's, and waits the same way.
+        steady_clock.wall = datetime(2026, 12, 3, 12, 1, 1, tzinfo=timezone.utc)
+        _append_jsonl(steady / "author-steps.jsonl", {
+            "phase": "act", "committed": True, "step_index": 1, "prose_ref": 1, "candidate_id": by_node["goB"],
+            "authored_rung": "id", "gesture": "tap", "settle_outcome": "present",
+            "started_at": "2026-12-03T12:01:00+00:00", "deadline_s": 15, "trial_for": [1, "Go"],
+        })
+        del reads[:]
+        rc = run_observe(steady, 1, loader=same, clock=steady_clock)
+        inherited = _lines(steady / "author-steps.jsonl")[-1]
+        _expect(rc == 0 and inherited.get("judge_deadline_hit") is True and inherited.get("trial_result") == "failed"
+                and inherited.get("act_line") == 4 and len(reads) > 8,
+                f"F9: a trial that takes its step's expect: leave waits to its deadline too: reads={len(reads)} "
+                f"line={ {k: inherited.get(k) for k in ('act_line', 'judge_deadline_hit', 'trial_result')} }")
 
         pending = root / "pending"
         pin(pending)
@@ -8558,6 +8651,10 @@ def _selftest_screenshot() -> None:
                 and line.get("screenshot_reason") == "screen_moving" and not list((run / "sources").glob("*.png")),
                 f"AC-AS10.3(c): two reads that still differ give null with screen_moving, got {line.get('screenshot')!r} "
                 f"{line.get('screenshot_reason')!r}")
+        _expect((run / line["page_source_path"]).read_text(encoding="utf-8") == still
+                and line["row_set_sha256"] == _identity_sha(candidate_table(still)["candidates"]),
+                "F15 (second review, item 12): with no picture, the line's rows and its saved page source are the "
+                "read the observe took before the capture, not a later read of a screen still moving")
 
         device = _ShotDevice([still], [RuntimeError("no capture")])
         code, line, run = observed(root, "failed", device)
@@ -9278,7 +9375,7 @@ def _selftest_review_locks() -> None:
         _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": cid(run, "goB")}], note="the lower one")
         _out_of(ask_status, run, "ask-0001")
         rows = _lines(run / "author-steps.jsonl")
-        locks = _standing_locks(rows)
+        locks = _standing_locks(run, rows)
         opened = next(row for row in rows if row.get("phase") == "ask")
         _expect(len(locks) == 1 and locks[0].get("source") == "person" and locks[0].get("word") == "Go"
                 and _ask_has_lock(opened, locks),
@@ -9347,7 +9444,246 @@ def _selftest_decision_seam() -> None:
                 "the review request the helper builds renders its lock and the word table")
 
 
+def _selftest_one_lock_list() -> None:
+    """F11 (second review, item 3): the route, the review and the stamp's IR read which locks stand from one
+    list, author_walk.standing_locks over the fold (AC-AS8.2, AC-AS8.3, AC-IB3.6 as amended)."""
+    import contextlib
+    import io
+
+    from author_stamp import _ir_locks
+
+    f = _review_fixtures()
+    twins, elsewhere, cid, then = f["twins"], f["elsewhere"], f["cid"], f["then"]
+    go = (1, "Go")
+
+    def keys(locks: list[dict]) -> list[tuple]:
+        return [(lock.get("prose_ref"), lock.get("word"), lock.get("source"),
+                 (lock.get("row_identity") or [None, None])[1]) for lock in locks]
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        clock = _Clock()
+        # Lines the helper writes: the person picks the first Go, the pick fails on its own screen, the person
+        # leaves a note, and a trial of the second Go works.
+        run, ask = _decision_run(root, "relocked")
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": cid(run, "goA")}])
+        _out_of(ask_status, run, "ask-0001")
+        answered = _lines(run / "author-steps.jsonl")
+        _expect(keys(_standing_locks(run, answered)) == [(1, "Go", "person", "goA")]
+                and _standing_locks(run, answered)[0].get("ask_id") == "ask-0001"
+                and _standing_locks(run, answered)[0].get("cited_observe_path") == "sources/observe-0001.xml",
+                f"review: a pick stands as the person's lock, with its ask, got {_standing_locks(run, answered)!r}")
+        picked = _ir_locks(run, answered)
+        record = next(row for row in answered if row.get("phase") == "ask_answer")
+        _expect(keys(picked) == [(1, "Go", "person", "goA")]
+                and picked[0].get("evidence") == {"ask_id": "ask-0001", "token_sha256": record.get("token_sha256"),
+                                                  "answered_at": record.get("answered_at"), "answer_line": 4},
+                f"stamp: a decision-form pick is a person lock in the IR, with the ask id, the token's sha256 and the "
+                f"answer time (AC-IB3.6 as amended), got {picked!r}")
+        _expect((1, "go", "person") in _person_locks(run, answered),
+                f"route: a decision-form pick covers C2, got {_person_locks(run, answered)!r}")
+        clock.sleep(1)
+        run_observe(run, 1, xml_text=twins, clock=clock)
+        run_act(run, 1, candidate_id=cid(run, "goA"), authored_rung="id", gesture="tap", clock=clock,
+                fetch=then(twins, twins), min_polls=1, prose_ref=1, expect="leave", confidence=0.9, reason="the person's pick")
+        clock.sleep(20)
+        run_observe(run, 1, xml_text=twins, clock=clock)
+        failed = _lines(run / "author-steps.jsonl")
+        state = _walk_state(run, failed)
+        _expect(go not in state["locks"] and state["due"].get(go) == "answer_failed"
+                and failed[-1].get("lock_withdrawn") == [{"prose_ref": 1, "word": "Go", "act_line": 6}],
+                f"the pick fails on its own screen and its lock is withdrawn, last={failed[-1].get('lock_withdrawn')!r}")
+        _expect(not any(ref == 1 and word == "go" for ref, word, _source in _person_locks(run, failed))
+                and _standing_locks(run, failed) == [] and _ir_locks(run, failed) == [],
+                f"a withdrawn lock stands nowhere: route {_person_locks(run, failed)!r} review "
+                f"{_standing_locks(run, failed)!r} ir {_ir_locks(run, failed)!r}")
+        again = {"observe_path": "sources/observe-0007.xml", "step_index": 1, "decisions": [{
+            "phrase": "Go", "prose_ref": 1, "step_index": 1, "rows": [cid(run, "goA"), cid(run, "goB")],
+            "pick": cid(run, "goB"), "reasoning": "the first Go did nothing", "confidence": 0.7}]}
+        _out_of(ask_open, run, 1, _ask_file(run, again, "ask-2.json"), start=_FakeForms())
+        _bind_decision(run, "ask-0002", [{"position": 0, "answer": "note"}], note="try the other one")
+        _out_of(ask_status, run, "ask-0002")
+        clock.sleep(1)
+        run_observe(run, 1, xml_text=twins, clock=clock)
+        run_act(run, 1, candidate_id=cid(run, "goB"), authored_rung="id", gesture="tap", clock=clock,
+                fetch=then(twins, elsewhere), min_polls=1, prose_ref=1, expect="leave", confidence=0.9, reason="the other Go")
+        clock.sleep(1)
+        run_observe(run, 2, xml_text=elsewhere, clock=clock)
+        rows = _lines(run / "author-steps.jsonl")
+        _expect(_walk_state(run, rows)["locks"].get(go, (None,))[0] == "trial", "the second Go locks by its trial")
+        standing = _standing_locks(run, rows)
+        _expect(keys(standing) == [(1, "Go", "trial", "goB")] and standing[0].get("line") == 12
+                and standing[0].get("act_line") == 11,
+                f"review: a word whose lock was withdrawn and that then locked again shows its standing lock, got {standing!r}")
+        _locks, opened, _screens = _review_locks(run, rows)
+        _expect([lock.get("word") for lock in _locks] == ["Go"] and opened == [],
+                f"review: that word is not listed as a word with no lock, locks={_locks!r} opened={opened!r}")
+        ir = _ir_locks(run, rows)
+        _expect(keys(ir) == [(1, "Go", "trial", "goB")] and ir[0].get("evidence") == {"act_line": 11, "observe_line": 12},
+                f"stamp: the IR names only the later row, got {ir!r}")
+        _expect((1, "go", "trial") in _person_locks(run, rows), f"route: the later lock covers C2, got {_person_locks(run, rows)!r}")
+        # A wrong_tap answer withdraws a trial lock. The answer line is in the shape _answer_record writes.
+        wrong = rows + [
+            {"phase": "ask", "form": "decision", "ask_id": "ask-0003", "observe_path": "sources/observe-0012.xml", "step_index": 2,
+             "late": False, "decisions": [{"phrase": "Welcome", "word": "Welcome", "prose_ref": "E", "step_index": 2, "rows": [],
+                                           "pick": None, "cited_observe_path": "sources/observe-0012.xml"}]},
+            {"phase": "ask_answer", "ask_id": "ask-0003", "answered_at": "2026-12-03T12:01:00Z", "token_sha256": "0" * 64,
+             "note": "", "answers": [{"position": 0, "answer": "wrong_tap", "row": None}], "act_line": 11,
+             "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 11}]},
+        ]
+        _expect(go not in _walk_state(run, wrong)["locks"], "the fold withdraws the trial lock on a wrong_tap answer")
+        _expect(not any(ref == 1 and word == "go" for ref, word, _source in _person_locks(run, wrong)),
+                f"route: the only lock of a word is withdrawn, so C2 is not covered, got {_person_locks(run, wrong)!r}")
+        _expect(_ir_locks(run, wrong) == [] and _standing_locks(run, wrong) == [],
+                f"stamp and review: a lock a wrong_tap withdrew is not standing, ir={_ir_locks(run, wrong)!r}")
+
+        # Route, over the route selftest's fixture lines: a withdrawn lock leaves C2 uncovered, and a pick covers it.
+        def conditions(folder: Path) -> list[tuple]:
+            return [(item.get("step_index"), item.get("condition")) for item in _route_of(folder, None)["uncertain"]]
+
+        other = f["screen"](f["node"]("other", "Other", 16))
+        plan = [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}]
+        gone = root / "gone"
+        gone.mkdir()
+        own = _observed(gone, 1, other, "observe-0001.xml")
+        own["lock"] = [{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": ["Button", "other", "Other", 0]}]
+        late = _observed(gone, 1, other, "observe-0003.xml")
+        late.update({"act_line": 2, "trial_result": "failed", "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 2}]})
+        # The act whose lock was withdrawn is a detour. The step's act is the later one, and no lock covers its word.
+        _sealable(gone, [own, _committed(prose_ref=1, candidate_id="c1"), late,
+                         _observed(gone, 2, other, "observe-0004.xml"), _committed(2, prose_ref=1, candidate_id="c1")],
+                  [dict(plan[0], step_index=2)], prose='1. Tap "Go".\n')
+        _expect((2, "C2") in conditions(gone), f"route: a withdrawn lock does not cover C2, got {conditions(gone)!r}")
+        chosen = root / "chosen"
+        chosen.mkdir()
+        _sealable(chosen, [
+            _observed(chosen, 1, other, "observe-0001.xml"),
+            {"phase": "ask", "form": "decision", "ask_id": "ask-0001", "observe_path": "sources/observe-0001.xml", "step_index": 1,
+             "late": False, "decisions": [{"phrase": "Go", "word": "Go", "prose_ref": 1, "step_index": 1, "rows": [], "pick": None,
+                                           "cited_observe_path": "sources/observe-0001.xml"}]},
+            {"phase": "ask_answer", "ask_id": "ask-0001", "answered_at": "2026-12-03T12:00:30Z", "token_sha256": "0" * 64,
+             "note": "", "answers": [{"position": 0, "answer": "pick", "row": ["XCUIElementTypeButton", "other", "Other", 0]}]},
+            _committed(prose_ref=1, candidate_id="c1"),
+        ], plan, prose='1. Tap "Go".\n')
+        _expect((1, "C2") not in conditions(chosen), f"route: a decision-form pick covers C2, got {conditions(chosen)!r}")
+
+        # finalize, AC-IB1.7: a person's pick of the last step's anchor row confirms it, acted on or not; a
+        # withdrawn person lock confirms nothing.
+        def unproven(name: str, extra: list[dict]) -> object:
+            folder = root / name
+            folder.mkdir()
+            _sealable(folder, [_observed(folder, 1, _AA60_SIGN_IN, "observe-0001.xml"),
+                               _committed(settle_outcome="departed", prose_ref=1),
+                               _observed(folder, 2, _AA60_SITE, "observe-0002.xml"), *extra],
+                      [{"step_index": 1, "arrival_query": "site-title-button", "prose_ref": [1]}], prose="1. Sign in.\n")
+            _finalize_out(folder, ledger=root / f"{name}.jsonl")
+            return json.loads((folder / "author-meta.json").read_text(encoding="utf-8")).get("terminal_anchor_unproven")
+
+        site = ["XCUIElementTypeButton", "site-title-button", "LDATm Localhost Test Site", 0]
+        asked = {"phase": "ask", "form": "decision", "ask_id": "ask-0001", "observe_path": "sources/observe-0002.xml",
+                 "step_index": 2, "late": False, "decisions": [{"phrase": "My Site", "word": "My Site", "prose_ref": "E",
+                                                                "step_index": 2, "rows": [], "pick": None,
+                                                                "cited_observe_path": "sources/observe-0002.xml"}]}
+        told = {"phase": "ask_answer", "ask_id": "ask-0001", "answered_at": "2026-12-03T12:00:30Z", "token_sha256": "0" * 64,
+                "note": "", "answers": [{"position": 0, "answer": "pick", "row": site}]}
+        _expect(unproven("anchor-open", []) is True, "with no lock the last step's anchor is unproven")
+        _expect(unproven("anchor-picked", [asked, told]) is not True,
+                "finalize: a person's pick of the anchor row confirms it without an act (AC-IB1.7)")
+        # The pick's own act fails, and its judging line withdraws the person's lock: finalize reads its
+        # confirmed rows from _walk_locks, where that lock no longer stands.
+        folder = root / "anchor-withdrawn"
+        folder.mkdir()
+        lines = [_observed(folder, 2, _AA60_SITE, "observe-0001.xml"), asked, told,
+                 _committed(2, prose_ref=1, candidate_id="c9", trial_for=["E", "My Site"], row_identity=site),
+                 {"phase": "observe", "step_index": 2, "act_line": 4, "trial_result": "failed",
+                  "lock_withdrawn": [{"prose_ref": "E", "word": "My Site", "act_line": 4}]}]
+        _expect([lock["source"] for lock in _walk_locks(folder, lines[:3])] == ["person"]
+                and _walk_locks(folder, lines) == [],
+                f"finalize: a withdrawn person lock confirms no anchor, got {_walk_locks(folder, lines)!r}")
+
+
+def _selftest_failed_then_settled() -> None:
+    """F16 (second review, item 5's open question): finalize does reach the review item for a word whose
+    trials failed and that holds no lock (AC-AS8.3, AC-IB6.1 R2 as amended). The word is not open at
+    finalize when a later act of its step saw exactly one candidate for it: the walk settles it there, so
+    uncertain_step does not refuse first. Every line is the helper's own."""
+    import contextlib
+    import io
+
+    from author_stamp import stamp as stamp_run
+
+    f = _review_fixtures()
+    screen, node = f["screen"], f["node"]
+    screens = {
+        "two": screen(node("moreA", "More", 16), node("moreB", "More", 120), node("goA", "Go", 224)),
+        "one": screen(node("moreB", "More", 120), node("goA", "Go", 224)),
+        "welcome": screen(node("welcome", "Welcome", 16, "StaticText")),
+    }
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run = root / "failed-then-settled"
+        run.mkdir()
+        prose = run / "prose.md"
+        prose.write_text('1. Tap "More", then tap "Go".\n\nExpected\nThe "Welcome" screen opens.\n', encoding="utf-8")
+        intake = {
+            "run_id": "failed-then-settled", "test_source": {"kind": "prose", "path": str(prose)},
+            "target": {"platform": "ios", "device_name": "iPhone 16", "platform_version": "18.0", "udid": "SIM-UDID-1",
+                       "app_path": "/tmp/fixture/App.app", "appium_url": "http://127.0.0.1:4723",
+                       "build": {"tree_sha256": "a" * 64}},
+            "provision": {"status": "ready", "session_id": "provision-dead"},
+            "credentials": {"env_path": str(run / "missing.env"), "keys_present": []},
+        }
+        (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+        device = _FakeDevice(screens, "two", {("one", "goA"): "welcome"})
+        sid = device.boot({}, "")
+        clock = _Clock()
+
+        def see(step: int) -> dict:
+            run_observe(run, step, xml_text=device.fetch_source(sid), clock=clock)
+            return _lines(run / "author-steps.jsonl")[-1]
+
+        def tap(step: int, candidate: str, reason: str) -> int:
+            return run_act(run, step, candidate_id=candidate, authored_rung="id", gesture="tap", transport=device,
+                           fetch=lambda: device.fetch_source(sid), clock=clock, prose_ref=1, expect="leave",
+                           confidence=0.9, reason=reason)
+
+        first = {row.get("node_id"): row.get("candidate_id") for row in see(1)["candidates"]}
+        tap(1, first["moreA"], "the first More")
+        clock.sleep(20)
+        failed = see(1)
+        _expect(failed.get("trial_result") == "failed" and failed.get("act_line") == 2 and not failed.get("lock"),
+                f"the first More's trial fails at its deadline, line={failed!r}")
+        device.at = "one"
+        second = {row.get("node_id"): row.get("candidate_id") for row in see(1)["candidates"]}
+        tap(1, second["goA"], "the Go button")
+        clock.sleep(1)
+        see(2)
+        rows = _lines(run / "author-steps.jsonl")
+        state = _walk_state(run, rows)
+        _expect((1, "More") not in state["locks"] and (1, "More") in state["settled"] and state["failed"].get((1, "More")),
+                f"More holds a failed trial, no lock, and is settled: locks={state['locks']!r} settled={state['settled']!r}")
+        (run / "author-plan.json").write_text(json.dumps({"steps": [
+            {"step_index": 1, "prose": 'Tap "More", then tap "Go".', "candidate_id": second["goA"], "authored_rung": "id",
+             "prose_ref": [1, "E"], "arrival_query": "welcome",
+             "prose_targets": [{"phrase": "More", "on": "own"}, {"phrase": "Go", "on": "own"},
+                               {"phrase": "Welcome", "on": "after"}]},
+        ]}) + "\n", encoding="utf-8")
+        (run / "author-meta.json").write_text(json.dumps({"status": "draft", "script_path": "flow.py"}) + "\n", encoding="utf-8")
+        stamped = stamp_run(run)
+        rc, out = _finalize_out(run, ledger=root / "ledger.jsonl")
+        items = [(item.get("trigger"), item.get("summary")) for item in out.get("items") or []]
+        _expect(stamped == 0 and rc == PAUSED_EXIT and out.get("result") == "awaiting_review"
+                and ("R2", "failed trials of 'More' on prose 1 ended with no lock") in items,
+                f"F16: finalize ends awaiting_review with the R2 for the word's failed trials, stamp={stamped} rc={rc} out={out!r}")
+        request = next(row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "review_request")
+        _expect(isinstance(request, dict), "the review request is on the log")
+
+
 def selftest() -> int:
+    _selftest_failed_then_settled()
+    _selftest_one_lock_list()
     _selftest_aa60_like()
     _selftest_screenshot()
     _selftest_device_lost()

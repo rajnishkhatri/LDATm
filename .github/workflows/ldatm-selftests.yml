@@ -14,3 +14,7 @@ jobs:
           python-version: "3.12"
       - name: Run the four _ldatm selftests
         run: python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py
+      # The walk's helper against the signed model of the run-time rules, in both modes: by state and by the
+      # helper's own lines. No device, no model call. About two minutes.
+      - name: Check the Author walk against the rules model
+        run: python3 -B docs/sdd/specs/ldatm-author-ask-on-screen.rules/conformance.py
