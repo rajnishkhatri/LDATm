@@ -50,13 +50,24 @@ const ASK_INPUT = {
   observe_path: "sources/observe-0002.xml",
 };
 
+/** A synthetic decision-form ask input (ask-on-screen spec AC-AS10.1): one word with two candidates, one with none. */
+const DECISION_INPUT = {
+  observe_path: "sources/observe-0001.xml",
+  step_index: 0,
+  decisions: [
+    { phrase: "Continue", prose_ref: 1, step_index: 0, rows: ["c1", "c2"], pick: "c1", reasoning: "The first is the button.", confidence: 0.6 },
+    { phrase: "My Site", prose_ref: "E", step_index: 1, rows: [], pick: null, reasoning: "No item shows it.", confidence: null },
+  ],
+};
+
 /**
  * A stand-in for the helper's ask store, keyed by the exact bytes the gate passes. It is not a normaliser: the
  * helper's `canonical_json` is the only one, and its selftest covers key order. `throwing` makes the read fail.
  */
-const store = { answered: new Set<string>(), throwing: false };
+const store: { answered: Set<string>; throwing: boolean; refusal: AskState | null } = { answered: new Set<string>(), throwing: false, refusal: null };
 const askGate = askDeferGate(async (input): Promise<AskState> => {
   if (store.throwing) throw new Error("probe: the ask store read failed");
+  if (store.refusal !== null) return store.refusal;
   return store.answered.has(JSON.stringify(input)) ? { status: "answered" } : { status: "unasked" };
 });
 
@@ -144,6 +155,56 @@ if (gate === undefined) {
     blocked = err instanceof Error && /store read failed/.test(err.message);
   }
   ok = check("ask-store-throw-blocks", blocked, blocked ? "threw, so onFailure block blocks" : "returned") && ok;
+  store.throwing = false;
+
+  // The decision form and the Table R2 refusals (owner's AS12 re-approval, 2026-12-11).
+  const reasonOf = (output: Awaited<ReturnType<typeof invokePreToolUseHook>>): string =>
+    output.hookSpecificOutput?.hookEventName === "PreToolUse" ? String(output.hookSpecificOutput.permissionDecisionReason ?? "") : "";
+  const askDecision = (input: unknown) => invokePreToolUseHook(gate, pre("mcp__ldatm__ask", input), signal);
+  const unasked = await askDecision(DECISION_INPUT);
+  ok = check("decision-no-answer-defers", decision(unasked) === "defer", JSON.stringify(unasked)) && ok;
+  store.answered.add(JSON.stringify(DECISION_INPUT));
+  const answered = await askDecision(DECISION_INPUT);
+  const changed = answered.hookSpecificOutput?.hookEventName === "PreToolUse" && "updatedInput" in answered.hookSpecificOutput;
+  ok = check("decision-bound-allows", decision(answered) === "allow" && !changed, JSON.stringify(answered)) && ok;
+  const [first, second] = DECISION_INPUT.decisions;
+  const otherPick = await askDecision({ ...DECISION_INPUT, decisions: [{ ...first, pick: "c2" }, second] });
+  ok = check("decision-altered-defers", decision(otherPick) === "defer", JSON.stringify(otherPick)) && ok;
+  for (const [label, input] of [
+    ["decision-both-forms-denied", { ...DECISION_INPUT, proposal: "The first row.", reason: "It is the button." }],
+    ["decision-late-denied", { ...DECISION_INPUT, late: true }],
+    ["decision-extra-field-denied", { ...DECISION_INPUT, decisions: [{ ...first, selector: "x" }] }],
+  ] as const) {
+    const out = await askDecision(input);
+    ok = check(label, decision(out) === "deny", reasonOf(out)) && ok;
+  }
+  for (const [cause, next, move] of [
+    ["stale_observe", "observe", "Observe."],
+    ["judge_first", "observe", "Observe."],
+    ["return_first", "return_or_observe", "Take the one return tap, or observe so the helper rebuilds."],
+  ] as const) {
+    store.refusal = { refused: cause, next, sentence: "probe" };
+    const out = await askDecision(DECISION_INPUT);
+    const text = reasonOf(out);
+    ok = check(`decision-${cause}-denied-with-move`, decision(out) === "deny" && text.includes(cause) && text.includes(move), text) && ok;
+  }
+  store.refusal = { refused: "ask_shape", decision: 1, field: "pick", detail: "probe" };
+  const shaped = await askDecision(DECISION_INPUT);
+  ok = check("decision-shape-denied-names-decision", decision(shaped) === "deny" && reasonOf(shaped).includes("decisions[1], field pick"), reasonOf(shaped)) && ok;
+  for (const [label, state] of [
+    ["decision-unknown-refusal-blocks", { refused: "free_text_credential", next: "fix_call" }],
+    ["decision-timing-without-move-blocks", { refused: "return_first" }],
+  ] as const) {
+    store.refusal = state;
+    let stopped = false;
+    try {
+      await askDecision(DECISION_INPUT);
+    } catch (err) {
+      stopped = err instanceof Error && /ask gate/.test(err.message);
+    }
+    ok = check(label, stopped, stopped ? "threw, so onFailure block blocks" : "returned") && ok;
+  }
+  store.refusal = null;
 }
 
 if (!ok) process.exitCode = 1;

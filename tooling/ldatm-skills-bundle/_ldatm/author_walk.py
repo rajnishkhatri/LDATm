@@ -1179,6 +1179,185 @@ def offered(state, word, cause, cited):
     return out
 
 
+def form_answers(state, word, cause, cited):
+    """AC-AS7.7: what the form offers for a decision: `offered`, with typed where Table R4 lists it for the
+    cause. The model folds typed into pick (Table R5), so `offered` never names it; the form still does."""
+    out = list(offered(state, word, cause, cited))
+    listed = [part.strip() for part in next(row[3] for row in CAUSES if row[0] == cause).split(",")]
+    if "typed" in listed:
+        at = next((index for index, (answer, _row) in enumerate(out) if answer not in ("go_on", "pick")), len(out))
+        out.insert(at, ("typed", None))
+    return out
+
+
+def _table_word(state, n, phrase):
+    """The named target of prose step n that a phrase names, compared as a normalised word, or None."""
+    want = _norm(phrase)
+    step = _step(state, n)
+    for field in ("own", "arrival", "dont"):
+        for word in step.get(field) or ():
+            if _norm(word) == want:
+                return word
+    return None
+
+
+def _named_row(rows, name):
+    """The walk's row id of a row a decision names by its candidate id (or, in a state with plain ids, its id)."""
+    for row in rows:
+        if row.get("candidate_id") == name:
+            return row.get("id")
+    for row in rows:
+        if row.get("id") == name:
+            return name
+    return None
+
+
+def _passed(state, m, rows) -> bool:
+    view = _on(state, rows)
+    locks = state.get("locks") or {}
+    settled = state.get("settled") or ()
+    return all(
+        key in locks or key in settled or (len(candidates(view, key)) == 1 and not is_conflicting(view, key))
+        for key in own_words(state, m)
+    )
+
+
+def reached(state, n, rows) -> bool:
+    """Spec section 2, Reached step: every prose step below n is passed. A step is passed when it holds no
+    own word other than a don't-tap word, when an act row or a refusal record carried its number or a later
+    one, or when each such own word is covered by a lock or settled on the cited observe (`rows`)."""
+    high = state.get("ref_max") if type(state.get("ref_max")) is int else 0
+    for act in state.get("acts") or ():
+        if isinstance(act, tuple) and len(act) >= 2 and act[0] == "act" and type(act[1]) is int:
+            high = max(high, act[1])
+    for m in sorted(key for key in (state.get("word_table") or {}) if type(key) is int):
+        if high < m < n and not _passed(state, m, rows):
+            return False
+    return True
+
+
+def _is_index(value) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _device_decision(state, decisions):
+    """AC-AS6.2(d): the device's decision names the detour's word, with empty rows and a null pick and confidence."""
+    off = state.get("off_path")
+    word = off[2] if isinstance(off, tuple) and len(off) >= 3 else None
+    if not isinstance(word, tuple) or len(word) != 2:
+        return None
+    for position, decision in enumerate(decisions):
+        if not isinstance(decision, dict) or decision.get("rows") != []:
+            continue
+        if decision.get("pick") is not None or decision.get("confidence") is not None:
+            continue
+        if decision.get("prose_ref") == word[0] and isinstance(decision.get("phrase"), str) \
+                and _norm(decision["phrase"]) == _norm(word[1]):
+            return position
+    return None
+
+
+def ask_shape(state, ask, observes):
+    """AC-AS6.2 and AC-AS6.3: the first check a decision-form ask fails, or None.
+
+    `ask` is the tool's input: observe_path, step_index and decisions. `observes` maps each page source path
+    this run recorded to {"step_index", "rows"}: that observe's step index and its walk rows. A decision
+    names a row by the candidate id the observe gave it. state["cite_path"] names, for a word a probe found
+    conflicting, that probe's judging observe (f). Returns (decision position or None, field, why)."""
+    if not isinstance(ask, dict):
+        return (None, "ask", "the ask is not an object")
+    path = ask.get("observe_path")
+    cited = observes.get(path) if isinstance(path, str) else None
+    if not isinstance(cited, dict):
+        return (None, "observe_path", "observe_path names no observe this run recorded")
+    if not _is_index(ask.get("step_index")):
+        return (None, "step_index", "step_index is not a whole number from 0")
+    decisions = ask.get("decisions")
+    if not isinstance(decisions, list) or not decisions:
+        return (None, "decisions", "the ask holds no decision")
+    due = state.get("due") or {}
+    late = state.get("late") or ()
+    locks = state.get("locks") or {}
+    device_at = _device_decision(state, decisions) if due.get("device") else None
+    named: dict = {}
+    lowest = None
+    for position, decision in enumerate(decisions):
+        if position == device_at:
+            # (d): no other check applies to the device's decision.
+            if _is_index(decision.get("step_index")):
+                lowest = decision["step_index"] if lowest is None else min(lowest, decision["step_index"])
+            continue
+        if not isinstance(decision, dict):
+            return (position, "decision", "the decision is not an object")
+        phrase, n = decision.get("phrase"), decision.get("prose_ref")
+        if not isinstance(phrase, str) or phrase.strip() == "":
+            return (position, "phrase", "the decision has no phrase")
+        if not (n == "E" or (type(n) is int and n >= 1)):
+            return (position, "prose_ref", "prose_ref is one prose step number or E")
+        if not _is_index(decision.get("step_index")):
+            return (position, "step_index", "the decision has no step_index")
+        listed = decision.get("rows")
+        if not isinstance(listed, list) or not all(isinstance(item, str) and item != "" for item in listed):
+            return (position, "rows", "rows is a list of candidate ids")
+        if not isinstance(decision.get("reasoning"), str) or decision["reasoning"].strip() == "":
+            return (position, "reasoning", "the decision has no reasoning")
+        lowest = decision["step_index"] if lowest is None else min(lowest, decision["step_index"])
+        word = _table_word(state, n, phrase)
+        if word is None:
+            # A listed phrase is asked only after an uncertain_step record names it (AC-AS6.5(d)).
+            word = next((key[1] for key in late if isinstance(key, tuple) and key[0] == n and _norm(key[1]) == _norm(phrase)), None)
+            if word is None:
+                return (position, "phrase", "the phrase is not a named target of that prose step")
+        key = (n, word)
+        if word in (_step(state, n).get("dont") or ()):
+            return (position, "phrase", "a don't-tap word is never asked about")
+        if any(isinstance(item, tuple) and item[0] == n and _norm(item[1]) == _norm(word) for item in state.get("typed") or ()):
+            return (position, "phrase", "a typed word is never asked about")
+        if key in named:
+            return (position, "phrase", "two decisions name the same word and prose step")
+        named[key] = position
+        if key in locks:
+            return (position, "phrase", "the prose step and word already hold a lock")
+        own_cited = observes.get((state.get("cite_path") or {}).get(key))
+        if not isinstance(own_cited, dict):
+            own_cited = cited
+        if decision["step_index"] != own_cited.get("step_index"):
+            return (position, "step_index", "the decision's step_index is not the cited observe's")
+        rows = own_cited.get("rows") or []
+        view = _on(state, rows)
+        own = type(n) is int and key in own_words(view, n)
+        if own and key not in due and key not in late and not reached(state, n, cited.get("rows") or []):
+            return (position, "prose_ref", "the walk has not reached that prose step")
+        found = candidates(view, key)
+        ids = [_named_row(rows, item) for item in listed]
+        if any(rid is None or rid not in found for rid in ids):
+            return (position, "rows", "a row is not a candidate of the word on the cited observe")
+        pick, confidence = decision.get("pick"), decision.get("confidence")
+        if pick is not None:
+            if pick not in listed:
+                return (position, "pick", "the pick is not one of the decision's rows")
+            if own and not tappable(view, _named_row(rows, pick)):
+                return (position, "pick", "the pick is not tappable")
+        elif not is_conflicting(view, key):
+            failed = (state.get("failed") or {}).get(key, ())
+            if any(rid not in failed and (not own or tappable(view, rid)) for rid in found):
+                return (position, "pick", "a candidate is left that the agent could pick")
+        if (pick is None) != (confidence is None):
+            return (position, "confidence", "pick and confidence are both null or both set")
+        if confidence is not None and (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                                       or not 0 <= confidence <= 1):
+            return (position, "confidence", "confidence is a number from 0 to 1")
+    if ask["step_index"] != lowest:
+        return (None, "step_index", "the ask's step_index is not the lowest of its decisions'")
+    for key in due:
+        if key == "device":
+            if device_at is None:
+                return (None, "decisions", "the device's ask_due has no decision")
+        elif key not in named:
+            return (None, "decisions", f"the ask_due word {key[1]!r} of prose step {key[0]} has no decision")
+    return None
+
+
 def _typed_hits(state, key, text, rows):
     if not isinstance(key, tuple):
         return []
@@ -1440,6 +1619,13 @@ def _fold_observe(state, line_no, row) -> None:
         if key is not None:
             state["arrival_pending"] = state["arrival_pending"] - {key}
     _fold_due(state, row.get("ask_due_set"))
+    if row.get("probe_result") == "found" and isinstance(row.get("ask_due_set"), list):
+        # AC-AS6.2(f): a word a probe found conflicting is read on this, the probe's judging observe.
+        for item in row["ask_due_set"]:
+            if isinstance(item, (list, tuple)) and len(item) == 3 and item[2] == "conflicting":
+                cite = dict(state["cite_line"])
+                cite[_key_of(item[0], item[1])] = line_no
+                state["cite_line"] = cite
     recorded = row.get("off_path_set")
     if isinstance(recorded, dict) and type(recorded.get("start_line")) is int:
         state["off_path"] = (recorded["start_line"], bool(recorded.get("return_taken")), _tup(recorded.get("word")))
@@ -1478,6 +1664,8 @@ def _fold_act(state, line_no, row) -> None:
     if row.get("committed") is not True:
         return
     state["act_lines"][line_no] = row
+    if type(row.get("typed_word")) is int:
+        state["typed_at"] = state["typed_at"] | {row["typed_word"]}
     obs = state.get("observe_line")
     helper = row.get("helper")
     rid = _tup(row.get("row_identity"))
@@ -1590,7 +1778,8 @@ def _fold_answer(state, row) -> None:
         if decision.get("cause") == "device_off_path":
             key = "device"
         else:
-            key = _key_of(decision.get("prose_ref"), decision.get("phrase"))
+            # `word` is the word-table word code resolved the agent's phrase to; older lines hold the phrase only.
+            key = _key_of(decision.get("prose_ref"), decision.get("word") if "word" in decision else decision.get("phrase"))
         answers.append((key, item.get("answer"), _tup(item.get("row"))))
     state["answered"] = 1
     if any(act == "stop" for _key, act, _row in answers):
@@ -1657,11 +1846,15 @@ def fold(rows, start, memory) -> dict:
         "due": {}, "late": frozenset(), "notes": frozenset(), "low": frozenset(), "answer_failed": frozenset(),
         "off_path": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
         "observe_line": None, "act_lines": {}, "asks": {},
+        "ref_max": 0, "typed_at": frozenset(), "cite_line": {},
     }
     for line_no, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         phase = row.get("phase")
+        if phase in ("act", "refusal") and type(row.get("prose_ref")) is int:
+            # Reached step (spec section 2): an act row or a refusal record carried this prose step.
+            state["ref_max"] = max(state["ref_max"], row["prose_ref"])
         if phase == "observe":
             _fold_observe(state, line_no, row)
             state["observe_line"] = line_no
@@ -2548,6 +2741,145 @@ _R4_ANSWERS = {
 }
 
 
+def _shape_failures() -> list[str]:
+    """AS52 (AC-AS6.2, AC-AS6.3): one case per bullet, written before ask_shape."""
+    _none, err = _call_walk("ask_shape", _ready(), {}, {})
+    if err:
+        return [err]
+    return _shape_cases()
+
+
+def _shape_cases() -> list[str]:
+    out: list[str] = []
+    table = {
+        1: {"own": ["Go"], "arrival": ["Home"], "dont": ["Delete"], "conflict": ["Home"], "expect": "leave"},
+        2: {"own": ["Save", "Warn"], "arrival": [], "dont": [], "conflict": ["Warn"], "expect": "stay"},
+        3: {"own": ["Next"], "arrival": [], "dont": [], "conflict": [], "expect": "leave"},
+        "E": {"own": [], "arrival": ["Done"], "dont": [], "conflict": [], "expect": None},
+    }
+    first = "sources/observe-0001.xml"
+    probed = "sources/observe-0002.xml"
+    here = "sources/observe-0003.xml"
+    rows = [_screen_row("a", "Go"), _screen_row("b", "Go"), _screen_row("dead", "Go", tappable=False),
+            _screen_row("d", "Delete"), _screen_row("w1", "Warn"), _screen_row("w2", "Warn"),
+            _screen_row("n", "Next"), _screen_row("x", "Extra")]
+    observes = {
+        first: {"step_index": 1, "rows": rows},
+        probed: {"step_index": 1, "rows": [_screen_row("h1", "Home"), _screen_row("h2", "Home")]},
+        here: {"step_index": 2, "rows": [_screen_row("s", "Save", tappable=False)]},
+    }
+
+    def state(**over):
+        return _ready(word_table=table, rows=rows, **over)
+
+    def dec(**over):
+        base = {"phrase": "Go", "prose_ref": 1, "step_index": 1, "rows": ["a", "b"], "pick": "a",
+                "reasoning": "the first Go is the one under the title", "confidence": 0.8}
+        base.update(over)
+        return {key: value for key, value in base.items() if value is not _MISSING}
+
+    def ask(*decisions, **over):
+        base = {"observe_path": first, "step_index": 1, "decisions": list(decisions)}
+        base.update(over)
+        return {key: value for key, value in base.items() if value is not _MISSING}
+
+    def refused(label, st, call, position, field):
+        got = ask_shape(st, call, observes)
+        if got is None or (got[0], got[1]) != (position, field):
+            out.append(f"ask_shape {label}: got {got!r}, want decision {position!r} field {field!r}")
+
+    def passes(label, st, call):
+        got = ask_shape(st, call, observes)
+        if got is not None:
+            out.append(f"ask_shape {label}: refused {got!r}")
+
+    passes("a well-formed ask", state(), ask(dec()))
+    passes("a phrase compared as a normalised word", state(), ask(dec(phrase="  go ")))
+    # Bullet 1: the ask lacks observe_path or step_index, or names no recorded observe.
+    refused("no observe_path", state(), ask(dec(), observe_path=_MISSING), None, "observe_path")
+    refused("no step_index", state(), ask(dec(), step_index=_MISSING), None, "step_index")
+    refused("an observe this run did not record", state(), ask(dec(), observe_path="sources/observe-0099.xml"), None, "observe_path")
+    # Bullet 2: an empty decisions list, or a step_index that is not the lowest of its decisions'.
+    refused("empty decisions", state(), ask(), None, "decisions")
+    refused("step_index not the lowest", state(), ask(dec(), step_index=0), None, "step_index")
+    # Bullet 3: a decision lacks a field, or its step_index is not the cited observe's.
+    for field in ("phrase", "prose_ref", "step_index", "rows", "reasoning"):
+        refused(f"a decision with no {field}", state(), ask(dec(**{field: _MISSING})), 0, field)
+    refused("a decision at another step_index", state(), ask(dec(step_index=2), step_index=2), 0, "step_index")
+    # Bullet 4: a row that is not a candidate on the cited observe.
+    refused("a row that is not on the observe", state(), ask(dec(rows=["a", "zz"])), 0, "rows")
+    refused("a row of another word", state(), ask(dec(rows=["a", "n"])), 0, "rows")
+    refused("an avoided row", state(), ask(dec(rows=["a", "d"])), 0, "rows")
+    # Bullet 5: a pick that is not one of its rows, or an own word's untappable candidate.
+    refused("a pick outside rows", state(), ask(dec(rows=["a"], pick="b")), 0, "pick")
+    refused("an untappable pick for an own word", state(), ask(dec(rows=["a", "dead"], pick="dead")), 0, "pick")
+    # Bullet 6: a null pick while an untried tappable candidate remains and the word is not conflicting.
+    refused("a null pick with a row left to try", state(), ask(dec(pick=None, confidence=None)), 0, "pick")
+    passes("a null pick when every tappable candidate failed",
+           state(failed={(1, "Go"): frozenset({"a", "b"})}), ask(dec(pick=None, confidence=None)))
+    passes("a conflicting word's null pick",
+           state(acts=(("act", 2, "s", 1, 2, False),)),
+           ask(dec(phrase="Warn", prose_ref=2, rows=["w1", "w2"], pick=None, confidence=None)))
+    passes("a word with no candidate: empty rows, null pick and confidence",
+           state(), ask(dec(phrase="Done", prose_ref="E", rows=[], pick=None, confidence=None)))
+    passes("an own word whose only candidate is untappable",
+           state(acts=(("act", 2, "s", 1, 2, False),)),
+           ask(dec(phrase="Save", prose_ref=2, step_index=2, rows=["s"], pick=None, confidence=None),
+               observe_path=here, step_index=2))
+    # Bullet 7: one of pick and confidence is null and the other is not.
+    refused("a pick with no confidence", state(), ask(dec(confidence=None)), 0, "confidence")
+    refused("a confidence with no pick", state(failed={(1, "Go"): frozenset({"a", "b"})}),
+            ask(dec(pick=None, confidence=0.4)), 0, "confidence")
+    # Bullet 8: a typed word, a don't-tap word, or the same word and prose step twice.
+    refused("a typed word", state(typed=frozenset({(1, "Go")})), ask(dec()), 0, "phrase")
+    refused("a don't-tap word", state(), ask(dec(phrase="Delete", rows=[], pick=None, confidence=None)), 0, "phrase")
+    refused("the same word twice", state(), ask(dec(), dec()), 1, "phrase")
+    # Bullet 9: a prose step and word that already hold a lock.
+    refused("a locked word", state(locks={(1, "Go"): ("trial", "a")}), ask(dec()), 0, "phrase")
+    # Bullet 10: an own word of a prose step the walk has not reached.
+    later = dec(phrase="Next", prose_ref=3, rows=["n"], pick="n")
+    refused("an own word of an unreached step", state(), ask(later), 0, "prose_ref")
+    passes("an unreached step's word that is ask_due", state(due={(3, "Next"): "low_confidence"}), ask(later))
+    passes("an unreached step's word an uncertain_step record names", state(late=frozenset({(3, "Next")})), ask(later))
+    passes("a step reached because an act named a later step", state(ref_max=2), ask(later))
+    passes("a step reached because its earlier steps' own words are locked or settled",
+           state(locks={(1, "Go"): ("trial", "a"), (2, "Warn"): ("person", "w1")}, settled=frozenset({(2, "Save")})),
+           ask(later))
+    # Bullet 11 and AC-AS6.3: every ask_due word, and the device's ask_due, has a decision.
+    refused("a due word with no decision", state(due={("E", "Done"): "probe_failed"}), ask(dec()), None, "decisions")
+    lost = state(due={"device": "device_off_path"}, off_path=(1, True, (1, "Go")), locks={(1, "Go"): ("trial", "a")})
+    refused("the device's ask_due with no decision", lost,
+            ask(dec(phrase="Done", prose_ref="E", rows=[], pick=None, confidence=None)), None, "decisions")
+    passes("the device's decision names the detour's word, locked or not",
+           lost, ask(dec(rows=[], pick=None, confidence=None)))
+    # (f): a word a probe found conflicting is read on that probe's judging observe.
+    found = dec(phrase="Home", rows=["h1", "h2"], pick=None, confidence=None)
+    refused("a conflicting arrival word read on the ask's observe", state(due={(1, "Home"): "conflicting"}), ask(found), 0, "rows")
+    passes("a conflicting arrival word read on its probe's judging observe",
+           state(due={(1, "Home"): "conflicting"}, cite_path={(1, "Home"): probed}, ref_max=2),
+           ask(dec(step_index=2, phrase="Save", prose_ref=2, rows=["s"], pick=None, confidence=None), found,
+               observe_path=here, step_index=1))
+    # A listed phrase is asked only late, after an uncertain_step record names it (AC-AS6.5(d)).
+    listed = dec(phrase="Extra", rows=["x"], pick="x")
+    refused("a phrase that is no named target", state(), ask(listed), 0, "phrase")
+    passes("a listed phrase an uncertain_step record names", state(late=frozenset({(1, "Extra")})), ask(listed))
+    # The fold keeps what these checks read.
+    log = [
+        {"phase": "observe", "step_index": 1, "page_source_path": first},
+        {"phase": "act", "committed": True, "prose_ref": 1, "typed_word": 4},
+        {"phase": "act", "committed": False, "prose_ref": 2},
+        {"phase": "refusal", "cause": "low_confidence", "prose_ref": 3},
+        {"phase": "act", "committed": True, "helper": "probe", "probe": True, "probe_for": [1, "Home"]},
+        {"phase": "observe", "step_index": 1, "page_source_path": probed, "act_line": 5, "probe_result": "found",
+         "match_count": 2, "ask_due_set": [[1, "Home", "conflicting"]]},
+    ]
+    folded = fold(log, table, {})
+    if folded.get("ref_max") != 3 or folded.get("typed_at") != frozenset({4}) or folded.get("cite_line") != {(1, "Home"): 6}:
+        out.append(f"fold for ask_shape: ref_max {folded.get('ref_max')!r} typed_at {folded.get('typed_at')!r} "
+                   f"cite_line {folded.get('cite_line')!r}")
+    return out
+
+
 def _sibling_imports(path: Path) -> list[str]:
     """Imports whose top module is a Python file beside this one, including relative imports."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -2686,6 +3018,7 @@ def selftest() -> int:
     failures.extend(_r4_failures())
     failures.extend(_cause_failures())
     failures.extend(_answer_failures())
+    failures.extend(_shape_failures())
     failures.extend(_fold_failures())
     if failures:
         for item in failures:

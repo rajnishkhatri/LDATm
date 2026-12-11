@@ -9,8 +9,10 @@ import { z } from "zod";
 
 import { AUTHOR_SERVER } from "./options.js";
 import {
+  ASK_TIMING_CAUSES,
   ASK_TOOL,
   askShapeRefusal,
+  askTimingRefusal,
   callTool,
   TOOL_DESCRIPTIONS,
   TOOL_NAMES,
@@ -49,6 +51,45 @@ const stepShape = {
   assist_trigger: z.object({ type: z.string(), label: z.string() }).strict().optional(),
 };
 
+const askTriggers = ["T1", "T2", "T3", "T4", "T5"] as const;
+
+/**
+ * One decision of a decision-form ask (AC-AS10.1(j)-(m)). All seven fields are present; `rows` is empty, and
+ * `pick` and `confidence` are null, when the word has no candidate. The helper checks what the values mean
+ * (AC-AS6.2) and names the decision and the field it refuses.
+ */
+const decisionShape = {
+  phrase: z.string(),
+  prose_ref: z.union([z.number().int().min(1), z.literal("E")]),
+  step_index: z.number().int().nonnegative(),
+  rows: z.array(z.string()),
+  pick: z.string().nullable(),
+  reasoning: z.string(),
+  confidence: z.number().min(0).max(1).nullable(),
+};
+
+/** The signed form (AC-IB3.1, AC-IB3.5): the fields `author_observe_act.py`'s signed ask shape check reads. */
+const askSignedShape = {
+  step_index: z.number().int().positive(),
+  trigger: z.enum(askTriggers),
+  prose_step: z.string().min(1),
+  proposal: z.string().min(1),
+  reason: z.string().min(1),
+  rows: z.array(z.string().min(1)).min(1),
+  observe_path: z.string().min(1),
+  phrase: z.string().optional(),
+};
+
+/** The decision form (AC-AS10.1(g)-(i)): `step_index` from 0, and no `late`, which code writes (n). */
+const askDecisionShape = {
+  observe_path: z.string().min(1),
+  step_index: z.number().int().nonnegative(),
+  decisions: z.array(z.object(decisionShape).strict()),
+};
+
+const askSignedSchema = z.object(askSignedShape).strict();
+const askDecisionSchema = z.object(askDecisionShape).strict();
+
 /**
  * The input shape each tool registers, one per tool (plan §3). These objects are the single source:
  * `tool()` takes a raw shape, and the SDK wraps it in a plain object schema
@@ -86,16 +127,18 @@ export const toolShapes = {
   stamp: {},
   lint: {},
   finalize: {},
-  // AC-IB3.1, AC-IB3.5: the fields `author_observe_act.py`'s ask shape check reads.
+  // The superset of both ask forms' fields (AS59). `tool()` takes one raw shape, so the registered shape can't
+  // say which fields go together: `authorSchemas.ask` does, and the gate denies an input it refuses.
   ask: {
-    step_index: z.number().int().positive(),
-    trigger: z.enum(["T1", "T2", "T3", "T4", "T5"]),
-    prose_step: z.string().min(1),
-    proposal: z.string().min(1),
-    reason: z.string().min(1),
-    rows: z.array(z.string().min(1)).min(1),
-    observe_path: z.string().min(1),
-    phrase: z.string().optional(),
+    observe_path: askDecisionShape.observe_path,
+    step_index: askDecisionShape.step_index,
+    decisions: askDecisionShape.decisions.optional(),
+    trigger: askSignedShape.trigger.optional(),
+    prose_step: askSignedShape.prose_step.optional(),
+    proposal: askSignedShape.proposal.optional(),
+    reason: askSignedShape.reason.optional(),
+    rows: askSignedShape.rows.optional(),
+    phrase: askSignedShape.phrase,
   },
 } satisfies Record<(typeof TOOL_NAMES)[number], z.ZodRawShape>;
 
@@ -107,8 +150,14 @@ export const authorSchemas = {
   stamp: z.object(toolShapes.stamp).strict(),
   lint: z.object(toolShapes.lint).strict(),
   finalize: z.object(toolShapes.finalize).strict(),
-  ask: z.object(toolShapes.ask).strict(),
+  // A strict union: the signed form as signed (AC-AS10.1(p)), or the decision form. No input is both.
+  ask: z.union([askSignedSchema, askDecisionSchema]),
 };
+
+/** An input that holds `decisions` is read as the decision form, so a refusal names that form's field. */
+function askSchemaFor(input: Record<string, unknown>): typeof askSignedSchema | typeof askDecisionSchema {
+  return "decisions" in input ? askDecisionSchema : askSignedSchema;
+}
 
 /** Reads the ask store for one input. The runner passes `readAskState` bound to the run's tool context. */
 export type AskReader = (input: Record<string, unknown>) => Promise<AskState>;
@@ -122,6 +171,11 @@ function gateDecision(decision: "allow" | "deny" | "defer", reason: string): Syn
  * one is, never `updatedInput`. Registered with matcher `mcp__ldatm__ask` and `onFailure: "block"`, so a store
  * read that throws, or a state this gate doesn't know, blocks the call. It never catches into `{}`.
  *
+ * The helper decides what "bound to this exact input" means (AC-AS6.10): it reports `unasked` for the same
+ * input after a later act or refusal line, and this gate defers. An ask the helper refuses for its shape, or
+ * by timing (Table R2: `stale_observe`, `judge_first`, `return_first`), is denied with the helper's reason and
+ * next move, so no form is served and the run goes on (AC-AS6.14, AC-AS10.6; owner's re-approval, 2026-12-11).
+ *
  * A field outside the ask shape is denied before the store is read: the SDK strips it before the handler runs
  * (mirror:custom-tools.md#create-a-custom-tool), so the handler would look up a different input than the one
  * a person answered.
@@ -134,7 +188,7 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
     if (typeof toolInput !== "object" || toolInput === null || Array.isArray(toolInput)) {
       throw new Error("ask gate: tool_input is missing; the call is blocked");
     }
-    const parsed = authorSchemas.ask.safeParse(toolInput);
+    const parsed = askSchemaFor(toolInput as Record<string, unknown>).safeParse(toolInput);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const where = issue && issue.path.length > 0 ? issue.path.join(".") : "input";
@@ -146,7 +200,12 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
       return gateDecision("defer", "waiting for a person's answer on the ask form");
     }
     if (state.refused === "ask_shape") {
-      return gateDecision("deny", askShapeRefusal(state.field));
+      return gateDecision("deny", askShapeRefusal(state.field, state.decision, state.detail));
+    }
+    if (ASK_TIMING_CAUSES.includes(state.refused)) {
+      // A Table R2 row always carries its move. One without it is a state this gate doesn't know: block.
+      if (state.next === undefined) throw new Error(`ask gate: ask-status refused ${state.refused} with no next move; the call is blocked`);
+      return gateDecision("deny", askTimingRefusal(state.refused, state.next, state.sentence));
     }
     if (state.refused === "answer_unbound" || state.refused === "answer_unreadable") {
       return gateDecision("defer", "the answer file was not bound to the form's token; waiting for a bound answer");

@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fillRecall, recallPrompt } from "../src/runner.js";
+import { TOOL_DESCRIPTIONS } from "../src/tools.js";
 
 test("the author system prompt states the contract and no handler flags", () => {
   const prompt = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/author-system.md");
@@ -180,4 +181,40 @@ test("a recall template without exactly one slot is refused, and an id is insert
   assert.throws(() => fillRecall("no slot here", "toolu_01"), /resume-recall\.md/);
   assert.throws(() => fillRecall("{{tool_use_id}} and {{tool_use_id}}", "toolu_01"), /resume-recall\.md/);
   assert.equal(fillRecall("id {{tool_use_id}}.\n", "toolu_$&_1"), "id toolu_$&_1.");
+});
+
+test("AS61: the prompt, the skill and the ask description say when to ask, on which form, and what follows a refused ask (AC-AS10.2(h), (l))", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const prompt = fs.readFileSync(path.resolve(here, "../../prompts/author-system.md"), "utf8");
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  // AC-AS10.2(h), in the same words in all three texts.
+  const own = "sk on its own screen for a step's own word that no item shows where the step would act on it, unless it is the text the step types";
+  const never = "ever ask about a word that holds a lock, except in the device's decision, or about an own word of a step the walk has not reached";
+  // AC-AS10.2(l), the ask parts: each Table R2 cause with its move, then ask_shape and a failed rebuild.
+  const moves = [
+    "stale_observe: Observe.",
+    "judge_first: Observe.",
+    "return_first: Take the one return tap, or observe so the helper rebuilds.",
+    "After ask_shape, fix the decision and field it names, and ask again.",
+    "After a failed rebuild, ask at once with the device's decision.",
+  ];
+  const form = ["observe_path", "decisions", "phrase", "prose_ref", "pick", "reasoning", "confidence", "signed form", "decision form"];
+  for (const [name, text] of [["prompt", prompt], ["skill", skill.replace(/`/g, "")]] as const) {
+    const flat = text.replace(/\s+/g, " ");
+    assert.equal(flat.includes(own), true, `${name}: (h) own word`);
+    assert.equal(flat.includes(never), true, `${name}: (h) never`);
+    for (const move of moves) assert.equal(flat.includes(move), true, `${name}: ${move}`);
+    for (const word of form) assert.equal(flat.includes(word), true, `${name}: ${word}`);
+    assert.match(flat, /rows is empty,? and pick and confidence are null/, `${name}: a word with no candidate`);
+    assert.match(flat, /A refused ask serves no form/, name);
+  }
+  const ask = TOOL_DESCRIPTIONS.ask;
+  assert.equal(ask.includes(own), true, "description: (h) own word");
+  assert.equal(ask.includes(never), true, "description: (h) never");
+  for (const word of form) assert.equal(ask.includes(word), true, `description: ${word}`);
+  assert.match(ask, /\{phrase, prose_ref, step_index, rows, pick, reasoning, confidence\}/);
+  assert.match(ask, /rows is empty and pick and confidence are null/);
+  assert.match(ask, /alone in a turn/);
+  assert.match(ask, /A refused ask serves no form/);
+  assert.equal(/named target with no matching row/.test(ask), false, "the description no longer says to ask where the spec says try or probe");
 });

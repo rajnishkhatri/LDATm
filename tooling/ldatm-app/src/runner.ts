@@ -424,6 +424,9 @@ function readObject(file: string): Record<string, unknown> | null {
 
 type Usage = { sessionId: string; spend: number; turns: number };
 
+/** The `failure_reason` `author_observe_act.py` writes when the device is lost (AC-AS5.2). */
+const DEVICE_LOST = "no_progress: device_lost";
+
 /**
  * On `tool_deferred`: write the deferred input as the proposal, then `ask-open` serves the form, appends the
  * ask with the input's sha256, and pauses with `session_id` and `deferred_tool_use` in pause-state.json.
@@ -440,6 +443,9 @@ async function openAsk(deferred: DeferredToolUse, ctx: ToolContext, usage: Usage
   ], ctx);
   if (ran.code !== 0) {
     log(`ask-open exited ${ran.code}: ${ran.stdout.trim()}`);
+    // AC-AS10.7: the helper found the device lost and ended the run itself. Its reason stands, and exit is 3.
+    const reason = metaReason(ctx.runDir);
+    if (ran.code === 3 && reason !== null && reason.startsWith(DEVICE_LOST)) return { kind: "terminal", prefix: "no_progress:", reason };
     return { kind: "runner_error", className: "ask_open" };
   }
   const opened = parseObject(ran.stdout);

@@ -594,6 +594,10 @@ class _LineTransport:
     def fetch_source(self, _sid=None):
         return self.landing
 
+    def screenshot(self, _sid=None):
+        # A hand-built PNG header: the helper saves a capture of the landing screen after a rebuild.
+        return b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR" + (390).to_bytes(4, "big") + (844).to_bytes(4, "big")
+
 
 class _LineRun:
     def __init__(self, test, helper_module):

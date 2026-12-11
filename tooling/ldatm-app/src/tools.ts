@@ -75,7 +75,10 @@ export const ASK_TOOL = "ask";
  */
 export type AskState =
   | { status: "answered" | "stopped" | "pending" | "unasked"; stdout?: string }
-  | { refused: string; field?: string };
+  | { refused: string; field?: string; decision?: number | null; detail?: string; next?: string; sentence?: string };
+
+/** Table R2 of the ask-on-screen spec: the causes that refuse an ask by timing alone (AC-AS6.14). */
+export const ASK_TIMING_CAUSES: readonly string[] = ["stale_observe", "judge_first", "return_first"];
 
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   observe:
@@ -88,7 +91,11 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   lint: "Lint the stamped plan. Pass no fields.",
   finalize: "Finish the run and write the measurement clocks. Pass no fields.",
   ask:
-    "Ask the person when code can't confirm a step: a named target with no matching row (T1), an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form; the answer is this tool's result.",
+    "Ask the person. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form; the answer is this tool's result. " +
+    "Ask on its own screen for a step's own word that no item shows where the step would act on it, unless it is the text the step types. Do not ask while an untried tappable candidate remains, or for an expected word before its one probe. Never ask about a word that holds a lock, except in the device's decision, or about an own word of a step the walk has not reached. " +
+    "For a word the test names, use the decision form: observe_path (the one observe the ask cites), step_index (the lowest step_index among the decisions, an integer >= 0), and decisions, a list of {phrase, prose_ref, step_index, rows, pick, reasoning, confidence}. prose_ref is one prose step number, or \"E\" for the Expected block. rows are the word's candidate ids on that observe, and pick is one of them. For a word with no candidate, rows is empty and pick and confidence are null. " +
+    "For anything else, use the signed form: an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt about something that is not a word the test names (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. " +
+    "Never mix the two forms in one call. A refused ask serves no form and does not pause the run: follow the next move it names.",
 };
 
 const GESTURES = ["tap", "type", "scroll"] as const;
@@ -162,7 +169,16 @@ export async function readAskState(input: Record<string, unknown>, ctx: ToolCont
     return { status: parsed.status as (typeof ASK_STATUSES)[number], stdout: capStdout(ran.stdout) };
   }
   if (ran.code === 2 && parsed.result === "refused" && typeof parsed.reason === "string") {
-    return typeof parsed.field === "string" ? { refused: parsed.reason, field: parsed.field } : { refused: parsed.reason };
+    // Only what the helper printed is carried: a decision-form shape refusal has `decision` (null for a
+    // top-level field) and `detail`; a Table R2 refusal has `next` and `sentence`.
+    return {
+      refused: parsed.reason,
+      ...(typeof parsed.field === "string" ? { field: parsed.field } : {}),
+      ...(Number.isInteger(parsed.decision) || parsed.decision === null ? { decision: parsed.decision as number | null } : {}),
+      ...(typeof parsed.detail === "string" ? { detail: parsed.detail } : {}),
+      ...(typeof parsed.next === "string" ? { next: parsed.next } : {}),
+      ...(typeof parsed.sentence === "string" ? { sentence: parsed.sentence } : {}),
+    };
   }
   throw new Error(`ask-status exit ${ran.code} with no known status`);
 }
@@ -172,11 +188,35 @@ const ASK_FIELD_HINTS: Record<string, string> = {
   prose_step: "prose_step takes the prose step's number as a string, such as \"2\", or \"E\" for the Expected block, not the step's text.",
 };
 
-/** The refusal the gate and the handler both return when the helper refuses an ask's shape (AC-IB3.1). */
-export function askShapeRefusal(field: string | undefined): string {
+/**
+ * The refusal the gate and the handler both return when the helper refuses an ask's shape. On the signed form
+ * it names the field (AC-IB3.1). On the decision form the helper also prints `decision`, the decision's place in
+ * the list from 0, or null for a top-level field, and why (AC-AS6.2, AC-AS10.6(a)).
+ */
+export function askShapeRefusal(field: string | undefined, decision?: number | null, detail?: string): string {
   const name = field ?? "unknown";
-  const hint = ASK_FIELD_HINTS[name];
-  return `ask refused: field ${name} fails the ask shape (AC-IB3.1).${hint ? ` ${hint}` : ""} Fix it and call ask alone in a turn.`;
+  if (decision === undefined) {
+    const hint = ASK_FIELD_HINTS[name];
+    return `ask refused: field ${name} fails the ask shape (AC-IB3.1).${hint ? ` ${hint}` : ""} Fix it and call ask alone in a turn.`;
+  }
+  const where = decision === null ? `field ${name}` : `decisions[${decision}], field ${name}`;
+  const fix = decision === null ? "Fix that field" : "Fix that decision and field";
+  return `ask refused: ${where} fails the ask shape (AC-AS6.2)${detail ? `: ${detail}` : ""}. No form was served. ${fix}, and call ask alone in a turn.`;
+}
+
+/** What each next move of Table R2 tells the model to do, in the words of the prompt and the skill (AC-AS10.2(l)). */
+const ASK_MOVES: Record<string, string> = {
+  observe: "Observe.",
+  return_or_observe: "Take the one return tap, or observe so the helper rebuilds.",
+};
+
+/**
+ * The refusal the gate and the handler both return when the helper refuses an ask by timing (Table R2,
+ * AC-AS6.14). It carries the helper's cause and next move (AC-AS10.6(d)); the ask's words are not judged.
+ */
+export function askTimingRefusal(cause: string, next: string, sentence?: string): string {
+  const move = ASK_MOVES[next];
+  return `ask refused: ${cause}${sentence ? ` (${sentence})` : ""}. No form was served and the run did not pause. Next: ${next}.${move ? ` ${move}` : ""}`;
 }
 
 /**
@@ -189,7 +229,10 @@ async function ask(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     return { exit_code: 0, stdout: state.stdout ?? "" };
   }
   if ("refused" in state && state.refused === "ask_shape") {
-    return refused(askShapeRefusal(state.field));
+    return refused(askShapeRefusal(state.field, state.decision, state.detail));
+  }
+  if ("refused" in state && ASK_TIMING_CAUSES.includes(state.refused) && state.next !== undefined) {
+    return refused(askTimingRefusal(state.refused, state.next, state.sentence));
   }
   return refused("ask: no bound answer for this exact input. Call ask alone in a turn, with no other tool call; the run pauses until a person answers");
 }

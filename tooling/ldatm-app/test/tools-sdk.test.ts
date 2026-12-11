@@ -74,6 +74,8 @@ test("the registered input schemas are the shapes the strict schemas are built f
   for (const item of tools) {
     const name = item.name as (typeof TOOL_NAMES)[number];
     assert.equal(item.inputSchema, toolShapes[name], name);
+    // ask is a strict union of two objects (AS59); its members are checked in the test below.
+    if (name === "ask") continue;
     assert.deepEqual(Object.keys(authorSchemas[name].shape), Object.keys(toolShapes[name]), name);
   }
   assert.deepEqual(Object.keys(toolShapes.observe), ["step_index"]);
@@ -151,4 +153,33 @@ test("act takes a prose step, a probe, and a refusal's next move (AC-AS10.1, AC-
   const heldText = held.content.map((part) => ("text" in part ? part.text : "")).join("\n");
   assert.equal(heldText.includes("Repeat the call with the field put right."), true, heldText);
   assert.equal(heldText.includes("Try a different candidate"), false, heldText);
+});
+
+test("the ask schema takes the decision form and the signed form, and nothing between them (AC-AS10.1(g)-(m), (p))", () => {
+  const decision = { phrase: "Continue", prose_ref: 1, step_index: 0, rows: ["c1", "c2"], pick: "c1", reasoning: "The first is the button.", confidence: 0.6 };
+  const none = { phrase: "My Site", prose_ref: "E", step_index: 1, rows: [], pick: null, reasoning: "No item shows it.", confidence: null };
+  const form = { observe_path: "sources/observe-0001.xml", step_index: 0, decisions: [decision, none] };
+  assert.equal(authorSchemas.ask.safeParse(form).success, true, "the decision form, at step_index 0, with a null pick and empty rows");
+  const signed = { step_index: 1, trigger: "T2", prose_step: "2", proposal: "Allow it.", reason: "The test needs photos.", rows: ["c1"], observe_path: "sources/observe-0002.xml" };
+  assert.equal(authorSchemas.ask.safeParse(signed).success, true, "the signed form, as signed");
+  assert.equal(authorSchemas.ask.safeParse({ ...signed, phrase: "Allow" }).success, true);
+  for (const [label, input] of [
+    ["the signed form at step_index 0", { ...signed, step_index: 0 }],
+    ["both forms at once", { ...form, proposal: "Allow it.", reason: "r" }],
+    ["late (AC-AS10.1(n))", { ...form, late: false }],
+    ["prose_ref 0", { ...form, decisions: [{ ...decision, prose_ref: 0 }] }],
+    ["prose_ref as a list", { ...form, decisions: [{ ...decision, prose_ref: [1] }] }],
+    ["a decision with no pick field", { ...form, decisions: [{ phrase: "Continue", prose_ref: 1, step_index: 0, rows: [], reasoning: "r", confidence: null }] }],
+    ["a decision with an extra field", { ...form, decisions: [{ ...decision, cause: "conflicting" }] }],
+    ["a negative step_index", { ...form, step_index: -1 }],
+    ["no observe_path", { step_index: 0, decisions: [decision] }],
+  ] as const) {
+    assert.equal(authorSchemas.ask.safeParse(input).success, false, label);
+  }
+  // The registered shape is the superset of both forms' fields: the SDK drops a field outside it before the handler.
+  assert.deepEqual(
+    Object.keys(toolShapes.ask).sort(),
+    ["decisions", "observe_path", "phrase", "proposal", "prose_step", "reason", "rows", "step_index", "trigger"],
+  );
+  assert.deepEqual([...TOOL_NAMES].length, 7, "the closed tool set is still seven names");
 });

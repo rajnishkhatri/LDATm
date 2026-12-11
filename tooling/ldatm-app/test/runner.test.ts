@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { SKIP_DEFERRED_ON_RESUME } from "../src/options.js";
+import { invokePreToolUseHook, registeredPreToolUseHooks, SKIP_DEFERRED_ON_RESUME } from "../src/options.js";
 import {
   parseAuthorArgs,
   recallPrompt,
@@ -923,5 +923,114 @@ test("IB31: --resume with no pause state refuses, and a run awaiting review stay
     fs.writeFileSync(path.join(box.run, "author-meta.json"), `${JSON.stringify({ status: "awaiting_review" })}\n`);
     assert.equal(await run(box, { execFile: helpers().execFile, query: never.query }, undefined, true), PAUSED);
     assert.equal(never.calls, 0);
+  });
+});
+
+// AS59, AS60 (owner's AS12 re-approval, 2026-12-11): a refused ask does not pause or end the run; a lost device does.
+
+const DECISION_ASK = {
+  observe_path: "sources/observe-0001.xml",
+  step_index: 0,
+  decisions: [{ phrase: "Continue", prose_ref: 1, step_index: 0, rows: ["c1", "c2"], pick: "c1", reasoning: "The first is the button.", confidence: 0.6 }],
+};
+
+test("AS59: an ask refused ask_shape or return_first returns its reason to the model, serves no form, writes no pause state and does not end the run (AC-AS10.6)", async () => {
+  for (const refusal of [
+    { reason: "ask_shape", decision: 0, field: "pick", detail: "pick is not one of rows", names: /decisions\[0\].*field pick/ },
+    { reason: "return_first", next: "return_or_observe", sentence: "a detour is open and the device is not lost", names: /return_first.*Take the one return tap/ },
+  ]) {
+    await inWorld(async (box) => {
+      const { names, ...printed } = refusal;
+      const fake = helpers({ "ask-status": { code: 2, stdout: JSON.stringify({ result: "refused", ...printed }) } });
+      const { query } = scripted(async function* (call, input) {
+        yield { type: "session", session_id: "sess-1" };
+        const gate = registeredPreToolUseHooks(input.options)[1];
+        assert.ok(gate, "the ask gate is registered");
+        const out = await invokePreToolUseHook(
+          gate,
+          { hook_event_name: "PreToolUse", tool_name: "mcp__ldatm__ask", tool_input: DECISION_ASK, tool_use_id: "toolu_02", session_id: "sess-1", transcript_path: "/tmp/t", cwd: box.run },
+          new AbortController().signal,
+        );
+        const decided = out.hookSpecificOutput?.hookEventName === "PreToolUse" ? out.hookSpecificOutput : undefined;
+        assert.equal(decided?.permissionDecision, "deny", refusal.reason);
+        assert.match(String(decided?.permissionDecisionReason), names);
+        const after = await call("observe", { step_index: 0 });
+        assert.equal(after.isError, false, "the run goes on after a refused ask");
+        yield result("error_max_turns");
+      });
+      const code = await run(box, { execFile: fake.execFile, query });
+      assert.equal(code, 3, "the run ended by its own cap, not as a runner error");
+      assert.equal(fake.spawned.some((item) => item.sub === "ask-open" || item.sub === "pause"), false, "no form was served");
+      assert.equal(fs.existsSync(path.join(box.run, "pause-state.json")), false);
+      assert.equal(String(meta(box.run).failure_reason).includes("runner_error"), false);
+    });
+  }
+});
+
+test("AS60: ask-open on a lost device ends the run with exit 3 and the helper's own reason, never a runner error (AC-AS10.7)", async () => {
+  await inWorld(async (box) => {
+    const lost = "no_progress: device_lost";
+    const fake = helpers({
+      "ask-open": async () => {
+        // What `_device_lost` does: write the failed meta, print it, exit 3 (AC-AS5.2).
+        fs.writeFileSync(path.join(box.run, "author-meta.json"), `${JSON.stringify({ status: "attempted_and_failed", failure_reason: lost })}\n`);
+        return { code: 3, stdout: JSON.stringify({ status: "attempted_and_failed", failure_reason: lost }) };
+      },
+    });
+    const { query } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield result("success", { stop_reason: "tool_deferred", deferred_tool_use: { id: "toolu_03", name: "mcp__ldatm__ask", input: DECISION_ASK } });
+    });
+    const code = await run(box, { execFile: fake.execFile, query });
+    assert.equal(code, 3, "AC-AS10.7(b)");
+    assert.equal(meta(box.run).failure_reason, lost, "AC-AS10.7(a): the reason is not rewritten");
+    assert.equal(session(box.run).ended_by, "no_progress", "AC-AS10.7(c): not a runner error");
+    assert.equal(fs.existsSync(path.join(box.run, "pause-state.json")), false);
+  });
+  // Any other failed ask-open is still a runner error, exit 3 with another no_progress reason included.
+  // writeFailure never replaces a no_progress reason the helper wrote, so the meta keeps it.
+  await inWorld(async (box) => {
+    const fake = helpers({
+      "ask-open": async () => {
+        fs.writeFileSync(path.join(box.run, "author-meta.json"), `${JSON.stringify({ status: "attempted_and_failed", failure_reason: "no_progress: 3 failed acts" })}\n`);
+        return { code: 3, stdout: "{}" };
+      },
+    });
+    const { query } = scripted(async function* () {
+      yield result("success", { stop_reason: "tool_deferred", deferred_tool_use: { id: "toolu_03", name: "mcp__ldatm__ask", input: DECISION_ASK } });
+    });
+    assert.equal(await run(box, { execFile: fake.execFile, query }), 1);
+    assert.equal(session(box.run).ended_by, "runner_error");
+    assert.equal(meta(box.run).failure_reason, "no_progress: 3 failed acts");
+  });
+});
+
+test("AS60: a deferred decision-form ask opens at its integer step_index, 0 included, and one without it is still a runner error (AC-AS10.1(q))", async () => {
+  await inWorld(async (box) => {
+    const fake = helpers({
+      "ask-open": { code: 0, stdout: JSON.stringify({ result: "ok", status: "pending", ask_id: "ask-0001", url: "http://127.0.0.1:9/" }) },
+    });
+    const { query } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield result("success", { stop_reason: "tool_deferred", deferred_tool_use: { id: "toolu_04", name: "mcp__ldatm__ask", input: DECISION_ASK } });
+    });
+    assert.equal(await run(box, { execFile: fake.execFile, query }), PAUSED);
+    const opened = fake.spawned.find((item) => item.sub === "ask-open");
+    assert.ok(opened);
+    assert.equal(flag(opened.args, "--step-index"), "0");
+    const proposal = flag(opened.args, "--proposal");
+    assert.ok(proposal);
+    assert.equal(fs.readFileSync(path.resolve(box.run, proposal), "utf8"), JSON.stringify(DECISION_ASK), "the proposal file is the deferred decision-form input");
+    assert.equal(meta(box.run).failure_reason, undefined);
+  });
+  await inWorld(async (box) => {
+    const { step_index: _dropped, ...noIndex } = DECISION_ASK;
+    const fake = helpers();
+    const { query } = scripted(async function* () {
+      yield result("success", { stop_reason: "tool_deferred", deferred_tool_use: { id: "toolu_05", name: "mcp__ldatm__ask", input: noIndex } });
+    });
+    assert.equal(await run(box, { execFile: fake.execFile, query }), 1);
+    assert.equal(meta(box.run).failure_reason, "no_progress: runner_error tool_deferred step_index");
+    assert.equal(fake.spawned.some((item) => item.sub === "ask-open"), false);
   });
 });
