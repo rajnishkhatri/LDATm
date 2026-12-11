@@ -22,6 +22,7 @@ HELPERS = (
     "author_forms.py",
     "author_walk.py",
     "author_views.py",
+    "author_memory.py",
 )
 
 

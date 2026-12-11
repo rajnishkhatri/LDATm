@@ -206,6 +206,63 @@ def _observe_words(run_dir: Path, xml: str, rows: list[dict]) -> list[dict]:
     return listed
 
 
+def _memory_scope(run_dir: Path) -> dict:
+    """What a run's memory lines are keyed by (AC-AS9.2, AC-AS9.5(a)): the app id (the iOS bundle id) and the
+    platform, with the build and the run id each line also holds. The store is under `subjects_root`, the
+    run folder's grandparent."""
+    intake = _load_meta(Path(run_dir) / "intake.json")[0] or {}
+    target = intake.get("target") if isinstance(intake.get("target"), dict) else {}
+    build = target.get("build") if isinstance(target.get("build"), dict) else {}
+    return {
+        "subjects_root": Path(run_dir).resolve().parents[1],
+        "app_id": build.get("bundle_id"),
+        "platform": target.get("platform"),
+        "build": {key: build.get(key) for key in ("version", "build_number", "tree_sha256")},
+        "run_id": intake.get("run_id") if isinstance(intake.get("run_id"), str) and intake.get("run_id") else Path(run_dir).name,
+    }
+
+
+def _observe_memory(run_dir: Path, record: dict) -> None:
+    """AC-AS9.2, AC-AS10.1(t): when this observe lists an unsettled own word, read the app's memory once and
+    name each such word's hit, with its source run and build, and each candidate the memory holds as
+    rejected (AC-AS2.8(a)). `memory` is "unavailable" when the store cannot be read (AC-AS9.1(a))."""
+    from author_memory import hits_in, read_records
+
+    words = [
+        word for word in record.get("words") or []
+        if word.get("role") == "own" and not word.get("dont_tap")
+        and (len(word.get("candidates") or []) != 1 or word.get("conflicting"))
+    ]
+    if not words:
+        return
+    scope = _memory_scope(run_dir)
+    known = isinstance(scope["platform"], str) and scope["platform"] != ""
+    records = read_records(scope["subjects_root"], scope["app_id"]) if known else None
+    if records is None:
+        record["memory"] = "unavailable"
+        return
+    table = {row.get("candidate_id"): row for row in record.get("candidates") or []}
+    hits, rejected = [], []
+    for word in words:
+        shown = [
+            {"candidate_id": cand.get("candidate_id"), "row_identity": list(_row_identity(table[cand.get("candidate_id")])),
+             "strongest_unique": table[cand.get("candidate_id")].get("strongest_unique")}
+            for cand in word.get("candidates") or [] if cand.get("candidate_id") in table
+        ]
+        found = hits_in(records, scope["platform"], word.get("word"), shown)
+        named = {"prose_ref": word.get("prose_ref"), "word": word.get("word")}
+        if found["hit"] is not None:
+            kept = found["hit"]["record"]
+            hits.append(dict(named, candidate_id=found["hit"]["candidate_id"], source_run=kept.get("run_id"),
+                             build=kept.get("build"), build_differs=kept.get("build") != scope["build"], record=kept))
+        for item in found["rejected"]:
+            rejected.append(dict(named, candidate_id=item["candidate_id"], source_run=item["record"].get("run_id"),
+                                 record=item["record"]))
+    record["memory"] = hits
+    if rejected:
+        record["memory_rejected"] = rejected
+
+
 def _words_on_rows(xml: str, table: list[dict]) -> dict:
     found: dict = {}
     for item in table:
@@ -515,7 +572,7 @@ def _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_d
         if judged.get("judge") is None:
             record["act_line"] = judge[4]
             record.update(judged.get("result") or {})
-            fresh = _lock_records(state, judged, judge[4], act)
+            fresh = _lock_records(state, judged, judge[4], act, prior[state["judge_line"] - 1], state.get("act_rows") or [])
             if fresh:
                 record["lock"] = fresh
             withdrawn = _withdrawn_records(state, judged, judge[4])
@@ -610,9 +667,21 @@ def _describe_landing(run_dir: Path, record: dict, before_xml: str, landing: str
     record["words"] = _observe_words(run_dir, landing, prior + [{"lock": record.get("lock") or []}])
 
 
-def _lock_records(before: dict, after: dict, act_line: int, act: dict) -> list[dict]:
+def _lock_records(before: dict, after: dict, act_line: int, act: dict, named: dict | None = None, act_rows=()) -> list[dict]:
+    """The locks this judging observe made. `named` is the act's observe line and `act_rows` its rows: a
+    trial lock on the hit that line named holds `rank: "memory"` and `memory_record` (AC-AS2.7), and a
+    trial or person lock on a row that line named as rejected holds `rejected_record` (AC-AS9.6(f))."""
     old = before.get("locks") or {}
     new = after.get("locks") or {}
+    named = named if isinstance(named, dict) else {}
+
+    def record_of(listed, key, rid):
+        for item in listed if isinstance(listed, list) else []:
+            if (isinstance(item, dict) and (item.get("prose_ref"), item.get("word")) == key
+                    and _row_id_of(list(act_rows), item.get("candidate_id")) == rid):
+                return item.get("record")
+        return None
+
     records = []
     for key, lock in new.items():
         if key in old and old[key] == lock:
@@ -620,10 +689,20 @@ def _lock_records(before: dict, after: dict, act_line: int, act: dict) -> list[d
         prose, word = key if isinstance(key, tuple) and len(key) == 2 else (None, key)
         source = lock[0] if isinstance(lock, tuple) and lock else None
         identity = _json_value(lock[1]) if isinstance(lock, tuple) and len(lock) > 1 else None
-        records.append({
+        record = {
             "prose_ref": prose, "word": word, "row_identity": identity, "source": source,
             "act_line": act_line, "confidence": act.get("confidence"),
-        })
+        }
+        rid = lock[1] if isinstance(lock, tuple) and len(lock) > 1 else None
+        detail = (after.get("lock_detail") or {}).get(key) or {}
+        if source == "trial" and detail.get("rank") == "memory":
+            record["rank"] = "memory"
+            record["memory_record"] = record_of(named.get("memory"), key, rid)
+        if source in ("trial", "person"):
+            rejected = record_of(named.get("memory_rejected"), key, rid)
+            if rejected is not None:
+                record["rejected_record"] = rejected
+        records.append(record)
     return records
 
 
@@ -783,6 +862,8 @@ def run_observe(
         _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_deadline_hit, clock, transport)
     except _DeviceLost:
         return _device_lost(run_dir)
+    # After the judge: a lock made here, or a rebuild's landing screen, changes the words this line lists.
+    _observe_memory(run_dir, record)
     with jsonl_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
     return 0
@@ -1186,11 +1267,41 @@ def _with_row_ids(run_dir: Path, rows: list[dict], table_rows: list[dict], cache
     return out
 
 
+def _line_memory(observe: dict, on_screen: list[dict], failed: dict) -> dict:
+    """The walk's memory input, `{(prose step, word): ("locked" | "rejected", row id)}`, from what one
+    observe line named (AC-AS2.3: "the observe named a memory hit").
+
+    The walk holds one entry per word. It is the word's hit while that row has not failed a trial in this
+    run; after that, or with no hit, the newest rejected row that has not failed."""
+    found: dict = {}
+
+    def entries(name: str) -> list[tuple]:
+        listed = observe.get(name) if isinstance(observe.get(name), list) else []
+        out = []
+        for item in listed:
+            if not isinstance(item, dict):
+                continue
+            key = (item.get("prose_ref"), item.get("word"))
+            rid = _row_id_of(on_screen, item.get("candidate_id"))
+            if isinstance(rid, tuple) and rid not in (failed.get(key) or ()):
+                out.append((key, rid))
+        return out
+
+    # The line lists rejected rows newest first, so the newest is set last and stands.
+    for key, rid in reversed(entries("memory_rejected")):
+        found[key] = ("rejected", rid)
+    for key, rid in entries("memory"):
+        found[key] = ("locked", rid)
+    return found
+
+
 def _walk_state(run_dir: Path, rows: list[dict], memory=None) -> dict:
     """The walk's state: author_walk.fold over the lines, with the rows of the observes it names.
 
     The fold gives line numbers; this reads those observes' page sources for the current rows, the judged
-    act's rows and start screen, and the last leave act's rows. Nothing else is read."""
+    act's rows and start screen, and the last leave act's rows. Nothing else is read. With no `memory`
+    given, the memory is what the act's observe line named: the open act's observe while it is not judged,
+    else the latest observe."""
     from author_walk import fold
 
     table, target_at, prose_text = _walk_table(run_dir)
@@ -1203,10 +1314,16 @@ def _walk_state(run_dir: Path, rows: list[dict], memory=None) -> dict:
     state["word_table"] = table
     state["target_at"] = target_at
     state["prose_text"] = prose_text
-    state["memory"] = dict(memory or {})
     seen_line = folded.get("seen")
     shown_line = seen_line if seen_line is not None else folded.get("observe_line")
     state["rows"] = _line_rows(run_dir, rows, shown_line, table_rows, cache)
+    if memory is None:
+        named_line = folded["judge"][3] if folded.get("judge") is not None else shown_line
+        memory = {}
+        if type(named_line) is int and 1 <= named_line <= len(rows):
+            memory = _line_memory(rows[named_line - 1], _line_rows(run_dir, rows, named_line, table_rows, cache),
+                                  folded.get("failed") or {})
+    state["memory"] = dict(memory)
     state["seen"] = None if seen_line is None else {"step_index": rows[seen_line - 1].get("step_index"), "line": seen_line}
     alert = folded.get("alert") if seen_line is not None else None
     inside = set((alert or {}).get("candidate_ids") or [])
@@ -2589,6 +2706,9 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     if server_check is not None:
         meta["server_check"] = server_check
     meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    # AC-AS9.3: the run is sealed, so its kept locks are remembered. A lock raises R3, so a run that seals
+    # with no review holds none today; the write is here so that a lock that needs no review is not lost.
+    _remember_run(run_dir, "kept", line["manifest_sha256"])
     return 0
 
 
@@ -3598,8 +3718,13 @@ def _standing_locks(run_dir: Path, rows: list[dict]) -> list[dict]:
                 "row_identity": lock["row_identity"]}
         if row.get("phase") == "ask_answer":
             ask, decision = _pick_decision(rows, row, lock)
+            # AC-AS9.6(f): the judging line of the act on the person's pick holds any rejected memory record.
+            acted = [entry for later in rows[line:] for entry in later.get("lock") or []
+                     if isinstance(entry, dict) and entry.get("source") == "person"
+                     and (entry.get("prose_ref"), entry.get("word")) == (lock["prose_ref"], lock["word"])]
             add(dict(base, ask_id=ask.get("ask_id"), cited_observe_path=decision.get("cited_observe_path"),
-                     confidence=None, line=line))
+                     confidence=None, line=line, rejected_record=acted[-1].get("rejected_record") if acted else None,
+                     acted_line=acted[-1].get("act_line") if acted else None))
         else:
             add(dict(lock["record"] or base, line=line))
     for ask, answer in _answered_asks(rows):
@@ -3607,6 +3732,71 @@ def _standing_locks(run_dir: Path, rows: list[dict]) -> list[dict]:
         if ask.get("form") != "decision" and answer.get("choice") in BINDING_CHOICES and isinstance(phrase, str) and phrase.strip():
             add({"prose_ref": ask.get("prose_step"), "word": phrase, "source": "person"})
     return found
+
+
+def _memory_locks(run_dir: Path, rows: list[dict]) -> list[dict]:
+    """AC-AS9.3(a): each standing lock as the locator memory takes it: its word, row identity, source and
+    confidence, whether a memory hit ranked it, when it was made, and the rung of the act that tapped its row.
+
+    A trial's or a probe's lock was made at its judging observe, a shown lock at its arrival observe, and a
+    person's lock at the answer. A person's row that no act tapped has no rung."""
+    found = []
+    for lock in _standing_locks(run_dir, rows):
+        line = lock.get("line")
+        row = rows[line - 1] if type(line) is int and 1 <= line <= len(rows) else {}
+        act_line = lock.get("acted_line") if lock.get("source") == "person" else lock.get("act_line")
+        act = rows[act_line - 1] if type(act_line) is int and 1 <= act_line <= len(rows) else {}
+        found.append({
+            "prose_ref": lock.get("prose_ref"), "word": lock.get("word"), "row_identity": lock.get("row_identity"),
+            "source": lock.get("source"), "confidence": lock.get("confidence"), "from_memory": lock.get("rank") == "memory",
+            "locked_at": row.get("answered_at") if row.get("phase") == "ask_answer" else row.get("started_at"),
+            "rung": act.get("authored_rung"),
+        })
+    return found
+
+
+def _remember(run_dir: Path, locks: list[dict], status: str, seal_sha256) -> dict:
+    """AC-AS9.3, AC-AS9.6: append one line to the locator memory for each of these locks: `kept` with the
+    seal manifest's sha256 when the run is sealed, `rejected` with a null seal field when a review rejected
+    the lock. A probe lock, a shown lock, a lock on the fragile rung and a row with no identity write no line
+    (AC-AS9.5(b)).
+
+    Returns what author-meta.json records: `memory_write_failed` with the first reason a line could not be
+    written (AC-AS9.1(b)), and `memory_skipped: secret` for a line that holds a credential value or looks
+    secret (AC-AS9.4). Neither changes the run's outcome."""
+    from author_memory import append, lock_line
+
+    scope = _memory_scope(run_dir)
+    noted: dict = {}
+    for lock in locks:
+        line, _barred = lock_line(lock, app_id=scope["app_id"], platform=scope["platform"], build=scope["build"],
+                                  run_id=scope["run_id"], seal_manifest_sha256=seal_sha256, status=status)
+        if line is None:
+            continue
+        reason = append(scope["subjects_root"], line, is_secret=lambda text: _matches_env_value(run_dir, text))
+        if reason == "secret":
+            noted["memory_skipped"] = "secret"
+        elif reason:
+            noted.setdefault("memory_write_failed", reason)
+    return noted
+
+
+def _remember_run(run_dir: Path, status: str, seal_sha256, named: list[dict] | None = None) -> None:
+    """Write a sealed or rejected run's locks to the locator memory, and record in author-meta.json what
+    could not be written (AC-AS9.1(b), AC-AS9.4(b)).
+
+    This runs after the run's outcome is written, so the outcome stands whatever happens here. `named` is a
+    rejection's `rejected_locks`: only those locks are written. With none given, every standing lock is."""
+    locks = _memory_locks(run_dir, _lines(run_dir / "author-steps.jsonl"))
+    if named is not None:
+        keys = {(_ref_key(lock.get("prose_ref")), _folded(str(lock.get("word") or ""))) for lock in named}
+        locks = [lock for lock in locks if (_ref_key(lock["prose_ref"]), _folded(str(lock["word"] or ""))) in keys]
+    noted = _remember(run_dir, locks, status, seal_sha256)
+    if noted:
+        path = run_dir / "author-meta.json"
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        meta.update(noted)
+        path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
 
 
 def _ask_has_lock(ask: dict, locks: list[dict]) -> bool:
@@ -3706,7 +3896,9 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
             found.append(("R2", index, f"probe act on {probe.get('candidate_id')}{tail}", True))
     locks = _standing_locks(run_dir, rows)
     for lock in locks:
-        found.append(("R3", lock.get("prose_ref"), f"lock {lock.get('source')} {lock.get('word')}", False))
+        # AC-AS8.6: the item names its lock, so the form offers keep or reject on it and a rejection can name it.
+        found.append(("R3", lock.get("prose_ref"), f"lock {lock.get('source')} {lock.get('word')}", False,
+                      {"lock": {key: lock.get(key) for key in ("prose_ref", "word", "source", "row_identity")}}))
     for ask, answer in _answered_asks(rows):
         if _ask_has_lock(ask, locks):
             continue
@@ -3828,7 +4020,7 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
                         for row in rows)
         locks.append({
             "prose_ref": ref, "word": word, "source": source,
-            "rank": ("instruction" if act.get("instruction") else "agent") if source == "trial" else None,
+            "rank": (lock.get("rank") or ("instruction" if act.get("instruction") else "agent")) if source == "trial" else None,
             "reason": act.get("reason"), "reason_withheld": act.get("reason_withheld"), "instruction": act.get("instruction"),
             "confidence": lock.get("confidence"), "observe_path": path, "rows": listed,
             "trials": [shown(trial) for trial in trials.get(key, [])], "acted_on": acted,
@@ -3952,7 +4144,7 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
     rejected and set aside; the run stays ``awaiting_review``. Approve seals with the review; reject and
     "prevent in setup" end ``attempted_and_failed``.
     """
-    from author_forms import bound_answer, form_paths, review_answer_reason, set_aside
+    from author_forms import bound_answer, form_paths, rejected_locks, review_answer_reason, set_aside
 
     run_dir = Path(run_dir)
     meta_path = run_dir / "author-meta.json"
@@ -3989,8 +4181,10 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
         if unreadable:
             return _refused("meta_unreadable", status="awaiting_review")
     clock = clock or _SystemClock()
+    # AC-AS8.6(c): the record names each lock the review set to reject. The list is empty when none is set.
     record = {"phase": "review_decision", "decision": decision, "reviewer": answer.get("reviewer"),
-              "decided_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
+              "decided_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256"),
+              "rejected_locks": rejected_locks(request, answer)}
     if decision == "approve":
         review = {key: answer.get(key) for key in ("reviewer", "token_sha256", "decisions", "justification")}
         review.update(decided_at=answer.get("answered_at"), items=request.get("items"))
@@ -4012,6 +4206,8 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
         meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
         # AC-AS13.3: the views again, now that the decision is applied. They are outside the seal.
         derive_views(run_dir)
+        # AC-AS9.3: the run is sealed and the review kept every lock, so each is remembered.
+        _remember_run(run_dir, "kept", line["manifest_sha256"])
         print(json.dumps({"status": "authored", "review": "approved", "manifest_sha256": line["manifest_sha256"]}))
         return 0
     _append_jsonl(run_dir / "author-steps.jsonl", record)
@@ -4019,6 +4215,10 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
               else f"review_returned: prevent_in_setup: {answer['note']}")
     # _write_failed writes the views again (AC-AS13.3: a rejection is a review decision too).
     _write_failed(run_dir, reason)
+    # AC-AS9.6: a rejection remembers each lock it named as rejected. A rejection that names none, and
+    # "prevent in setup", write nothing (AC-AS9.3(c)).
+    if record["rejected_locks"]:
+        _remember_run(run_dir, "rejected", None, record["rejected_locks"])
     print(json.dumps({"status": "attempted_and_failed", "failure_reason": reason}))
     return 0
 
@@ -10525,6 +10725,469 @@ def _selftest_views() -> None:
                 f"rc={rc} out={out!r} on disk={views_on_disk(rejected)}")
 
 
+_MEMORY_APP = "example.fixture.app"
+
+
+def _memory_line(node: str, status: str = "kept", *, run_id: str = "run-old", build_number: str = "7",
+                 locked_at: str = "2026-12-01T10:00:00+00:00", source: str = "trial") -> dict:
+    """A synthetic memory line for one of the fixture's Go buttons."""
+    return {
+        "app_id": _MEMORY_APP, "platform": "ios",
+        "build": {"version": "1.0", "build_number": build_number, "tree_sha256": "a" * 64},
+        "word": "go", "row_identity": ["XCUIElementTypeButton", node, "Go"], "source": source, "confidence": 0.8,
+        "from_memory": False, "run_id": run_id, "seal_manifest_sha256": "b" * 64 if status == "kept" else None,
+        "status": status, "locked_at": locked_at,
+    }
+
+
+def _memory_run(root: Path, name: str, *, stays: tuple = (), build_number: str = "7", env_text: str | None = None) -> dict:
+    """AS85 to AS87: a walk under <root>/runs/<name>, so <root> is its subjects_root. Its one step taps "Go",
+    which three rows show. A tap on one opens the Welcome screen, unless `stays` names it. All synthetic."""
+    f = _review_fixtures()
+    screen, node = f["screen"], f["node"]
+    screens = {"three": screen(node("goA", "Go", 16), node("goB", "Go", 120), node("goC", "Go", 224)),
+               "welcome": screen(node("welcome", "Welcome", 16, "StaticText"))}
+    run = root / "runs" / name
+    run.mkdir(parents=True)
+    prose = run / "prose.md"
+    prose.write_text('1. Tap "Go".\n\nExpected\nThe "Welcome" screen opens.\n', encoding="utf-8")
+    intake = {
+        "run_id": name, "test_source": {"kind": "prose", "path": str(prose)},
+        "target": {"platform": "ios", "device_name": "iPhone 16", "platform_version": "18.0", "udid": "SIM-UDID-1",
+                   "app_path": "/tmp/fixture/App.app", "appium_url": "http://127.0.0.1:4723",
+                   "build": {"bundle_id": _MEMORY_APP, "version": "1.0", "build_number": build_number,
+                             "tree_sha256": "a" * 64}},
+        "provision": {"status": "ready", "session_id": "provision-dead"},
+        "credentials": {"env_path": str(run / "missing.env"), "keys_present": []},
+    }
+    if env_text is not None:
+        (run / "missing.env").write_text(env_text, encoding="utf-8")
+    (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+    (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+    device = _FakeDevice(screens, "three", {("three", name_): "welcome" for name_ in ("goA", "goB", "goC") if name_ not in stays})
+    sid = device.boot({}, "")
+    clock = _Clock()
+
+    def see(step: int) -> dict:
+        run_observe(run, step, xml_text=device.fetch_source(sid), clock=clock)
+        return _lines(run / "author-steps.jsonl")[-1]
+
+    def cid(node_name: str):
+        observe = [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "observe"][-1]
+        return next(row["candidate_id"] for row in observe["candidates"] if row.get("node_id") == node_name)
+
+    def tap(node_name: str, **over) -> tuple[int, dict]:
+        fields = {"prose_ref": 1, "expect": "leave", "confidence": 0.9, "reason": f"the {node_name} button",
+                  "authored_rung": "id"}
+        fields.update(over)
+        rc = run_act(run, 1, candidate_id=cid(node_name), gesture="tap", transport=device,
+                     fetch=lambda: device.fetch_source(sid), clock=clock, **fields)
+        return rc, _lines(run / "author-steps.jsonl")[-1]
+
+    def fails(node_name: str, **over) -> dict:
+        """A trial that stays on its screen: it fails at its deadline."""
+        tap(node_name, **over)
+        clock.sleep(20)
+        return see(1)
+
+    def hold(node_name: str, **over) -> tuple[int, dict]:
+        """Tap the named Go, which locks the word, then stamp and finalize: the lock's R3 holds the run for review."""
+        from author_stamp import stamp as stamp_run
+
+        if not [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "observe"]:
+            see(1)
+        tapped = cid(node_name)
+        tap(node_name, **over)
+        clock.sleep(1)
+        see(2)
+        (run / "author-plan.json").write_text(json.dumps({"steps": [
+            {"step_index": 1, "prose": 'Tap "Go".', "candidate_id": tapped, "authored_rung": over.get("authored_rung", "id"),
+             "prose_ref": [1, "E"], "arrival_query": "welcome",
+             "prose_targets": [{"phrase": "Go", "on": "own"}, {"phrase": "Welcome", "on": "after"}]},
+        ]}) + "\n", encoding="utf-8")
+        (run / "author-meta.json").write_text(json.dumps({"status": "draft", "script_path": "flow.py"}) + "\n", encoding="utf-8")
+        _expect(stamp_run(run) == 0, "fixture: the walk stamps")
+        return _finalize_out(run, ledger=root / "ledger.jsonl")
+
+    def decide(decision: dict) -> tuple[int, dict]:
+        """Bind a review decision as the served form would, then apply it."""
+        from author_forms import form_paths, form_token, write_answer
+
+        paths = form_paths(run, "review")
+        paths["answer"].unlink(missing_ok=True)
+        _expect(write_answer(paths, form_token(paths["token"]), decision) is None, "fixture: bind a decision")
+        return _out_of(review_status, run, ledger=root / "ledger.jsonl")
+
+    return {"run": run, "see": see, "tap": tap, "cid": cid, "fails": fails, "device": device, "clock": clock, "root": root,
+            "hold": hold, "decide": decide}
+
+
+def _selftest_memory_walk() -> None:
+    """AS85 (AC-AS2.3, AC-AS2.7, AC-AS2.8(a)(b), AC-AS9.1(a), AC-AS9.2, AC-AS9.6(c)-(h), AC-AS10.1(t)): the
+    observe names the memory's hit and its rejected rows, the walk's memory_first and memory_rejected rows
+    refuse with them, and a trial lock records the memory record that ranked it and any rejected record.
+    Every store is under a temporary subjects_root."""
+    import contextlib
+    import io
+
+    from author_memory import STORE, append as remember
+
+    def root_of(tmp: str, name: str, *lines: dict, store: bool = True) -> Path:
+        root = Path(tmp) / name
+        root.mkdir()
+        if store:
+            (root / STORE).mkdir()
+        for item in lines:
+            _expect(remember(root, item) is None, f"fixture: a memory line is written, got {remember(root, item)!r}")
+        return root
+
+    def named(line: dict) -> dict:
+        return {key: line.get(key) for key in ("prose_ref", "word", "candidate_id", "source_run", "build", "build_differs")}
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        # AC-AS9.1(a): no store. The observe reports unavailable, names no hit, makes no folder, and refuses nothing.
+        w = _memory_run(root_of(tmp, "none", store=False), "no-store")
+        first = w["see"](1)
+        _expect(first.get("memory") == "unavailable" and "memory_rejected" not in first and not (w["root"] / STORE).exists(),
+                f"AC-AS9.1(a): with no store the observe reports memory unavailable and names no hit, got {first.get('memory')!r}")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 0 and line.get("phase") == "act", f"with no memory any candidate may be tried, rc={rc} line={line!r}")
+        w = _memory_run(root_of(tmp, "empty"), "empty-store")
+        _expect(w["see"](1).get("memory") == [], "a store with no record for the app names no hit and is not unavailable")
+
+        # AC-AS9.2(e), AC-AS10.1(t): a hit, with its source run and build, flagged when the build differs.
+        kept = _memory_line("goB", build_number="6")
+        w = _memory_run(root_of(tmp, "hit", kept), "hit")
+        seen = w["see"](1)
+        hits = seen.get("memory")
+        _expect(isinstance(hits, list) and len(hits) == 1 and named(hits[0]) == {
+            "prose_ref": 1, "word": "Go", "candidate_id": w["cid"]("goB"), "source_run": "run-old",
+            "build": kept["build"], "build_differs": True} and hits[0].get("record") == kept and "memory_rejected" not in seen,
+                f"AC-AS10.1(t): the observe line lists the hit with its source run and build, flagged when the build "
+                f"differs, got {hits!r}")
+        # AC-AS2.3: a trial on another row is refused memory_first, before the gesture.
+        rc, line = w["tap"]("goA")
+        _expect(rc == 2 and line.get("phase") == "refusal" and line.get("cause") == "memory_first"
+                and line.get("next") == "other_row" and line.get("word") == [1, "Go"] and w["device"].taps == [],
+                f"AC-AS2.3: a trial on another row than the hit refuses memory_first, rc={rc} line={line!r}")
+        rc, line = w["tap"]("goB")
+        w["clock"].sleep(1)
+        judged = w["see"](2)
+        lock = (judged.get("lock") or [{}])[0]
+        _expect(rc == 0 and judged.get("trial_result") == "worked" and lock.get("source") == "trial"
+                and lock.get("rank") == "memory" and lock.get("memory_record") == kept and "rejected_record" not in lock,
+                f"AC-AS2.7: the trial on the hit locks with rank memory and the record that ranked it, got {lock!r}")
+        _expect("memory" not in judged and "memory_rejected" not in judged,
+                f"AC-AS9.2: an observe that lists no unsettled own word reads no memory, got {judged.get('memory')!r}")
+        shown = _review_locks(w["run"], _lines(w["run"] / "author-steps.jsonl"))[0]
+        _expect(len(shown) == 1 and shown[0].get("rank") == "memory" and shown[0].get("memory_record") == kept
+                and shown[0].get("rejected_record") is None,
+                f"AC-AS8.3: the review shows the lock's rank and the memory record that ranked it, got {shown!r}")
+        same = _memory_run(root_of(tmp, "same", _memory_line("goB")), "same-build")
+        _expect(same["see"](1)["memory"][0].get("build_differs") is False, "a hit from the same build is not flagged")
+        # AC-AS2.3(a): a verbatim instruction wins over the hit, and the lock's rank is not memory.
+        w = _memory_run(root_of(tmp, "quoted", kept), "quoted")
+        w["see"](1)
+        rc, line = w["tap"]("goA", instruction='Tap "Go"')
+        w["clock"].sleep(1)
+        lock = (w["see"](2).get("lock") or [{}])[0]
+        _expect(rc == 0 and lock.get("row_identity", [None, None])[1] == "goA" and "rank" not in lock and "memory_record" not in lock,
+                f"AC-AS2.3(a): a verbatim instruction is not refused memory_first and its lock is not ranked memory, got {lock!r}")
+
+        # AC-AS9.6(c): a rejected row is refused while another candidate is untried, and tried last.
+        bad = _memory_line("goA", "rejected", run_id="run-bad")
+        w = _memory_run(root_of(tmp, "rejected", bad), "rejected", stays=("goA", "goB", "goC"))
+        seen = w["see"](1)
+        _expect(seen.get("memory") == [] and [(item.get("prose_ref"), item.get("word"), item.get("candidate_id"),
+                                                item.get("source_run"), item.get("record")) for item in seen.get("memory_rejected") or []]
+                == [(1, "Go", w["cid"]("goA"), "run-bad", bad)],
+                f"AC-AS2.8(a): the observe line names the row the memory holds as rejected, got {seen.get('memory_rejected')!r}")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 2 and line.get("cause") == "memory_rejected" and line.get("next") == "other_row" and w["device"].taps == [],
+                f"AC-AS9.6(c): a trial on the rejected row refuses memory_rejected while another candidate is untried, line={line!r}")
+        w["fails"]("goB")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 2 and line.get("cause") == "memory_rejected", f"one candidate is still untried, line={line!r}")
+        w["fails"]("goC")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 0 and line.get("phase") == "act" and line.get("trial_for") == [1, "Go"],
+                f"AC-AS2.8(a): the rejected row comes last: it may be tried once every other candidate has failed, line={line!r}")
+        # AC-AS9.6(d)(e)(f): a verbatim instruction is not refused, and its lock records the rejected record.
+        w = _memory_run(root_of(tmp, "rejected-quoted", bad), "rejected-quoted")
+        w["see"](1)
+        rc, line = w["tap"]("goA", instruction='Tap "Go"')
+        w["clock"].sleep(1)
+        lock = (w["see"](2).get("lock") or [{}])[0]
+        _expect(rc == 0 and lock.get("source") == "trial" and lock.get("rejected_record") == bad and "rank" not in lock,
+                f"AC-AS9.6(d)(f): a verbatim instruction on a rejected row is not refused, and its lock records the "
+                f"rejected record, rc={rc} lock={lock!r}")
+        shown = _review_locks(w["run"], _lines(w["run"] / "author-steps.jsonl"))[0]
+        _expect(shown[0].get("rank") == "instruction" and shown[0].get("rejected_record") == bad,
+                f"AC-AS9.6(g): the review shows the rejected record beside that lock, got {shown!r}")
+        # A row that is not the rejected one locks with no rejected record.
+        w = _memory_run(root_of(tmp, "rejected-other", bad), "rejected-other")
+        w["see"](1)
+        w["tap"]("goB")
+        w["clock"].sleep(1)
+        lock = (w["see"](2).get("lock") or [{}])[0]
+        _expect(lock.get("source") == "trial" and "rejected_record" not in lock and "rank" not in lock,
+                f"a lock on another row records no rejected record, got {lock!r}")
+        # AC-AS9.6(d)(f): the act on a row a person's answer locked is not refused, and records the rejected record.
+        w = _memory_run(root_of(tmp, "rejected-person", bad), "rejected-person")
+        w["see"](1)
+        ask = {"observe_path": "sources/observe-0001.xml", "step_index": 1, "decisions": [{
+            "phrase": "Go", "prose_ref": 1, "step_index": 1, "rows": [w["cid"]("goA"), w["cid"]("goB"), w["cid"]("goC")],
+            "pick": w["cid"]("goA"), "reasoning": "the first Go sits under the title", "confidence": 0.7}]}
+        _out_of(ask_open, w["run"], 1, _ask_file(w["run"], ask), start=_FakeForms())
+        _bind_decision(w["run"], "ask-0001", [{"position": 0, "answer": "pick", "row": w["cid"]("goA")}])
+        _out_of(ask_status, w["run"], "ask-0001")
+        w["see"](1)
+        rc, line = w["tap"]("goA")
+        w["clock"].sleep(1)
+        lock = (w["see"](2).get("lock") or [{}])[0]
+        _expect(rc == 0 and lock.get("source") == "person" and lock.get("rejected_record") == bad,
+                f"AC-AS9.6(d)(f): the act on a person-answered row is not refused, and its lock records the rejected "
+                f"record, rc={rc} line={line!r} lock={lock!r}")
+        shown = _review_locks(w["run"], _lines(w["run"] / "author-steps.jsonl"))[0]
+        _expect(len(shown) == 1 and shown[0].get("source") == "person" and shown[0].get("rejected_record") == bad,
+                f"AC-AS9.6(g): the review shows the rejected record beside the person's lock, got {shown!r}")
+
+        # One word with a hit and a rejected row: the hit first; once it has failed, the rejected row is refused
+        # while another candidate is untried.
+        newer = _memory_line("goB", run_id="run-new", locked_at="2026-12-02T10:00:00+00:00")
+        w = _memory_run(root_of(tmp, "both", bad, newer), "both", stays=("goB",))
+        seen = w["see"](1)
+        _expect([item.get("candidate_id") for item in seen.get("memory") or []] == [w["cid"]("goB")]
+                and [item.get("candidate_id") for item in seen.get("memory_rejected") or []] == [w["cid"]("goA")],
+                f"the observe names the hit and the rejected row of one word, got {seen.get('memory')!r} {seen.get('memory_rejected')!r}")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 2 and line.get("cause") == "memory_first", f"the hit comes first, line={line!r}")
+        failed = w["fails"]("goB")
+        _expect(failed.get("trial_result") == "failed", f"the hit's trial fails, line={failed!r}")
+        rc, line = w["tap"]("goA")
+        _expect(rc == 2 and line.get("cause") == "memory_rejected",
+                f"once the hit has failed, the rejected row is refused while another candidate is untried, line={line!r}")
+        rc, line = w["tap"]("goC")
+        w["clock"].sleep(1)
+        lock = (w["see"](2).get("lock") or [{}])[0]
+        _expect(rc == 0 and lock.get("row_identity", [None, None])[1] == "goC" and "rank" not in lock and "rejected_record" not in lock,
+                f"the third row locks as the agent's own choice, got {lock!r}")
+
+
+
+def _selftest_reject_lock() -> None:
+    """AS86 (AC-AS8.6, AC-IB6.2 and AC-IB6.4 as amended): the review offers keep or reject on each lock; an
+    approval with a lock set to reject is refused and the run stays awaiting_review; a rejection with a reason
+    ends the run, and its review_decision record names the locks it rejected."""
+    import contextlib
+    import io
+
+    from author_forms import _item_choices
+
+    def decision_of(run: Path) -> dict:
+        return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "review_decision"][-1]
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        w = _memory_run(Path(tmp) / "one", "reject-lock")
+        rc, out = w["hold"]("goB")
+        request = json.loads((w["run"] / "review-request.json").read_text(encoding="utf-8"))
+        locks = [item for item in request["items"] if isinstance(item.get("lock"), dict)]
+        made = next(row["lock"][0] for row in _lines(w["run"] / "author-steps.jsonl") if row.get("lock"))
+        go = {"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": made["row_identity"]}
+        _expect(made["row_identity"][:3] == ["XCUIElementTypeButton", "goB", "Go"], f"fixture: the lock is on goB, got {made!r}")
+        _expect(rc == PAUSED_EXIT and _status_of(w["run"]) == "awaiting_review"
+                and [(item["trigger"], item["lock"]) for item in locks] == [("R3", go)]
+                and all(_item_choices(item) == ("keep", "reject") for item in locks),
+                f"AC-AS8.6: each lock's review item names its lock and offers keep or reject, rc={rc} locks={locks!r}")
+        keep = {item["id"]: "keep" for item in request["items"]}
+        one = dict(keep, **{locks[0]["id"]: "reject"})
+        rc, out = w["decide"]({"decision": "approve", "reviewer": "owner", "justification": "looked at the lock",
+                               "decisions": one})
+        _expect(rc == 2 and out.get("reason") == "decisions" and _status_of(w["run"]) == "awaiting_review"
+                and not (w["run"] / "seal-manifest.json").exists()
+                and not [row for row in _lines(w["run"] / "author-steps.jsonl") if row.get("phase") == "review_decision"],
+                f"AC-AS8.6(a): an approval with a lock set to reject is refused decisions and the run stays "
+                f"awaiting_review, rc={rc} out={out!r}")
+        rc, out = w["decide"]({"decision": "prevent_in_setup", "note": "seed it in setup", "decisions": one})
+        _expect(rc == 2 and out.get("reason") == "decisions" and _status_of(w["run"]) == "awaiting_review",
+                f"AC-IB6.4 as amended: a lock set to reject needs the whole-test reject, rc={rc} out={out!r}")
+        rc, out = w["decide"]({"decision": "reject", "reason": "the second Go is the wrong one", "decisions": one})
+        meta = json.loads((w["run"] / "author-meta.json").read_text(encoding="utf-8"))
+        _expect(rc == 0 and meta.get("status") == "attempted_and_failed"
+                and meta.get("failure_reason") == "review_rejected: the second Go is the wrong one"
+                and not (w["run"] / "seal-manifest.json").exists(),
+                f"AC-AS8.6(b): a rejection with a reason and a lock set to reject ends review_rejected and seals "
+                f"nothing, rc={rc} out={out!r} meta={meta!r}")
+        _expect(decision_of(w["run"]).get("rejected_locks") == [dict(go, item=locks[0]["id"])],
+                f"AC-AS8.6(c): the review_decision record names the rejected lock, got {decision_of(w['run'])!r}")
+
+        w = _memory_run(Path(tmp) / "two", "reject-test")
+        w["hold"]("goA")
+        rc, out = w["decide"]({"decision": "reject", "reason": "not the flow we wanted"})
+        _expect(rc == 0 and _status_of(w["run"]) == "attempted_and_failed" and decision_of(w["run"]).get("rejected_locks") == [],
+                f"AC-AS8.6(c): a rejection that sets no lock to reject carries an empty list, got {decision_of(w['run'])!r}")
+
+        w = _memory_run(Path(tmp) / "three", "approve-all")
+        w["hold"]("goA")
+        request = json.loads((w["run"] / "review-request.json").read_text(encoding="utf-8"))
+        rc, out = w["decide"]({"decision": "approve", "reviewer": "owner", "justification": "the first Go is right",
+                               "decisions": {item["id"]: "keep" for item in request["items"]}})
+        _expect(rc == 0 and _status_of(w["run"]) == "authored" and decision_of(w["run"]).get("rejected_locks") == [],
+                f"AC-AS8.6(c): an approval carries an empty rejected_locks, rc={rc} out={out!r} got {decision_of(w['run'])!r}")
+
+
+def _selftest_memory_write() -> None:
+    """AS87 (AC-AS9.1(b), AC-AS9.3, AC-AS9.4, AC-AS9.5(b), AC-AS9.6(a)(b)): a sealed run appends one kept
+    line per kept lock; a rejection appends one rejected line, with a null seal field, per lock it names; a
+    run that is neither sealed nor rejected writes nothing; a lock the memory never holds writes no line; a
+    store that cannot be written is recorded and the outcome stands. Every store is under a temporary
+    subjects_root."""
+    import contextlib
+    import io
+
+    from author_memory import LINE_KEYS, STORE
+
+    def stored(root: Path) -> list[dict]:
+        return _lines(root / STORE / f"{_MEMORY_APP}.jsonl")
+
+    def meta_of(run: Path) -> dict:
+        return json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+
+    def all_keep(run: Path) -> dict:
+        return {item["id"]: "keep" for item in json.loads((run / "review-request.json").read_text(encoding="utf-8"))["items"]}
+
+    def lock_item(run: Path) -> str:
+        items = json.loads((run / "review-request.json").read_text(encoding="utf-8"))["items"]
+        return next(item["id"] for item in items if isinstance(item.get("lock"), dict))
+
+    approve = {"decision": "approve", "reviewer": "owner", "justification": "the lock is on the right row"}
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp) / "subjects"
+        (root / STORE).mkdir(parents=True)
+        # AC-AS9.3(c): nothing is written before a seal: not at the lock, not while the review waits, not at
+        # a refused decision, and not when the review sends the run back to setup.
+        first = _memory_run(root, "keeps")
+        rc, _out = first["hold"]("goB")
+        _expect(rc == PAUSED_EXIT and stored(root) == [] and list((root / STORE).iterdir()) == [],
+                f"AC-AS9.3(c): a run held for review has written nothing, got {stored(root)!r}")
+        first["decide"](dict(approve, decisions=dict(all_keep(first["run"]), **{lock_item(first["run"]): "reject"})))
+        _expect(_status_of(first["run"]) == "awaiting_review" and stored(root) == [],
+                "AC-AS9.3(c): a refused decision writes nothing")
+        back = _memory_run(root, "sent-back")
+        back["hold"]("goB")
+        back["decide"]({"decision": "prevent_in_setup", "note": "seed the account in setup"})
+        _expect(_status_of(back["run"]) == "attempted_and_failed" and stored(root) == [],
+                f"AC-AS9.3(c): a run that is neither sealed nor rejected writes nothing, got {stored(root)!r}")
+        # AC-AS9.3(a): a sealed run appends one kept line per kept lock.
+        rc, out = first["decide"](dict(approve, decisions=all_keep(first["run"])))
+        meta = meta_of(first["run"])
+        judged = next(row for row in _lines(first["run"] / "author-steps.jsonl") if row.get("lock"))
+        lines = stored(root)
+        _expect(rc == 0 and meta.get("status") == "authored" and len(lines) == 1 and tuple(lines[0]) == LINE_KEYS
+                and lines[0] == {
+                    "app_id": _MEMORY_APP, "platform": "ios",
+                    "build": {"version": "1.0", "build_number": "7", "tree_sha256": "a" * 64}, "word": "go",
+                    "row_identity": ["XCUIElementTypeButton", "goB", "Go"], "source": "trial", "confidence": 0.9,
+                    "from_memory": False, "run_id": "keeps", "seal_manifest_sha256": meta["seal"]["manifest_sha256"],
+                    "status": "kept", "locked_at": judged["started_at"]}
+                and "memory_write_failed" not in meta and "memory_skipped" not in meta,
+                f"AC-AS9.3(a): a sealed run appends one kept line per kept lock, with the fields the spec lists, "
+                f"rc={rc} out={out!r} lines={lines!r}")
+        # AC-AS9.3(a), AC-AS9.6(a): a later run's lock on the hit is from_memory; rejecting it appends a rejected
+        # line with a null seal field. A rejection that keeps the lock writes nothing.
+        second = _memory_run(root, "rejects", build_number="8")
+        seen = second["see"](1)
+        _expect([hit.get("source_run") for hit in seen.get("memory") or []] == ["keeps"],
+                f"the next run's observe names the kept row as a hit, got {seen.get('memory')!r}")
+        second["hold"]("goB")
+        spared = _memory_run(root, "rejects-the-test")
+        spared["hold"]("goB")
+        spared["decide"]({"decision": "reject", "reason": "the wrong flow", "decisions": all_keep(spared["run"])})
+        _expect(_status_of(spared["run"]) == "attempted_and_failed" and len(stored(root)) == 1,
+                f"AC-AS9.6: a rejection that sets no lock to reject writes no line, got {stored(root)!r}")
+        rc, out = second["decide"]({"decision": "reject", "reason": "that Go opens the wrong screen",
+                                    "decisions": dict(all_keep(second["run"]), **{lock_item(second["run"]): "reject"})})
+        lines = stored(root)
+        meta = meta_of(second["run"])
+        _expect(rc == 0 and meta.get("failure_reason") == "review_rejected: that Go opens the wrong screen"
+                and len(lines) == 2 and lines[0]["status"] == "kept"
+                and {key: lines[1][key] for key in ("word", "row_identity", "source", "from_memory", "run_id",
+                                                     "seal_manifest_sha256", "status")} == {
+                    "word": "go", "row_identity": ["XCUIElementTypeButton", "goB", "Go"], "source": "trial",
+                    "from_memory": True, "run_id": "rejects", "seal_manifest_sha256": None, "status": "rejected"}
+                and lines[1]["build"]["build_number"] == "8" and "memory_write_failed" not in meta,
+                f"AC-AS9.6(a): a rejected lock appends one rejected line with a null seal field, and the memory is "
+                f"append-only, rc={rc} out={out!r} lines={lines!r}")
+        # AC-AS9.6(b): the newest record decides. The row that was a hit is now a rejected row.
+        third = _memory_run(root, "after")
+        seen = third["see"](1)
+        _expect(seen.get("memory") == [] and [(item.get("candidate_id"), item.get("source_run")) for item in
+                                              seen.get("memory_rejected") or []] == [(third["cid"]("goB"), "rejects")],
+                f"AC-AS9.6(b): the newest record for the word and row decides, got memory={seen.get('memory')!r} "
+                f"rejected={seen.get('memory_rejected')!r}")
+
+        # AC-AS9.5(b), AC-AS9.6: a probe lock, a shown lock and a lock whose step is on the fragile rung write
+        # no line, kept or rejected, and nothing is recorded as failed.
+        bare = Path(tmp) / "bare"
+        (bare / STORE).mkdir(parents=True)
+        run = _memory_run(bare, "barred")["run"]
+        made = {"prose_ref": 1, "word": "Go", "row_identity": ["XCUIElementTypeButton", "goA", "Go"], "confidence": 0.9,
+                "from_memory": False, "locked_at": "2026-12-11T10:00:00+00:00", "rung": "id"}
+        barred = [dict(made, source="probe"), dict(made, source="shown"), dict(made, source="trial", rung=FRAGILE_RUNG),
+                  dict(made, source="person", row_identity=None)]
+        _expect(_remember(run, barred, "rejected", None) == {} and _remember(run, barred, "kept", "c" * 64) == {}
+                and stored(bare) == [],
+                f"AC-AS9.5(b), AC-AS9.6: a probe, shown or fragile lock appends no line, got {stored(bare)!r}")
+        _expect(_remember(run, [dict(made, source="person", confidence=None)], "rejected", None) == {}
+                and [(line["source"], line["status"], line["seal_manifest_sha256"]) for line in stored(bare)]
+                == [("person", "rejected", None)],
+                f"AC-AS9.6: a rejected person lock is written, got {stored(bare)!r}")
+        # The rung is read from the act that tapped the lock's row. The fixture's device takes no tap by
+        # position, so the fragile act is this run's own log with its act line naming the fragile rung.
+        fragile = _memory_run(bare, "fragile")
+        fragile["hold"]("goC")
+        logged = _lines(fragile["run"] / "author-steps.jsonl")
+        by_position = [dict(row, authored_rung=FRAGILE_RUNG) if row.get("phase") == "act" else row for row in logged]
+        _expect([lock.get("rung") for lock in _memory_locks(fragile["run"], logged)] == ["id"]
+                and [lock.get("rung") for lock in _memory_locks(fragile["run"], by_position)] == [FRAGILE_RUNG],
+                "the memory reads a lock's rung from the act that tapped its row")
+        _expect(_remember(fragile["run"], _memory_locks(fragile["run"], by_position), "rejected", None) == {}
+                and _remember(fragile["run"], _memory_locks(fragile["run"], by_position), "kept", "c" * 64) == {}
+                and len(stored(bare)) == 1,
+                f"AC-AS9.5(b), AC-AS9.6: a lock whose step is on the fragile rung appends no line, got {stored(bare)!r}")
+
+        # AC-AS9.1(b): a store that cannot be written is recorded, and the outcome stands, sealed or rejected.
+        for name, decision, status in (("unwritable-seal", approve, "authored"),
+                                       ("unwritable-reject", {"decision": "reject", "reason": "wrong row"}, "attempted_and_failed")):
+            blocked = Path(tmp) / name
+            blocked.mkdir()
+            (blocked / STORE).write_text("not a folder\n", encoding="utf-8")
+            w = _memory_run(blocked, name)
+            _expect(w["see"](1).get("memory") == "unavailable", "AC-AS9.1(a): a store that is not a folder is unavailable")
+            w["hold"]("goA")
+            choices = all_keep(w["run"]) if status == "authored" else dict(all_keep(w["run"]), **{lock_item(w["run"]): "reject"})
+            rc, out = w["decide"](dict(decision, decisions=choices))
+            meta = meta_of(w["run"])
+            _expect(rc == 0 and meta.get("status") == status and str(meta.get("memory_write_failed")).startswith("unwritable")
+                    and (blocked / STORE).read_text(encoding="utf-8") == "not a folder\n"
+                    and (status != "authored" or (w["run"] / "seal-manifest.json").exists())
+                    and (status == "authored" or meta.get("failure_reason") == "review_rejected: wrong row"),
+                    f"AC-AS9.1(b): an unwritable store records memory_write_failed and the outcome stands, "
+                    f"rc={rc} out={out!r} meta={ {key: meta.get(key) for key in ('status', 'memory_write_failed')}!r}")
+
+        # AC-AS9.4: a record that holds a credential value from the intake's env file is not written.
+        quiet = Path(tmp) / "quiet"
+        (quiet / STORE).mkdir(parents=True)
+        w = _memory_run(quiet, "secret", env_text="FIXTURE_LOGIN=goA\n")
+        w["hold"]("goA")
+        rc, out = w["decide"](dict(approve, decisions=all_keep(w["run"])))
+        meta = meta_of(w["run"])
+        _expect(rc == 0 and meta.get("status") == "authored" and meta.get("memory_skipped") == "secret"
+                and "memory_write_failed" not in meta and stored(quiet) == [],
+                f"AC-AS9.4: a record that holds a credential value is skipped and recorded, rc={rc} out={out!r} "
+                f"stored={stored(quiet)!r}")
+
+
 def _selftest_stop_record() -> None:
     """AS75 (AC-AS12.3): a stopped run names its reason, keeps every trial record written so far and the
     last observe's page source, and lists each missing record or view as unavailable with a reason, never
@@ -10634,6 +11297,9 @@ def _selftest_stop_record() -> None:
 
 
 def selftest() -> int:
+    _selftest_memory_walk()
+    _selftest_reject_lock()
+    _selftest_memory_write()
     _selftest_stop_record()
     _selftest_views()
     _selftest_wrong_tap()

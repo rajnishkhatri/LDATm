@@ -9,7 +9,12 @@ Two modes, both run by default (--mode=states|lines|both):
 - states: the model's state is projected into author_walk, call by call;
 - lines: the helper writes author-steps.jsonl from synthetic page sources made from the
   abstract screens, and the state is rebuilt from those lines alone (author_walk.fold,
-  through the helper's _walk_state) and compared with the model after every call.
+  through the helper's _walk_state) and compared with the model after every call. The
+  model's memory is written as lines of the helper's locator memory under a temporary
+  subjects_root, so it reaches the walk only through what the helper's observe names.
+
+In both modes, each refusal cause a test reaches is also replayed as a call: the trace to the
+shallowest state where the model refuses with it, then that call, compared by cause and next move.
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ _HELPER = _HERE.parents[3] / "tooling" / "ldatm-skills-bundle" / "_ldatm"
 if str(_HELPER) not in sys.path:
     sys.path.append(str(_HELPER))
 
+import author_memory as MEM  # noqa: E402
 import author_walk as W  # noqa: E402
 import explore as E  # noqa: E402
 import rules as R  # noqa: E402
@@ -439,11 +445,38 @@ def _targets(test, seen, edges, parent):
     return best
 
 
-def _replay(test, parent, seen, key):
+def _alert_act(test, state, label, dst):
+    """A prose step's act on a row inside an alert. The model's step_unnamed guard is a constant (it "only
+    makes well-formed calls"), yet its agent may make this call; the helper refuses it step_unnamed, which
+    Table R1 ranks first. So this call is outside what the model can be compared on."""
+    call, _nxt = _recover(test, state, label, dst)
+    return bool(call) and call.get("call") == "act" and call.get("row") in _inside_alert(test, state["seen"])
+
+
+def _refusal_tails(test, seen, edges, parent):
+    """One edge per refusal cause: the shallowest state where a call is refused with it, and that call.
+
+    A refusal that changes no state ends where it started, so it lies on no shortest trace to any state.
+    Its call is replayed as one more step after the trace to its state, in both modes."""
+    found, memo = {}, {R.key(R.initial(test)): 0}
+    for src, lst in edges.items():
+        for label, dst in lst:
+            if len(label) >= 3 and label[1] == "refused":
+                found.setdefault(label[2], []).append((_depth(parent, src, memo), src, label, dst))
+    tails = {}
+    for cause, edges_of in found.items():
+        for _depth_of, src, label, dst in sorted(edges_of, key=lambda edge: edge[0]):
+            if not _alert_act(test, seen[src], label, dst):
+                tails[cause] = (src, label, dst)
+                break
+    return tails
+
+
+def _replay(test, parent, seen, key, tail=()):
     lines = []
     trace = []
     state = R.initial(test)
-    for prev, label, nxt in _path(parent, key):
+    for prev, label, nxt in _path(parent, key) + list(tail):
         if R.key(state) != prev:
             return f"replay left the trace at {trace[-1] if trace else 'start'}", trace
         call, _found = _recover(test, state, label, nxt)
@@ -584,6 +617,23 @@ def _rid(value):
     return ("unmapped", repr(value))
 
 
+_APP_ID = "example.conformance.app"
+
+
+def _memory_lines(test):
+    """The model's memory as lines of the helper's store: a `locked` row is a kept record of an earlier
+    sealed run, a `rejected` row a record of an earlier rejected one. The store is keyed by word."""
+    lines = []
+    for (_n, word), (kind, rid) in (test.get("memory") or {}).items():
+        lines.append({
+            "app_id": _APP_ID, "platform": "ios", "build": None, "word": W._norm(word),
+            "row_identity": list(_row_key(test, rid)[:3]), "source": "trial", "confidence": 0.9, "from_memory": False,
+            "run_id": "conformance-earlier", "seal_manifest_sha256": "0" * 64 if kind == "locked" else None,
+            "status": "kept" if kind == "locked" else "rejected", "locked_at": "2026-12-10T12:00:00+00:00",
+        })
+    return lines
+
+
 class _LineClock:
     def __init__(self):
         from datetime import datetime, timezone
@@ -624,13 +674,20 @@ class _LineRun:
         self.test = test
         self.M = helper_module
         self.tmp = tempfile.TemporaryDirectory(prefix="ldatm-conformance-")
-        self.run = Path(self.tmp.name) / "run"
-        self.run.mkdir()
+        # The temporary folder is the run's subjects_root: the run folder's grandparent (spec section 2).
+        self.run = Path(self.tmp.name) / "runs" / "run"
+        self.run.mkdir(parents=True)
         self.clock = _LineClock()
         self.transport = _LineTransport()
         self.values = {}
         self.asks = 0
-        self.memory = {key: (value[0], _row_key(test, value[1])) for key, value in (test.get("memory") or {}).items()}
+        (self.run / "intake.json").write_text(json.dumps({
+            "run_id": "conformance", "target": {"platform": "ios", "build": {"bundle_id": _APP_ID}},
+        }) + "\n", encoding="utf-8")
+        for line in _memory_lines(test):
+            refused = MEM.append(Path(self.tmp.name), line)
+            if refused:
+                raise ValueError(f"conformance memory line: {refused}")
         prose = "Conformance prose.\n"
         (self.run / "author-start-prose.txt").write_text(prose, encoding="utf-8")
         (self.run / "author-start.json").write_text(json.dumps({
@@ -649,7 +706,8 @@ class _LineRun:
         self.M._append_jsonl(self.run / "author-steps.jsonl", record)
 
     def state(self):
-        return self.M._walk_state(self.run, self.lines(), memory=self.memory)
+        # No memory is handed in: the helper reads it from its own observe line, which read the store.
+        return self.M._walk_state(self.run, self.lines())
 
     def stamp(self):
         return self.M._stamp(self.clock.now())
@@ -925,12 +983,12 @@ def _pending_leave_tail(lr, test, state, call):
     return None if not diff else "pending leave, at the deadline: " + diff
 
 
-def _replay_lines(test, parent, key, helper_module, pending_leave=False):
+def _replay_lines(test, parent, key, helper_module, pending_leave=False, tail=()):
     trace = []
     state = R.initial(test)
     lr = _LineRun(test, helper_module)
     try:
-        path = _path(parent, key)
+        path = _path(parent, key) + list(tail)
         for index, (prev, label, nxt) in enumerate(path):
             if R.key(state) != prev:
                 return f"replay left the trace at {trace[-1] if trace else 'start'}", trace
@@ -1003,6 +1061,10 @@ def check_test_lines(test) -> int:
         message, trace = _replay_lines(test, parent, key, M)
         if message:
             return _fail(test["name"] + " (lines)", message, trace)
+    for cause, (src, label, dst) in _refusal_tails(test, seen, edges, parent).items():
+        message, trace = _replay_lines(test, parent, src, M, tail=[(src, label, dst)])
+        if message:
+            return _fail(test["name"] + f" (lines, the call refused {cause})", message, trace)
     pending = _pending_leave_key(test, seen, parent)
     if pending is not None:
         PENDING_LEAVE_RUNS.append(test["name"])
@@ -1033,6 +1095,10 @@ def check_test(test) -> int:
         message, trace = _replay(test, parent, seen, key)
         if message:
             return _fail(test["name"], message, trace)
+    for cause, (src, label, dst) in _refusal_tails(test, seen, edges, parent).items():
+        message, trace = _replay(test, parent, seen, src, tail=[(src, label, dst)])
+        if message:
+            return _fail(test["name"] + f" (the call refused {cause})", message, trace)
     return 0
 
 
