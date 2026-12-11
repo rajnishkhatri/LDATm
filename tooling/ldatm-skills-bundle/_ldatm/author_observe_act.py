@@ -36,6 +36,7 @@ from author_stamp import (
     _prose_of,
     alert_nodes,
     arrival_reason,
+    derive_views,
     lint_text,
     named_targets,
     page_rows,
@@ -888,7 +889,36 @@ def write_start_record(run_dir, clock=None) -> int:
     return 0
 
 
+# AC-AS12.3: the records a run folder holds besides its script, its last observe's page source and the views.
+STOP_RECORDS = ("author-start.json", "author-start-prose.txt", "author-steps.jsonl", "author-plan.json", "author-ir.json")
+
+
+def _missing_records(run_dir: Path, meta: dict) -> list[dict]:
+    """AC-AS12.3(c): each record a stopped run's folder lacks, as `{name, reason}`. The views and the
+    fingerprint are listed by author_views, which derive_views calls next."""
+    found = [{"name": name, "reason": "missing"} for name in STOP_RECORDS if not (run_dir / name).is_file()]
+    script = meta.get("script_path") if isinstance(meta.get("script_path"), str) and meta.get("script_path") else None
+    if script is None or not (run_dir / script).is_file():
+        found.append({"name": script or "replay script", "reason": "missing"})
+    log = run_dir / "author-steps.jsonl"
+    try:
+        observes = [row for row in _read_jsonl(log) if isinstance(row, dict) and row.get("phase") == "observe"]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return found + [{"name": "last observe page source", "reason": "author-steps.jsonl unreadable"}]
+    source = observes[-1].get("page_source_path") if observes else None
+    if not observes:
+        found.append({"name": "last observe page source", "reason": "no observe was recorded"})
+    elif not isinstance(source, str) or source == "":
+        found.append({"name": "last observe page source", "reason": "the last observe names no page source"})
+    elif not (run_dir / source).is_file():
+        found.append({"name": source, "reason": "missing"})
+    return found
+
+
 def _write_failed(run_dir: Path, reason: str) -> None:
+    """End the run `attempted_and_failed` with its reason (AC-AS12.3(a)), and list what its folder lacks:
+    each missing record here, and each view through derive_views, which names a view as written only when
+    its file is (AC-AS12.3(c), (d))."""
     path = run_dir / "author-meta.json"
     meta: dict = {}
     if path.is_file():
@@ -897,7 +927,9 @@ def _write_failed(run_dir: Path, reason: str) -> None:
             meta = loaded
     meta["status"] = "attempted_and_failed"
     meta["failure_reason"] = reason
+    meta["unavailable"] = _missing_records(run_dir, meta)
     path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+    derive_views(run_dir)
 
 
 def _fire_breaker(run_dir: Path, step_index: int, why: str) -> int:
@@ -3966,11 +3998,14 @@ def review_status(run_dir, *, ledger=None, clock=None) -> int:
         })
         meta["steps_sha256"] = hashlib.sha256((run_dir / "author-steps.jsonl").read_bytes()).hexdigest()
         meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        # AC-AS13.3: the views again, now that the decision is applied. They are outside the seal.
+        derive_views(run_dir)
         print(json.dumps({"status": "authored", "review": "approved", "manifest_sha256": line["manifest_sha256"]}))
         return 0
     _append_jsonl(run_dir / "author-steps.jsonl", record)
     reason = (f"review_rejected: {answer['reason']}" if decision == "reject"
               else f"review_returned: prevent_in_setup: {answer['note']}")
+    # _write_failed writes the views again (AC-AS13.3: a rejection is a review decision too).
     _write_failed(run_dir, reason)
     print(json.dumps({"status": "attempted_and_failed", "failure_reason": reason}))
     return 0
@@ -10189,7 +10224,259 @@ def _selftest_wrong_tap() -> None:
                 f"ask_answer record, got {answer!r} due={state['due']!r}")
 
 
+def _selftest_views() -> None:
+    """AS74 (AC-AS13.3, AC-AS13.4, AC-AS13.6): the three views after stamp and after a review decision; a
+    pending helper row has an R2 item; the seal does not name a view; deleting them changes no later result."""
+    import contextlib
+    import io
+
+    from author_forms import form_paths, form_token, write_answer
+    from author_stamp import lint, stamp
+    from author_views import FINGERPRINT, SETUP_ARRIVAL, VIEW_FILES
+    from replay_runtime import SEALED_RUN_FILES
+
+    screen = _alert_xml("Tip", ("OK",))
+    ok = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == "OK")
+    create = next(row["candidate_id"] for row in page_rows(STUDIO_FIXTURE_XML) if row["name"] == "floatingCreateButton")
+    view_keys = ("views", "unavailable", FINGERPRINT, "main_flow_reason")
+
+    def quiet(fn, *args, **kwargs) -> tuple[int, str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = fn(*args, **kwargs)
+        return code, buf.getvalue().strip()
+
+    def meta_of(run: Path) -> dict:
+        return json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+
+    def views_on_disk(run: Path) -> list[str]:
+        return [name for name in VIEW_FILES if (run / name).is_file()]
+
+    def helper_states(run: Path) -> list:
+        rows = json.loads((run / SETUP_ARRIVAL).read_text(encoding="utf-8"))["rows"]
+        return [row["state"] for row in rows if row["row"] == "helper"]
+
+    def drop_views(run: Path) -> None:
+        for name in VIEW_FILES:
+            (run / name).unlink(missing_ok=True)
+        meta = {key: value for key, value in meta_of(run).items() if key not in view_keys}
+        (run / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+
+    def held(run: Path, ledger: Path, trigger: dict | None = None) -> list[dict]:
+        """A stamped run with one dismiss helper step between two main steps, held for review."""
+        run.mkdir()
+        act = {"gesture": "tap", "min_polls": 2, "deadline_s": 15}
+        records = [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                   _committed(1, candidate_id=create, prose_ref=1, **act),
+                   _observed(run, 2, screen, "observe-0002.xml"), _committed(2, candidate_id=ok, **act),
+                   _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml"),
+                   _committed(3, candidate_id=create, prose_ref=2, **act),
+                   _observed(run, 4, STUDIO_FIXTURE_XML, "observe-0004.xml")]
+        helper = {"step_index": 2, "candidate_id": ok, "authored_rung": "id", "prose_ref": [], "helper_kind": "dismiss",
+                  "prose": "dismiss the tip"}
+        if trigger is not None:
+            helper["assist_trigger"] = trigger
+        steps = [{"step_index": 1, "candidate_id": create, "authored_rung": "id", "prose_ref": [1], "prose": "tap create"}, helper,
+                 {"step_index": 3, "candidate_id": create, "authored_rung": "id", "prose_ref": [2], "prose": "tap create again"}]
+        _sealable(run, records, [], prose="1. Tap Create.\n2. Tap Create again.\n")
+        intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+        intake["target"].update(platform="ios", device_name="fixture phone")
+        (run / "intake.json").write_text(json.dumps(intake) + "\n", encoding="utf-8")
+        (run / "intake-approved.sha256").write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+        _expect(write_start_record(run) == 0, "the views fixture pins its prose")
+        (run / "author-plan.json").write_text(json.dumps({"steps": steps}) + "\n", encoding="utf-8")
+        meta = meta_of(run)
+        meta["steps_sha256"] = hashlib.sha256((run / "author-steps.jsonl").read_bytes()).hexdigest()
+        (run / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        code, out = quiet(stamp, run)
+        _expect(code == 0, f"the views fixture {run.name} must stamp, out={out!r}")
+        meta = meta_of(run)
+        _expect(views_on_disk(run) == list(VIEW_FILES) and meta.get("views") == list(VIEW_FILES) and isinstance(meta.get(FINGERPRINT), str)
+                and not [item for item in meta.get("unavailable") or [] if item.get("name") in VIEW_FILES],
+                f"AC-AS13.3: the three views and the fingerprint exist after stamp, on disk={views_on_disk(run)} meta={meta!r}")
+        _expect(helper_states(run) == ["pending"], f"AC-AS13.6: a helper row is pending before the review, got {helper_states(run)}")
+        rc, out = _finalize_out(run, ledger=ledger)
+        _expect(rc == PAUSED_EXIT and [item["trigger"] for item in out.get("items", [])] == ["R2"],
+                f"the dismiss helper step holds {run.name} for review, rc={rc} out={out!r}")
+        pending = len([state for state in helper_states(run) if state == "pending"])
+        r2 = [item for item in meta_of(run).get("review_items") or [] if item.get("trigger") == "R2" and item.get("helper") is True]
+        _expect(pending == len(r2) == 1 and r2[0].get("step_index") == 2,
+                f"AC-AS13.6(a): every pending row has an R2 item in the review, pending={pending} items={r2!r}")
+        return out["items"]
+
+    def decide(run: Path, ledger: Path, answer: dict) -> tuple[int, dict]:
+        paths = form_paths(run, "review")
+        _expect(write_answer(paths, form_token(paths["token"]), answer) is None, "bind the decision")
+        return _out_of(review_status, run, ledger=ledger)
+
+    def sealed_files(run: Path) -> dict:
+        manifest = json.loads((run / "seal-manifest.json").read_text(encoding="utf-8"))
+        return {item.get("name") or item.get("path"): item.get("sha256") for item in manifest.get("files") or []}
+
+    _expect(not set(SEALED_RUN_FILES) & set(VIEW_FILES), "AC-AS13.4(b): the seal's file list names no view")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ledger = root / "ledger" / "authored.jsonl"
+        keep = {"decision": "approve", "reviewer": "owner", "justification": "The tip alert is harmless; keep the dismissal as a step."}
+
+        control = root / "kept"
+        items = held(control, ledger)
+        rc, out = decide(control, ledger, dict(keep, decisions={items[0]["id"]: "keep"}))
+        _expect(rc == 0 and _status_of(control) == "authored" and views_on_disk(control) == list(VIEW_FILES)
+                and helper_states(control) == ["required"] and meta_of(control).get("views") == list(VIEW_FILES),
+                f"AC-AS13.3, AC-AS13.6: after an approval the views are written again and a kept helper row is required, "
+                f"rc={rc} out={out!r} states={helper_states(control) if (control / SETUP_ARRIVAL).is_file() else None}")
+        files = sealed_files(control)
+        _expect(files and not [name for name in files if name in VIEW_FILES or "main-flow" in str(name)] and verify_seal(control, ledger).get("seal") == "sealed",
+                f"AC-AS13.4(b): the seal manifest names no view, files={sorted(map(str, files))}")
+
+        # AC-AS13.4(c): the same run with its views deleted before lint and the review: the same results.
+        deleted = root / "kept-with-no-views"
+        items = held(deleted, ledger)
+        drop_views(deleted)
+        code, out = quiet(lint, deleted)
+        _expect(code == 0 and json.loads(out) == {"result": "ok"}, f"AC-AS13.4(c): lint is the same with the views deleted, code={code} out={out!r}")
+        rc, out = decide(deleted, ledger, dict(keep, decisions={items[0]["id"]: "keep"}))
+        other = sealed_files(deleted) if (deleted / "seal-manifest.json").is_file() else {}
+        same = all(other.get(name) == files.get(name) for name in ("flow.py", "author-ir.json", "replay_runtime.py"))
+        _expect(rc == 0 and _status_of(deleted) == "authored" and same and verify_seal(deleted, ledger).get("seal") == "sealed",
+                f"AC-AS13.4(c): a review of a run whose views were deleted seals the same script and IR, rc={rc} out={out!r}")
+        _expect(views_on_disk(deleted) == list(VIEW_FILES) and helper_states(deleted) == ["required"],
+                f"AC-AS13.3: the review decision writes the views again, on disk={views_on_disk(deleted)}")
+        drop_views(deleted)
+        code, out = quiet(lint, deleted)
+        _expect(verify_seal(deleted, ledger).get("seal") == "sealed" and code == 0,
+                f"AC-AS13.4(c): deleting the views of a sealed run changes neither its seal check nor lint, code={code} out={out!r}")
+
+        assist = root / "kept-as-assist"
+        items = held(assist, ledger, {"type": "XCUIElementTypeAlert", "label": "Tip"})
+        rc, out = decide(assist, ledger, dict(keep, decisions={items[0]["id"]: "approved_assist"}))
+        _expect(rc == 0 and _status_of(assist) == "authored" and helper_states(assist) == ["may appear"]
+                and isinstance(meta_of(assist).get(FINGERPRINT), str) and meta_of(assist)[FINGERPRINT] == meta_of(control)[FINGERPRINT],
+                f"AC-AS13.6, AC-AS13.7: a helper row kept as an approved assist is `may appear`, and the fingerprint is the "
+                f"kept run's, rc={rc} out={out!r}")
+
+        rejected = root / "rejected"
+        held(rejected, ledger)
+        drop_views(rejected)
+        rc, out = decide(rejected, ledger, {"decision": "reject", "reason": "the tip should not be dismissed"})
+        _expect(rc == 0 and _status_of(rejected) == "attempted_and_failed" and views_on_disk(rejected) == list(VIEW_FILES)
+                and helper_states(rejected) == ["pending"],
+                f"AC-AS13.3: a rejection is a review decision too: the views are written, and its helper row stays pending, "
+                f"rc={rc} out={out!r} on disk={views_on_disk(rejected)}")
+
+
+def _selftest_stop_record() -> None:
+    """AS75 (AC-AS12.3): a stopped run names its reason, keeps every trial record written so far and the
+    last observe's page source, and lists each missing record or view as unavailable with a reason, never
+    as written. Every stop goes through _write_failed, the one place that sets attempted_and_failed."""
+    import ast
+    import contextlib
+    import io
+
+    from author_views import FINGERPRINT, VIEW_FILES
+
+    def quiet(fn, *args, **kwargs) -> int:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return fn(*args, **kwargs)
+
+    def meta_of(run: Path) -> dict:
+        return json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+
+    def listed(run: Path) -> dict:
+        return {item["name"]: item["reason"] for item in meta_of(run).get("unavailable") or []}
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    writers = [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and not node.name.startswith("_selftest")
+               and any(isinstance(inner, ast.Assign) and isinstance(inner.value, ast.Constant)
+                       and inner.value.value == "attempted_and_failed" for inner in ast.walk(node))]
+    _expect(writers == ["_write_failed"], f"AC-AS12.3: one function ends a run attempted_and_failed, got {writers}")
+
+    f = _review_fixtures()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The device is lost after a judged trial: the stop of AC-AS5.1, `no_progress: device_lost`.
+        run = root / "lost-after-a-trial"
+        f["pin"](run, f["go_steps"])
+        (run / "author-session.json").write_text(json.dumps({"session_id": "s"}) + "\n", encoding="utf-8")
+        quiet(run_observe, run, 1, xml_text=f["twins"], clock=_Clock())
+        quiet(run_act, run, 1, candidate_id=f["cid"](run, "goA"), authored_rung="id", gesture="tap", clock=_Clock(),
+              fetch=f["then"](f["twins"], f["elsewhere"]), min_polls=1, prose_ref=1, expect="stay", confidence=0.9,
+              reason="the first Go")
+        quiet(run_observe, run, 1, xml_text=f["elsewhere"], clock=_Clock())
+        before = (run / "author-steps.jsonl").read_bytes()
+        lines = _lines(run / "author-steps.jsonl")
+        _expect(len([line for line in lines if line.get("trial_result")]) == 1 and lines[-1].get("phase") == "observe",
+                f"the stop fixture holds one judged trial and ends on an observe, lines={len(lines)}")
+        last_source = lines[-1]["page_source_path"]
+
+        def unreachable(*_args, **_kwargs):
+            raise ConnectionError("the rebuild's new session did not open")
+
+        saved = globals()["_rebuild"]
+        globals()["_rebuild"] = unreachable
+        try:
+            code = quiet(run_observe, run, 1, xml_text=f["elsewhere"], clock=_Clock(),
+                         transport=_FlakyDevice(f["twins"], dead=True))
+        finally:
+            globals()["_rebuild"] = saved
+        meta, names = meta_of(run), listed(run)
+        _expect(code == 3 and meta.get("status") == "attempted_and_failed" and meta.get("failure_reason") == DEVICE_LOST,
+                f"AC-AS12.3(a): the device_lost stop names its reason, code={code} meta={meta!r}")
+        _expect((run / "author-steps.jsonl").read_bytes() == before and (run / last_source).is_file(),
+                "AC-AS12.3(b): the folder holds every trial record written so far and the last observe's page source")
+        _expect(names.get("author-plan.json") == "missing" and names.get("author-ir.json") == "missing"
+                and names.get("author-start-prose.txt") == "missing" and names.get("replay script") == "missing"
+                and all(names.get(view) == "author-ir.json missing" for view in VIEW_FILES)
+                and names.get(FINGERPRINT) == "author-ir.json missing",
+                f"AC-AS12.3(c): each missing record and view is listed unavailable with a reason, got {names}")
+        _expect(meta.get("views") == [] and not [name for name in names if (run / name).is_file()]
+                and not {"author-steps.jsonl", "author-start.json", last_source} & set(names),
+                f"AC-AS12.3(d): nothing missing is named as written, and nothing written is listed missing, "
+                f"views={meta.get('views')!r} names={names}")
+
+        # The last observe's page source is gone when the run stops: it is listed, by its path.
+        run = root / "source-gone"
+        run.mkdir()
+        _write_intake(run)
+        quiet(run_observe, run, 1, xml_text=STUDIO_FIXTURE_XML, clock=_Clock())
+        source = _lines(run / "author-steps.jsonl")[-1]["page_source_path"]
+        (run / source).unlink()
+        code = quiet(run_observe, run, 1, clock=_Clock(), transport=_FlakyDevice(STUDIO_FIXTURE_XML, dead=True))
+        names = listed(run)
+        _expect(code == 3 and meta_of(run).get("failure_reason") == DEVICE_LOST and names.get(source) == "missing"
+                and "author-steps.jsonl" not in names,
+                f"AC-AS12.3(c): a last observe whose page source is missing is listed unavailable, code={code} names={names}")
+
+        # A stop before any observe: there is no log and no page source to hold, and the record says so.
+        run = root / "no-observe"
+        run.mkdir()
+        _write_intake(run)
+        code = quiet(run_observe, run, 1, clock=_Clock(), transport=_FlakyDevice(STUDIO_FIXTURE_XML, dead=True))
+        names = listed(run)
+        _expect(code == 3 and names.get("author-steps.jsonl") == "missing"
+                and names.get("last observe page source") == "no observe was recorded",
+                f"AC-AS12.3(c): a run that stops before any observe lists the log and the page source, code={code} names={names}")
+
+        # finalize's stop: the prose changed after the start record pinned it.
+        run = root / "prose-changed"
+        run.mkdir()
+        (run / "prose.md").write_text("1. Tap Create.\n", encoding="utf-8")
+        (run / "author-start.json").write_text(json.dumps({
+            "prose_path": str(run / "prose.md"), "prose_sha256": "0" * 64, "word_table": []}) + "\n", encoding="utf-8")
+        (run / "author-meta.json").write_text(json.dumps({"status": "draft", "script_path": "flow.py"}) + "\n", encoding="utf-8")
+        code = quiet(finalize, run, ledger=root / "ledger.jsonl")
+        meta, names = meta_of(run), listed(run)
+        _expect(code == 2 and meta.get("failure_reason") == "prose_changed" and names.get("flow.py") == "missing"
+                and names.get("author-steps.jsonl") == "missing" and meta.get("views") == []
+                and all(view in names for view in VIEW_FILES) and "author-start.json" not in names,
+                f"AC-AS12.3: finalize's prose_changed stop names its reason and lists what is missing, code={code} "
+                f"meta={meta!r}")
+
+
 def selftest() -> int:
+    _selftest_stop_record()
+    _selftest_views()
     _selftest_wrong_tap()
     _selftest_back_resume()
     _selftest_device_ask()

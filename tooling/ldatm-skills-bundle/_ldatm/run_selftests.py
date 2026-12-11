@@ -21,6 +21,7 @@ HELPERS = (
     "author_carry.py",
     "author_forms.py",
     "author_walk.py",
+    "author_views.py",
 )
 
 
