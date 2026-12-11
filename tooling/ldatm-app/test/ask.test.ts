@@ -23,6 +23,7 @@ import {
   TOOL_DESCRIPTIONS,
   TOOL_NAMES,
   askShapeRefusal,
+  askTimingRefusal,
   readAskState,
   type AskState,
   type ExecFileFn,
@@ -263,4 +264,141 @@ test("IB36 finding: an ask_shape refusal on prose_step says what the field takes
   const result = await tool.handler(INPUT, {});
   assert.equal(result.isError, true);
   assert.ok(JSON.stringify(result.content).includes(JSON.stringify(hint).slice(1, -1)), "the handler's refusal is the shared text");
+});
+
+// AS59 (owner's AS12 re-approval, 2026-12-11): the decision form, and a Table R2 refusal denied with its move.
+
+/** A synthetic decision-form input (AC-AS10.1(g)–(m)): one word with two candidates, one with none. */
+const DECISION_INPUT = {
+  observe_path: "sources/observe-0001.xml",
+  step_index: 0,
+  decisions: [
+    { phrase: "Continue", prose_ref: 1, step_index: 0, rows: ["c1", "c2"], pick: "c1", reasoning: "Two rows read Continue; the first is the button.", confidence: 0.6 },
+    { phrase: "My Site", prose_ref: "E", step_index: 1, rows: [], pick: null, reasoning: "No item shows it.", confidence: null },
+  ],
+};
+
+const R2_ROWS = [
+  ["stale_observe", "observe", "no observe line follows the latest act", /Observe\./],
+  ["judge_first", "observe", "a trial or probe is not judged yet", /Observe\./],
+  ["return_first", "return_or_observe", "a detour is open and the device is not lost", /Take the one return tap, or observe so the helper rebuilds\./],
+] as const;
+
+test("AS59: the gate takes a decision-form ask, with step_index 0 and a null pick, and still binds an answer to the exact input (AC-AS10.1)", async () => {
+  const store = new Map<string, AskState>([[JSON.stringify(DECISION_INPUT), { status: "answered" }]]);
+  const seen: unknown[] = [];
+  const gate = askDeferGate(async (input) => {
+    seen.push(input);
+    return store.get(JSON.stringify(input)) ?? { status: "unasked" };
+  });
+  const allowed = await invokePreToolUseHook(gate, pre(DECISION_INPUT), signal);
+  assert.equal(decisionOf(allowed), "allow", reasonOf(allowed));
+  assert.equal(hasUpdatedInput(allowed), false);
+  assert.equal(seen[0], DECISION_INPUT, "the gate passes the raw input");
+  const first = DECISION_INPUT.decisions[0];
+  const altered = { ...DECISION_INPUT, decisions: [{ ...first, pick: "c2" }, DECISION_INPUT.decisions[1]] };
+  assert.equal(decisionOf(await invokePreToolUseHook(gate, pre(altered), signal)), "defer", "another pick is another input");
+  // AC-AS6.10: the helper reports unasked for the same input after a later act or refusal line, and the gate defers.
+  const unasked = askDeferGate(async () => ({ status: "unasked" }));
+  assert.equal(decisionOf(await invokePreToolUseHook(unasked, pre(DECISION_INPUT), signal)), "defer");
+
+  let reads = 0;
+  const counting = askDeferGate(async () => {
+    reads += 1;
+    return { status: "answered" };
+  });
+  for (const [label, input, names] of [
+    ["both forms in one input", { ...DECISION_INPUT, proposal: "The first row.", reason: "It is the button." }, /proposal/],
+    ["late in the input (AC-AS10.1(n))", { ...DECISION_INPUT, late: true }, /late/],
+    ["a decision with a field outside the shape", { ...DECISION_INPUT, decisions: [{ ...first, selector: "x" }] }, /decisions\.0/],
+    ["a decision with no reasoning", { ...DECISION_INPUT, decisions: [{ phrase: "Continue", prose_ref: 1, step_index: 0, rows: [], pick: null, confidence: null }] }, /decisions\.0\.reasoning/],
+    ["a signed-form ask at step_index 0, as signed", { ...INPUT, step_index: 0 }, /step_index/],
+  ] as const) {
+    const out = await invokePreToolUseHook(counting, pre(input), signal);
+    assert.equal(decisionOf(out), "deny", label);
+    assert.match(reasonOf(out), names, label);
+  }
+  assert.equal(reads, 0, "no store read for an input the schema refuses");
+});
+
+test("AS59: the gate denies a Table R2 refusal with its next move, as it denies ask_shape (AC-AS6.14, AC-AS10.6)", async () => {
+  for (const [cause, next, sentence, move] of R2_ROWS) {
+    const gate = askDeferGate(async () => ({ refused: cause, next, sentence }));
+    const out = await invokePreToolUseHook(gate, pre(DECISION_INPUT), signal);
+    assert.equal(decisionOf(out), "deny", cause);
+    assert.equal(hasUpdatedInput(out), false, cause);
+    const text = reasonOf(out);
+    assert.equal(text, askTimingRefusal(cause, next, sentence), "the gate's deny is the text the handler shares");
+    assert.ok(text.includes(cause) && text.includes(sentence), text);
+    assert.match(text, move, "the text carries the row's next move (AC-AS10.6(d))");
+    assert.match(text, /No form was served/, text);
+  }
+  // A signed-form ask is refused stale_observe the same way (AC-AS6.14).
+  const signed = askDeferGate(async () => ({ refused: "stale_observe", next: "observe", sentence: R2_ROWS[0][2] }));
+  assert.equal(decisionOf(await invokePreToolUseHook(signed, pre(INPUT), signal)), "deny");
+
+  const shaped = askDeferGate(async () => ({ refused: "ask_shape", decision: 1, field: "pick", detail: "pick is not one of rows" }));
+  const shape = await invokePreToolUseHook(shaped, pre(DECISION_INPUT), signal);
+  assert.equal(decisionOf(shape), "deny");
+  assert.equal(reasonOf(shape), askShapeRefusal("pick", 1, "pick is not one of rows"));
+  assert.match(reasonOf(shape), /decisions\[1\]/, "the deny names the decision");
+  assert.match(reasonOf(shape), /field pick/, "and the field");
+  assert.match(reasonOf(shape), /pick is not one of rows/);
+  assert.match(reasonOf(shape), /AC-AS6\.2/);
+});
+
+test("AS59: the gate still fails closed on a refusal it has no row for, and on a Table R2 refusal with no move", async () => {
+  for (const state of [{ refused: "free_text_credential", next: "fix_call" }, { refused: "input_unreadable" }, { refused: "return_first" }] as AskState[]) {
+    const gate = askDeferGate(async () => state);
+    await assert.rejects(() => invokePreToolUseHook(gate, pre(DECISION_INPUT), signal), /ask gate/, JSON.stringify(state));
+  }
+});
+
+test("AS59: readAskState carries the decision, the detail and the next move, and the handler returns them with no pause (AC-AS10.6)", async () => {
+  const shape = harness("/tmp/run-1", async () => ({
+    code: 2,
+    stdout: JSON.stringify({ result: "refused", reason: "ask_shape", decision: 1, field: "pick", detail: "pick is not one of rows" }),
+    stderr: "",
+  }));
+  assert.deepEqual(await readAskState(DECISION_INPUT, shape.ctx), { refused: "ask_shape", decision: 1, field: "pick", detail: "pick is not one of rows" });
+  const [cause, next, sentence, move] = R2_ROWS[2];
+  const timing = harness("/tmp/run-1", async () => ({
+    code: 2,
+    stdout: JSON.stringify({ result: "refused", reason: cause, next, sentence }),
+    stderr: "",
+  }));
+  assert.deepEqual(await readAskState(DECISION_INPUT, timing.ctx), { refused: cause, next, sentence });
+  const tool = buildAuthorTools({ ctx: timing.ctx }).find((item) => item.name === "ask");
+  assert.ok(tool);
+  const out = await tool.handler(DECISION_INPUT, {});
+  assert.equal(out.isError, true);
+  const text = out.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  assert.ok(text.includes(cause), text);
+  assert.match(text, move);
+  assert.equal(text.includes("no bound answer"), false, "the refusal is not reported as a missing answer");
+  assert.deepEqual(timing.spawns.map((item) => item.args[2]), ["ask-status", "ask-status"], "only ask-status ran: no form, no pause");
+});
+
+test("AS59: the real helper takes step_index 0 for a decision-form ask and refuses it by timing, writing nothing (AC-AS10.1(i), AC-AS6.14)", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const run = fs.mkdtempSync(path.join(os.tmpdir(), "as59-ask-"));
+  try {
+    const ctx: ToolContext = {
+      ...harness(run, defaultExecFile).ctx,
+      helpersDir: path.join(repoRoot, "tooling", "ldatm-skills-bundle", "_ldatm"),
+      execFile: defaultExecFile,
+    };
+    assert.deepEqual(await readAskState(DECISION_INPUT, ctx), {
+      refused: "stale_observe",
+      next: "observe",
+      sentence: "no observe line follows the latest act",
+    });
+    assert.deepEqual(fs.readdirSync(run), [], "no form, no pause-state.json and no line");
+    const gate = askDeferGate((input) => readAskState(input, ctx));
+    const out = await invokePreToolUseHook(gate, pre(DECISION_INPUT), signal);
+    assert.equal(decisionOf(out), "deny");
+    assert.match(reasonOf(out), /stale_observe/);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
 });

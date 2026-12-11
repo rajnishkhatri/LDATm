@@ -220,17 +220,39 @@ To gather evidence for a proposal, you may take a probe step:
 `act ... --probe` (for example, tap Posts to read its back button). A probe is
 never a plan step and never replayed, and it raises R2 (AC-IB5.4).
 
-To ask, write the proposal as JSON in a file in the run folder:
+Ask on its own screen for a step's own word that no item shows where the step
+would act on it, unless it is the text the step types. Never ask about a word
+that holds a lock, except in the device's decision, or about an own word of a
+step the walk has not reached.
+
+An ask about a word the test names is on the decision form. Write it as JSON
+in a file in the run folder: `observe_path`, the one observe the ask cites;
+`step_index`, the lowest `step_index` among the decisions; and `decisions`,
+one for each word, each with `phrase`, `prose_ref` (one prose step number, or
+`E`), `step_index`, `rows` (the word's candidate ids on that observe), `pick`
+(one of `rows`), `reasoning` and `confidence`. For a word with no candidate,
+`rows` is empty and `pick` and `confidence` are null. Code adds each
+decision's cause and the choices the form offers; the file names neither.
+
+An ask that is not about a word the test names (an alert or sheet, a prose
+step to skip or reorder) is on the signed form. Write the proposal as JSON in
+a file in the run folder:
 `step_index`, `trigger` (T1–T5), `prose_step`, `phrase` (when the ask is about
 one), `proposal` (one sentence), `reason`, `rows` (candidate ids from one
-observe), and `observe_path` (that observe's page source). Then run
+observe), and `observe_path` (that observe's page source).
+
+For either form, run
 `ask-open --run-dir <run_dir> --step-index N --proposal <file> --arm <A|B>`
-(arm A is Cursor, arm B is Claude Code). A proposal with no sentence, no
-reason, or a row that is not on the cited observe refuses `ask_shape` and
-serves no form (AC-IB3.1). Otherwise the helper serves the ask form, appends
-the `ask` record, and pauses the run: it writes `pause-state.json`, closes the
-Appium session, and leaves the simulator booted. It prints the ask id and the
-form's URL. Give the person the URL; only the person answers on the form.
+(arm A is Cursor, arm B is Claude Code), where N is the file's `step_index`.
+A signed-form proposal with no sentence, no reason, or a row that is not on
+the cited observe refuses `ask_shape` and serves no form (AC-IB3.1). A
+decision-form ask that fails a check refuses `ask_shape` and names the
+decision and the field. A refused ask serves no form and does not pause the
+run: follow the next move it names. Otherwise the helper serves the ask form,
+appends the `ask` record, and pauses the run: it writes `pause-state.json`,
+closes the Appium session, and leaves the simulator booted. It prints the ask
+id and the form's URL. Give the person the URL; only the person answers on the
+form.
 
 ## Waiting for an answer (arms A and B; AC-IB4.1, AC-IB4.7, `CQ-IB7`)
 
@@ -254,6 +276,15 @@ form's URL. Give the person the URL; only the person answers on the form.
      with `ask_stopped: <step_index>`. Stop the stage.
    - **D** (free text): it binds nothing. Act on it, then ask again before you
      rely on any binding.
+   - **A decision-form answer** (`form: decision`) lists one answer for each
+     decision. Run `resume --run-dir <run_dir>` before the next `observe`, as
+     for A or B. A `pick` carries `row`, a candidate id on the observe the
+     decision cites, also when the person typed the item's text (`typed`
+     true): it is the person's lock for that word, so act on that row, and it
+     needs no `binding_ref`. A `note` binds nothing: read the answer's `note`
+     text, then go on by the rules above. `go_on` changes nothing for that
+     word. Any `stop` ends the run `attempted_and_failed` with
+     `ask_stopped: <step_index>`, the lowest one set to stop.
 
 Paused time is excluded from the stop-loss clock and the authoring clocks, and
 recorded as `paused_s` (AC-IB4.5).
