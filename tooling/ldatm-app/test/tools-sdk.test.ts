@@ -107,3 +107,48 @@ test("a field outside the shape that reaches a handler is refused with no spawn"
   }
   assert.equal(spawns, 0);
 });
+
+test("act takes a prose step, a probe, and a refusal's next move (AC-AS10.1, AC-AS10.5)", async () => {
+  const base = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap" };
+  assert.equal(authorSchemas.act.safeParse({ ...base, prose_ref: 1, expect: "leave", confidence: 0.9, reason: "the label" }).success, true);
+  assert.equal(authorSchemas.act.safeParse({ ...base, prose_ref: [1] }).success, false);
+  assert.equal(authorSchemas.act.safeParse({ ...base, prose_ref: "E" }).success, false);
+  assert.equal(
+    authorSchemas.act.safeParse({ ...base, helper: "probe", probe_for: [1, "Home"], confidence: 0.8 }).success,
+    true,
+  );
+  const sentence = "The row matches a word the test says not to tap.";
+  const tools = buildAuthorTools({
+    ctx: {
+      ...ctx,
+      execFile: async () => ({
+        code: 2,
+        stdout: JSON.stringify({ refused: "dont_tap", next: "other_row", sentence }),
+        stderr: "",
+      }),
+    },
+  });
+  const act = tools.find((item) => item.name === "act");
+  assert.ok(act);
+  const out = await act.handler({ ...base, prose_ref: 1 }, {});
+  const text = out.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  assert.equal(text.includes("other_row"), true, text);
+  assert.equal(text.includes(sentence), true, text);
+  assert.equal(text.includes("Try a different candidate"), false, text);
+  const credential = buildAuthorTools({
+    ctx: {
+      ...ctx,
+      execFile: async () => ({
+        code: 2,
+        stdout: JSON.stringify({ refused: "free_text_credential", next: "fix_call", sentence: "Repeat the call with the field put right." }),
+        stderr: "",
+      }),
+    },
+  });
+  const again = credential.find((item) => item.name === "act");
+  assert.ok(again);
+  const held = await again.handler({ ...base, prose_ref: 1 }, {});
+  const heldText = held.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  assert.equal(heldText.includes("Repeat the call with the field put right."), true, heldText);
+  assert.equal(heldText.includes("Try a different candidate"), false, heldText);
+});

@@ -173,10 +173,86 @@ function rejectReason(plan: unknown, intake: PlanIntake): string | null {
  * it arrived. The act read is the step's last committed act line, the one stamp pairs the step with. A line
  * that is not JSON refuses the plan rather than being skipped, so it can't hide a departed act.
  */
+const INSIDE_HELPERS = new Set(["dismiss", "unplanned_screen", "wait"]);
+
+function pyTruthy(value: unknown): boolean {
+  if (value === null || value === undefined || value === false || value === 0 || value === "") return false;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+function committedAct(row: Record<string, unknown>): boolean {
+  return row.phase === "act" && row.committed === true;
+}
+
+function namedActLine(row: Record<string, unknown>): number | undefined {
+  const line = row.act_line;
+  if (typeof line !== "number" || !Number.isInteger(line) || line < 1) return undefined;
+  if (row.trial_result === "failed" || pyTruthy(row.lock_withdrawn)) return line;
+  return undefined;
+}
+
+function judgingMark(row: Record<string, unknown>, actLine: number): Record<string, unknown> | undefined {
+  if (row.act_line !== actLine) return undefined;
+  if (row.trial_result === "alert" || row.probe_result === "alert") return undefined;
+  if (row.trial_result === "failed" || pyTruthy(row.lock_withdrawn)) return row;
+  if (row.probe_result === "found" || row.probe_result === "failed") return row;
+  return undefined;
+}
+
+function detourClose(rows: Array<Record<string, unknown>>, opener: number): number | undefined {
+  const actLine = opener + 1;
+  let mark: Record<string, unknown> | undefined;
+  let markAt = -1;
+  for (let index = opener + 1; index < rows.length; index += 1) {
+    const found = judgingMark(rows[index], actLine);
+    if (found) {
+      mark = found;
+      markAt = index;
+      break;
+    }
+  }
+  if (!mark || markAt < 0) return undefined;
+  const changed = (typeof mark.off_path_set === "object" && mark.off_path_set !== null) || pyTruthy(mark.lock_withdrawn);
+  if (!changed) return markAt;
+  for (let index = markAt + 1; index < rows.length; index += 1) {
+    if (rows[index].return_check === "passed") return index;
+  }
+  return undefined;
+}
+
+/** Hand copy of author_walk.step_acts. A failed trial, a probe, a return tap, and a helper act inside the detour are not steps. */
+export function stepActs(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const named = new Set<number>();
+  for (const row of rows) {
+    const line = namedActLine(row);
+    if (line !== undefined) named.add(line);
+  }
+  const detour = rows.map(() => false);
+  const openers: number[] = [];
+  rows.forEach((row, index) => {
+    if (!committedAct(row)) return;
+    if (row.probe === true || row.helper === "return" || named.has(index + 1)) detour[index] = true;
+    if (row.probe === true || named.has(index + 1)) openers.push(index);
+  });
+  const closes = new Map(openers.map((opener) => [opener, detourClose(rows, opener)]));
+  rows.forEach((row, index) => {
+    if (!committedAct(row) || !INSIDE_HELPERS.has(String(row.helper))) return;
+    for (const [opener, close] of closes) {
+      if (opener < index && (close === undefined || index < close)) {
+        detour[index] = true;
+        break;
+      }
+    }
+  });
+  return rows.filter((row, index) => committedAct(row) && !detour[index]);
+}
+
 function arrivalReason(runDir: string, plan: { steps: Array<Record<string, unknown>> }): string | null {
   const file = path.join(runDir, "author-steps.jsonl");
   const outcome = new Map<unknown, unknown>();
   if (fs.existsSync(file)) {
+    const rows: Array<Record<string, unknown>> = [];
     for (const line of fs.readFileSync(file, "utf8").split("\n")) {
       if (line.trim() === "") continue;
       let row: unknown;
@@ -185,11 +261,9 @@ function arrivalReason(runDir: string, plan: { steps: Array<Record<string, unkno
       } catch {
         return "plan refused: author-steps.jsonl has a line that is not JSON, so a departed act can't be ruled out";
       }
-      // A probe act is evidence for an ask, never the step's act (AC-IB5.4), as the helper's _step_act reads it.
-      if (isRecord(row) && row.phase === "act" && row.committed === true && row.probe !== true) {
-        outcome.set(row.step_index, row.settle_outcome);
-      }
+      if (isRecord(row)) rows.push(row);
     }
+    for (const act of stepActs(rows)) outcome.set(act.step_index, act.settle_outcome);
   }
   for (const step of plan.steps) {
     const anchored = typeof step.arrival_query === "string" && step.arrival_query !== "";

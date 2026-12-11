@@ -12,6 +12,17 @@ test("the three terminal shapes", () => {
   );
 });
 
+test("prose_changed and start_record_unavailable end the run (AC-AS12.1, AC-AS12.2)", () => {
+  assert.equal(
+    terminalReason("finalize", 2, `${JSON.stringify({ reason: "prose_changed", result: "refused" })}\n`, null),
+    "prose_changed:",
+  );
+  assert.equal(
+    terminalReason("observe", 2, `${JSON.stringify({ failure_reason: "start_record_unavailable" })}\n`, null),
+    "start_record_unavailable:",
+  );
+});
+
 test("four non-terminal results return null", () => {
   assert.equal(
     terminalReason("stamp", 2, JSON.stringify({ reason: "plan step without a committed act", result: "refused" }), null),
