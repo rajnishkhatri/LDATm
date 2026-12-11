@@ -6,7 +6,7 @@
 
 **Order the owner chose:** commit Wave 2's working tree first (branch `author-ask-on-screen-wave2`, the main checkout), then plan these fixes on top of it. Wave 2 edits the same two helpers (`author_observe_act.py`, `author_walk.py`), plus `tools.ts` and the author skill. Every line number below is from `cd1a8b5` and will drift; each item also names its function. Re-check each item against the Wave 2 commit before planning it: Wave 2 may already have changed it (items 7 and 12 most likely).
 
-**Replanned 2026-12-11, after Wave 2 was committed (`3b05036`) and merged (`main` at `af475b2`).** Each item was read again against the merged code; nothing was run. The fixes are on the board as `F8`–`F21`, in the section "Review fix round 2", **approved by the owner on 2026-12-11 ("Approve as proposed")**. `/sdd-implement` works from that section. **Implemented on 2026-12-11, not committed:** every fix was red first and the `F21` gate held; the board's note under the `F8`–`F21` table records the gate, what each task did beyond its cell, and what is still open. What the re-read changed:
+**Replanned 2026-12-11, after Wave 2 was committed (`3b05036`) and merged (`main` at `af475b2`).** Each item was read again against the merged code; nothing was run. The fixes are on the board as `F8`–`F21`, in the section "Review fix round 2", **approved by the owner on 2026-12-11 ("Approve as proposed")**. `/sdd-implement` works from that section. **Implemented on 2026-12-11 and committed as `0941562`:** every fix was red first and the `F21` gate held; the board's note under the `F8`–`F21` table records the gate, what each task did beyond its cell, and what is still open. What the re-read changed:
 
 | Item | After Wave 2 | Board |
 |---|---|---|
