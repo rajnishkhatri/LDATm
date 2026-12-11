@@ -11,6 +11,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, hu
 
 **Accepted — 2026-12-09, by the owner.** Asked "Do you accept the spec (with CQ-IB8 and CQ-IB9 as drafted) and ADR 0022?", the owner answered "Accept both". Agent-drafted and filed Proposed the same day.
 
+**Amendment note — 2026-12-10.** Amended by [ADR 0023](0023-resolve-prose-targets-by-trying-first-under-an-executable-rules-model.md) (Accepted 2026-12-10) on three points: code may lock a target that a trial, a probe or an arrival screen confirms, and every such lock goes to the review; the run-time rules live in an executable model, `rules.py`, that is normative; a per-app locator memory outside Git ranks later trials and never covers a word. This ADR's seal, review gate and pause stand.
+
 - Raised by the spec [`ldatm-author-intent-binding.spec.md`](../../../../sdd/specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09), from the owner's direction of 2026-12-09 in §11 of the [intent-sync spike](../../../../research/mobile-test-automation-ldatm-intent-sync-spike.md).
 - It is the follow-up ADR that [`ldatm-pipeline-hardening.spec.md`](../../../../sdd/specs/ldatm-pipeline-hardening.spec.md) §4 deferred the interactive review loop to.
 - LDATm MVP tooling on open-source subjects. Its numbers are indicative, never ADR 0018 gate-2 evidence.
