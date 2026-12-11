@@ -219,6 +219,18 @@ export function askTimingRefusal(cause: string, next: string, sentence?: string)
   return `ask refused: ${cause}${sentence ? ` (${sentence})` : ""}. No form was served and the run did not pause. Next: ${next}.${move ? ` ${move}` : ""}`;
 }
 
+/** The cause the helper refuses an ask with when a decision's free text holds a credential value (AC-AS10.4(e)). */
+export const ASK_CREDENTIAL_CAUSE = "free_text_credential";
+
+/**
+ * The refusal the gate and the handler both return for that cause (owner's approval of 2026-12-11, task F19).
+ * The move is AC-AS10.5's, in the words an `act` refused the same way gets. The helper prints neither the text
+ * nor which decision or field held it, so this text names neither and can't repeat a credential value.
+ */
+export function askCredentialRefusal(): string {
+  return `ask refused: ${ASK_CREDENTIAL_CAUSE}: a decision's reasoning or phrase holds a credential value. No form was served and the run did not pause. Next: fix_call. Repeat the call with the field put right.`;
+}
+
 /**
  * The ask handler (arm C permission policy): it re-checks the store and returns only a bound answer. A missing
  * gate, a wrong matcher or a later allow rule still can't return an answer nobody gave. It never waits.
@@ -233,6 +245,9 @@ async function ask(input: Record<string, unknown>, ctx: ToolContext): Promise<To
   }
   if ("refused" in state && ASK_TIMING_CAUSES.includes(state.refused) && state.next !== undefined) {
     return refused(askTimingRefusal(state.refused, state.next, state.sentence));
+  }
+  if ("refused" in state && state.refused === ASK_CREDENTIAL_CAUSE) {
+    return refused(askCredentialRefusal());
   }
   return refused("ask: no bound answer for this exact input. Call ask alone in a turn, with no other tool call; the run pauses until a person answers");
 }

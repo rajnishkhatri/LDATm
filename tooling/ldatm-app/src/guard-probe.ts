@@ -191,8 +191,17 @@ if (gate === undefined) {
   store.refusal = { refused: "ask_shape", decision: 1, field: "pick", detail: "probe" };
   const shaped = await askDecision(DECISION_INPUT);
   ok = check("decision-shape-denied-names-decision", decision(shaped) === "deny" && reasonOf(shaped).includes("decisions[1], field pick"), reasonOf(shaped)) && ok;
+  // Owner's approval of 2026-12-11 (task F19): a credential value in an ask's free text is denied with its move.
+  store.refusal = { refused: "free_text_credential", next: "fix_call" };
+  const credential = await askDecision(DECISION_INPUT);
+  ok = check(
+    "decision-credential-denied-with-move",
+    decision(credential) === "deny" && reasonOf(credential).includes("free_text_credential") &&
+      reasonOf(credential).endsWith("Repeat the call with the field put right."),
+    reasonOf(credential),
+  ) && ok;
   for (const [label, state] of [
-    ["decision-unknown-refusal-blocks", { refused: "free_text_credential", next: "fix_call" }],
+    ["decision-unknown-refusal-blocks", { refused: "credential_like", next: "fix_call" }],
     ["decision-timing-without-move-blocks", { refused: "return_first" }],
   ] as const) {
     store.refusal = state;

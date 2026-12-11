@@ -453,7 +453,9 @@ _ARRIVAL_NOUNS = ("screen", "page")
 
 
 def _dont_spans(text: str) -> list[tuple[int, int]]:
-    """Don't-tap clauses. A mark inside quotes does not end one."""
+    """Don't-tap clauses. A mark inside quotes does not end one. An apostrophe inside a word (user's, don't)
+    opens no quote, as in `_QUOTED`: a single quote opens one only after a character that is not a word
+    character or another apostrophe."""
     spans = []
     for match in _DONT_OPEN.finditer(text):
         start = match.start(1)
@@ -467,7 +469,8 @@ def _dont_spans(text: str) -> list[tuple[int, int]]:
                     quote = None
                 index += 1
                 continue
-            if char in _QUOTE_CHARS:
+            inside_word = char == "'" and index > 0 and (text[index - 1].isalnum() or text[index - 1] in "_'\u2019")
+            if char in _QUOTE_CHARS and not inside_word:
                 quote = _QUOTE_CHARS[char]
                 index += 1
                 continue
@@ -498,20 +501,23 @@ def _step_targets(text: str, prose_ref: str) -> list[dict]:
     by_word: dict[str, dict] = {}
     order = []
     for pos, phrase, role in found:
-        if phrase not in by_word:
-            by_word[phrase] = {"word": phrase, "roles": [], "inside": [], "outside": []}
-            order.append(phrase)
-        item = by_word[phrase]
+        # One word is one normalised phrase (AC-IB2.1 C2): "Save" and "save" are the same target, and the
+        # first spelling the step writes names it.
+        key = _norm(phrase)
+        if key not in by_word:
+            by_word[key] = {"word": phrase, "roles": [], "inside": [], "outside": []}
+            order.append(key)
+        item = by_word[key]
         item["roles"].append(role)
         (item["inside"] if _in_span(pos, spans) else item["outside"]).append(pos)
     targets = []
-    for phrase in order:
-        item = by_word[phrase]
+    for key in order:
+        item = by_word[key]
         inside, outside = bool(item["inside"]), bool(item["outside"])
         role = "arrival" if prose_ref == "E" or "arrival" in item["roles"] else "own"
         targets.append({
-            "word": phrase,
-            "normalised": _norm(phrase),
+            "word": item["word"],
+            "normalised": key,
             "role": role,
             "dont_tap": inside and not outside,
             "conflicting": inside and outside,
@@ -661,9 +667,40 @@ def _targets_refusal(run_dir: Path, plan_steps: list[dict]) -> dict | None:
     return None
 
 
+def _prose_key(ref):
+    """A prose step as a plan step or a decision names it: a number, or E."""
+    if isinstance(ref, str) and ref.isdigit():
+        return int(ref)
+    return ref
+
+
+def _decision_rows(ask: dict, answer: dict, refs) -> tuple[list, list]:
+    """What a decision-form answer bound for these prose steps: the phrases and their rows, in decision order.
+
+    AC-IB3.2 as amended: an answered decision for that prose step whose answer is a row. The helper writes
+    the row as a row identity (a list); a typed answer it matched to one row is a pick. A decision for
+    another prose step, a note, go_on and stop bind nothing here."""
+    wanted = {_prose_key(ref) for ref in refs if not isinstance(ref, bool)} if isinstance(refs, list) else set()
+    decisions = ask.get("decisions") if isinstance(ask.get("decisions"), list) else []
+    phrases, bound = [], []
+    for item in answer.get("answers") or []:
+        at = item.get("position") if isinstance(item, dict) else None
+        if type(at) is not int or not 0 <= at < len(decisions) or not isinstance(decisions[at], dict):
+            continue
+        row = item.get("row")
+        if item.get("answer") not in ("pick", "typed") or not isinstance(row, (str, list)) or not row:
+            continue
+        if _prose_key(decisions[at].get("prose_ref")) not in wanted:
+            continue
+        phrases.append(decisions[at].get("phrase"))
+        bound.append(row)
+    return phrases, bound
+
+
 def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list | None, str | None]:
-    """AC-IB3.2, AC-IB3.6: each binding_ref names an answered ask whose choice was A or B. Returns one binding
-    record per plan step (None where the step has no binding_ref)."""
+    """AC-IB3.2 as amended, AC-IB3.6: each binding_ref names an answered ask on the signed form whose choice
+    was A or B, or an answered decision for one of the plan step's prose steps whose answer is a row. Returns
+    one binding record per plan step (None where the step has no binding_ref)."""
     asks = {}
     answers = {}
     for row in rows:
@@ -687,6 +724,21 @@ def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list |
         answer = answers.get(ref)
         if ask is None or answer is None:
             return None, "binding_unconfirmed"
+        if ask.get("form") == "decision":
+            phrases, bound = _decision_rows(ask, answer, step.get("prose_ref"))
+            if not bound:
+                return None, "binding_unconfirmed"
+            records.append({
+                # One phrase when the step's decisions are one; the per-word records are the IR's locks.
+                "phrase": phrases[0] if len(phrases) == 1 else phrases,
+                "rows": bound,
+                "ask_id": ref,
+                "token_sha256": ask.get("token_sha256"),
+                "answered_at": answer.get("answered_at"),
+                "tree_sha256": tree,
+                "source": "ask",
+            })
+            continue
         picked = [
             item.get("row") for item in (answer.get("answers") or [])
             if isinstance(item, dict) and item.get("answer") in ("pick", "typed")
@@ -712,46 +764,67 @@ def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list |
     return records, None
 
 
+def _walk_fold(run_dir: Path, rows: list) -> tuple[dict, list]:
+    """author_walk.fold over the lines, with the start record's word table, as the helper builds it."""
+    from author_walk import declared_expects, fold, walk_table
+
+    start, _reason = _load_json_object(run_dir / "author-start.json", "start")
+    listed = start.get("word_table") if isinstance(start, dict) and isinstance(start.get("word_table"), list) else []
+    table, _target_at, _prose_text = walk_table(listed)
+    lines = [row if isinstance(row, dict) else {} for row in rows]
+    declared_expects(table, lines)
+    return fold(lines, table, {}), lines
+
+
 def _ir_locks(run_dir: Path, rows: list) -> list[dict]:
-    """Standing locks from the log, with line numbers and no free text."""
+    """Standing locks from the log, with line numbers and no free text (AC-IB3.6 as amended).
+
+    Which locks stand is author_walk.standing_locks over the fold, the list the helper's route and review
+    read: a withdrawn lock is not written, and a later lock of the same word is. A trial, probe or shown
+    lock holds its judging observe. A person's lock holds the ask id, the token's sha256 and the answer time."""
+    from author_walk import standing_locks
+
     intake, _reason = _load_json_object(run_dir / "intake.json", "intake")
     target = intake.get("target") if isinstance(intake, dict) and isinstance(intake.get("target"), dict) else {}
     build = target.get("build") if isinstance(target, dict) else {}
     tree = build.get("tree_sha256") if isinstance(build, dict) and isinstance(build.get("tree_sha256"), str) else None
+    state, lines = _walk_fold(run_dir, rows)
     records = []
-    seen = set()
-    for index, row in enumerate(rows, start=1):
-        if not isinstance(row, dict):
+    for lock in standing_locks(state, lines):
+        index = lock["line"]
+        if not isinstance(lock["word"], str) or lock["word"] == "" or type(index) is not int:
             continue
-        for lock in row.get("lock") or []:
-            if not isinstance(lock, dict) or not isinstance(lock.get("word"), str) or lock.get("word") == "":
-                continue
-            key = (lock.get("prose_ref"), lock.get("word"))
-            if key in seen:
-                continue
-            seen.add(key)
-            source = lock.get("source")
-            if source == "shown":
-                evidence = {"observe_line": index}
-            elif source == "probe":
-                evidence = {
-                    "probe_line": lock.get("act_line"),
-                    "observe_line": index,
-                    "probed_row": lock.get("row_identity"),
-                    "found_rows": lock.get("found_rows") if isinstance(lock.get("found_rows"), list) else [],
-                }
-            else:
-                evidence = {"act_line": lock.get("act_line"), "observe_line": index}
-            records.append({
-                "prose_ref": lock.get("prose_ref"),
-                "word": lock.get("word"),
-                "row_identity": lock.get("row_identity"),
-                "source": source,
-                "evidence": evidence,
-                "confidence": lock.get("confidence"),
-                "locked_at": row.get("started_at"),
-                "tree_sha256": tree,
-            })
+        row = lines[index - 1]
+        entry = lock["record"] or {}
+        source = lock["source"]
+        if row.get("phase") == "ask_answer":
+            evidence = {"ask_id": row.get("ask_id"), "token_sha256": row.get("token_sha256"),
+                        "answered_at": row.get("answered_at"), "answer_line": index}
+            locked_at = row.get("answered_at")
+        elif source == "shown":
+            evidence = {"observe_line": index}
+            locked_at = row.get("started_at")
+        elif source == "probe":
+            evidence = {
+                "probe_line": entry.get("act_line"),
+                "observe_line": index,
+                "probed_row": entry.get("row_identity"),
+                "found_rows": entry.get("found_rows") if isinstance(entry.get("found_rows"), list) else [],
+            }
+            locked_at = row.get("started_at")
+        else:
+            evidence = {"act_line": entry.get("act_line"), "observe_line": index}
+            locked_at = row.get("started_at")
+        records.append({
+            "prose_ref": lock["prose_ref"],
+            "word": lock["word"],
+            "row_identity": entry["row_identity"] if "row_identity" in entry else lock["row_identity"],
+            "source": source,
+            "evidence": evidence,
+            "confidence": entry.get("confidence"),
+            "locked_at": locked_at,
+            "tree_sha256": tree,
+        })
 
     def sort_key(item: dict):
         ref = item.get("prose_ref")
@@ -1755,21 +1828,9 @@ def stamp(run_dir, profile=None) -> int:
     from author_walk import refusal, step_acts
     committed = list(step_acts(rows))
     if (run_dir / "author-start.json").is_file():
-        last_act = max((index for index, row in enumerate(rows) if isinstance(row, dict) and row.get("phase") == "act" and row.get("committed") is True), default=None)
-        last_obs = max((index for index, row in enumerate(rows) if isinstance(row, dict) and row.get("phase") == "observe"), default=None)
-        fresh = last_act is None or (last_obs is not None and last_obs > last_act)
-        pending = []
-        for row in rows:
-            if isinstance(row, dict) and isinstance(row.get("arrival_pending"), list):
-                pending = row["arrival_pending"]
-        state = {
-            "seen": {"step_index": 0} if fresh else None,
-            "arrival_pending": frozenset(tuple(item) if isinstance(item, list) else item for item in pending),
-            "judge": None,
-            "off_path": None,
-            "due": {},
-            "word_table": {},
-        }
+        # Table R1's finalize rows (stale_observe, arrival_pending) on the state the helper's finalize reads:
+        # author_walk.fold over the lines. No line carries a top-level arrival_pending list.
+        state, _lines = _walk_fold(run_dir, rows)
         ref = refusal(state, {"call": "finalize"})
         if ref is not None:
             return _refuse(ref[0])
@@ -4246,6 +4307,17 @@ def _selftest_word_table() -> None:
     _expect(kinds == ["button", "keyboard key"] and view["Continue"]["avoided"] == [], f"Continue view: {view['Continue']}")
     _expect(view["Log In"]["candidates"] == [] and len(view["Log In"]["avoided"]) == 3, f"Log In view: {view['Log In']}")
 
+    # F18 (second review, item 8). An apostrophe inside a word opens no quote, so the clause ends at its mark.
+    marks = {t["word"]: (t["role"], t["dont_tap"], t["conflicting"])
+             for t in _step_targets('Do not tap Cancel, use the user\'s "Save". Tap "Go".', "1")}
+    _expect(marks == {"Save": ("own", True, False), "Go": ("own", False, False)},
+            f"F18: a possessive inside a don't-tap clause leaves the next sentence's word an own word, got {marks!r}")
+    marks = {t["word"]: t["dont_tap"] for t in _step_targets("Never tap Cancel, I don't mean 'Skip'. Tap 'Go'.", "1")}
+    _expect(marks == {"Skip": True, "Go": False}, f"F18: a quoted phrase still opens after a word's apostrophe, got {marks!r}")
+    # One word whatever its case or spacing: inside a don't-tap clause and outside one, it is conflicting.
+    cased = _step_targets('Never tap "Save" here. Then tap "save  " twice.', "1")
+    _expect([(t["word"], t["normalised"], t["dont_tap"], t["conflicting"]) for t in cased] == [("Save", "save", False, True)],
+            f'F18: "Save" inside a don\'t-tap clause and "save" outside it are one conflicting word, got {cased!r}')
     ghost = word_table('1. Tap "Ghost".')[0]
     huge = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -4342,6 +4414,31 @@ def _selftest_step_acts_stamp() -> None:
         _expect(code == 2 and _one_object(out).get("reason") == "stale_observe",
                 f"no observe after the latest act refuses stale_observe, code={code} out={out!r}")
 
+        # F13 (second review, item 4): the last observe leaves an arrival word pending, in the fields the helper
+        # writes (arrival_pending_set, and the same word under latches). Table R1's arrival_pending row refuses.
+        def pinned(name: str, later: list[dict]) -> tuple[int, dict, Path]:
+            folder = root / name
+            landed = dict(_observe(2), act_line=2, trial_result="worked", arrival_pending_set=[[1, "Home"]],
+                          latches={"arrival_pending": [[1, "Home"]]})
+            _prepare(folder, [_observe(), _act(prose_ref=1, expect="leave", trial_for=[1, "Go"]), landed, *later], [_plan_step()])
+            (folder / "author-start.json").write_text(json.dumps({
+                "prose_path": str(folder / "prose.md"), "prose_sha256": "ab", "word_table": [
+                    {"prose_ref": "1", "text": 'Tap "Go". The "Home" screen opens.', "targets": [
+                        {"word": "Go", "normalised": "go", "position": 0, "role": "own", "dont_tap": False, "conflicting": False},
+                        {"word": "Home", "normalised": "home", "position": 1, "role": "arrival", "dont_tap": False,
+                         "conflicting": False}]}],
+            }) + "\n", encoding="utf-8")
+            code, out = _invoke(["stamp", "--run-dir", str(folder)])
+            return code, _one_object(out) if code != 0 else {}, folder
+
+        code, out, folder = pinned("arrival-pending", [])
+        _expect(code == 2 and out.get("reason") == "arrival_pending"
+                and not (folder / "author-ir.json").exists() and not (folder / "flow.py").exists(),
+                f"F13: stamp refuses arrival_pending and writes no IR and no script, code={code} out={out!r}")
+        code, out, folder = pinned("arrival-cleared", [dict(_observe(2), arrival_pending_cleared=[[1, "Home"]])])
+        _expect(code == 0 and (folder / "author-ir.json").exists(),
+                f"F13: once the word is cleared, stamp goes on, code={code} out={out!r}")
+
 
 _PLAIN_IR = (
     b'{"setup_steps":[],"steps":[{"authored_rung":"id","candidate_id":"c2","deadline_s":15,'
@@ -4414,6 +4511,59 @@ def _selftest_locks() -> None:
         binding = (ir.get("steps") or [{}])[0].get("binding") or {}
         _expect(code == 0 and binding.get("rows") == ["c2"],
                 f"a decision answered with a row confirms the binding, code={code} out={out!r} binding={binding!r}")
+
+        # F12 (second review, item 9): a decision-form ask, in the shape the helper writes it. The answer's row
+        # is a row identity, and only a decision for one of the plan step's prose steps binds (AC-IB3.2 as amended).
+        go_row = ["XCUIElementTypeButton", "goB", "Go", 0]
+        save_row = ["XCUIElementTypeButton", "save", "Save", 0]
+
+        def decision(phrase: str, prose_ref) -> dict:
+            return {"phrase": phrase, "word": phrase, "prose_ref": prose_ref, "step_index": 1, "rows": ["c1", "c2"],
+                    "pick": "c1", "reasoning": "the first one", "confidence": 0.7, "cause": "conflicting",
+                    "cited_observe_path": "sources/observe-0001.xml"}
+
+        def asked(*decisions: dict) -> dict:
+            return {"phase": "ask", "form": "decision", "ask_id": "ask-0001", "observe_path": "sources/observe-0001.xml",
+                    "step_index": 1, "token_sha256": "d" * 64, "input_sha256": "e" * 64,
+                    "opened_at": "2026-12-03T12:00:02+00:00", "late": False, "decisions": list(decisions)}
+
+        def told(*answers: dict) -> dict:
+            return {"phase": "ask_answer", "ask_id": "ask-0001", "answered_at": "2026-12-03T12:00:03Z",
+                    "token_sha256": "d" * 64, "note": "", "answers": list(answers)}
+
+        def stamped(name: str, lines: list[dict], prose_ref: list) -> tuple[int, dict, dict]:
+            folder = root / name
+            _prepare(folder, [_observe(), *lines, _act(prose_ref=prose_ref[0])],
+                     [_plan_step(prose_ref=prose_ref, binding_ref="ask-0001")])
+            (folder / "prose.md").write_text("1. Continue.\n2. Continue.\n3. Continue.\n\nExpected\ndone\n", encoding="utf-8")
+            code, out = _invoke(["stamp", "--run-dir", str(folder)])
+            ir = json.loads((folder / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {}
+            return code, _one_object(out) if code != 0 else {}, (ir.get("steps") or [{}])[0].get("binding") or {}
+
+        code, out, binding = stamped("decision-pick", [asked(decision("Go", 1)),
+                                                       told({"position": 0, "answer": "pick", "row": go_row})], [1])
+        _expect(code == 0 and binding.get("rows") == [go_row] and binding.get("phrase") == "Go"
+                and binding.get("ask_id") == "ask-0001" and binding.get("token_sha256") == "d" * 64
+                and binding.get("answered_at") == "2026-12-03T12:00:03Z",
+                f"F12(a): a binding_ref that names an answered decision-form ask is accepted, code={code} out={out!r} "
+                f"binding={binding!r}")
+        two = [asked(decision("Go", 1), decision("Save", 2)),
+               told({"position": 0, "answer": "pick", "row": go_row}, {"position": 1, "answer": "pick", "row": save_row})]
+        code, out, binding = stamped("decision-own-step", two, [1])
+        _expect(code == 0 and binding.get("rows") == [go_row] and binding.get("phrase") == "Go",
+                f"F12(b): only the decision for the plan step's prose step binds, code={code} out={out!r} binding={binding!r}")
+        code, out, binding = stamped("decision-other-step", two, [3])
+        _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
+                f"F12(c): an ask with no decision for the plan step's prose step refuses binding_unconfirmed, "
+                f"code={code} out={out!r}")
+        code, out, binding = stamped("decision-note", [asked(decision("Go", 1)),
+                                                       told({"position": 0, "answer": "note", "row": None})], [1])
+        _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
+                f"F12: a note binds nothing, code={code} out={out!r}")
+        code, out, binding = stamped("decision-expected", [asked(decision("My Site", "E")),
+                                                           told({"position": 0, "answer": "pick", "row": go_row})], [1, "E"])
+        _expect(code == 0 and binding.get("rows") == [go_row],
+                f"F12: a decision for the Expected block binds a plan step that names E, code={code} out={out!r}")
 
 
 def selftest() -> int:

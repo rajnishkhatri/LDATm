@@ -183,6 +183,26 @@ test("a recall template without exactly one slot is refused, and an id is insert
   assert.equal(fillRecall("id {{tool_use_id}}.\n", "toolu_$&_1"), "id toolu_$&_1.");
 });
 
+test("F17: every act command the skill shows engages the walk, and a probe is only for a pending arrival word (AC-AS10.1(a), AC-IB5.4 as amended)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  // A command example is a code span that starts with "act" and gives arguments, in full or after "...".
+  const spans = [...skill.replace(/\s+/g, " ").matchAll(/`(act [^`]*)`/g)].map((match) => match[1]);
+  const examples = spans.filter((span) => span.includes("--run-dir") || span.includes("..."));
+  assert.ok(examples.length >= 2, `the skill shows the step's act and the probe: ${JSON.stringify(spans)}`);
+  for (const example of examples) {
+    assert.ok(/--prose-ref\b|--helper\b/.test(example), `an act example names --prose-ref or --helper: ${example}`);
+    assert.equal(/--probe(?!-for)/.test(example), false, `no act example uses a bare --probe: ${example}`);
+  }
+  const flat = skill.replace(/\s+/g, " ");
+  for (const flag of ["--prose-ref", "--expect leave|stay", "--confidence", "--helper probe --probe-for=", "--helper dismiss|unplanned_screen|wait|return"]) {
+    assert.ok(flat.includes(flag), `the skill documents ${flag}`);
+  }
+  assert.equal(flat.includes("To gather evidence for a proposal, you may take a probe step"), false,
+    "the signed sentence AC-IB5.4 was amended away from is gone");
+  assert.ok(flat.includes("Probe only for an expected word that is pending"), "the skill says when a probe may be taken");
+});
+
 test("AS61: the prompt, the skill and the ask description say when to ask, on which form, and what follows a refused ask (AC-AS10.2(h), (l))", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const prompt = fs.readFileSync(path.resolve(here, "../../prompts/author-system.md"), "utf8");

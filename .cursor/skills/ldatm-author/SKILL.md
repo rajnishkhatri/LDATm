@@ -54,8 +54,16 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    the page source. Read the latest observe for that step. Commit a
    `candidate_id` that line marks `unique`. Do not invent a selector, and do
    not commit a weaker rung when `strongest_unique` is higher.
-2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll`.
-   One gesture. A typed secret is `--text-env KEY`, read from
+2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll --prose-ref <prose step>`.
+   One gesture. Every act names the walk, with one of two flags and never
+   both: `--prose-ref` and the number of the prose step the act carries out,
+   or `--helper dismiss|unplanned_screen|wait|return` for an act no prose step
+   names. The walk checks no act that names neither. `--expect leave|stay`
+   says whether the gesture should leave its screen; a later act of the same
+   prose step keeps the latest one declared. `--confidence` is your score for
+   the row, from 0 to 1; below 0.6 a trial is refused `low_confidence`. Send
+   the trial's reason and instruction as one JSON object on stdin, with
+   `--free-text -`. A typed secret is `--text-env KEY`, read from
    `credentials.env_path` inside the process. Never put the secret on argv.
    Non-secret text uses `act --text`; a secret uses `--text-env` with a key name, never the value.
    The jsonl stores `text_input_redacted` `[typed]`.
@@ -216,9 +224,13 @@ change of the tapped item's own value, such as a field that takes focus or a
 row that expands in place. A stay tap that declares no check is judged by the
 tapped item's value alone.
 
-To gather evidence for a proposal, you may take a probe step:
-`act ... --probe` (for example, tap Posts to read its back button). A probe is
-never a plan step and never replayed, and it raises R2 (AC-IB5.4).
+Probe only for an expected word that is pending: one the refusal
+`arrival_pending` names, or the latest observe lists under `latches.arrival_pending`.
+The probe is `act ... --helper probe --probe-for=["N","word"]`, with the prose
+step and the word as one JSON pair in one argument (for example, tap Posts to
+read its back button), then `act ... --helper return` for the one return tap.
+A probe for any other purpose is refused. A probe is never a plan step and
+never replayed, and it raises R2 (AC-IB5.4).
 
 Ask on its own screen for a step's own word that no item shows where the step
 would act on it, unless it is the text the step types. Never ask about a word

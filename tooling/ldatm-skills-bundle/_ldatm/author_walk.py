@@ -125,7 +125,10 @@ def _detour_close(rows: list, opener: int):
     """Index of the observe that closes the detour opened at `opener`, or None when it never closes.
 
     The judging line closes it when the screen did not change. Otherwise the close is the later
-    line whose return check passed (the observe on which off_path clears).
+    line whose return check passed (the observe on which off_path clears). The screen changed when
+    the judging line sets off_path, or is a wrong_tap answer line, which withdraws the lock of a
+    leave that worked. A withdrawn lock alone is not a change: a person's pick that fails on its
+    own screen has no return to wait for.
     """
     act_line = opener + 1
     mark = None
@@ -136,7 +139,7 @@ def _detour_close(rows: list, opener: int):
             break
     else:
         return None
-    changed = isinstance(mark.get("off_path_set"), dict) or bool(mark.get("lock_withdrawn"))
+    changed = isinstance(mark.get("off_path_set"), dict) or mark.get("phase") == "ask_answer"
     if not changed:
         return mark_at
     for index in range(mark_at + 1, len(rows)):
@@ -1555,6 +1558,19 @@ def _act_expect(state, row):
     return _step(state, prose).get("expect") if type(prose) is int else None
 
 
+def _judge_waits(state, judge, act_line) -> bool:
+    """A leave trial stays open over an observe that does not name it (AC-AS2.14).
+
+    As in `observe`: a settled leave trial whose screen has not changed is judged only at its deadline.
+    The helper writes act_line on the line that judges, and on no earlier line."""
+    if judge is None or judge[0] != "trial" or act_line == judge[4]:
+        return False
+    act = state["act_lines"].get(judge[4])
+    if not isinstance(act, dict) or act.get("settle_outcome") is None:
+        return False
+    return _act_expect(state, act) == "leave"
+
+
 def _fold_observe(state, line_no, row) -> None:
     state["seen"] = line_no
     if isinstance(row.get("alert"), dict):
@@ -1563,9 +1579,10 @@ def _fold_observe(state, line_no, row) -> None:
         return
     state["alert"] = None
     judge = state.get("judge")
-    state["judge"] = None
     acts = state["act_lines"]
     act_line = row.get("act_line") if type(row.get("act_line")) is int else None
+    if not _judge_waits(state, judge, act_line):
+        state["judge"] = None
     act = acts.get(act_line)
     if row.get("trial_result") == "failed" and act is not None:
         key = _tup(act.get("trial_for"))
@@ -1846,12 +1863,13 @@ def fold(rows, start, memory) -> dict:
         "due": {}, "late": frozenset(), "notes": frozenset(), "low": frozenset(), "answer_failed": frozenset(),
         "off_path": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
         "observe_line": None, "act_lines": {}, "asks": {},
-        "ref_max": 0, "typed_at": frozenset(), "cite_line": {},
+        "ref_max": 0, "typed_at": frozenset(), "cite_line": {}, "lock_lines": {},
     }
     for line_no, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         phase = row.get("phase")
+        held = state["locks"]
         if phase in ("act", "refusal") and type(row.get("prose_ref")) is int:
             # Reached step (spec section 2): an act row or a refusal record carried this prose step.
             state["ref_max"] = max(state["ref_max"], row["prose_ref"])
@@ -1868,7 +1886,106 @@ def fold(rows, start, memory) -> dict:
             state["paused"] = row.get("ask_id")
         elif phase == "ask_answer":
             _fold_answer(state, row)
+        if state["locks"] != held:
+            state["lock_lines"] = _lock_lines(state["lock_lines"], held, state["locks"], line_no)
     return state
+
+
+def _lock_lines(lines: dict, before: dict, after: dict, line_no: int) -> dict:
+    """The line that set each standing lock. A person's lock keeps its answer's line when its act works."""
+    out = {key: line for key, line in lines.items() if key in after}
+    for key, lock in after.items():
+        old = before.get(key)
+        if old is None or tuple(old[:2]) != tuple(lock[:2]):
+            out[key] = line_no
+    return out
+
+
+def _untup(value):
+    if isinstance(value, (tuple, list, frozenset, set)):
+        items = [_untup(item) for item in value]
+        return sorted(items, key=str) if isinstance(value, (frozenset, set)) else items
+    return value
+
+
+def standing_locks(state, rows) -> list[dict]:
+    """The locks that stand in fold(rows, ...), in the order their lines set them (AC-AS8.2).
+
+    One record per prose step and word: `prose_ref`, `word`, `source`, `row_identity` as the lines
+    record it, `line`, the 1-based line that set the lock, and `record`, that line's own `lock` entry
+    for the word. A person's pick is set by its ask_answer line, which has no `lock` entry: `record`
+    is None there, and the line holds the ask id, the token's sha256 and the answer time. A withdrawn
+    lock is not here; a later lock of the same word is. The helper's route and review and the stamp's
+    IR all read which locks stand here, and nowhere else.
+    """
+    lines = state.get("lock_lines") or {}
+    found = []
+    for key, lock in (state.get("locks") or {}).items():
+        if not (isinstance(key, tuple) and len(key) == 2):
+            continue
+        line = lines.get(key)
+        row = rows[line - 1] if type(line) is int and 1 <= line <= len(rows) else None
+        entries = row.get("lock") or [] if isinstance(row, dict) else []
+        record = next((item for item in entries if isinstance(item, dict) and _recorded_key(item) == key), None)
+        found.append({
+            "prose_ref": key[0], "word": key[1], "source": lock[0],
+            "row_identity": _untup(lock[1]) if len(lock) > 1 else None, "line": line, "record": record,
+        })
+    return sorted(found, key=lambda item: (item["line"] is None, item["line"] or 0, str(item["prose_ref"]), str(item["word"])))
+
+
+def walk_table(start_rows) -> tuple[dict, dict, dict]:
+    """The start record's word table in the walk's shape, its target positions, and each step's text."""
+    table: dict = {}
+    target_at: dict = {}
+    prose_text: dict = {}
+    for item in start_rows or []:
+        if not isinstance(item, dict):
+            continue
+        ref = item.get("prose_ref")
+        if ref == "E":
+            key: int | str | None = "E"
+        elif isinstance(ref, int) and not isinstance(ref, bool):
+            key = ref
+        elif isinstance(ref, str) and ref.isdigit():
+            key = int(ref)
+        else:
+            key = None
+        if key is None:
+            continue
+        own, arrival, dont, conflict = [], [], [], []
+        for target in item.get("targets") or []:
+            if not isinstance(target, dict):
+                continue
+            shown = target.get("word")
+            normalised = target.get("normalised") if isinstance(target.get("normalised"), str) else shown
+            if isinstance(target.get("position"), int) and isinstance(normalised, str):
+                target_at[target["position"]] = (key, normalised)
+            word = shown if isinstance(shown, str) else normalised
+            if not isinstance(word, str):
+                continue
+            if target.get("dont_tap") and not target.get("conflicting"):
+                dont.append(word)
+                continue
+            if target.get("conflicting"):
+                conflict.append(word)
+            if target.get("role") == "arrival" or key == "E":
+                arrival.append(word)
+            else:
+                own.append(word)
+        table[key] = {"own": own, "arrival": arrival, "dont": dont, "conflict": conflict, "expect": None}
+        prose_text[key] = item.get("text") if isinstance(item.get("text"), str) else ""
+    return table, target_at, prose_text
+
+
+def declared_expects(table: dict, rows: list) -> None:
+    """Each prose step's expect is the one its acts declare (AC-AS10.1(d)); the latest act line wins."""
+    for row in rows:
+        if not isinstance(row, dict) or row.get("phase") != "act":
+            continue
+        prose = row.get("prose_ref")
+        if type(prose) is int and prose in table and row.get("expect") in ("leave", "stay"):
+            table[prose]["expect"] = row["expect"]
 
 
 def _as20_log() -> list[dict]:
@@ -2942,6 +3059,40 @@ def _fold_failures() -> list[str]:
         out.append(f"fold refusal: got due {before_note.get('due')!r} low {before_note.get('low')!r}")
     if before_note.get("paused") != "q1":
         out.append("fold ask: an unanswered ask must pause")
+    # F20 (second review): the fold against the walk's own return_check, on each way a return check ends.
+    # The fold holds the detour's start as a line number and the walk as a row set, so the comparison is on
+    # what both keep: whether the detour is open, whether the return tap was taken, and the device's ask_due.
+    start = frozenset({_ident("Button", "Home")})
+    home = [_screen_row("h", "Home", identity=_ident("Button", "Home"))]
+    away = [_screen_row("p", "Posts", identity=_ident("Button", "Posts"))]
+    walked = _ready(off_path=(start, True, (1, "Go")))
+    detour = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "expect": "leave", "row_identity": a, "trial_for": [1, "Go"]},
+        {"phase": "observe", "act_line": 2, "trial_result": "failed", "trial_outcome": "left_screen",
+         "off_path_set": {"start_line": 1, "return_taken": False, "word": [1, "Go"]}},
+        {"phase": "act", "committed": True, "helper": "return", "row_identity": c},
+    ]
+    for name, rows, kwargs in (
+        ("passed", home, {}),
+        ("failed with no rebuild", away, {"rebuild_ok": False}),
+        ("rebuilt", away, {"rebuilt_rows": home}),
+        ("rebuild blocked", away, {"rebuilt_rows": away}),
+    ):
+        model = return_check(walked, rows, first=False, **kwargs)
+        line = {"phase": "observe", "step_index": 1, "return_check": model["return_check"]}
+        if model.get("rebuild"):
+            line["rebuild"] = model["rebuild"]
+        if (model.get("due") or {}).get("device"):
+            line["ask_due_set"] = "device"
+        folded = fold(detour + [line], table, {})
+
+        def kept(state) -> tuple:
+            off = state.get("off_path")
+            return (off is None, None if off is None else off[1], (state.get("due") or {}).get("device"))
+
+        if kept(folded) != kept(model):
+            out.append(f"fold return_check, {name}: got {kept(folded)!r}, the walk's return_check gives {kept(model)!r}")
     person = log[:8] + [
         {"phase": "ask", "form": "decision", "ask_id": "q2", "decisions": [{"prose_ref": "E", "phrase": "Done"}]},
         {"phase": "ask_answer", "ask_id": "q2", "answers": [{"position": 0, "answer": "pick", "row": c}]},
@@ -2961,6 +3112,31 @@ def _fold_failures() -> list[str]:
     stopped = fold(log[:3] + [{"phase": "ask_answer", "ask_id": "q1", "answers": [{"position": 0, "answer": "stop"}]}], table, {})
     if stopped.get("end") != "stopped" or stopped.get("answered") != 1:
         out.append(f"fold stop: got end {stopped.get('end')!r}")
+    # F8 (second review, item 1): an observe that carries no result for an open leave trial keeps the judge.
+    # The helper writes act_line only on the line that judges (AC-AS2.14: the wait ends at the deadline).
+    waiting = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "expect": "leave", "row_identity": a,
+         "trial_for": [1, "Go"], "settle_outcome": "present"},                                   # 2
+        {"phase": "observe", "step_index": 1, "judge_wait_s": 0.2, "judge_deadline_hit": False},
+    ]
+    held = fold(waiting, table, {})
+    judge = held.get("judge")
+    if not (isinstance(judge, tuple) and judge[0] == "trial" and judge[1] == (1, "Go") and judge[4] == 2):
+        out.append(f"F8: an observe with no result for the open leave trial dropped the judge: {judge!r}")
+    elif refusal(held, {"call": "act", "prose_ref": 1, "row": tuple(b) + (0,)}) is None \
+            or refusal(held, {"call": "act", "prose_ref": 1, "row": tuple(b) + (0,)})[0] != "judge_pending":
+        out.append(f"F8: the next act is not refused judge_pending: {refusal(held, {'call': 'act', 'prose_ref': 1, 'row': tuple(b) + (0,)})!r}")
+    judged = fold(waiting + [{"phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "failed",
+                              "trial_outcome": "screen_unchanged", "judge_deadline_hit": True}], table, {})
+    if judged.get("judge") is not None or judged.get("failed") != {(1, "Go"): frozenset({tuple(a)})}:
+        out.append(f"F8: the judging line did not close the trial: judge {judged.get('judge')!r} failed {judged.get('failed')!r}")
+    unsettled = [waiting[0], {key: value for key, value in waiting[1].items() if key != "settle_outcome"}, waiting[2]]
+    if fold(unsettled, table, {}).get("judge") is not None:
+        out.append("F8: an act that did not settle keeps no judge, as the model's observe clears it")
+    stay = [waiting[0], dict(waiting[1], expect="stay"), waiting[2]]
+    if fold(stay, table, {}).get("judge") is not None:
+        out.append("F8: only a leave trial waits; a stay trial is judged by its next observe")
     return out
 
 
@@ -2998,6 +3174,36 @@ def selftest() -> int:
     acts = step_acts(log)
     if len(acts) != 2 or acts[0].get("candidate_id") != "b" or acts[1].get("step_index") != 2:
         failures.append(f"step_acts returned {acts!r}, want the retry and the dismiss outside the detour")
+    # F10 (second review, item 2): a person's pick that fails on an unchanged screen closes its detour on
+    # the judging line. Only a line with off_path_set, or a wrong_tap answer line, waits for a return check.
+    same_screen = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "step_index": 1, "candidate_id": "a", "trial_for": [1, "Go"]},
+        {"phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "failed",
+         "trial_outcome": "screen_unchanged", "ask_due_set": [[1, "Go", "answer_failed"]],
+         "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 2}]},
+        {"phase": "act", "committed": True, "helper": "dismiss", "step_index": 1, "candidate_id": "x"},
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "step_index": 1, "candidate_id": "b"},
+        {"phase": "observe", "step_index": 1, "act_line": 6, "trial_result": "worked"},
+    ]
+    kept = [row.get("candidate_id") for row in step_acts(same_screen)]
+    if kept != ["x", "b"]:
+        failures.append(f"F10: a dismiss after a same-screen failed pick is a step's act: got {kept!r}, want ['x', 'b']")
+    wrong_tap = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 1, "step_index": 1, "candidate_id": "a", "trial_for": [1, "Go"]},
+        {"phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "worked"},
+        {"phase": "ask", "form": "decision", "ask_id": "q1", "decisions": [{"prose_ref": 1, "phrase": "Home"}]},
+        {"phase": "ask_answer", "ask_id": "q1", "answers": [{"position": 0, "answer": "wrong_tap", "row": None}],
+         "act_line": 2, "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 2}]},
+        {"phase": "act", "committed": True, "helper": "dismiss", "step_index": 1, "candidate_id": "in"},
+        {"phase": "observe", "step_index": 1, "return_check": "passed"},
+        {"phase": "act", "committed": True, "helper": "dismiss", "step_index": 1, "candidate_id": "out"},
+    ]
+    kept = [row.get("candidate_id") for row in step_acts(wrong_tap)]
+    if kept != ["out"]:
+        failures.append(f"F10: a wrong_tap answer line still waits for its return check: got {kept!r}, want ['out']")
     failed = fold(log[:3], None, None)
     off = failed.get("off_path")
     if not (isinstance(off, tuple) and off[0] == 1):

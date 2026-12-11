@@ -9,8 +9,10 @@ import { z } from "zod";
 
 import { AUTHOR_SERVER } from "./options.js";
 import {
+  ASK_CREDENTIAL_CAUSE,
   ASK_TIMING_CAUSES,
   ASK_TOOL,
+  askCredentialRefusal,
   askShapeRefusal,
   askTimingRefusal,
   callTool,
@@ -175,6 +177,8 @@ function gateDecision(decision: "allow" | "deny" | "defer", reason: string): Syn
  * input after a later act or refusal line, and this gate defers. An ask the helper refuses for its shape, or
  * by timing (Table R2: `stale_observe`, `judge_first`, `return_first`), is denied with the helper's reason and
  * next move, so no form is served and the run goes on (AC-AS6.14, AC-AS10.6; owner's re-approval, 2026-12-11).
+ * An ask refused `free_text_credential` is denied the same way, with the move of AC-AS10.5 (owner's approval of
+ * 2026-12-11, task F19). Any other refusal throws.
  *
  * A field outside the ask shape is denied before the store is read: the SDK strips it before the handler runs
  * (mirror:custom-tools.md#create-a-custom-tool), so the handler would look up a different input than the one
@@ -206,6 +210,10 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
       // A Table R2 row always carries its move. One without it is a state this gate doesn't know: block.
       if (state.next === undefined) throw new Error(`ask gate: ask-status refused ${state.refused} with no next move; the call is blocked`);
       return gateDecision("deny", askTimingRefusal(state.refused, state.next, state.sentence));
+    }
+    if (state.refused === ASK_CREDENTIAL_CAUSE) {
+      // AC-AS10.4(e), AC-AS10.5: nothing was written and no form was served; the model is told the move.
+      return gateDecision("deny", askCredentialRefusal());
     }
     if (state.refused === "answer_unbound" || state.refused === "answer_unreadable") {
       return gateDecision("defer", "the answer file was not bound to the form's token; waiting for a bound answer");

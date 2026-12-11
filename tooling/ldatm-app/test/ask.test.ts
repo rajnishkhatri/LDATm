@@ -348,9 +348,64 @@ test("AS59: the gate denies a Table R2 refusal with its next move, as it denies 
 });
 
 test("AS59: the gate still fails closed on a refusal it has no row for, and on a Table R2 refusal with no move", async () => {
-  for (const state of [{ refused: "free_text_credential", next: "fix_call" }, { refused: "input_unreadable" }, { refused: "return_first" }] as AskState[]) {
+  for (const state of [{ refused: "credential_like", next: "fix_call" }, { refused: "input_unreadable" }, { refused: "return_first" }] as AskState[]) {
     const gate = askDeferGate(async () => state);
     await assert.rejects(() => invokePreToolUseHook(gate, pre(DECISION_INPUT), signal), /ask gate/, JSON.stringify(state));
+  }
+});
+
+test("F19: an ask refused free_text_credential is denied with its move, serves no form and does not end the run (AC-AS10.4(e), AC-AS10.5)", async () => {
+  const MOVE = "Repeat the call with the field put right.";
+  const gate = askDeferGate(async () => ({ refused: "free_text_credential", next: "fix_call" }));
+  const out = await invokePreToolUseHook(gate, pre(DECISION_INPUT), signal);
+  assert.equal(decisionOf(out), "deny", "a deny, where the gate threw and the model was told nothing");
+  assert.equal(hasUpdatedInput(out), false);
+  const reason = reasonOf(out);
+  assert.ok(reason.includes("free_text_credential"), reason);
+  assert.ok(reason.endsWith(MOVE), reason);
+  assert.ok(reason.includes("No form was served and the run did not pause"), reason);
+
+  // The handler, if it is ever reached, returns the same text and asks the store only.
+  const refused = harness("/tmp/run-1", async () => ({
+    code: 2,
+    stdout: JSON.stringify({ result: "refused", reason: "free_text_credential", next: "fix_call" }),
+    stderr: "",
+  }));
+  assert.deepEqual(await readAskState(DECISION_INPUT, refused.ctx), { refused: "free_text_credential", next: "fix_call" });
+  const tool = buildAuthorTools({ ctx: refused.ctx }).find((item) => item.name === "ask");
+  assert.ok(tool);
+  const held = await tool.handler(DECISION_INPUT, {});
+  assert.equal(held.isError, true);
+  const text = held.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  assert.ok(text.includes(reason), `the gate and the handler share one text: ${text}`);
+  assert.equal(text.includes("no bound answer"), false, "the refusal is not reported as a missing answer");
+  assert.deepEqual(refused.spawns.map((item) => item.args[2]), ["ask-status", "ask-status"], "only ask-status ran: no form, no pause");
+});
+
+test("F19: the real helper refuses a decision whose reasoning holds a credential value, writes nothing, and the gate denies it", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const run = fs.mkdtempSync(path.join(os.tmpdir(), "f19-ask-"));
+  try {
+    // A made-up value in a made-up env file: the helper reads the intake's env_path inside its own process.
+    const planted = "cred-value-zz9";
+    const env = path.join(run, "credentials.env");
+    fs.writeFileSync(env, `PASSWORD=${planted}\n`);
+    fs.writeFileSync(path.join(run, "intake.json"), `${JSON.stringify({ credentials: { env_path: env } })}\n`);
+    const ctx: ToolContext = {
+      ...harness(run, defaultExecFile).ctx,
+      helpersDir: path.join(repoRoot, "tooling", "ldatm-skills-bundle", "_ldatm"),
+      execFile: defaultExecFile,
+    };
+    const first = DECISION_INPUT.decisions[0];
+    const input = { ...DECISION_INPUT, decisions: [{ ...first, reasoning: `the field takes ${planted}` }, DECISION_INPUT.decisions[1]] };
+    assert.deepEqual(await readAskState(input, ctx), { refused: "free_text_credential", next: "fix_call" });
+    const gate = askDeferGate((value) => readAskState(value, ctx));
+    const out = await invokePreToolUseHook(gate, pre(input), signal);
+    assert.equal(decisionOf(out), "deny");
+    assert.equal(reasonOf(out).includes(planted), false, "the deny never repeats the value");
+    assert.deepEqual(fs.readdirSync(run).sort(), ["credentials.env", "intake.json"], "no form, no pause-state.json and no line");
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
   }
 });
 
