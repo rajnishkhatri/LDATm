@@ -742,6 +742,35 @@ def _selftest_locator_map() -> None:
     _expect(shape_reason(LOCATOR_MAP, view) is None, f"AC-AS13.8: the view passes its shape check, got {shape_reason(LOCATOR_MAP, view)!r}")
 
 
+def _selftest_fragile_row() -> None:
+    """AC-AS8.7, AC-AS13.8: a row whose step is authored on the fragile rung is marked fragile, whether a lock
+    or a match made it; a `vision_crop` selector and every other rung are not."""
+    import copy
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _run_dir, parts = _map_run(Path(tmp))
+    ir = copy.deepcopy(parts["ir"])
+    by_index = {step["step_index"]: step for step in ir["steps"]}
+    spot = {"kind": FRAGILE_RUNG, "bounds": {"x": 16, "y": 100, "width": 200, "height": 40}}
+    by_index[1].update(authored_rung=FRAGILE_RUNG, selector=dict(spot))   # the trial lock of "Go"
+    by_index[2].update(authored_rung=FRAGILE_RUNG, selector=dict(spot))   # the one row "Save" matched
+    by_index[3].update(authored_rung="vision_crop", selector={"kind": "vision_crop", "path": "crops/more.png"})
+    view = locator_map_view(ir, parts["lines"], parts["table"], lambda observe: parts["xml"])
+    names = view.get("names") or {}
+    marks = {(word, row["step"]): (row["rung"], row["fragile"]) for word, rows in names.items() for row in rows}
+    _expect(marks.get(("go", 1)) == (FRAGILE_RUNG, True) and marks.get(("save", 2)) == (FRAGILE_RUNG, True),
+            f"AC-AS8.7: a lock's row and a match's row on the fragile rung have `fragile` true, got {marks}")
+    _expect(names["go"][0]["selector"] == spot and names["go"][0]["replayed"] is True,
+            f"AC-AS8.7: the fragile row is used: it holds its position selector and is replayed, got {names['go'][0]}")
+    _expect(marks.get(("more", 3)) == ("vision_crop", False),
+            f"AC-AS8.7: a vision_crop selector is not marked fragile, got {marks.get(('more', 3))}")
+    others = {key: value for key, value in marks.items() if key not in (("go", 1), ("save", 2))}
+    _expect(all(fragile is False for _rung, fragile in others.values()),
+            f"AC-AS8.7: no other row is marked fragile, got {others}")
+    _expect(shape_reason(LOCATOR_MAP, view) is None,
+            f"AC-AS13.8: the view with fragile rows passes its shape check, got {shape_reason(LOCATOR_MAP, view)!r}")
+
+
 def _selftest_shape() -> None:
     """AC-AS13.1: a missing key, another key, another order and a null where none is allowed each fail."""
     main = main_flow_view("ios", _plain_ir())
@@ -863,6 +892,7 @@ CASES = (
     _selftest_main_flow_file,
     _selftest_setup_arrival_rows,
     _selftest_locator_map,
+    _selftest_fragile_row,
     _selftest_shape,
     _selftest_unavailable,
 )

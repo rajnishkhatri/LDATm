@@ -38,10 +38,12 @@ from author_stamp import (
     arrival_reason,
     derive_views,
     lint_text,
+    multi_action_alert,
     named_targets,
     page_rows,
     prose_steps,
     rows_matching,
+    t2_answered_steps,
     word_table,
     word_view,
 )
@@ -77,6 +79,7 @@ ROW_KEYS = (
     "strongest_unique",
 )
 RUNG_KEYS = ("id", "text", "structural", "offset+under-tap")
+FRAGILE_RUNG = "offset+under-tap"  # spec §2: the rung that finds an item only by its position (AC-AS8.7)
 
 
 class _SystemClock:
@@ -3666,13 +3669,17 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
     for text in route["deviations"].get("asked", []):
         found.append(("R1", None, text, False))
     spans = _step_spans(rows)
+    t2_steps = t2_answered_steps(rows)
     for step, span in zip(ir["steps"], spans):
         index = step.get("step_index")
         refs = step.get("prose_ref")
         if step.get("helper_kind"):
             # AC-IB6.4: the item names its helper kind, so the form offers "approved assist" only where it applies;
             # IB56: and the trigger stamp checked, without which no assist can stamp.
-            extra = {"helper_kind": step["helper_kind"]}
+            # AC-AS14.1(c)(e): and the two marks that bar the assist choice, read from the run's own records.
+            extra = {"helper_kind": step["helper_kind"],
+                     "multi_action": multi_action_alert(_alerts_on(run_dir, span["own"]), span["act"].get("candidate_id")),
+                     "t2_answered": index in t2_steps}
             if isinstance(step.get("assist_trigger"), dict):
                 extra["assist_trigger"] = step["assist_trigger"]
             found.append(("R2", index, f"helper step ({step['helper_kind']})", True, extra))
@@ -3688,6 +3695,11 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         rung = span["act"].get("authored_rung")
         if strongest in RUNG_RANK and rung in RUNG_RANK and RUNG_RANK[rung] < RUNG_RANK[strongest]:
             found.append(("R4", index, f"authored on {rung}, weaker than the unique {strongest}", False))
+        # AC-AS8.7: a tap on the rung that finds an item only by its position is used, and flagged. A scroll
+        # step and a vision_crop selector raise none: replay reports a miss for both.
+        if rung == FRAGILE_RUNG and span["act"].get("gesture") == "tap":
+            found.append(("R4", index, f"authored on {rung}, which finds the item only by its position (fragile_rung)",
+                          False, {"reason": "fragile_rung"}))
         for probe in span["probes"]:
             returns = [row.get("candidate_id") for row in _returns_of(rows, probe)]
             tail = f" return {', '.join(str(item) for item in returns)}" if returns else ""
@@ -6664,6 +6676,153 @@ def _selftest_review_assist() -> None:
                 and not (run / "seal-manifest.json").exists() and (run / "author-ir.json").read_bytes() == before
                 and not form_paths(run, "review")["answer"].exists(),
                 f"AC-IB9.2: a kept assist with no exact trigger seals nothing and the decision is set aside, out={out!r}")
+
+
+def _selftest_assist_marks() -> None:
+    """AC-AS14.1(c)(d)(e), AC-AS14.3: a helper step's review item says whether its step answered an alert or
+    sheet with more than one action, and whether a T2 ask was answered at its step_index. The form offers no
+    assist choice for either, also where an earlier stamp left a trigger on the step."""
+    from author_forms import ITEM_DECISIONS, _item_choices, assist_offered
+
+    tip = {"type": "XCUIElementTypeAlert", "label": "Tip"}
+
+    def asked(trigger: str, row: str) -> list[dict]:
+        return [dict(line, trigger=trigger) if line["phase"] == "ask" else line
+                for line in _asked("ask-0001", 2, "A", prose_step=1, phrase=None, rows=(row,))]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def helper_item(name: str, buttons: tuple, kind: str, trigger: str | None = None, sheet: bool = False):
+            run = root / name
+            run.mkdir()
+            screen = _alert_xml("Tip", buttons)
+            if sheet:
+                screen = screen.replace("XCUIElementTypeAlert", "XCUIElementTypeSheet")
+            tapped = next(row["candidate_id"] for row in page_rows(screen) if row["name"] == buttons[0])
+            act = _committed(2, candidate_id=tapped, helper=kind)
+            asks = asked(trigger, tapped) if trigger else []
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed(),
+                            _observed(run, 2, screen, "observe-0002.xml"), *asks, act,
+                            _observed(run, 3, STUDIO_FIXTURE_XML, "observe-0003.xml")],
+                      [{"step_index": 1, "prose_ref": [1]},
+                       {"step_index": 2, "prose_ref": [], "helper_kind": kind, "assist_trigger": dict(tip)}])
+            rows = _read_jsonl(run / "author-steps.jsonl")
+            ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+            route = {"prose_unnumbered": False, "deviations": {"asked": []}, "steps": []}
+            items = _review_items(run, rows, ir, route, [])
+            helpers = [item for item in items if item.get("helper_kind")]
+            _expect(len(helpers) == 1 and helpers[0]["trigger"] == "R2" and helpers[0].get("assist_trigger") == tip
+                    and all("multi_action" not in item and "t2_answered" not in item
+                            for item in items if not item.get("helper_kind")),
+                    f"{name}: one R2 helper item, and only it carries the marks, items={items!r}")
+            return helpers[0], act
+
+        def marks(item: dict) -> tuple:
+            return item.get("multi_action"), item.get("t2_answered"), assist_offered(item)
+
+        single, _act = helper_item("single", ("OK",), "dismiss")
+        _expect(marks(single) == (False, False, True) and ASSIST_DECISION in _item_choices(single),
+                f"AC-AS14.3(a)(b): a single-dismiss helper step raises R2 and may be kept as an assist, item={single!r}")
+
+        choice, _act = helper_item("two-actions", ("Not now", "Rate"), "unplanned_screen", trigger="T2")
+        _expect(marks(choice) == (True, True, False) and _item_choices(choice) == ITEM_DECISIONS,
+                f"AC-AS14.1(c)(d): a step that answered a two-action alert is offered no assist choice, item={choice!r}")
+
+        bare, _act = helper_item("two-actions-no-ask", ("Not now", "Rate"), "dismiss")
+        _expect(marks(bare) == (True, False, False),
+                f"AC-AS14.1(c): two actions alone bar the assist choice, item={bare!r}")
+
+        sheet, _act = helper_item("sheet-two-actions", ("Not now", "Rate"), "dismiss", sheet=True)
+        _expect(marks(sheet) == (True, False, False),
+                f"AC-AS14.1(c): a sheet with two actions bars the assist choice, item={sheet!r}")
+
+        answered, act = helper_item("t2-answer", ("OK",), "unplanned_screen", trigger="T2")
+        _expect(act.get("helper") == "unplanned_screen" and marks(answered) == (False, True, False)
+                and _item_choices(answered) == ITEM_DECISIONS,
+                f"AC-AS14.1(e), AC-AS1.1(c): a T2 answer act with helper unplanned_screen is offered no assist choice, "
+                f"item={answered!r}")
+
+        other, _act = helper_item("t1-answer", ("OK",), "unplanned_screen", trigger="T1")
+        _expect(marks(other) == (False, False, True),
+                f"AC-AS14.1(e): an answered ask whose trigger is not T2 bars no assist choice, item={other!r}")
+
+
+def _position_only_xml() -> tuple[str, str]:
+    """The Studio screen with one synthetic picture that only its position finds: no id, no text, and a parent
+    that gives it no structural locator. Returns the page source and the picture's candidate id."""
+    picture = ('<XCUIElementTypeOther type="XCUIElementTypeOther" name="" label="" x="30" y="600" width="60" height="60"'
+               ' visible="true"><XCUIElementTypeImage type="XCUIElementTypeImage" name="" label="" x="40" y="610"'
+               ' width="40" height="40" visible="true"/></XCUIElementTypeOther>')
+    xml = STUDIO_FIXTURE_XML.replace("</XCUIElementTypeWindow>", picture + "</XCUIElementTypeWindow>", 1)
+    rows = [row for row in candidate_table(xml)["candidates"] if row.get("strongest_unique") == "offset+under-tap"]
+    _expect(len(rows) == 1 and rows[0]["type"] == "XCUIElementTypeImage",
+            f"the fixture holds one row that is unique on the position rung alone, got {rows!r}")
+    return xml, rows[0]["candidate_id"]
+
+
+def _selftest_fragile_rung() -> None:
+    """AC-AS8.7: a tap authored on the fragile rung is used and raises R4 `fragile_rung`. A scroll step and a
+    `vision_crop` selector raise none: replay reports a miss for both."""
+    import contextlib
+    import io
+
+    from author_stamp import stamp
+
+    xml, picture = _position_only_xml()
+
+    def fragile_items(run: Path) -> list[dict]:
+        rows = _read_jsonl(run / "author-steps.jsonl")
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        route = {"prose_unnumbered": False, "deviations": {"asked": []}, "steps": []}
+        return [item for item in _review_items(run, rows, ir, route, [])
+                if item.get("reason") == "fragile_rung" or "fragile" in item["summary"]]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def items_of(name: str, **act) -> list[dict]:
+            run = root / name
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, xml, "observe-0001.xml"), _committed(1, **act)],
+                      [{"step_index": 1, "prose_ref": [1]}])
+            return fragile_items(run)
+
+        found = items_of("tap", candidate_id=picture, authored_rung="offset+under-tap", gesture="tap")
+        _expect(len(found) == 1 and found[0]["trigger"] == "R4" and found[0].get("reason") == "fragile_rung"
+                and found[0]["step_index"] == 1 and found[0]["helper"] is False and "fragile_rung" in found[0]["summary"],
+                f"AC-AS8.7: a tap authored on the fragile rung raises one R4 with reason fragile_rung, got {found!r}")
+        for name, act in (
+            ("scroll", {"candidate_id": picture, "authored_rung": "offset+under-tap", "gesture": "scroll"}),
+            ("vision-crop", {"candidate_id": "c12", "authored_rung": "vision_crop", "gesture": "tap",
+                             "vision_crop": "crops/icon.png"}),
+            ("id", {"candidate_id": "c2", "authored_rung": "id", "gesture": "tap"}),
+        ):
+            found = items_of(name, **act)
+            _expect(found == [], f"AC-AS8.7: a {name} step raises no fragile_rung item, got {found!r}")
+
+        # The step is used: stamp writes its position selector, and the R4 alone holds the run for review.
+        run = root / "held"
+        run.mkdir()
+        _sealable(run, [_observed(run, 1, xml, "observe-0001.xml"),
+                        _committed(1, candidate_id=picture, authored_rung="offset+under-tap", gesture="tap",
+                                   prose_ref=1, min_polls=2, deadline_s=15),
+                        _observed(run, 2, xml, "observe-0002.xml")], [], prose="1. Tap the picture.\n")
+        steps = [{"step_index": 1, "candidate_id": picture, "authored_rung": "offset+under-tap", "prose_ref": [1]}]
+        (run / "author-plan.json").write_text(json.dumps({"steps": steps}) + "\n", encoding="utf-8")
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        meta["steps_sha256"] = hashlib.sha256((run / "author-steps.jsonl").read_bytes()).hexdigest()
+        (run / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            _expect(stamp(run) == 0, "the fragile-rung fixture must stamp")
+        ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))
+        _expect((ir["steps"][0].get("selector") or {}).get("kind") == "offset+under-tap",
+                f"AC-AS8.7: the step is used, with its position selector, ir={ir['steps']!r}")
+        rc, out = _finalize_out(run, ledger=root / "ledger" / "authored.jsonl")
+        held = [(item["trigger"], item.get("reason")) for item in out.get("items", [])]
+        _expect(rc == PAUSED_EXIT and _status_of(run) == "awaiting_review" and held == [("R4", "fragile_rung")]
+                and not (run / "seal-manifest.json").exists(),
+                f"AC-AS8.7: a fragile rung alone holds the run for review, rc={rc} out={out!r}")
 
 
 def _selftest_measure() -> None:
@@ -10625,6 +10784,8 @@ def selftest() -> int:
     _selftest_pause_resume()
     _selftest_review_gate()
     _selftest_review_assist()
+    _selftest_assist_marks()
+    _selftest_fragile_rung()
     _selftest_measure()
     _selftest_type_transport()
     _selftest_text_flag()

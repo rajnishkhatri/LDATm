@@ -988,8 +988,30 @@ def _number_or(value, default):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
 
+def multi_action_alert(alerts: list[dict], candidate_id) -> bool:
+    """AC-AS14.1: does this row lie inside an alert or sheet that holds more than one action? ``alerts`` are
+    one observe's ``alert_nodes``. An action is a visible button of the alert or sheet, as C3 counts them."""
+    return any(candidate_id in alert["candidate_ids"] and alert["buttons"] > 1 for alert in alerts)
+
+
+def t2_answered_steps(rows: list) -> set:
+    """AC-AS14.1(e): each ``step_index`` at which an ask with trigger T2 was answered. An ask on the signed
+    form carries its trigger; an ask on the decision form carries one per decision."""
+    answered = {row.get("ask_id") for row in rows if isinstance(row, dict) and row.get("phase") == "ask_answer"}
+    found = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("phase") != "ask" or not isinstance(row.get("ask_id"), str):
+            continue
+        decisions = row.get("decisions") if isinstance(row.get("decisions"), list) else []
+        triggers = [row.get("trigger"), *(item.get("trigger") for item in decisions if isinstance(item, dict))]
+        if row["ask_id"] in answered and "T2" in triggers:
+            found.add(row.get("step_index"))
+    return found
+
+
 def _assist_limits(run_dir: Path, rows: list, step: dict, merged: dict) -> tuple[dict | None, str | None]:
-    """AC-IB9.2 for one approved step. Returns the assist fields it stamps, or ``assist_limits``."""
+    """AC-IB9.2 for one approved step, with AC-AS14.1's limit. Returns the assist fields it stamps, or
+    ``assist_limits``."""
     kind = ASSIST_KINDS.get(step.get("helper_kind"))
     if kind is None or step.get("assist", kind) != kind:
         return None, "assist_limits"
@@ -999,6 +1021,9 @@ def _assist_limits(run_dir: Path, rows: list, step: dict, merged: dict) -> tuple
         return None, "assist_limits"
     firings = step.get("assist_max_firings", 1)
     if isinstance(firings, bool) or firings != 1:
+        return None, "assist_limits"
+    # AC-AS14.1(e): the act that carries out a person's answer to a T2 ask is never an assist.
+    if step.get("step_index") in t2_answered_steps(rows):
         return None, "assist_limits"
     trigger = step.get("assist_trigger")
     if not isinstance(trigger, dict) or set(trigger) != {"type", "label"} or any(
@@ -1026,6 +1051,9 @@ def _assist_limits(run_dir: Path, rows: list, step: dict, merged: dict) -> tuple
     labels = [target.get(key) for key in ("name", "label", "value")] if target else []
     labels += [merged["selector"].get(key) for key in ("node_id", "text")] if isinstance(merged.get("selector"), dict) else []
     if target is None or any(_DESTRUCTIVE_LABEL.search(text) for text in labels if isinstance(text, str)):
+        return None, "assist_limits"
+    # AC-AS14.1(a)(b): an assist never answers a choice. The page parsed above, so alert_nodes reads it too.
+    if multi_action_alert(alert_nodes(xml), target["candidate_id"]):
         return None, "assist_limits"
     return {"kind": "assist", "assist": kind, "trigger": {"type": trigger["type"], "label": trigger["label"]},
             "max_firings": 1, "observed_on": observe.get("page_source_path")}, None
@@ -1653,6 +1681,10 @@ def _profile_expansion(profile_path, run_dir: Path) -> tuple[list | None, str | 
     for step in steps:
         if not isinstance(step, dict):
             return None, None, "login_profile_miss: steps"
+        # AC-AS14.2: a setup row is never an assist. The key alone refuses, whatever it holds: the script fires
+        # an assist row it finds in the setup rows, and no review approves one there.
+        if "kind" in step:
+            return None, None, "login_profile_miss: kind"
         if step.get("gesture") == "type" and (not _nonempty_text(step, "text_env") or _nonempty_text(step, "text")):
             return None, None, "login_profile_miss: type_step"
     return steps, hashlib.sha256(raw).hexdigest(), None
@@ -3870,6 +3902,25 @@ def _selftest_profile_type() -> None:
             f"a type step with text must refuse before a script is written, code={code} out={out!r}",
         )
 
+        # AC-AS14.2: a setup row is never an assist. A hash-valid profile whose row carries `kind` refuses.
+        for name, kind in (("assist", "assist"), ("null", None)):
+            run = root / f"kind-{name}"
+            _prepare(run, [_observe(), _act()], [_plan_step()])
+            steps = [{"authored_rung": "id", "candidate_id": "c2", "gesture": "tap", "prose": "close the tip", "kind": kind,
+                      "assist": "dismiss", "trigger": {"type": "XCUIElementTypeAlert", "label": "Tip"}, "max_firings": 1}]
+            profile = dict(profile, ir_sha256=hashlib.sha256(canonical_bytes(steps)).hexdigest(), steps=steps)
+            profile_path = root / f"kind-{name}.json"
+            profile_path.write_bytes(canonical_bytes(profile))
+            before = _snapshot(run)
+            code, out = _invoke(["stamp", "--run-dir", str(run), "--profile", str(profile_path)])
+            payload = _one_object(out)
+            _expect(
+                code == 2 and payload.get("reason") == "login_profile_miss: kind" and _snapshot(run) == before
+                and not (run / "flow.py").exists(),
+                f"AC-AS14.2: a profile row that carries kind ({kind!r}) must refuse login_profile_miss: kind and write"
+                f" nothing, code={code} out={out!r}",
+            )
+
 
 def _selftest_redact_log() -> None:
     """The replay log line is redact's return value, not the unredacted dump."""
@@ -4039,15 +4090,39 @@ def _candidate_named(xml: str, name: str) -> str:
     return next(row["candidate_id"] for row in page_rows(xml) if row["name"] == name)
 
 
+def _choice_xml(buttons, tag: str = "XCUIElementTypeAlert", label: str = "Tip") -> str:
+    """The Studio screen under a synthetic alert or sheet that holds these (name, text) buttons."""
+    inner = "".join(
+        f'<XCUIElementTypeButton type="XCUIElementTypeButton" name="{name}" label="{text}"'
+        f' x="{40 + 150 * index}" y="430" width="140" height="44" visible="true"/>'
+        for index, (name, text) in enumerate(buttons))
+    alert = (f'<{tag} type="{tag}" name="{label}" label="{label}" x="20" y="300" width="350" height="200"'
+             f' visible="true">{inner}</{tag}>')
+    return STUDIO_FIXTURE_XML.replace("</XCUIElementTypeWindow>", alert + "</XCUIElementTypeWindow>", 1)
+
+
+def _t2_ask(step_index: int, trigger: str = "T2", ask_id: str = "ask-0001") -> list[dict]:
+    """A signed-form ask at this step_index, and its answer, as `ask-open` and `ask-wait` record them."""
+    return [
+        {"phase": "ask", "ask_id": ask_id, "step_index": step_index, "trigger": trigger, "prose_step": "1",
+         "phrase": None, "proposal": "Close the tip with OK.", "reason": "An alert the test does not name is on the screen.",
+         "rows": ["tipOk"], "observe_path": "sources/notice.xml", "token_sha256": "b" * 64},
+        {"phase": "ask_answer", "ask_id": ask_id, "choice": "A", "answered_at": "2026-12-09T12:00:00+00:00"},
+    ]
+
+
 def _assist_run(run: Path, *, helpers: int = 1, xml: str | None = None, target: str = "noticeDismiss",
-                act_extra: dict | None = None, plan_extra: dict | None = None, trailing: bool = True) -> None:
-    """Helper steps 1..helpers each dismiss the notice on their own observe; then step helpers+1 taps Create."""
+                act_extra: dict | None = None, plan_extra: dict | None = None, trailing: bool = True,
+                asks: list | None = None) -> None:
+    """Helper steps 1..helpers each dismiss the notice on their own observe; then step helpers+1 taps Create.
+    `asks` are ask records written after the first helper step's observe, before its act."""
     xml = xml or _notice_xml()
     candidate = _candidate_named(xml, target)
     rows: list[dict] = []
     steps: list[dict] = []
     for index in range(1, helpers + 1):
-        rows += [_observe(index, "notice.xml"), _act(index, candidate_id=candidate, **(act_extra or {}))]
+        rows += [_observe(index, "notice.xml"), *(asks or [] if index == 1 else []),
+                 _act(index, candidate_id=candidate, **(act_extra or {}))]
         fields = {"prose_ref": [], "helper_kind": "dismiss",
                   "assist_trigger": {"type": "XCUIElementTypeOther", "label": _NOTICE_LABEL}}
         fields.update(plan_extra or {})
@@ -4174,6 +4249,47 @@ def _selftest_assists() -> None:
         ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": []}
         _expect(code == 0 and [step.get("kind") for step in ir["steps"]] == ["assist", "assist", "assist", None],
                 f"AC-IB9.2: three assists stamp, out={out!r}")
+
+        # AC-AS14.1(a)(b): an assist never answers a choice. An alert or sheet that holds more than one action
+        # refuses, on the unreviewed stamp and on the approved one.
+        tip = {"assist_trigger": {"type": "XCUIElementTypeAlert", "label": "Tip"}}
+        two = (("tipOk", "OK"), ("tipMore", "Learn more"))
+        run = root / "alert-two-unreviewed"
+        _assist_run(run, xml=_choice_xml(two), target="tipOk", plan_extra=tip)
+        _refused_with(run, "assist_limits", "AC-AS14.1(b): an unreviewed trigger on an alert with two actions")
+        limits("alert-two", "AC-AS14.1(b): an assist for an alert with two actions",
+               xml=_choice_xml(two), target="tipOk", plan_extra=tip)
+        limits("sheet-two", "AC-AS14.1(b): an assist for a sheet with two actions",
+               xml=_choice_xml(two, tag="XCUIElementTypeSheet"), target="tipOk",
+               plan_extra={"assist_trigger": {"type": "XCUIElementTypeSheet", "label": "Tip"}})
+
+        def stamps_assist(name: str, label: str, **kwargs) -> None:
+            run = root / name
+            _assist_run(run, xml=_choice_xml((("tipOk", "OK"),)), target="tipOk", plan_extra=tip, **kwargs)
+            _bind_review(run, {"R2-1": "approved_assist"})
+            code, out = _invoke(["stamp", "--run-dir", str(run)])
+            ir = json.loads((run / "author-ir.json").read_text(encoding="utf-8")) if code == 0 else {"steps": [{}]}
+            _expect(code == 0 and ir["steps"][0].get("kind") == "assist"
+                    and ir["steps"][0].get("trigger") == tip["assist_trigger"],
+                    f"{label}, code={code} out={out!r}")
+
+        stamps_assist("alert-one", "AC-AS14.3(b): an alert with a single dismiss action may stamp as an assist")
+
+        # AC-AS14.1(e): a helper step at whose step_index a T2 ask was answered is never an assist.
+        run = root / "t2-unreviewed"
+        _assist_run(run, xml=_choice_xml((("tipOk", "OK"),)), target="tipOk", plan_extra=tip, asks=_t2_ask(1))
+        _refused_with(run, "assist_limits", "AC-AS14.1(e): an unreviewed trigger on a step whose T2 ask was answered")
+        limits("t2-answered", "AC-AS14.1(e): a helper step at whose step_index a T2 ask was answered",
+               xml=_choice_xml((("tipOk", "OK"),)), target="tipOk", plan_extra=tip, asks=_t2_ask(1))
+        stamps_assist("t2-elsewhere", "AC-AS14.1(e): a T2 ask answered at another step_index bars no assist here",
+                      asks=_t2_ask(2))
+        stamps_assist("t1-answered", "AC-AS14.1(e): an answered ask whose trigger is not T2 bars no assist",
+                      asks=_t2_ask(1, trigger="T1"))
+        stamps_assist("t2-unanswered", "AC-AS14.1(e): a T2 ask with no answer bars no assist",
+                      asks=_t2_ask(1)[:1])
+        _expect(t2_answered_steps([*_t2_ask(1), *_t2_ask(4, ask_id="ask-0002"), *_t2_ask(5, "T1", "ask-0003"),
+                                   _t2_ask(6, ask_id="ask-0004")[0]]) == {1, 4},
+                "AC-AS14.1(e): the answered T2 asks' step indexes")
 
 
 def _selftest_assist_replay() -> None:

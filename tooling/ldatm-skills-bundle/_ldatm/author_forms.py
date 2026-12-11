@@ -242,8 +242,12 @@ def review_answer_reason(request: dict, answer: dict) -> str | None:
 
 def assist_offered(item) -> bool:
     """IB56: "approved assist" only where stamp can make one: a dismiss or skip helper item whose stamped step
-    carries the trigger stamp checked (AC-IB9.2). Without it the re-stamp could only refuse."""
-    return assist_item(item) and isinstance(item.get("assist_trigger"), dict)
+    carries the trigger stamp checked (AC-IB9.2). Without it the re-stamp could only refuse.
+
+    AC-AS14.1(c)(e): and never for a step that answered an alert or sheet with more than one action
+    (``multi_action``), or at whose step_index a T2 ask was answered (``t2_answered``)."""
+    return (assist_item(item) and isinstance(item.get("assist_trigger"), dict)
+            and item.get("multi_action") is not True and item.get("t2_answered") is not True)
 
 
 def _review_fields(answer: dict) -> dict:
@@ -1370,6 +1374,41 @@ def _selftest_review_assist() -> None:
                 f"is rejected")
     _expect(review_answer_reason(request, dict(approve, decisions=dict(approve["decisions"], **{"R2-1": "assist"})))
             == "decisions", "an unknown item decision is rejected")
+
+    # AC-AS14.1(c), AC-IB6.4 as amended: no assist choice for a helper step that answered an alert or sheet with
+    # more than one action, or at whose step_index a T2 ask was answered, even where the item carries a trigger.
+    tip = {"type": "XCUIElementTypeAlert", "label": "Tip"}
+
+    def helper_item(item_id: str, kind: str, **marks) -> dict:
+        return {"id": item_id, "trigger": "R2", "step_index": int(item_id[-1]) + 1, "summary": f"helper step ({kind})",
+                "helper": True, "helper_kind": kind, "assist_trigger": tip, **marks}
+
+    barred = {
+        "run_id": "run-1",
+        "items": [helper_item("R2-1", "dismiss", multi_action=False, t2_answered=False),
+                  helper_item("R2-2", "dismiss", multi_action=True, t2_answered=False),
+                  helper_item("R2-3", "unplanned_screen", multi_action=False, t2_answered=True),
+                  helper_item("R2-4", "unplanned_screen", multi_action=True, t2_answered=True)],
+        "steps": [], "prose_unnamed": [],
+    }
+    _expect([assist_offered(item) for item in barred["items"]] == [True, False, False, False],
+            "AC-AS14.3(b): a single-dismiss helper step may be kept as an assist; AC-AS14.1(c): a step that answered a "
+            f"choice or a T2 ask is offered none, got {[assist_offered(item) for item in barred['items']]!r}")
+    _expect(_item_choices(barred["items"][0]) == ("keep", ASSIST_DECISION, "prevent_in_setup", "reject")
+            and all(_item_choices(item) == ITEM_DECISIONS and ASSIST_DECISION not in ITEM_DECISIONS
+                    for item in barred["items"][1:]),
+            "AC-AS14.1(c): a barred helper item keeps the helper choices without the assist")
+    page = render_review_html(barred, "token-value")
+    selects = {chunk.split('"', 1)[0]: chunk.split("</select>", 1)[0] for chunk in page.split('<select name="item:')[1:]}
+    offered = sorted(item for item, body in selects.items() if 'value="approved_assist"' in body)
+    _expect(sorted(selects) == ["R2-1", "R2-2", "R2-3", "R2-4"] and offered == ["R2-1"],
+            f"AC-AS14.1(c): the form offers the assist for the single-dismiss step only, offered={offered!r}")
+    keep = {"decision": "approve", "reviewer": "owner", "justification": "The tip is harmless.",
+            "decisions": {"R2-1": "approved_assist", "R2-2": "keep", "R2-3": "keep", "R2-4": "keep"}}
+    _expect(review_answer_reason(barred, keep) is None, "AC-AS14.3(b): the single-dismiss step may be kept as an assist")
+    for item in ("R2-2", "R2-3", "R2-4"):
+        _expect(review_answer_reason(barred, dict(keep, decisions=dict(keep["decisions"], **{item: ASSIST_DECISION})))
+                == "decisions", f"AC-AS14.1(c): an approved assist on the barred item {item} is rejected")
 
 
 def _fake_png(width: int = 780, height: int = 1688) -> bytes:
