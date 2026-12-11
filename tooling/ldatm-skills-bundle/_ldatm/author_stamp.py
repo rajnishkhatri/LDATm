@@ -1790,6 +1790,21 @@ def _index_conflict(values) -> bool:
     return False
 
 
+def derive_views(run_dir) -> None:
+    """AC-AS13.3: write the three views and the fingerprint from the run's records, through author_views.
+
+    AC-AS13.1(c), AC-AS13.4(a): no result depends on a view. author_views lists a view it cannot write as
+    `unavailable`; what it cannot even record (the import fails, or author-meta.json cannot be read or
+    written) is noted on stderr and dropped here, so the caller's exit and status stand.
+    """
+    try:
+        from author_views import write_views
+
+        write_views(run_dir)
+    except Exception as exc:
+        print(f"author_views: {type(exc).__name__}", file=sys.stderr)
+
+
 def stamp(run_dir, profile=None) -> int:
     """Refuse a plan that must not become a script. Writes nothing on refusal.
 
@@ -1916,6 +1931,7 @@ def stamp(run_dir, profile=None) -> int:
     stored["ir_sha256"] = hashlib.sha256(blob).hexdigest()
     stored["login_profile_sha256"] = profile_sha
     (run_dir / "author-meta.json").write_text(json.dumps(stored) + "\n", encoding="utf-8")
+    derive_views(run_dir)
     _emit({"result": "ok"})
     return 0
 
@@ -4488,6 +4504,91 @@ def _selftest_step_acts_stamp() -> None:
                 f"the step, code={code} out={out!r}")
 
 
+def _selftest_views() -> None:
+    """AS74 (AC-AS13.2 to AC-AS13.4): stamp writes the views and the fingerprint after the IR, and nothing
+    reads them: lint exits 0 on a null fingerprint, a view that fails leaves stamp's exit 0, and deleting
+    them changes no later result."""
+    import author_views
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    top = [alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names]
+    top += [node.module for node in tree.body if isinstance(node, ast.ImportFrom)]
+    _expect("author_views" not in top, "author_stamp imports author_views lazily, never at module level")
+    view_keys = ("views", "unavailable", "main_flow_sha256", "main_flow_reason")
+
+    def meta_of(run: Path) -> dict:
+        return json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+
+    def prepared(root: Path, name: str, step: dict, *, platform: str | None = None, **act) -> Path:
+        run = root / name
+        _prepare(run, [_observe(), _act(**act)], [step])
+        (run / "prose.md").write_text("1. Continue.\n", encoding="utf-8")
+        if platform is not None:
+            intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+            intake["target"]["platform"] = platform
+            _write_json(run / "intake.json", intake)
+        return run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        legacy = prepared(root, "legacy", _plan_step())
+        code, out = _invoke(["stamp", "--run-dir", str(legacy)])
+        meta = meta_of(legacy)
+        _expect(code == 0 and all(key in meta for key in view_keys) and meta["main_flow_sha256"] is None
+                and meta["main_flow_reason"] == "legacy_ir",
+                f"AC-AS13.3, AC-AS13.2: stamp writes the fingerprint, null with legacy_ir for an IR with no prose_ref, "
+                f"code={code} out={out!r} meta={meta!r}")
+        code, out = _invoke(["lint", "--run-dir", str(legacy)])
+        _expect(code == 0 and _one_object(out) == {"result": "ok"}, f"AC-AS13.2(b): lint exits 0 on a legacy fingerprint, code={code} out={out!r}")
+
+        bare = prepared(root, "bare", _plan_step(prose_ref=[1], precondition_query="c2"), platform="ios", prose_ref=1)
+        code, out = _invoke(["stamp", "--run-dir", str(bare)])
+        meta = meta_of(bare) if code == 0 else {}
+        _expect(code == 0 and meta.get("main_flow_sha256") is None and meta.get("main_flow_reason") == "candidate_id_query"
+                and (bare / author_views.MAIN_FLOW).is_file(),
+                f"AC-AS13.2: a main step whose query is a bare candidate id has a null fingerprint, code={code} out={out!r} meta={meta!r}")
+        code, out = _invoke(["lint", "--run-dir", str(bare)])
+        _expect(code == 0 and _one_object(out) == {"result": "ok"}, f"AC-AS13.2(b): lint exits 0 on a null fingerprint, code={code} out={out!r}")
+
+        plain = prepared(root, "plain", _plan_step(prose_ref=[1]), platform="ios", prose_ref=1)
+        code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        meta = meta_of(plain) if code == 0 else {}
+        view = json.loads((plain / author_views.MAIN_FLOW).read_text(encoding="utf-8")) if (plain / author_views.MAIN_FLOW).is_file() else {}
+        sha = meta.get("main_flow_sha256")
+        _expect(code == 0 and _one_object(out) == {"result": "ok"} and isinstance(sha, str) and len(sha) == 64
+                and meta.get("main_flow_reason") is None and author_views.MAIN_FLOW in (meta.get("views") or [])
+                and view.get("main_flow_sha256") == sha and [row.get("prose_ref") for row in view.get("rows") or []] == [[1]],
+                f"AC-AS13.3: stamp writes the main-flow view and the fingerprint after the IR, code={code} out={out!r} meta={meta!r}")
+        ir_bytes, script = (plain / "author-ir.json").read_bytes(), (plain / "flow.py").read_bytes()
+        _expect(not any(name.encode() in script for name in author_views.VIEW_FILES) and b"main_flow" not in script and b"main_flow" not in ir_bytes,
+                "AC-AS13.4: neither the IR nor the script names a view or the fingerprint")
+        # AC-AS13.4(c): with the views and their meta keys deleted, lint and a second stamp give the same result.
+        for name in author_views.VIEW_FILES:
+            (plain / name).unlink(missing_ok=True)
+        _write_json(plain / "author-meta.json", {key: value for key, value in meta.items() if key not in view_keys})
+        code, out = _invoke(["lint", "--run-dir", str(plain)])
+        _expect(code == 0 and _one_object(out) == {"result": "ok"}, f"AC-AS13.4(c): lint is the same with the views deleted, code={code} out={out!r}")
+        code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        _expect(code == 0 and (plain / "author-ir.json").read_bytes() == ir_bytes and (plain / "flow.py").read_bytes() == script
+                and meta_of(plain).get("main_flow_sha256") == sha,
+                f"AC-AS13.4(c): a stamp after the views were deleted writes the same IR, script and fingerprint, code={code} out={out!r}")
+        # A view made to fail never changes stamp's exit (AC-AS13.1(c), AC-AS13.4(a)).
+        real = author_views.write_views
+
+        def boom(run_dir):
+            raise RuntimeError("fixture: the views fail")
+
+        author_views.write_views = boom
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as noted:
+                code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        finally:
+            author_views.write_views = real
+        _expect(code == 0 and _one_object(out) == {"result": "ok"} and (plain / "author-ir.json").read_bytes() == ir_bytes
+                and "RuntimeError" in noted.getvalue(),
+                f"a view made to fail leaves stamp's exit 0 and its one result line, code={code} out={out!r} err={noted.getvalue()!r}")
+
+
 _PLAIN_IR = (
     b'{"setup_steps":[],"steps":[{"authored_rung":"id","candidate_id":"c2","deadline_s":15,'
     b'"gesture":"tap","match_count":1,"min_polls":2,"prose":"tap create","selector":{"kind":"id",'
@@ -4642,7 +4743,8 @@ def selftest() -> int:
     _selftest_lint()
     _selftest_profile()
     _selftest_word_table()
-    print("selftest: PASS (author_stamp refusals, accept, emit, lint, profile)")
+    _selftest_views()
+    print("selftest: PASS (author_stamp refusals, accept, emit, lint, profile, views)")
     return 0
 
 
