@@ -1236,7 +1236,9 @@ def _apply_wrong_tap(state, key) -> None:
     state["probes"] = probes
     state["extra"] = extra
     state["notes"] = frozenset(notes)
-    if _all_tappable_failed(state, owned, state.get("rows") or []):
+    # The model checks the act's own screen, where the failed rows were candidates.
+    screen = (state.get("leave_rows") or {}).get(step)
+    if _all_tappable_failed(state, owned, screen if isinstance(screen, list) else (state.get("rows") or [])):
         set_due(state, owned, "all_failed")
 
 
@@ -1339,34 +1341,340 @@ def evaluate_finalize(state, observes=None):
     return {"outcome": "sealed", "state": copied}
 
 
-def _apply_off_path(state: dict, row: dict) -> None:
-    """off_path is set from the line that records it and cleared when a return check passes."""
+def _tup(value):
+    """A recorded row id or key, as the walk holds it: JSON lists become tuples, all the way down."""
+    if isinstance(value, list):
+        return tuple(_tup(item) for item in value)
+    return value
+
+
+def _key_of(prose_ref, word):
+    if word is None:
+        return None
+    if prose_ref == "E" or (type(prose_ref) is int):
+        return (prose_ref, word)
+    if isinstance(prose_ref, str) and prose_ref.isdigit():
+        return (int(prose_ref), word)
+    return (prose_ref, word)
+
+
+def _recorded_key(value):
+    """A word as a line records it: [prose_ref, word] or {prose_ref, word}."""
+    if isinstance(value, dict):
+        return _key_of(value.get("prose_ref"), value.get("word"))
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return _key_of(value[0], value[1])
+    return None
+
+
+def _act_expect(state, row):
+    """The act's declared expect, else the one its prose step declared (AC-AS10.1(d))."""
+    expect = row.get("expect")
+    if expect in ("leave", "stay"):
+        return expect
+    prose = row.get("prose_ref")
+    return _step(state, prose).get("expect") if type(prose) is int else None
+
+
+def _fold_observe(state, line_no, row) -> None:
+    state["seen"] = line_no
+    if isinstance(row.get("alert"), dict):
+        # An alert the test does not name: the open trial or probe stays unjudged (judge_pending).
+        state["alert"] = row["alert"]
+        return
+    state["alert"] = None
+    judge = state.get("judge")
+    state["judge"] = None
+    acts = state["act_lines"]
+    act_line = row.get("act_line") if type(row.get("act_line")) is int else None
+    act = acts.get(act_line)
+    if row.get("trial_result") == "failed" and act is not None:
+        key = _tup(act.get("trial_for"))
+        rid = _tup(act.get("row_identity"))
+        if isinstance(key, tuple) and rid is not None:
+            failed = dict(state["failed"])
+            failed[key] = frozenset(failed.get(key, ())) | {rid}
+            state["failed"] = failed
+        _fold_detour(state, act_line)
+    if row.get("trial_result") == "worked" and act is not None and judge is not None:
+        key = _tup(act.get("trial_for"))
+        if isinstance(key, tuple) and type(key[0]) is int and _act_expect(state, act) == "leave":
+            last = dict(state["last_leave"])
+            last[key[0]] = (act_line, key, judge[3])
+            state["last_leave"] = last
+    locks = dict(state["locks"])
+    for item in row.get("lock_withdrawn") or []:
+        key = _recorded_key(item)
+        if key is None:
+            continue
+        held = locks.pop(key, None)
+        if held and held[0] == "person":
+            state["answer_failed"] = state["answer_failed"] | {key}
+        if type(item.get("act_line") if isinstance(item, dict) else None) is int:
+            _fold_detour(state, item["act_line"])
+    for item in row.get("lock") or []:
+        if not isinstance(item, dict):
+            continue
+        key = _recorded_key(item)
+        if key is None:
+            continue
+        source = item.get("source") or "trial"
+        rid = _tup(item.get("row_identity"))
+        if source == "person":
+            locks[key] = ("person", rid, "acted")
+        else:
+            locks[key] = (source, rid)
+        state["arrival_pending"] = state["arrival_pending"] - {key}
+    state["locks"] = locks
+    for item in row.get("settled") or []:
+        key = _recorded_key(item)
+        if key is not None:
+            state["settled"] = state["settled"] | {key}
+            state["arrival_pending"] = state["arrival_pending"] - {key}
+    for item in row.get("arrival_pending_set") or []:
+        key = _recorded_key(item)
+        if key is not None:
+            state["arrival_pending"] = state["arrival_pending"] | {key}
+    for item in row.get("arrival_pending_cleared") or []:
+        key = _recorded_key(item)
+        if key is not None:
+            state["arrival_pending"] = state["arrival_pending"] - {key}
+    _fold_due(state, row.get("ask_due_set"))
     recorded = row.get("off_path_set")
     if isinstance(recorded, dict) and type(recorded.get("start_line")) is int:
-        word = recorded.get("word")
-        if isinstance(word, list):
-            word = tuple(word)
-        state["off_path"] = (recorded["start_line"], bool(recorded.get("return_taken")), word)
-    if (
-        state["off_path"] is not None
-        and row.get("phase") == "act"
-        and row.get("committed") is True
-        and row.get("helper") == "return"
-    ):
-        start, _taken, word = state["off_path"]
-        state["off_path"] = (start, True, word)
+        state["off_path"] = (recorded["start_line"], bool(recorded.get("return_taken")), _tup(recorded.get("word")))
     if row.get("return_check") == "passed":
         state["off_path"] = None
 
 
+def _fold_due(state, recorded) -> None:
+    due = dict(state["due"])
+    if recorded == "device":
+        due.setdefault("device", "device_off_path")
+    elif isinstance(recorded, list):
+        for item in recorded:
+            if isinstance(item, (list, tuple)) and len(item) == 3:
+                key = _key_of(item[0], item[1])
+                if key is not None:
+                    due.setdefault(key, item[2])
+            elif isinstance(item, dict):
+                key = _recorded_key(item)
+                if key is not None and isinstance(item.get("cause"), str):
+                    due.setdefault(key, item["cause"])
+    state["due"] = due
+
+
+def _fold_detour(state, act_line) -> None:
+    acts = []
+    for act in state["acts"]:
+        if act[4] == act_line:
+            act = (act[0], act[1], act[2], act[3], act[4], True)
+        acts.append(act)
+    state["acts"] = tuple(acts)
+
+
+def _fold_act(state, line_no, row) -> None:
+    state["seen"] = None
+    if row.get("committed") is not True:
+        return
+    state["act_lines"][line_no] = row
+    obs = state.get("observe_line")
+    helper = row.get("helper")
+    rid = _tup(row.get("row_identity"))
+    if row.get("probe") is True or helper == "probe":
+        key = _recorded_key(row.get("probe_for"))
+        probes = dict(state["probes"])
+        probes[key] = probes.get(key, 0) + 1
+        state["probes"] = probes
+        probed = dict(state["probe_rows"])
+        probed[key] = frozenset(probed.get(key, ())) | {rid}
+        state["probe_rows"] = probed
+        state["judge"] = ("probe", key, rid, obs, line_no, False)
+        state["r2"] = 1
+        state["acts"] = state["acts"] + (("probe", key[0] if key else None, rid, obs, line_no, True),)
+        return
+    if helper == "return":
+        off = state.get("off_path")
+        if off is not None:
+            state["off_path"] = (off[0], True, off[2])
+        state["acts"] = state["acts"] + (("return", None, rid, obs, line_no, True),)
+        return
+    if helper in _HELPER_ROLES:
+        state["r2"] = 1
+        state["alert"] = None
+        state["acts"] = state["acts"] + ((helper, None, rid, obs, line_no, state.get("off_path") is not None),)
+        return
+    prose = row.get("prose_ref")
+    if type(prose) is not int:
+        return
+    state["acts"] = state["acts"] + (("act", prose, rid, obs, line_no, False),)
+    for item in row.get("settled") or []:
+        key = _recorded_key(item)
+        if key is not None:
+            state["settled"] = state["settled"] | {key}
+    key = _tup(row.get("trial_for"))
+    if isinstance(key, tuple) and len(key) == 2:
+        lock = state["locks"].get(key)
+        person = bool(lock and lock[0] == "person" and len(lock) == 2 and lock[1] == rid)
+        state["judge"] = ("trial", key, rid, obs, line_no, person)
+    elif _act_expect(state, row) == "leave" and row.get("screen_changed", True):
+        state["judge"] = ("step", None, rid, obs, line_no, False)
+    else:
+        state["judge"] = None
+
+
+def _fold_refusal(state, row) -> None:
+    key = _recorded_key(row.get("word"))
+    cause = row.get("ask_due_set")
+    if key is not None and isinstance(cause, str):
+        due = dict(state["due"])
+        due.setdefault(key, cause)
+        state["due"] = due
+        if row.get("cause") == "low_confidence":
+            state["low"] = state["low"] | {key}
+    if row.get("cause") == "uncertain_step":
+        state["late"] = frozenset(
+            key for key in (_recorded_key(item) for item in row.get("failing") or []) if key is not None
+        )
+
+
+def _fold_wrong_tap(state, key, row) -> None:
+    """Table R5 wrong_tap, from the answer line and the walk's own last leave act."""
+    step = last_n(state) if key[0] == "E" else key[0]
+    last = state["last_leave"].get(step)
+    if not last:
+        return
+    act_line, owned, start = last
+    lock = state["locks"].get(owned)
+    if not lock or lock[0] != "trial":
+        return
+    locks = dict(state["locks"])
+    locks.pop(owned, None)
+    failed = dict(state["failed"])
+    failed[owned] = frozenset(failed.get(owned, ())) | {lock[1]}
+    state["failed"] = failed
+    _fold_detour(state, act_line)
+    pending, settled = set(state["arrival_pending"]), set(state["settled"])
+    probes, extra, notes = dict(state["probes"]), dict(state["extra"]), set(state["notes"])
+    probed, due = dict(state["probe_rows"]), dict(state["due"])
+    for arrival in _arrival_words(state, step):
+        pending.discard(arrival)
+        due.pop(arrival, None)
+        held = locks.get(arrival)
+        if held and held[0] in ("shown", "probe"):
+            locks.pop(arrival, None)
+        settled.discard(arrival)
+        probes.pop(arrival, None)
+        extra.pop(arrival, None)
+        notes.discard(arrival)
+        probed.pop(arrival, None)
+    state.update(locks=locks, arrival_pending=frozenset(pending), settled=frozenset(settled), probes=probes,
+                 extra=extra, notes=frozenset(notes), probe_rows=probed, due=due)
+    state["off_path"] = (start, False, owned)
+    state["seen"] = None
+
+
+def _fold_answer(state, row) -> None:
+    """An answered ask. The decision form's answers name their decision by position."""
+    state["paused"] = None
+    asks = state["asks"]
+    ask = asks.get(row.get("ask_id")) or {}
+    decisions = ask.get("decisions") or []
+    answers = []
+    for item in row.get("answers") or []:
+        if not isinstance(item, dict) or type(item.get("position")) is not int:
+            continue
+        if not 0 <= item["position"] < len(decisions):
+            continue
+        decision = decisions[item["position"]]
+        if decision.get("cause") == "device_off_path":
+            key = "device"
+        else:
+            key = _key_of(decision.get("prose_ref"), decision.get("phrase"))
+        answers.append((key, item.get("answer"), _tup(item.get("row"))))
+    state["answered"] = 1
+    if any(act == "stop" for _key, act, _row in answers):
+        state["end"] = "stopped"
+        return
+    for key, act, _row in answers:
+        if act == "back" and row.get("resume_check") == "passed":
+            due = dict(state["due"])
+            due.pop(key, None)
+            state["due"] = due
+            state["off_path"] = None
+            state["seen"] = None
+    for key, act, _row in answers:
+        if act == "wrong_tap" and isinstance(key, tuple):
+            _fold_wrong_tap(state, key, row)
+    cleared = {_recorded_key(item) for item in row.get("failed_cleared") or []}
+    for key, act, picked in answers:
+        if act in ("back", "wrong_tap", "stop"):
+            continue
+        if act == "typed":
+            if picked is None:
+                continue
+            act = "pick"
+        due = dict(state["due"])
+        due.pop(key, None)
+        state["due"] = due
+        if act == "pick":
+            locks = dict(state["locks"])
+            locks[key] = ("person", picked)
+            state["locks"] = locks
+            state["arrival_pending"] = state["arrival_pending"] - {key}
+            state["answer_failed"] = state["answer_failed"] - {key}
+        elif act == "note":
+            state["notes"] = state["notes"] | {key}
+            extra = dict(state["extra"])
+            extra[key] = extra.get(key, 0) + 1
+            state["extra"] = extra
+            state["low"] = state["low"] - {key}
+            if key in cleared:
+                failed = dict(state["failed"])
+                failed[key] = frozenset()
+                state["failed"] = failed
+    _fold_due(state, row.get("ask_due_set"))
+    state["late"] = frozenset()
+
+
 def fold(rows, start, memory) -> dict:
-    """Rebuild the latches the lines record. AS20 applies off_path; later tasks add the rest."""
+    """Rebuild the walk's state from the lines of author-steps.jsonl alone (plan §1).
+
+    `start` is the word table ({prose_ref: {own, arrival, dont, conflict, expect}}); `memory` the locator
+    memory's hits. Every change is a field on the line that shows it: the act's `trial_for`, `settled`,
+    `row_identity` and `probe_for`; the observe's `trial_result` and `probe_result` with `act_line`, `lock`,
+    `lock_withdrawn`, `settled`, `arrival_pending_set`, `arrival_pending_cleared`, `ask_due_set`,
+    `off_path_set`, `return_check` and `alert`; the refusal's `word` and `ask_due_set`; the ask's decisions;
+    the answer's `answers`, `resume_check`, `failed_cleared` and `ask_due_set`. Row ids are what the
+    lines record. `seen`, the judge's start and the detour's start are 1-based observe line numbers.
+    """
     if not isinstance(rows, list):
         raise TypeError("fold rows must be the author-steps.jsonl records")
-    state = {"off_path": None, "start": start, "memory": memory}
-    for row in rows:
-        if isinstance(row, dict):
-            _apply_off_path(state, row)
+    state = {
+        "start": start, "word_table": start if isinstance(start, dict) else {}, "memory": memory or {},
+        "seen": None, "alert": None, "acts": (), "judge": None, "locks": {}, "failed": {},
+        "settled": frozenset(), "arrival_pending": frozenset(), "probes": {}, "probe_rows": {}, "extra": {},
+        "due": {}, "late": frozenset(), "notes": frozenset(), "low": frozenset(), "answer_failed": frozenset(),
+        "off_path": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
+        "observe_line": None, "act_lines": {}, "asks": {},
+    }
+    for line_no, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        phase = row.get("phase")
+        if phase == "observe":
+            _fold_observe(state, line_no, row)
+            state["observe_line"] = line_no
+        elif phase == "act":
+            _fold_act(state, line_no, row)
+        elif phase == "refusal":
+            _fold_refusal(state, row)
+        elif phase == "ask":
+            if isinstance(row.get("ask_id"), str):
+                state["asks"][row["ask_id"]] = row
+            state["paused"] = row.get("ask_id")
+        elif phase == "ask_answer":
+            _fold_answer(state, row)
     return state
 
 
@@ -2258,6 +2566,72 @@ def _sibling_imports(path: Path) -> list[str]:
     return found
 
 
+def _fold_failures() -> list[str]:
+    """F1 (2026-12-11 review): fold rebuilds every piece of state the model keeps, from the lines alone."""
+    table = {
+        1: {"own": ["Go", "Name"], "arrival": ["Home"], "dont": [], "conflict": [], "expect": "leave"},
+        "E": {"own": [], "arrival": ["Done"], "dont": [], "conflict": [], "expect": None},
+    }
+    a, b, c = ["Button", "a", "Go", 0], ["Button", "b", "Go", 0], ["Button", "p", "Posts", 0]
+    log = [
+        {"phase": "observe", "step_index": 1},                                                    # 1
+        {"phase": "refusal", "cause": "low_confidence", "word": [1, "Go"], "ask_due_set": "low_confidence"},
+        {"phase": "ask", "form": "decision", "ask_id": "q1", "decisions": [{"prose_ref": 1, "phrase": "Go"}]},
+        {"phase": "ask_answer", "ask_id": "q1", "answers": [{"position": 0, "answer": "note", "row": None}]},
+        {"phase": "act", "committed": True, "prose_ref": 1, "expect": "leave", "row_identity": a,
+         "trial_for": [1, "Go"], "settled": [[1, "Name"]]},                                      # 5
+        {"phase": "observe", "act_line": 5, "trial_result": "failed", "trial_outcome": "screen_unchanged"},
+        {"phase": "act", "committed": True, "prose_ref": 1, "row_identity": b, "trial_for": [1, "Go"]},  # 7
+        {"phase": "observe", "act_line": 7, "trial_result": "worked", "arrival_pending_set": [[1, "Home"]],
+         "lock": [{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": b, "act_line": 7}]},
+        {"phase": "act", "committed": True, "helper": "probe", "probe": True, "probe_for": [1, "Home"],
+         "row_identity": c},                                                                       # 9
+    ]
+    out: list[str] = []
+    state = fold(log, table, {})
+    want = {
+        "low": frozenset(), "notes": frozenset({(1, "Go")}), "extra": {(1, "Go"): 1}, "due": {},
+        "failed": {(1, "Go"): frozenset({tuple(a)})}, "settled": frozenset({(1, "Name")}),
+        "locks": {(1, "Go"): ("trial", tuple(b))}, "arrival_pending": frozenset({(1, "Home")}),
+        "probes": {(1, "Home"): 1}, "probe_rows": {(1, "Home"): frozenset({tuple(c)})}, "r2": 1, "answered": 1,
+        "last_leave": {1: (7, (1, "Go"), 6)}, "seen": None,
+    }
+    for name, value in want.items():
+        if state.get(name) != value:
+            out.append(f"fold {name}: got {state.get(name)!r}, want {value!r}")
+    judge = state.get("judge")
+    if not (isinstance(judge, tuple) and judge[0] == "probe" and judge[1] == (1, "Home") and judge[3] == 8 and judge[4] == 9):
+        out.append(f"fold judge: got {judge!r}, want the probe at line 9 judged against observe 8")
+    acts = [(act[1], act[2], act[5]) for act in state.get("acts") or () if act[0] == "act"]
+    if acts != [(1, tuple(a), True), (1, tuple(b), False)]:
+        out.append(f"fold acts: got {acts!r}, want the failed trial as a detour and the retry")
+    before_note = fold(log[:3], table, {})
+    if before_note.get("due") != {(1, "Go"): "low_confidence"} or before_note.get("low") != frozenset({(1, "Go")}):
+        out.append(f"fold refusal: got due {before_note.get('due')!r} low {before_note.get('low')!r}")
+    if before_note.get("paused") != "q1":
+        out.append("fold ask: an unanswered ask must pause")
+    person = log[:8] + [
+        {"phase": "ask", "form": "decision", "ask_id": "q2", "decisions": [{"prose_ref": "E", "phrase": "Done"}]},
+        {"phase": "ask_answer", "ask_id": "q2", "answers": [{"position": 0, "answer": "pick", "row": c}]},
+        {"phase": "observe"},
+        {"phase": "act", "committed": True, "prose_ref": 1, "row_identity": a, "trial_for": [1, "Go"]},
+        {"phase": "observe", "act_line": 12, "trial_result": "failed", "ask_due_set": [[1, "Go", "answer_failed"]],
+         "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 12}]},
+    ]
+    person[5] = dict(person[5])
+    person[7] = dict(person[7], lock=[{"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": b, "act_line": 7}])
+    answered = fold(person[:10], table, {})
+    if answered.get("locks", {}).get(("E", "Done")) != ("person", tuple(c)):
+        out.append(f"fold pick: got {answered.get('locks')!r}")
+    withdrawn = fold(person, table, {})
+    if (1, "Go") in withdrawn.get("locks", {}) or withdrawn.get("due") != {(1, "Go"): "answer_failed"}:
+        out.append(f"fold lock_withdrawn: got locks {withdrawn.get('locks')!r} due {withdrawn.get('due')!r}")
+    stopped = fold(log[:3] + [{"phase": "ask_answer", "ask_id": "q1", "answers": [{"position": 0, "answer": "stop"}]}], table, {})
+    if stopped.get("end") != "stopped" or stopped.get("answered") != 1:
+        out.append(f"fold stop: got end {stopped.get('end')!r}")
+    return out
+
+
 def selftest() -> int:
     failures: list[str] = []
     if [row[0] for row in GUARDS] != list(R1_ORDER) or len(R1_ORDER) != 22:
@@ -2312,6 +2686,7 @@ def selftest() -> int:
     failures.extend(_r4_failures())
     failures.extend(_cause_failures())
     failures.extend(_answer_failures())
+    failures.extend(_fold_failures())
     if failures:
         for item in failures:
             print(f"FAIL {item}", file=sys.stderr)

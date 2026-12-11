@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -619,6 +620,37 @@ test("act free text goes on stdin, and exactly one of prose_ref and helper is re
     assert.equal(description.includes("Try candidates"), true);
     assert.equal(description.includes("Probe once"), true);
     assert.equal(/ask (the person|which|for a word you should try)/i.test(description), false);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("probe_for reaches the helper as one --probe-for=<pair> item, so a word that starts with - is not an option", async () => {
+  const run = runDir();
+  try {
+    const box = harness(run);
+    const probeFor = ["E", "-My Site"];
+    await callTool(
+      "act",
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", helper: "probe", probe_for: probeFor, confidence: 0.8 },
+      box.ctx,
+    );
+    const args = box.calls[0]?.args ?? [];
+    assert.deepEqual(args.filter((item) => item.startsWith("--probe-for")), [`--probe-for=${JSON.stringify(probeFor)}`]);
+    assert.equal(args.includes("-My Site"), false);
+    // The helper's own parser reads the argv the app sends; run_act is replaced, so nothing runs.
+    const act = args.slice(args.indexOf("act"));
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+    const parsed = execFileSync(
+      "python3",
+      [
+        "-B",
+        "-c",
+        "import json,sys\nsys.path.insert(0,'tooling/ldatm-skills-bundle/_ldatm')\nimport author_observe_act as m\nseen={}\nm.run_act=lambda *a,**k: seen.update(k) or 0\nm.main(json.load(sys.stdin))\nprint(json.dumps(seen.get('probe_for')))",
+      ],
+      { cwd: root, input: JSON.stringify(act), encoding: "utf8" },
+    ).trim();
+    assert.deepEqual(JSON.parse(parsed), probeFor);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }

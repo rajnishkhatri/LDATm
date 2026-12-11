@@ -268,7 +268,8 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
   if ("probe_for" in input) {
     const probeFor = input.probe_for;
     if (!Array.isArray(probeFor) || probeFor.length !== 2) return refused("act refused: probe_for is a prose step and a word");
-    flags.push("--probe-for", String(probeFor[0]), String(probeFor[1]));
+    // One argv item: a word that starts with "-" would otherwise be read as an option.
+    flags.push(`--probe-for=${JSON.stringify([probeFor[0], probeFor[1]])}`);
   }
   let freeText: string | undefined;
   if (ACT_FREE_TEXT.some((key) => key in input)) {

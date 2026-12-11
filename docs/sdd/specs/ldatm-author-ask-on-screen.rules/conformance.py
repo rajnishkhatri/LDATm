@@ -4,6 +4,12 @@
 Device facts (which screen a tap opens, whether a rebuild lands, a stay check)
 come from the model. The helper decides. The first difference exits 1 and prints
 that trace. Two abstract screens with the same rows are an error, not a comparison.
+
+Two modes, both run by default (--mode=states|lines|both):
+- states: the model's state is projected into author_walk, call by call;
+- lines: the helper writes author-steps.jsonl from synthetic page sources made from the
+  abstract screens, and the state is rebuilt from those lines alone (author_walk.fold,
+  through the helper's _walk_state) and compared with the model after every call.
 """
 from __future__ import annotations
 
@@ -465,6 +471,455 @@ def _replay(test, parent, seen, key):
     return None, trace
 
 
+# ---------------------------------------------------------------------------------------------
+# Line mode (plan §1 and §4). The helper writes its own observe and refusal lines from synthetic page
+# sources made from the abstract screens. Act, ask and answer lines carry the fields the helper adds.
+# The state is rebuilt from the lines alone, through the helper's _walk_state and author_walk.fold, and
+# compared with the model after every call.
+# ---------------------------------------------------------------------------------------------
+
+_ROW_TYPE = "XCUIElementTypeButton"
+_SCREEN_W, _SCREEN_H = 400, 800
+
+
+def _esc(text):
+    return (str(text).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _inside_alert(test, screen):
+    """Rows of an alert screen that no other screen shows sit inside the alert."""
+    alerts = test.get("alerts") or {}
+    if screen not in alerts:
+        return set()
+    others = {rid for name, rows in test["screens"].items() if name not in alerts for rid, _w, _t in rows}
+    return {rid for rid, _w, _t in test["screens"][screen] if rid not in others}
+
+
+def _word_of(rid_words):
+    words = sorted(rid_words)
+    if len(words) != 1:
+        raise ValueError("line mode needs one word per row")
+    return words[0]
+
+
+def _screen_xml(test, screen, values):
+    """A page source whose rows match the abstract screen. A tappable row has a unique id. An untappable row
+    has no unique rung: a hidden twin shares its id and label, and its box is the whole screen."""
+    inside = _inside_alert(test, screen)
+    outer, alert = [], []
+    y = 40
+    for rid, words, tap in test["screens"][screen]:
+        word = _word_of(words)
+        attrs = f'type="{_ROW_TYPE}" name="row-{_esc(rid)}" label="{_esc(word)}" value="{_esc(values.get(rid, ""))}"'
+        if tap:
+            elem = f'<{_ROW_TYPE} {attrs} x="20" y="{y}" width="200" height="40" visible="true"/>'
+            y += 50
+        else:
+            box = f'x="0" y="0" width="{_SCREEN_W}" height="{_SCREEN_H}"'
+            elem = f'<{_ROW_TYPE} {attrs} {box} visible="true"/><{_ROW_TYPE} {attrs} {box} visible="false"/>'
+        (alert if rid in inside else outer).append(elem)
+    body = "".join(outer)
+    if inside:
+        body += ('<XCUIElementTypeAlert type="XCUIElementTypeAlert" name="" label="" x="40" y="500" width="300" '
+                 'height="200" visible="true">' + "".join(alert) + "</XCUIElementTypeAlert>")
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="" label="" x="0" y="0" '
+        f'width="{_SCREEN_W}" height="{_SCREEN_H}" visible="true">'
+        f'<XCUIElementTypeWindow type="XCUIElementTypeWindow" x="0" y="0" width="{_SCREEN_W}" '
+        f'height="{_SCREEN_H}" visible="true">{body}</XCUIElementTypeWindow></XCUIElementTypeApplication>'
+    )
+
+
+def _start_word_table(test):
+    rows, position = [], 0
+    for step in test["steps"]:
+        n, targets, named = step["n"], [], []
+        dont, conflict = set(step.get("dont") or ()), set(step.get("conflict") or ())
+        for word in step.get("own") or ():
+            named.append((word, "own"))
+        for word in step.get("arrival") or ():
+            named.append((word, "arrival"))
+        for word in sorted(dont | conflict):
+            if word not in [w for w, _r in named]:
+                named.append((word, "own"))
+        for word, role in named:
+            targets.append({"word": word, "normalised": W._norm(word), "role": role, "position": position,
+                            "dont_tap": word in dont and word not in conflict, "conflicting": word in conflict})
+            position += 1
+        rows.append({"prose_ref": str(n), "text": f"Step {n}", "targets": targets})
+    expected = []
+    for word in test.get("expected") or ():
+        expected.append({"word": word, "normalised": W._norm(word), "role": "arrival", "position": position,
+                         "dont_tap": False, "conflicting": False})
+        position += 1
+    rows.append({"prose_ref": "E", "text": "Expected", "targets": expected})
+    return rows
+
+
+def _row_key(test, rid):
+    for rows in test["screens"].values():
+        for r, words, _tap in rows:
+            if r == rid:
+                return (_ROW_TYPE, f"row-{rid}", _word_of(words), 0)
+    raise KeyError(rid)
+
+
+def _rid(value):
+    """The model's row id of a helper row id (type, name, label, n) or identity (type, name, label)."""
+    if isinstance(value, (list, tuple)) and len(value) in (3, 4) and isinstance(value[1], str) \
+            and value[1].startswith("row-"):
+        return value[1][len("row-"):]
+    return ("unmapped", repr(value))
+
+
+class _LineClock:
+    def __init__(self):
+        from datetime import datetime, timezone
+        self._now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+        self._mono = 0.0
+
+    def now(self):
+        return self._now
+
+    def monotonic(self):
+        self._mono += 0.001
+        return self._mono
+
+
+class _LineTransport:
+    def __init__(self):
+        self.landing = None
+
+    def fetch_source(self, _sid=None):
+        return self.landing
+
+
+class _LineRun:
+    def __init__(self, test, helper_module):
+        import json
+        import tempfile
+        self.test = test
+        self.M = helper_module
+        self.tmp = tempfile.TemporaryDirectory(prefix="ldatm-conformance-")
+        self.run = Path(self.tmp.name) / "run"
+        self.run.mkdir()
+        self.clock = _LineClock()
+        self.transport = _LineTransport()
+        self.values = {}
+        self.asks = 0
+        self.memory = {key: (value[0], _row_key(test, value[1])) for key, value in (test.get("memory") or {}).items()}
+        prose = "Conformance prose.\n"
+        (self.run / "author-start-prose.txt").write_text(prose, encoding="utf-8")
+        (self.run / "author-start.json").write_text(json.dumps({
+            "prose_path": "conformance", "prose_sha256": "0" * 64, "written_at": "2026-12-11T12:00:00Z",
+            "word_table": _start_word_table(test),
+        }) + "\n", encoding="utf-8")
+        (self.run / "author-session.json").write_text(json.dumps({"session_id": "conformance"}), encoding="utf-8")
+
+    def close(self):
+        self.tmp.cleanup()
+
+    def lines(self):
+        return self.M._read_jsonl(self.run / "author-steps.jsonl")
+
+    def append(self, record):
+        self.M._append_jsonl(self.run / "author-steps.jsonl", record)
+
+    def state(self):
+        return self.M._walk_state(self.run, self.lines(), memory=self.memory)
+
+    def stamp(self):
+        return self.M._stamp(self.clock.now())
+
+    def candidate_id(self, rid):
+        if rid is None:
+            return None
+        observe = self.M._act_observe(self.lines())
+        for cand in (observe or {}).get("candidates") or []:
+            if cand.get("node_id") == f"row-{rid}":
+                return cand.get("candidate_id")
+        return None
+
+
+def _quiet(fn, *args, **kwargs):
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+def _line_observe(lr, pre, outcome):
+    test, M = lr.test, lr.M
+    xml = _screen_xml(test, pre["screen"], lr.values)
+
+    def rebuild(_run_dir, _rows, transport, _clock, _run_script):
+        if not test.get("rebuild_ok", True):
+            return "not_started", "conformance: the rebuild cannot run"
+        if outcome == "rebuild_fails":
+            return "replay: conformance", None
+        landing = R.replay_screen(test, pre)
+        if landing is None:
+            return "replay: conformance", None
+        transport.landing = _screen_xml(test, landing, lr.values)
+        return None, "skipped"
+
+    saved = M._rebuild, M.enforce_breaker
+    M._rebuild, M.enforce_breaker = rebuild, (lambda *_a, **_k: None)
+    try:
+        code = _quiet(M.run_observe, lr.run, len(lr.lines()) + 1, xml_text=xml, clock=lr.clock, transport=lr.transport)
+    finally:
+        M._rebuild, M.enforce_breaker = saved
+    return None if code == 0 else f"observe exited {code}"
+
+
+def _helper_act(test, pre, call):
+    kind = call["call"]
+    screen = pre["seen"] if pre["seen"] is not None else pre["screen"]
+    if kind == "act":
+        return {"call": "act", "prose_ref": call["n"], "row": call["row"], "gesture": "tap",
+                "expect": R.step(test, call["n"])["expect"],
+                "confidence": 0.59 if call.get("conf") == "lo" else 0.9, "reason": "conformance"}
+    if kind == "probe":
+        return {"call": "act", "helper": "probe", "probe_for": tuple(call["key"]), "row": call["row"],
+                "gesture": "tap", "confidence": 0.59 if call.get("conf") == "lo" else 0.9}
+    if kind == "return":
+        return {"call": "act", "helper": "return", "row": (test.get("back_row") or {}).get(screen), "gesture": "tap"}
+    if kind == "dismiss":
+        return {"call": "act", "helper": "dismiss", "row": (test.get("dismiss_row") or {}).get(screen), "gesture": "tap"}
+    raise ValueError(kind)
+
+
+def _line_act(lr, pre, post, call):
+    """One act through the helper's refusal check. A refused act appends the helper's refusal line; an act
+    that passes appends the act line with the walk fields the helper returns. Device facts come from the model."""
+    test, M = lr.test, lr.M
+    hcall = _helper_act(test, pre, call)
+    rid = hcall.get("row")
+    agent = dict(hcall)
+    agent["row"] = lr.candidate_id(rid)
+    rows = lr.lines()
+    refused, fields = _quiet(M._walk_engage, lr.run, len(rows) + 1, agent, rows, lr.clock)
+    if refused is not None:
+        return None
+    frm = pre["seen"]
+    to = post["screen"]
+    if call["call"] == "act" and R.step(test, call["n"])["expect"] == "stay" and to == frm and rid is not None:
+        lr.values[rid] = "on" if lr.values.get(rid, "") == "" else ""
+    record = {
+        "phase": "act", "step_index": len(rows) + 1, "started_at": lr.stamp(), "gesture": "tap",
+        "candidate_id": agent["row"], "authored_rung": "id", "committed": True,
+        "settle_outcome": "present" if rid is not None and R.on_screen(test, to, rid) else "departed",
+        "min_polls": 1, "deadline_s": 0,
+    }
+    for name in ("prose_ref", "helper", "expect", "confidence", "reason"):
+        if hcall.get(name) is not None:
+            record[name] = hcall[name]
+    if hcall.get("probe_for") is not None:
+        record["probe_for"] = list(hcall["probe_for"])
+        record["probe"] = True
+    record.update(fields or {})
+    lr.append(record)
+    return None
+
+
+def _decision(key):
+    if key == "device":
+        return {"prose_ref": None, "phrase": None, "cause": "device_off_path"}
+    return {"prose_ref": key[0], "phrase": key[1]}
+
+
+def _line_ask(lr, pre, call):
+    why = R.g_ask(lr.test, pre, call)
+    got = W.ask_refusal(lr.state())
+    if (why is None) != (got is None) or (why is not None and got[0] != why):
+        return f"ask refusal: model {why!r} helper {got!r}"
+    if why is None:
+        lr.asks += 1
+        observe = lr.M._act_observe(lr.lines())
+        lr.append({"phase": "ask", "form": "decision", "ask_id": f"ask-{lr.asks}", "started_at": lr.stamp(),
+                   "observe_path": (observe or {}).get("page_source_path"),
+                   "decisions": [_decision(key) for key in call["keys"]]})
+    return None
+
+
+def _line_answer(lr, call):
+    choice = []
+    for key, (act, row) in call["choice"]:
+        choice.append((key, (act, None if row is None else _row_key(lr.test, row))))
+    rows = lr.lines()
+    record = lr.M._answer_record(lr.run, rows, f"ask-{lr.asks}", tuple(choice), resume_check="passed")
+    record.setdefault("answered_at", lr.stamp())
+    lr.append(record)
+    return None
+
+
+def _line_alert_ask(lr, pre):
+    if pre["seen"] is None:
+        rows = lr.lines()
+        _quiet(lr.M._walk_engage, lr.run, len(rows) + 1, {"call": "act", "helper": "dismiss", "row": None}, rows, lr.clock)
+        return None
+    lr.asks += 1
+    ask_id = f"ask-{lr.asks}"
+    lr.append({"phase": "ask", "form": "signed", "ask_id": ask_id, "started_at": lr.stamp()})
+    lr.append({"phase": "ask_answer", "ask_id": ask_id, "choice": "A", "answered_at": lr.stamp()})
+    lr.append({"phase": "act", "step_index": len(lr.lines()) + 1, "started_at": lr.stamp(), "gesture": "tap",
+               "candidate_id": None, "committed": True, "helper": "unplanned_screen", "settle_outcome": "departed"})
+    return None
+
+
+def _line_finalize(lr, pre):
+    model_ref = R.refusal(lr.test, pre, {"call": "finalize"})
+    verdict = W.evaluate_finalize(lr.state())
+    if model_ref is not None:
+        if verdict.get("outcome") != "refused" or (verdict.get("cause"), verdict.get("next")) != (model_ref[0], model_ref[3]):
+            return f"finalize: model refused {model_ref[0]} helper {verdict.get('outcome')} {verdict.get('cause')}"
+        return None
+    model = R.finalize(lr.test, pre)
+    if not _finalize_same(model, verdict):
+        return f"finalize: model {model[0]} {model[1]!r} helper {verdict.get('outcome')} {verdict.get('failing')!r}"
+    if verdict.get("outcome") == "uncertain_step":
+        _quiet(lr.M._walk_finalize, lr.run, lr.lines(), lr.clock)
+    return None
+
+
+def _model_refusal(label):
+    if len(label) >= 3 and label[1] == "refused":
+        return (label[2], label[3] if len(label) > 3 else None)
+    return None
+
+
+def _line_refusal_seen(lr, before):
+    rows = lr.lines()[before:]
+    for row in rows:
+        if row.get("phase") == "refusal":
+            return (row.get("cause"), row.get("next"))
+    return None
+
+
+def _mapped_key(key):
+    return key
+
+
+def _line_snap(st, *, model):
+    """The state both sides keep, in the model's row ids."""
+    def rows_of(value):
+        return frozenset(value) if model else frozenset(_rid(item) for item in value)
+
+    locks = {}
+    for key, value in (st.get("locks") or {}).items():
+        if value[0] == "shown":
+            row = tuple(sorted(value[1])) if model else tuple(sorted(_rid(item) for item in value[1]))
+        else:
+            row = value[1] if model else _rid(value[1])
+        locks[key] = (value[0], row, len(value) > 2)
+    off = st.get("off_path")
+    acts = []
+    for act in st.get("acts") or ():
+        if act[0] == "act" and not act[5]:
+            acts.append((act[1], act[2] if model else _rid(act[2])))
+    last = {n: entry[1] for n, entry in (st.get("last_leave") or {}).items()}
+    return {
+        "seen": st.get("seen") is not None,
+        "judge": st.get("judge") is not None,
+        "off_path": None if off is None else (bool(off[1]), off[2]),
+        "arrival_pending": set(st.get("arrival_pending") or ()),
+        "due": dict(st.get("due") or {}),
+        "locks": locks,
+        "failed": {key: rows_of(value) for key, value in (st.get("failed") or {}).items() if value},
+        "settled": set(st.get("settled") or ()),
+        "probes": {key: value for key, value in (st.get("probes") or {}).items() if value},
+        "extra": {key: value for key, value in (st.get("extra") or {}).items() if value},
+        "notes": set(st.get("notes") or ()),
+        "low": set(st.get("low") or ()),
+        "answer_failed": set(st.get("answer_failed") or ()),
+        "acts": acts,
+        "last_leave": last,
+        "answered": bool(st.get("answered")),
+        "r2": bool(st.get("r2")),
+        "stopped": st.get("end") == "stopped",
+    }
+
+
+def _line_differ(model, helper):
+    left, right = _line_snap(model, model=True), _line_snap(helper, model=False)
+    parts = [f"{key}: model {left[key]!r} helper {right[key]!r}" for key in left if left[key] != right[key]]
+    return "; ".join(parts) or None
+
+
+def _replay_lines(test, parent, key, helper_module):
+    trace = []
+    state = R.initial(test)
+    lr = _LineRun(test, helper_module)
+    try:
+        for prev, label, nxt in _path(parent, key):
+            if R.key(state) != prev:
+                return f"replay left the trace at {trace[-1] if trace else 'start'}", trace
+            call, _found = _recover(test, state, label, nxt)
+            if call is None:
+                return f"no call matches {label!r}", trace
+            if call["call"] == "answer":
+                post = R.answer(test, state, call["choice"])
+            else:
+                for _lbl, nxt_state in E.step_call(test, state, call):
+                    if R.key(nxt_state) == nxt:
+                        post = nxt_state
+                        break
+                else:
+                    return f"model did not reach the next state for {label!r}", trace
+            trace.append(label)
+            outcome = "rebuild_fails" if "rebuild_fails" in label else None
+            before = len(lr.lines())
+            kind = call["call"]
+            if kind == "observe":
+                message = _line_observe(lr, state, outcome)
+            elif kind in ("act", "probe", "return", "dismiss"):
+                message = _line_act(lr, state, post, call)
+            elif kind == "ask":
+                message = _line_ask(lr, state, call)
+            elif kind == "answer":
+                message = _line_answer(lr, call)
+            elif kind == "alert_ask":
+                message = _line_alert_ask(lr, state)
+            elif kind == "finalize":
+                message = _line_finalize(lr, state)
+            else:
+                message = f"no line driver for {kind}"
+            if message:
+                return message, trace
+            if kind in ("act", "probe", "return", "dismiss"):
+                want = _model_refusal(label)
+                got = _line_refusal_seen(lr, before)
+                if want != got:
+                    return f"refusal: model {want!r} helper {got!r}", trace
+            if kind == "finalize" and post.get("end"):
+                return None, trace
+            diff = _line_differ(post, lr.state())
+            if diff:
+                return diff, trace
+            state = post
+        return None, trace
+    finally:
+        lr.close()
+
+
+def check_test_lines(test) -> int:
+    import author_observe_act as M
+    shared = _same_screens(test)
+    if shared:
+        print(f"{test['name']}: {shared}")
+        return 1
+    seen, edges, parent, _causes, _ask_causes, issues = E.explore(test)
+    if any(item[0] == "bound" for item in issues):
+        print(f"{test['name']}: state bound hit")
+        return 1
+    for _name, (_length, key) in _targets(test, seen, edges, parent).items():
+        message, trace = _replay_lines(test, parent, key, M)
+        if message:
+            return _fail(test["name"] + " (lines)", message, trace)
+    return 0
+
+
 def _fail(test_name, message, trace) -> int:
     print(f"{test_name}: {message}")
     print("trace:")
@@ -491,6 +946,13 @@ def check_test(test) -> int:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    mode = "both"
+    for flag in [item for item in argv if item.startswith("--mode=")]:
+        mode = flag.split("=", 1)[1]
+        argv.remove(flag)
+    if mode not in ("states", "lines", "both"):
+        print("--mode is states, lines or both")
+        return 1
     started = time.perf_counter()
     order = _check_tables()
     if order:
@@ -503,11 +965,16 @@ def main(argv=None) -> int:
         print("unknown test")
         return 1
     for test in chosen:
-        code = check_test(test)
-        if code != 0:
-            return code
+        if mode in ("states", "both"):
+            code = check_test(test)
+            if code != 0:
+                return code
+        if mode in ("lines", "both"):
+            code = check_test_lines(test)
+            if code != 0:
+                return code
     elapsed = time.perf_counter() - started
-    print(f"conformance: {len(chosen)} tests in {elapsed:.1f}s")
+    print(f"conformance: {len(chosen)} tests ({mode}) in {elapsed:.1f}s")
     return 0
 
 
