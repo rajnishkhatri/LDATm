@@ -220,9 +220,16 @@ def review_answer_reason(request: dict, answer: dict) -> str | None:
     if decision not in REVIEW_DECISIONS:
         return "decision"
     if decision == "reject":
-        return None if _nonempty(answer.get("reason")) else "reason"
+        if not _nonempty(answer.get("reason")):
+            return "reason"
+        # AC-AS8.6(b): a rejection may set locks to reject. Their choices must be readable to name them.
+        return "decisions" if _lock_choices(request, answer) is None else None
     if decision == "prevent_in_setup":
-        return None if _nonempty(answer.get("note")) else "note"
+        if not _nonempty(answer.get("note")):
+            return "note"
+        # AC-IB6.4 as amended: a lock set to reject needs the whole-test reject.
+        chosen = _lock_choices(request, answer)
+        return "decisions" if chosen is None or "reject" in chosen.values() else None
     if not _nonempty(answer.get("reviewer")):
         return "reviewer"
     if not _nonempty(answer.get("justification")):
@@ -238,6 +245,34 @@ def review_answer_reason(request: dict, answer: dict) -> str | None:
            and not (decisions[item.get("id")] == ASSIST_DECISION and assist_offered(item)) for item in items):
         return "decisions"
     return None
+
+
+def lock_item(item) -> bool:
+    """AC-AS8.6: a review item that stands for one lock. The helper puts the lock on the item."""
+    return isinstance(item, dict) and isinstance(item.get("lock"), dict)
+
+
+def _lock_choices(request: dict, answer: dict) -> dict | None:
+    """Each lock item's choice in a rejection or a "prevent in setup" answer: keep when the answer does not
+    name the item. None when `decisions` is not a mapping, or gives a lock a choice the form does not offer."""
+    decisions = answer.get("decisions")
+    if decisions is None:
+        decisions = {}
+    if not isinstance(decisions, dict):
+        return None
+    chosen = {item.get("id"): decisions.get(item.get("id"), "keep")
+              for item in request.get("items") or [] if lock_item(item)}
+    return chosen if all(choice in ("keep", "reject") for choice in chosen.values()) else None
+
+
+def rejected_locks(request: dict, answer: dict) -> list[dict]:
+    """AC-AS8.6(c): the locks a rejection sets to reject, each with its review item's id. Empty when none is
+    set, and for every answer that is not a rejection."""
+    if answer.get("decision") != "reject":
+        return []
+    chosen = _lock_choices(request, answer) or {}
+    return [dict(item["lock"], item=item.get("id")) for item in request.get("items") or []
+            if lock_item(item) and chosen.get(item.get("id")) == "reject"]
 
 
 def assist_offered(item) -> bool:
@@ -751,7 +786,10 @@ def decision_answer_reason(request: dict, screens: dict, sub: dict) -> tuple[str
 
 
 def _item_choices(item: dict) -> tuple[str, ...]:
-    """AC-IB6.4: "approved assist" is offered only for a helper step that replay may assist (AC-IB9.2, IB56)."""
+    """AC-IB6.4: "approved assist" is offered only for a helper step that replay may assist (AC-IB9.2, IB56).
+    AC-AS8.6: a lock is offered keep or reject."""
+    if lock_item(item):
+        return ("keep", "reject")
     if assist_offered(item):
         return ("keep", ASSIST_DECISION, "prevent_in_setup", "reject")
     return ITEM_DECISIONS if item.get("helper") else ("keep", "reject")
@@ -816,9 +854,20 @@ def _trial_html(trial: dict, screens: dict) -> str:
             f"{_reason_html(trial)}")
 
 
-def _lock_html(index: int, lock: dict, screens: dict, order: list) -> str:
+def _item_select(item: dict, form: str = "") -> str:
+    """One review item's choice. `form` ties a control outside the form element to it."""
+    options = "".join(f'<option value="{choice}">{choice.replace("_", " ")}</option>' for choice in _item_choices(item))
+    return f'<select name="item:{_esc(item.get("id"))}"{form}>{options}</select>'
+
+
+def _lock_key(lock: dict) -> str:
+    return json.dumps([lock.get("prose_ref"), lock.get("word")], sort_keys=True)
+
+
+def _lock_html(index: int, lock: dict, screens: dict, order: list, item: dict | None = None) -> str:
     """AC-AS8.3: one lock: its source, rank, reason and confidence; its candidate rows with the chosen and the
-    untried; its trials; whether a step's act tapped it; its memory records; and the marked screenshot."""
+    untried; its trials; whether a step's act tapped it; its memory records; and the marked screenshot.
+    AC-AS8.6: and the reviewer's keep or reject on this lock, sent with the review's one form."""
     ref = lock.get("prose_ref")
     place = "the Expected block" if ref == "E" else f"prose step {_esc(ref)}"
     source = _HOW_LOCKED.get(lock.get("source"), str(lock.get("source")))
@@ -834,6 +883,9 @@ def _lock_html(index: int, lock: dict, screens: dict, order: list) -> str:
     trials = "".join(f"<li>{_trial_html(trial, screens)}</li>" for trial in lock.get("trials") or [] if isinstance(trial, dict))
     memory = [json.dumps(lock[key], sort_keys=True) if lock.get(key) is not None else "none"
               for key in ("memory_record", "rejected_record")]
+    choice = (f'<p class="item"><label>{_esc(item.get("id"))}: keep or reject this lock '
+              f'{_item_select(item, " form=" + chr(34) + "f" + chr(34))}</label> '
+              f"A lock set to reject needs the whole test rejected.</p>" if item else "")
     return f"""<section class="lock" id="lock-{index}">
 <h3>{_esc(_quoted(lock.get("word")))}, {place}</h3>
 <p>Source: {_esc(source)} · Rank: {_esc(lock.get("rank") or "does not apply")} · Confidence: {_esc("none recorded" if confidence is None else confidence)}</p>
@@ -842,7 +894,7 @@ def _lock_html(index: int, lock: dict, screens: dict, order: list) -> str:
 <ul class="rows">{"".join(f"<li>{line}</li>" for line in rows)}</ul>
 {f"<h4>Trials</h4><ol>{trials}</ol>" if trials else ""}{acted}
 <p>Memory record that ranked it: {_esc(memory[0])}. Rejected memory record for this row: {_esc(memory[1])}.</p>
-</section>"""
+{choice}</section>"""
 
 
 def _open_word_html(index: int, word: dict, screens: dict, order: list) -> str:
@@ -861,19 +913,26 @@ def _open_word_html(index: int, word: dict, screens: dict, order: list) -> str:
             f'ended with no lock</h3><ol>{"".join(shown)}</ol></section>')
 
 
-def _locks_html(request: dict, screens: dict) -> tuple[str, str]:
-    """The review's lock sections, and the style rules that carry each screenshot once."""
+def _locks_html(request: dict, screens: dict) -> tuple[str, str, set]:
+    """The review's lock sections, the style rules that carry each screenshot once, and the ids of the lock
+    items whose choice a lock section carries (AC-AS8.6)."""
     locks = [item for item in request.get("locks") or [] if isinstance(item, dict)]
     opened = [item for item in request.get("open_words") or [] if isinstance(item, dict)]
     if not locks and not opened:
-        return "", ""
+        return "", "", set()
+    by_lock = {}
+    for item in request.get("items") or []:
+        if lock_item(item):
+            by_lock.setdefault(_lock_key(item["lock"]), item)
     order = list(screens)
     style = "".join(
         f'.shot-{order.index(rel)}{{background-image:url(data:image/png;base64,{base64.b64encode(screen["png"]).decode("ascii")})}}'
         for rel, screen in screens.items() if screen["png"] is not None)
-    body = "".join(_lock_html(index, lock, screens, order) for index, lock in enumerate(locks))
+    placed = [by_lock.pop(_lock_key(lock), None) for lock in locks]
+    body = "".join(_lock_html(index, lock, screens, order, placed[index]) for index, lock in enumerate(locks))
     body += "".join(_open_word_html(index, word, screens, order) for index, word in enumerate(opened))
-    return f"<h2>Locks</h2>{body}", f".pic.bg{{width:320px;background-size:100% 100%}}{style}"
+    return (f"<h2>Locks</h2>{body}", f".pic.bg{{width:320px;background-size:100% 100%}}{style}",
+            {item.get("id") for item in placed if item})
 
 
 def _ask_html(ask: dict) -> str:
@@ -923,14 +982,10 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
                         f'{_esc(item.get("summary") or "")}</p>' for item in by_step.get(None, []))
     unnamed = "".join(f"<p><b>Prose {_esc(ref.get('ref'))}</b> (no authored step)</p><pre>{_esc(ref.get('text') or '')}</pre>"
                       for ref in request.get("prose_unnamed") or [])
-    lock_sections, lock_style = _locks_html(request, screens or {})
-    selects = "".join(
-        f'<p>{_esc(item.get("id"))} {_esc(item.get("trigger"))}: <select name="item:{_esc(item.get("id"))}">'
-        + "".join(f'<option value="{choice}">{choice.replace("_", " ")}</option>'
-                  for choice in _item_choices(item))
-        + "</select></p>"
-        for item in items
-    )
+    lock_sections, lock_style, on_locks = _locks_html(request, screens or {})
+    # AC-AS8.6: a lock's keep or reject is on its lock, above; every other item's choice is in the Decision box.
+    selects = "".join(f'<p>{_esc(item.get("id"))} {_esc(item.get("trigger"))}: {_item_select(item)}</p>'
+                      for item in items if item.get("id") not in on_locks)
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>LDATm review {_esc(request.get("run_id"))}</title>
 <style>{_STYLE}{_DECISION_STYLE}{lock_style}</style></head><body>
 <h1>Review {_esc(request.get("run_id"))}</h1>
@@ -942,7 +997,7 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
 <fieldset><legend>Decision</legend>
 <label>Reviewer <input name="reviewer"></label><br>{selects}
 <label><input type="radio" name="decision" value="approve"> Approve (every item kept, a dismiss or skip helper step perhaps as an approved assist; justification required)</label><br>
-<label><input type="radio" name="decision" value="reject"> Reject the test (reason required)</label><br>
+<label><input type="radio" name="decision" value="reject"> Reject the test (reason required; each lock set to reject is remembered as wrong)</label><br>
 <label><input type="radio" name="decision" value="prevent_in_setup"> Prevent in setup (note required)</label><br>
 <label>Justification<br><textarea name="justification" rows="3" cols="80"></textarea></label><br>
 <label>Reason (reject)<br><textarea name="reason" rows="2" cols="80"></textarea></label><br>
@@ -1334,6 +1389,67 @@ def _selftest_review_locks() -> None:
         gone = dict(request, locks=[lock("Go", 1, "trial", [], observe_path="sources/observe-0099.xml")], open_words=[])
         _expect("No picture: this screen's page source could not be read" in render_review_html(gone, "t", review_screens(run, gone)),
                 "a lock whose page source is gone is still shown, with no picture")
+
+
+def _selftest_lock_choices() -> None:
+    """AS86 (AC-AS8.6): the review form offers keep or reject on each lock, in the lock's own section; an
+    approval, or "prevent in setup", with a lock set to reject is refused `decisions`; a rejection with a reason
+    names the locks it rejects."""
+    go = {"prose_ref": 1, "word": "Go", "source": "trial", "row_identity": ["XCUIElementTypeButton", "goB", "Go"]}
+    save = {"prose_ref": 2, "word": "Save", "source": "person", "row_identity": ["XCUIElementTypeButton", "save", "Save"]}
+    request = {
+        "run_id": "run-1", "steps": [], "prose_unnamed": [],
+        "items": [
+            {"id": "R3-1", "trigger": "R3", "step_index": 1, "summary": "lock trial Go", "helper": False, "lock": go},
+            {"id": "R3-2", "trigger": "R3", "step_index": 2, "summary": "lock person Save", "helper": False, "lock": save},
+            {"id": "R3-3", "trigger": "R3", "step_index": 2, "summary": "ask-0002 answered go_on", "helper": False},
+            {"id": "R4-1", "trigger": "R4", "step_index": 1, "summary": "the agent marked this step low_confidence", "helper": False},
+        ],
+        "locks": [{"prose_ref": 1, "word": "Go", "source": "trial", "rows": [], "trials": []},
+                  {"prose_ref": 2, "word": "Save", "source": "person", "rows": [], "trials": []}],
+    }
+    _expect(_item_choices(dict(request["items"][0], helper=True)) == ("keep", "reject"),
+            "AC-AS8.6: a lock is offered keep or reject, and nothing else")
+    page = render_review_html(request, "token-value", {})
+    sections = page.split('<section class="lock"')[1:]
+    options = '<option value="keep">keep</option><option value="reject">reject</option></select>'
+    _expect(len(sections) == 2
+            and all(f'<select name="item:{item}" form="f">{options}' in part.split("</section>")[0]
+                    for item, part in zip(("R3-1", "R3-2"), sections)),
+            "AC-AS8.6: each lock's section offers keep or reject on that lock, as part of the review's one form")
+    box = page.split("<legend>Decision</legend>")[1]
+    _expect(page.count('name="item:R3-1"') == 1 and page.count('name="item:R3-2"') == 1 and 'name="item:R3-1"' not in box
+            and 'name="item:R3-3"' in box and 'name="item:R4-1"' in box,
+            "AC-AS8.6: a lock's choice is on its lock and is not repeated; the other items keep theirs in the Decision box")
+    bare = dict(request, locks=[])
+    _expect('name="item:R3-1"' in render_review_html(bare, "token-value", {}).split("<legend>Decision</legend>")[1],
+            "a lock item with no lock section still gets its choice")
+    keep_all = {item["id"]: "keep" for item in request["items"]}
+    approve = {"decision": "approve", "reviewer": "pat", "justification": "checked each lock", "decisions": keep_all}
+    _expect(review_answer_reason(request, approve) is None and rejected_locks(request, approve) == [],
+            "an approval that keeps every lock is accepted and rejects no lock")
+    one = dict(keep_all, **{"R3-1": "reject"})
+    _expect(review_answer_reason(request, dict(approve, decisions=one)) == "decisions",
+            "AC-AS8.6(a): an approval with a lock set to reject is refused decisions")
+    reject = {"decision": "reject", "reason": "the Go under the banner is the wrong one", "decisions": one}
+    _expect(review_answer_reason(request, reject) is None
+            and rejected_locks(request, reject) == [dict(go, item="R3-1")],
+            f"AC-AS8.6(b)(c): a rejection with a reason names the lock it rejects, got {rejected_locks(request, reject)!r}")
+    both = dict(one, **{"R3-2": "reject", "R3-3": "reject", "R4-1": "reject"})
+    _expect([entry["item"] for entry in rejected_locks(request, dict(reject, decisions=both))] == ["R3-1", "R3-2"],
+            "AC-AS8.6(c): rejected_locks names locks only, in the items' order")
+    _expect(review_answer_reason(request, {"decision": "reject", "reason": "wrong app"}) is None
+            and rejected_locks(request, {"decision": "reject", "reason": "wrong app"}) == [],
+            "AC-IB6.2: a rejection that names no lock is accepted as before, and its list is empty")
+    _expect(review_answer_reason(request, dict(reject, decisions=["R3-1"])) == "decisions"
+            and review_answer_reason(request, dict(reject, decisions={"R3-1": "approved_assist"})) == "decisions"
+            and review_answer_reason(request, dict(reject, reason=" ")) == "reason",
+            "a rejection whose lock choices cannot be read is refused decisions; one with no reason is refused reason")
+    setup = {"decision": "prevent_in_setup", "note": "seed the account first", "decisions": keep_all}
+    _expect(review_answer_reason(request, setup) is None
+            and review_answer_reason(request, dict(setup, decisions=one)) == "decisions"
+            and rejected_locks(request, setup) == [],
+            "AC-IB6.4 as amended: a lock set to reject needs the whole-test reject")
 
 
 def _selftest_review_assist() -> None:
@@ -1777,6 +1893,7 @@ def _selftest() -> None:
         _selftest_review(run)
     _selftest_review_assist()
     _selftest_review_locks()
+    _selftest_lock_choices()
     _selftest_decision_form()
     _selftest_decision_answers()
     _selftest_device_form()
