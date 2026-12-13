@@ -1620,3 +1620,22 @@ test("FA44: the real helper's pause, called after a read segment, keeps deferred
     assert.equal(state.turns, 7);
   });
 });
+
+test("helper trace: a run logs each helper the app starts, and a refused run folder is left alone", async () => {
+  await inWorld(async (box) => {
+    const { execFile } = helpers();
+    const { query } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("lint");
+      yield result("success");
+    });
+    await run(box, { query, execFile });
+    const file = path.join(box.run, "helper-calls.jsonl");
+    const logged = fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => (JSON.parse(line) as { command: string }).command);
+    assert.deepEqual(logged, ["start-record", "lint"]);
+  });
+  await inWorld(async (box) => {
+    assert.equal(await run(box, { execFile: helpers().execFile, allowlistPath: path.join(box.root, "none.txt") }), 2);
+    assert.ok(!fs.existsSync(path.join(box.run, "helper-calls.jsonl")));
+  });
+});

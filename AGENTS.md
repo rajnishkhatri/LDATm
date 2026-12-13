@@ -19,6 +19,7 @@ Provisioned for Cursor (`.cursor/skills/`) and Claude (`.claude/skills/`, `.clau
 | eval-* | Where the authoring agent fails, and the next step for each failure |
 | cas-* | TypeScript apps on the Claude Agent SDK. Start at `cas-lifecycle`. The routing paragraph is in `CLAUDE.md` |
 | ldatm-authoring | Capability-rehearsal authoring; falls with the LDATm MVP rehearsal |
+| ldatm-view | Rebuild and open the local page of Author app runs: timeline, cost, tool calls and Python helpers |
 | ldatm-* | Phase-1 mobile test-automation pipeline (OSS subjects, internal-browser Glance HITL) |
 
 Regenerate projections from sources:

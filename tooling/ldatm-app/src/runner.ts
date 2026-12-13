@@ -7,6 +7,7 @@ import { query, type Options, type SDKResultMessage, type SDKUserMessage, type S
 
 import { readBinding, repositoryRoot } from "./binding.js";
 import { decide } from "./gate.js";
+import { traceHelpers } from "./helper-trace.js";
 import { writeFailure } from "./meta.js";
 import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, readOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
@@ -182,7 +183,8 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   const cap = spendCap(stopLossUsd);
   const limitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
   const abort = new AbortController();
-  const ctx = toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource, gate.fixtureSha256);
+  // The gate has passed, so the run folder is the run's own: from here each helper call is also logged there.
+  const ctx = toolContext(args, binding, traceHelpers(exec, args.runDir), intake, abort.signal, gate.fixtureSource, gate.fixtureSha256);
   let prior: Prior | undefined;
   if (args.resume === true) {
     const ready = await prepareResume(ctx, cap, limitMs, log, { model: args.model, stopLossUsd, ports });
