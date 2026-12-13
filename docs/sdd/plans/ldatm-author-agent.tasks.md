@@ -310,6 +310,15 @@ One session id, `d70610db…`, held across every segment. Spend is an estimate f
 
 **`AC-AA9.1`, 2026-12-13: the record keeps its turns and spend at every ending.** A run the app ends itself gets no `result` message, so `agent-session.json` showed 0 turns and $0 after a review pause or a stop (`L7`, `L16`). The fix and its limits are `R2` in "Round 1" of [the ask-on-screen task list](ldatm-author-ask-on-screen.tasks.md). Records written before it keep their zeros.
 
+**AA61 seed 1, fourth run, 2026-12-13: paused at its fifth ask; no script.** The run is `~/Documents/LDATm-subjects/runs/run-20261213-170851-aa61-seed1-gallery-block-run4/`, on the owner's word ("Yes, run seed 1"), at `c8fdccd` with a clean skill tree, under eval version `f4351112d4a5` ("v15 failed step act"), using `claude-opus-5-5`, with a limit of $25 or 60 minutes. The app was restarted to the signed-in dashboard first. The owner approved the intake at 17:09:01Z. An earlier form, approved at 17:08:38Z, held a relative test path and was not used (`L24`).
+
+- **Cost.** Ten segments, 58 turns, about $4.05 (estimate), 625 s active. Five asks, all answered but the last.
+- **What worked.** Prose steps 2 to 8 were committed with no ask. The resume after the "Choose images" sheet matched, where the third run was blocked (`S1`). The tap on the half-covered photo opened the sort menu again, and this time it was judged failed and taken back (`S2`).
+- **Where it stopped.** Prose step 10, the photos. The rebuild after the taken-back tap could not start (`L20`). The scroll the owner advised was sent as a tap and unselected a photo (`L18`). The owner scrolled by hand, as the agent had asked, and the resume refused the new screen (`L21`). Then two taps on fully visible photos were refused, because their labels repeat (`L19`). Two photos are selected and the fifth ask asks the person to select the third by hand.
+- **Hands on the device.** Three moves are in no record of the run. The assisting session tapped once outside the sort menu to close it, after the owner's typed answer asked for that. The owner scrolled the photo grid. The assisting session scrolled it back, so that the saved answer could resume. A script from this run would not replay as written.
+- **Secrets.** `check_secret_absent.py` exits `0`, `absent` for every file and the transcript.
+- **Where seed 1 stands after four runs:** no script. `L18` and `L19` block it: with the half-covered photo (`L12`), they leave the agent only two photos it can select, and the test needs three.
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.

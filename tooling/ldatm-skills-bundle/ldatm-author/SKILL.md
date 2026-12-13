@@ -55,7 +55,9 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    `candidate_id` that line marks `unique`. Do not invent a selector, and do
    not commit a weaker rung when `strongest_unique` is higher.
 2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll --prose-ref <prose step> --expect leave|stay --confidence <0 to 1> --free-text -`.
-   One gesture. Every act names the walk, with one of two flags and never
+   One gesture. A scroll is one upward drag that shows what is below: name the
+   row that holds the whole list or grid, not an item in it, with
+   `--expect stay`. Every act names the walk, with one of two flags and never
    both: `--prose-ref` and the number of the prose step the act carries out,
    or `--helper dismiss|unplanned_screen|wait|return` for an act no prose step
    names. The walk checks no act that names neither. An act with `--prose-ref`

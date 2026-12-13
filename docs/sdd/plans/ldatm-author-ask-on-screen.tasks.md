@@ -466,6 +466,28 @@ One run of the `gallery-block` test with `claude-opus-5-5`; its record is on the
 |----|---------|----------|
 | L17 | **No answer that means "this screen is right" settles an expected word that no row shows.** The person said so three times about "My Site": `go_on` on the decision form, a note read from their own words, and accept on the signed form. The word stayed `arrival_pending` after each, its one probe was used, and the run ended `attempted_and_failed` with no script. `L1` is an earlier case of the third. This is what `FT8` is for, behind `D4`. **Update, AA60 attempt 8 (2026-12-13):** a typed answer now has a way out: the agent reads it as a `pick` of its own marker, and one confirm press locks the word (`FA81`). The form's buttons still have no such answer. | `author-steps.jsonl` lines 16, 29 and 33, and the fold after each. In a replay of the fold in memory, only a pick of a row clears the word; `finalize` is then no longer refused `arrival_pending`. `author-meta.json`: `no_progress: loop ended without finalize`. |
 
+### From AA61 seed 1, fourth run (2026-12-13)
+
+The first live run of `S1` and `S2`, under eval version `f4351112d4a5`. Its record is on the [Author board](ldatm-author-agent.tasks.md). `L18` and `L19` are fixed (the notes under the table); the others are open. `L12` came back: the same half-covered photo was offered as tappable, and its tap opened the same menu.
+
+| Id | Finding | Evidence |
+|----|---------|----------|
+| L18 | **`scroll` taps.** The helper has no scroll: every gesture that types nothing is one tap at the middle of the row. The agent scrolled the photo grid, the tap hit a selected photo, and the photo was unselected. The stamped script does not scroll either: it counts each scroll as a missed step. AC-OA5.1 says an `act` can be one `scroll`. | `perform` in `author_observe_act.py`; `perform_step` in `author_stamp.py`. `author-steps.jsonl` line 41, the only committed scroll in all recorded runs. The grid's rows did not move between observes 40 and 42, and the counter fell from 2 to 1. |
+| L19 | **A row with a repeated label cannot be tapped, though the table calls it `unique`.** The observe marks rung `structural` unique for each of 7 photos that share 2 labels. The act then looks for the row by type, id and text only, finds several, and refuses. It prints no reason, so the agent cannot tell why. | `_unique_on`. Lines 57 and 60: `committed: false`, `match_count` null, exit `2`, nothing on stdout. The check run again over the three saved screens finds no row for either photo. |
+| L20 | **A rebuild cannot start once a step has typed plain text.** After `S2` took the tap back, the agent observed for a rebuild in place of the return tap. The records do not keep the typed text, so the rebuild stopped at once and the person had to put the device back. The text is in the test's own prose. | Line 33: `rebuild: not_started`, `rebuild_text_unknown`. The third run ended on the same detail. |
+| L21 | **The agent may ask the person to change the screen, and the resume then refuses the changed screen.** The accepted proposal asked the person to scroll. They did, and the resume blocked. The anchor was the photo grid itself, whose name is the list of its visible photos, so it changes with every scroll. | Line 52: `resume_blocked: screen_mismatch`. With the grid scrolled back, the same answer resumed `matched` (line 53). |
+| L22 | **A typed go-ahead on a signed form never binds by itself.** The person wrote three different sentences that all meant "go on". The agent read each one right, two of them with `sure: true`, and each got another confirm form. One ask took four forms and three read segments, about $0.60. | Lines 45 to 51; `asks/ask-0004.t2` to `t4`. |
+| L23 | **The confirm form shows "None" as the word** for an ask that is about no word. | The details line of `ask-0004`'s confirm forms. |
+| L24 | **The preflight accepts a relative test path.** The form shows it, the person approves it, and the stamp would refuse it much later, because `_prose_of` needs an absolute path. Seen before the run started; a second form was approved. | `intake.json` of the unused folder `run-20261213-170823-aa61-seed1-gallery-block-run4`. |
+
+**Fixed, 2026-12-13, on the owner's "Yes, fix both".** Each had a failing test first.
+
+- **`L18`, scroll.** The helper makes one upward drag over the visible part of the row, and the stamped script and the rebuild make the same one (new AC-OA5.6, approved by the owner as "Scroll without the flag"). A row under a third of the screen high is refused with a reason. A scroll renames the photo grid, so the old "is the tapped row still there" test would have called each good scroll a failed step act; a scroll now settles when two reads show the same rows. It goes down only: there is no scroll up. The two drag functions live in `author_stamp.py` and are copied into the script. They are not in `replay_runtime.py`, because the saved login profile pins that file's hash.
+- **`L19`, repeated labels.** The act finds such a row by its place: parent type, type and index on rung `structural`, and the bounds on rung `offset+under-tap`. The settle uses the same place. An act that cannot find its row now says so.
+- **Checked on the simulator, with no model call.** On the open photo picker of the fourth run, the helper selected the photo it had refused before (the counter went from 2 to 3), then unselected it. Its scroll moved the grid from y 340 to 112 and kept both selections. The stamped script's own step code made the same scroll and landed on the same y. The class chain the stamp writes found each of the 7 repeated-label photos, and only that photo. The picker was put back as it was. Not checked: a whole run, and a stamped script from start to end.
+- **Test pin.** `_PLAIN_SCRIPT_SHA` changed with the script text; the IR bytes did not.
+- **Agent text.** The act tool's description and `SKILL.md` say what a scroll is, so the next live run needs a new eval version.
+
 ## Replan proposal, 2026-12-12 — NOT approved
 
 **Trigger.** A blocked task and live findings: AA61 seed 1 ran three times and produced no script, and AA60's two attempts showed how the forms feel in use (`L1`–`L16` above). The owner asked for the replan ("Yes, replan"). Nothing below is started. No signed spec text, model file or approved policy row is changed by this proposal; each change to one needs the owner's approval at its own step.
@@ -771,7 +793,9 @@ One more line changed with `S2`: `route` counts a typed word as covered only whe
 
 **Gates.** Model: the search finds no dead end in the 4 new cases, and the 28 older ones have the same results and the same number of states. `conformance.py` passes 32 tests, by states and by lines. Helpers: `run_selftests.py` 0 for all 14. App: typecheck 0, 197 tests pass with no credentials, `cas_ap_check.mjs` 0 findings, `cas_guard_check.mjs` 0 errors, the guard probe 0. `skill_sync.py` 0 drifted, `okf_lint.py` 0 warnings.
 
-**Not shown yet.** No live run has used either rule. The prompt and the skill text changed, so the next live run needs a new eval version first.
+**Version.** Round 1 is commit `c8fdccd`. The owner chose the label "v15 failed step act" for its eval version, `f4351112d4a5` (previous `ff70b90f0197`), on 2026-12-13.
+
+**Seen live, 2026-12-13, in seed 1's fourth run.** `S1`: the resume at the "Choose images" sheet recorded `matched`, where the third run was blocked. `S2`: the tap on the half-covered photo was judged `act_result: failed` with the word `step 10`, as built. Not seen live: a return tap after it, the stamp, and the review page's new section, because the run wrote no script. Its findings are `L18` to `L24`.
 
 ## Measurement (offline, read-only, outside Git)
 

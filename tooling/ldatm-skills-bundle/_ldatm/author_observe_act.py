@@ -31,10 +31,12 @@ from author_walk import CONFIDENCE_MIN, _norm
 from author_stamp import (
     AA60_SIGN_IN_XML,
     AA60_SITE_XML,
+    SCROLL_SCRIPT,
     _derive_selector,
     _page_xml,
     _profile_expansion,
     _prose_of,
+    _visible_elements,
     alert_nodes,
     arrival_reason,
     derive_views,
@@ -44,12 +46,14 @@ from author_stamp import (
     page_rows,
     prose_steps,
     rows_matching,
+    scroll_area,
+    scroll_drag,
     t2_answered_steps,
     word_table,
     word_view,
 )
 from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256, xcuitest_session_capabilities
-from ladder_index import STUDIO_FIXTURE_XML, candidate_table
+from ladder_index import STUDIO_FIXTURE_XML, candidate_table, document_screen_box, structural_locator
 from replay_runtime import (
     ASSIST_DECISION,
     SEAL_MANIFEST,
@@ -1149,20 +1153,45 @@ def _same_node(row: dict, observe_row: dict) -> bool:
     return row.get("bounds") == observe_row.get("bounds") and row.get("text") == observe_row.get("text")
 
 
-def _unique_on(table: dict, observe_row: dict, rung: str) -> dict | None:
-    """The refetch row whose authored rung is unique, matched by node identity."""
-    matches = [
-        row
-        for row in table["candidates"]
-        if _same_node(row, observe_row) and row.get("rungs", {}).get(rung) == "unique"
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+def _places(xml: str) -> dict[str, tuple]:
+    """Each candidate's parent type, type and index: the place its structural selector names."""
+    parent_map, id_counts, area, elements = _visible_elements(xml)
+    found = {}
+    for index, (elem, box) in enumerate(elements):
+        locator = structural_locator(elem, parent_map, id_counts, screen_area=area, box=box)
+        if locator is not None:
+            found[f"c{index}"] = (locator["parent_type"], locator["child_type"], locator["index"])
+    return found
 
 
-def _identity_present(table: dict, observe_row: dict) -> bool:
-    return any(_same_node(row, observe_row) for row in table["candidates"])
+class _Target:
+    """The observed row an act names, found again on a later read.
+
+    Type plus id, or bounds and text, names most rows. Rows that share an id or a label need their place too:
+    the structural place on rung structural, the bounds on rung offset+under-tap."""
+
+    def __init__(self, row: dict, rung: str, observed_xml: str | None) -> None:
+        self.row = row
+        self.rung = rung
+        counts = row.get("match_counts") or {}
+        repeated = any((counts.get(name) or 0) > 1 for name in ("id", "text"))
+        self.by_place = repeated and rung == "structural"
+        self.by_bounds = repeated and rung == "offset+under-tap"
+        self.place = _places(observed_xml).get(row.get("candidate_id")) if self.by_place and observed_xml else None
+
+    def rows(self, xml: str) -> list[dict]:
+        found = [row for row in candidate_table(xml)["candidates"] if _same_node(row, self.row)]
+        if self.by_place:
+            places = _places(xml)
+            return [row for row in found if self.place is not None and places.get(row["candidate_id"]) == self.place]
+        if self.by_bounds:
+            return [row for row in found if row.get("bounds") == self.row.get("bounds")]
+        return found
+
+    def unique(self, rows: list[dict]) -> dict | None:
+        """The one row whose authored rung is unique."""
+        matches = [row for row in rows if row.get("rungs", {}).get(self.rung) == "unique"]
+        return matches[0] if len(matches) == 1 else None
 
 
 def _selector_refusal(row: dict | None, rung: str) -> str | None:
@@ -1532,7 +1561,8 @@ def run_act(
     """One gesture, then settle. A refusal appends committed false and exits 2.
 
     The gesture uses the refetch row's bounds. Settle commits when the authored
-    rung has been unique on min_polls polls (settle_outcome present) or the
+    rung has been unique on min_polls polls (settle_outcome present), a scroll's
+    screen has shown the same rows on min_polls polls (present, AC-OA5.6), or the
     authored node has been absent on min_polls consecutive visible polls
     (settle_outcome departed). Offset uniqueness does not satisfy an id, text,
     or structural rung.
@@ -1714,9 +1744,19 @@ def run_act(
         refetch = fetch()
     if not isinstance(refetch, str) or not source_carries_visible(refetch):
         return finish(False, 2)
-    live = _unique_on(candidate_table(refetch), chosen, authored_rung)
+    observed_xml, _reason = _page_xml(run_dir, act_observe)
+    target = _Target(chosen, authored_rung, observed_xml)
+    live = target.unique(target.rows(refetch))
     if live is None:
+        print(json.dumps({"refused": "the row is not on the screen now, or is no longer the only match on this rung; observe again"}))
         return finish(False, 2)
+    if kind == "scroll":
+        screen = dict(zip(("x", "y", "width", "height"), document_screen_box(ET.fromstring(refetch))))
+        area = scroll_area(live["bounds"], screen)
+        if area is None:
+            print(json.dumps({"refused": "the row is too short to scroll; name the row that holds the whole list or grid"}))
+            return finish(False, 2)
+        live = dict(live, bounds=area)
     if transport is not None:
         try:
             if kind == "type":
@@ -1740,6 +1780,7 @@ def run_act(
     deadline_hit = False
     match_count = None
     lost_after_gesture = False
+    last_rows = None
     while unique_polls < polls_needed and absent_run < polls_needed:
         if clock.monotonic() - settle_t >= deadline:
             deadline_hit = True
@@ -1758,14 +1799,20 @@ def run_act(
         polls_completed += 1
         if not source_carries_visible(xml):
             absent_run = 0
+        elif kind == "scroll":
+            # AC-OA5.6: a scroll moves its own row and can rename it, so it settles when the screen stands still.
+            now_rows = _identity_sha(candidate_table(xml)["candidates"])
+            unique_polls = unique_polls + 1 if now_rows == last_rows else 1
+            last_rows = now_rows
+            match_count = pre_tap_count
         else:
-            table = candidate_table(xml)
-            hit = _unique_on(table, chosen, authored_rung)
+            there = target.rows(xml)
+            hit = target.unique(there)
             if hit is not None:
                 unique_polls += 1
                 absent_run = 0
                 match_count = hit["match_counts"][authored_rung]
-            elif not _identity_present(table, chosen):
+            elif not there:
                 absent_run += 1
             else:
                 absent_run = 0
@@ -3819,7 +3866,8 @@ def _selector_hits(xml: str, selector: dict) -> tuple[list[dict] | None, str | N
 
 def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str | None:
     """One rebuild step through its derived selector: a gesture, then its settle. None when it settled."""
-    hits, reason = _selector_hits(transport.fetch_source(sid), item["selector"])
+    before = transport.fetch_source(sid)
+    hits, reason = _selector_hits(before, item["selector"])
     if reason:
         return reason
     if len(hits) != 1:
@@ -3838,8 +3886,13 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
         locator = ("accessibility id", item["selector"]["node_id"])
     elif kind == "text":
         locator = ("-ios predicate string", _predicate_text(item["selector"]["text"]))
+    bounds = hits[0]["bounds"]
+    if item.get("gesture") == "scroll":
+        bounds = scroll_area(bounds, dict(zip(("x", "y", "width", "height"), document_screen_box(ET.fromstring(before)))))
+        if bounds is None:
+            return "rebuild_target"
     try:
-        transport.perform(item.get("gesture"), hits[0]["bounds"], text,
+        transport.perform(item.get("gesture"), bounds, text,
                           locator=locator if item.get("gesture") == "type" else None)
     except Exception as exc:  # noqa: BLE001 - a failed gesture blocks the rebuild; only the class name is kept
         return f"rebuild_gesture: {type(exc).__name__}"
@@ -3847,9 +3900,16 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
     deadline = item.get("deadline_s") or DEFAULT_DEADLINE_S
     started = clock.monotonic()
     streak = 0
+    last_rows = None
     while True:
         page = transport.fetch_source(sid)
-        if item.get("arrival_query"):
+        if item.get("gesture") == "scroll":
+            now_rows = _identity_sha(candidate_table(page)["candidates"])
+            if now_rows != last_rows:
+                streak = 0
+            last_rows = now_rows
+            settled = True
+        elif item.get("arrival_query"):
             settled = query_count(page, item["arrival_query"]) == 1
         else:
             found, _reason = _selector_hits(page, item["selector"])
@@ -4279,7 +4339,7 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         if strongest in RUNG_RANK and rung in RUNG_RANK and RUNG_RANK[rung] < RUNG_RANK[strongest]:
             found.append(("R4", index, f"authored on {rung}, weaker than the unique {strongest}", False))
         # AC-AS8.7: a tap on the rung that finds an item only by its position is used, and flagged. A scroll
-        # step and a vision_crop selector raise none: replay reports a miss for both.
+        # names a whole list and not one item, and replay misses a vision_crop selector, so neither raises one.
         if rung == FRAGILE_RUNG and span["act"].get("gesture") == "tap":
             found.append(("R4", index, f"authored on {rung}, which finds the item only by its position (fragile_rung)",
                           False, {"reason": "fragile_rung"}))
@@ -4994,7 +5054,7 @@ class AppiumTransport:
         self._call("POST", "/actions", {"actions": [pointer]})
 
     def perform(self, kind: str, bounds: dict, text: str | None = None, locator: tuple[str, str] | None = None) -> None:
-        """Tap is one pointer-only actions request.
+        """Tap is one pointer-only actions request. Scroll is one drag over `bounds`, the visible part of its row.
 
         Type follows replay (author_stamp.perform_step): find the element by the
         committed rung and set its value, which focuses it first. Keys are never
@@ -5005,6 +5065,9 @@ class AppiumTransport:
         """
         if not self.session_id:
             raise RuntimeError("act has no live session")
+        if kind == "scroll":
+            self._call("POST", "/execute/sync", {"script": SCROLL_SCRIPT, "args": [scroll_drag(bounds)]})
+            return
         if kind != "type" or not text:
             self._tap(bounds)
             return
@@ -5392,6 +5455,17 @@ def _selftest_type_transport() -> None:
                 and fake.calls[0]["body"]["actions"][0]["actions"][0] == {"type": "pointerMove", "duration": 0, "x": 60, "y": 40},
                 f"tap must be one pointer-only actions request at the bounds centre, got {fake.calls!r}",
             )
+            fake.calls.clear()
+            transport.perform("scroll", {"x": 0, "y": 340, "width": 393, "height": 512}, None)
+            _expect(
+                [c["path"] for c in fake.calls] == ["/execute/sync"]
+                and fake.calls[0]["body"]["script"] == "mobile: dragFromToWithVelocity"
+                and [{key: fake.calls[0]["body"]["args"][0][key] for key in ("fromX", "fromY", "toX", "toY")}]
+                == [{"fromX": 196, "fromY": 724, "toX": 196, "toY": 468}],
+                f"L18: a scroll is one upward drag from three quarters down to one quarter down, got {fake.calls!r}",
+            )
+            fake.calls.clear()
+            transport.perform("tap", bounds, None)
             _expect(
                 not any(s.get("type") == "key" for c in fake.calls if c["path"] == "/actions" for s in c["body"]["actions"]),
                 "no actions request may carry a key source",
@@ -7525,6 +7599,113 @@ def _selftest_assist_marks() -> None:
                 f"AC-AS14.1(e): an answered ask whose trigger is not T2 bars no assist choice, item={other!r}")
 
 
+def _grid_xml(photos=("Photo A", "Photo B", "Photo B", "Photo B"), *, top: int = 340, name: str = "Photos grid", toolbar: str = "") -> str:
+    """A synthetic photo grid: one named container, 657 high, and photos that share labels, three to a row."""
+    cells = "".join(
+        f'<XCUIElementTypeImage type="XCUIElementTypeImage" name="{label}" label="{label}" x="{131 * (n % 3)}"'
+        f' y="{top + 131 * (n // 3)}" width="131" height="131" visible="true"/>'
+        for n, label in enumerate(photos)
+    )
+    return ('<?xml version="1.0"?><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" label="Fixture"'
+            ' x="0" y="0" width="393" height="852" visible="true">'
+            f'<XCUIElementTypeOther type="XCUIElementTypeOther" name="{name}" label="{name}" x="0" y="{top}" width="393"'
+            f' height="657" visible="true">{cells}</XCUIElementTypeOther>'
+            '<XCUIElementTypeButton type="XCUIElementTypeButton" name="doneButton" label="Done" x="330" y="60" width="50"'
+            f' height="30" visible="true"/>{toolbar}</XCUIElementTypeApplication>')
+
+
+def _act_on(root: Path, name: str, before: str, polls: list[str], *, pick, rung: str, gesture: str = "tap"):
+    """Observe `before`, act on the row `pick` chooses, and settle on `polls`. Returns rc, the act line, the sink, stdout."""
+    import contextlib
+    import io
+
+    run = root / name
+    run.mkdir()
+    _expect(run_observe(run, 1, xml_text=before) == 0, f"{name}: the fixture screen must observe")
+    row = [item for item in _last_observe(run)["candidates"] if pick(item)][0]
+    sink = _Sink()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        rc = run_act(run, 1, candidate_id=row["candidate_id"], authored_rung=rung, gesture=gesture,
+                     transport=sink, fetch=_scripted(polls))
+    return rc, _act_line(run), sink, said.getvalue()
+
+
+def _last_observe(run: Path) -> dict:
+    return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "observe"][-1]
+
+
+def _selftest_repeated_label() -> None:
+    """L19: a row whose label other rows share is acted on at its own place, as the replay's class chain finds it."""
+    grid = _grid_xml()
+    second = lambda row: row["text"] == "Photo B" and row["bounds"]["x"] == 262  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rc, act, sink, _said = _act_on(root, "repeat", grid, [grid] * 3, pick=second, rung="structural")
+        _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "present"
+                and [item["bounds"]["x"] for item in sink.gestures] == [262],
+                f"L19: the second of three photos with one label is tapped once, rc={rc} act={act!r} gestures={sink.gestures!r}")
+
+        gone = _grid_xml(("Photo A", "Photo B"))
+        rc, act, sink, _said = _act_on(root, "left", grid, [grid, gone, gone], pick=second, rung="structural")
+        _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "departed",
+                f"L19: the tapped photo left and its namesake stayed, so the act settles departed, rc={rc} act={act!r}")
+
+        rc, act, sink, said = _act_on(root, "stale", grid, [gone], pick=second, rung="structural")
+        _expect(rc == 2 and act["committed"] is False and sink.gestures == []
+                and "observe" in json.loads(said)["refused"] and "Photo" not in said,
+                f"L19: a row that is gone before the gesture is refused with a reason, rc={rc} said={said!r} act={act!r}")
+
+        # The position rung has the same need: equal names, and only the place tells them apart.
+        loose = grid.replace("XCUIElementTypeOther", "XCUIElementTypeWindow")
+        rows = [row for row in candidate_table(loose)["candidates"] if row["text"] == "Photo B"]
+        rung = rows[0]["strongest_unique"]
+        rc, act, sink, _said = _act_on(root, "place", loose, [loose] * 3, pick=second, rung=rung)
+        _expect(rc == 0 and [item["bounds"]["x"] for item in sink.gestures] == [262],
+                f"L19: on rung {rung} the same photo is tapped, rc={rc} gestures={sink.gestures!r}")
+
+
+def _selftest_scroll() -> None:
+    """L18: a scroll is one drag over the visible part of its row, and it settles when the screen stands still."""
+    grid = _grid_xml()
+    moved = _grid_xml(("Photo A", "Photo B", "Photo B", "Photo B", "Photo C"), top=112, name="Photos grid, Photo C")
+    named = lambda row: row["node_id"] == "Photos grid"  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rc, act, sink, _said = _act_on(root, "down", grid, [grid, moved, moved], pick=named, rung="id", gesture="scroll")
+        _expect(rc == 0 and act["committed"] is True and act["gesture"] == "scroll" and act.get("settle_outcome") == "present"
+                and act["match_count"] == 1 and act["polls_completed"] == 2
+                and [item["gesture"] for item in sink.gestures] == ["scroll"],
+                f"L18: a scroll that renames its own list is present, not departed, rc={rc} act={act!r}")
+        _expect(sink.gestures[0]["bounds"] == {"x": 0.0, "y": 340.0, "width": 393.0, "height": 512.0},
+                f"L18: the drag stays in the part of the row the screen shows, gestures={sink.gestures!r}")
+
+        rc, act, sink, _said = _act_on(root, "moving", grid, [grid, grid, moved, moved], pick=named, rung="id", gesture="scroll")
+        _expect(rc == 0 and act["committed"] is True and act["polls_completed"] == 3,
+                f"L18: the settle waits for two equal reads, act={act!r}")
+
+        # A rebuild repeats the scroll with the same drag and the same settle; the list's old name is gone after it.
+        item = {"gesture": "scroll", "selector": {"kind": "id", "node_id": "Photos grid"}, "settle_outcome": "present"}
+
+        class _Device(_Sink):
+            def __init__(self, pages: list[str]) -> None:
+                super().__init__()
+                self.pages = pages
+
+            def fetch_source(self, _sid: str) -> str:
+                return self.pages.pop(0)
+
+        device = _Device([grid, grid, moved, moved])
+        _expect(_replay_item(root, device, "S1", item, _Clock()) is None and device.pages == []
+                and device.gestures == [{"gesture": "scroll", "bounds": {"x": 0.0, "y": 340.0, "width": 393.0, "height": 512.0}}],
+                f"L18: a rebuild makes the same drag and waits for the screen to stand still, gestures={device.gestures!r}")
+
+        rc, act, sink, said = _act_on(root, "short", grid, [grid] * 3, pick=lambda row: row["text"] == "Done", rung="id",
+                                      gesture="scroll")
+        _expect(rc == 2 and act["committed"] is False and sink.gestures == [] and "list" in json.loads(said)["refused"],
+                f"L18: a row too short to scroll is refused with a reason, rc={rc} said={said!r}")
+
+
 def _position_only_xml() -> tuple[str, str]:
     """The Studio screen with one synthetic picture that only its position finds: no id, no text, and a parent
     that gives it no structural locator. Returns the page source and the picture's candidate id."""
@@ -7540,7 +7721,7 @@ def _position_only_xml() -> tuple[str, str]:
 
 def _selftest_fragile_rung() -> None:
     """AC-AS8.7: a tap authored on the fragile rung is used and raises R4 `fragile_rung`. A scroll step and a
-    `vision_crop` selector raise none: replay reports a miss for both."""
+    `vision_crop` selector raise none."""
     import contextlib
     import io
 
@@ -13656,6 +13837,8 @@ def selftest() -> int:
         )
 
     _selftest_act()
+    _selftest_repeated_label()
+    _selftest_scroll()
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
