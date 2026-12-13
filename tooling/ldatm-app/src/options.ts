@@ -5,7 +5,7 @@ import type {
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { ALLOWED_TOOL_NAMES, ASK_TOOL, TOOL_NAMES } from "./tools.js";
+import { ALLOWED_TOOL_NAMES, ASK_TOOL, READ_TOOL, TOOL_NAMES } from "./tools.js";
 
 /**
  * The AA43 permission policy table, repository-relative. It holds one row per capability,
@@ -40,14 +40,32 @@ export const AUTHOR_SERVER = "ldatm";
 
 export const TURN_CAP = 150;
 
+/**
+ * The turn cap of one read segment (free-text spec AC-FA5.3, AC-FA5.6). A read turn calls `ask`, then
+ * `read_answer` at most `READ_TRIES` (2) times, then ends with text: four turns, counting "each turn with
+ * tool calls, plus one for the final text-only response" (mirror:agent-loop.md#turns-and-messages). Two more
+ * leave room for one denied call and one call out of order. The run's own cap still bounds it.
+ */
+export const READ_TURN_CAP = 6;
+
 /** The six allow rules. `mcp__ldatm__ask` is not one: it runs only after `askDeferGate` allows it. */
 export function allowedToolNames(): string[] {
   return ALLOWED_TOOL_NAMES.map((name) => `mcp__${AUTHOR_SERVER}__${name}`);
 }
 
-/** The seven names the closed-set guard passes: the six plus `ask`. */
+/** The seven names the device segment's closed-set guard passes: the six plus `ask`. Never `read_answer`. */
 export function closedSetNames(): string[] {
   return TOOL_NAMES.map((name) => `mcp__${AUTHOR_SERVER}__${name}`);
+}
+
+/** The one allow rule of a read segment (owner-approved policy row `mcp__ldatm__read_answer`, 2026-12-12). */
+export function readAllowedToolNames(): string[] {
+  return [`mcp__${AUTHOR_SERVER}__${READ_TOOL}`];
+}
+
+/** The two names a read segment's closed-set guard passes: `ask`, which its gate decides, and `read_answer`. */
+export function readSetNames(): string[] {
+  return [ASK_TOOL, READ_TOOL].map((name) => `mcp__${AUTHOR_SERVER}__${name}`);
 }
 
 /** Exact-string matcher: only letters, digits and `_` (mirror:hooks.md#matchers). */
@@ -63,14 +81,14 @@ export const ASK_MATCHER = `mcp__${AUTHOR_SERVER}__${ASK_TOOL}`;
 export const SKIP_DEFERRED_ON_RESUME = "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME";
 
 /** Closed set for the PreToolUse guard. A missing name or input throws so onFailure "block" denies the call. */
-export function decideClosedSet(toolName: unknown, toolInput: unknown): "pass" | "deny" {
+export function decideClosedSet(toolName: unknown, toolInput: unknown, names: readonly string[] = closedSetNames()): "pass" | "deny" {
   if (typeof toolName !== "string" || toolName.length === 0) {
     throw new Error("PreToolUse guard: tool_name is missing; the call is blocked");
   }
   if (toolInput === undefined) {
     throw new Error("PreToolUse guard: tool_input is missing; the call is blocked");
   }
-  if (closedSetNames().includes(toolName)) return "pass";
+  if (names.includes(toolName)) return "pass";
   return "deny";
 }
 
@@ -83,6 +101,25 @@ export const closedSetGuard: HookCallback = async (input, _toolUseID, _hookOptio
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
       permissionDecisionReason: `${input.tool_name} is not one of the seven author tools. Call ${closedSetNames().join(", ")} instead.`,
+    },
+  };
+};
+
+/**
+ * The read segment's closed-set guard (free-text spec AC-FA5.1, AC-FA5.3(c); owner-approved policy row "the six
+ * other tools, in a read segment", 2026-12-12). While a person's answer is open, only `ask` and `read_answer`
+ * pass: every other name is denied, the six device and plan tools included. It checks names only, as the
+ * device segment's guard does, and it throws on a missing name or input, so onFailure "block" blocks the call.
+ */
+export const readSetGuard: HookCallback = async (input, _toolUseID, _hookOptions) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const decision = decideClosedSet(input.tool_name, input.tool_input, readSetNames());
+  if (decision === "pass") return {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: `${input.tool_name} cannot run while the run is paused on a person's answer. In this turn call only ${readSetNames().join(" and ")}. The other tools run after the answer is bound.`,
     },
   };
 };
@@ -133,12 +170,48 @@ export interface AuthorOptionsInput {
   resume?: { sessionId: string; spentUsd: number; turns: number };
 }
 
-export function authorOptions(input: AuthorOptionsInput): Options {
+/** What differs between the device segment and a read segment: the allow rules, the guard and the turn cap. */
+interface SegmentRules {
+  allowedTools: string[];
+  guard: HookCallback;
+  maxTurns: number;
+  budget: number;
+}
+
+/** The spend and turns one segment may still use: the stop-loss caps minus what earlier segments recorded. */
+function remaining(input: AuthorOptionsInput): { budget: number; turns: number } {
   const budget = spendCap(input.stopLossUsd) - (input.resume?.spentUsd ?? 0);
   const turns = TURN_CAP - (input.resume?.turns ?? 0);
   if (!(budget > 0) || !(turns > 0)) {
     throw new Error(`a resume has no budget left (spend ${budget}, turns ${turns}); the runner ends it before a model call`);
   }
+  return { budget, turns };
+}
+
+/** The device segment: the six allow rules, the seven-name closed set, and the run's remaining caps. */
+export function authorOptions(input: AuthorOptionsInput): Options {
+  const { budget, turns } = remaining(input);
+  return segmentOptions(input, { allowedTools: allowedToolNames(), guard: closedSetGuard, maxTurns: turns, budget });
+}
+
+export interface ReadOptionsInput extends AuthorOptionsInput {
+  /** A read segment is always a resume of the paused session. */
+  resume: { sessionId: string; spentUsd: number; turns: number };
+}
+
+/**
+ * The read segment (free-text spec AC-FA5.3, AC-FA5.6, AC-FA5.7; plan section 1, choice 4): one `query()` on
+ * the paused session in which the run's own agent reads the person's answer text. Its limits are static:
+ * `dontAsk`; one allow rule, `read_answer`; a closed set of `ask` and `read_answer`; the ask gate; both hooks
+ * with onFailure "block"; the smaller of `READ_TURN_CAP` and the turns the run has left; the run's model and
+ * its remaining spend. No device tool has an allow rule, and the guard denies each by name.
+ */
+export function readOptions(input: ReadOptionsInput): Options {
+  const { budget, turns } = remaining(input);
+  return segmentOptions(input, { allowedTools: readAllowedToolNames(), guard: readSetGuard, maxTurns: Math.min(READ_TURN_CAP, turns), budget });
+}
+
+function segmentOptions(input: AuthorOptionsInput, rules: SegmentRules): Options {
   const options = {
     // mirror:configuration.md#choose-a-model
     model: input.model,
@@ -149,13 +222,13 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     // mirror:typescript.md#options
     systemPrompt: input.systemPrompt,
     // mirror:configuration.md#limit-turns-and-spend
-    maxTurns: turns,
+    maxTurns: rules.maxTurns,
     // mirror:agent-loop.md#budget-headroom
-    maxBudgetUsd: budget,
+    maxBudgetUsd: rules.budget,
     // mirror:permissions.md#dont-ask-mode-dontask
     permissionMode: "dontAsk",
     // mirror:mcp.md#tool-naming-convention
-    allowedTools: allowedToolNames(),
+    allowedTools: rules.allowedTools,
     // mirror:permissions.md#allow-and-deny-rules
     disallowedTools: [...REMOVED_BUILTINS],
     // mirror:typescript.md#options
@@ -163,7 +236,7 @@ export function authorOptions(input: AuthorOptionsInput): Options {
     // mirror:hooks.md#block-the-action-when-a-callback-fails
     hooks: {
       PreToolUse: [
-        { hooks: [closedSetGuard], onFailure: "block" },
+        { hooks: [rules.guard], onFailure: "block" },
         // Arm C permission policy: defer until a person's answer is bound to this exact input.
         { matcher: ASK_MATCHER, hooks: [input.askGate], onFailure: "block" },
       ],

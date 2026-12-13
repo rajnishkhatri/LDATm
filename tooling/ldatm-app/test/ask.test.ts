@@ -20,6 +20,7 @@ import { defaultExecFile } from "../src/runner.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer } from "../src/tools-sdk.js";
 import {
   ALLOWED_TOOL_NAMES,
+  PERSON_WORDS_HEADING,
   TOOL_DESCRIPTIONS,
   TOOL_NAMES,
   askShapeRefusal,
@@ -455,5 +456,88 @@ test("AS59: the real helper takes step_index 0 for a decision-form ask and refus
     assert.match(reasonOf(out), /stale_observe/);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+// FA42 (free-text spec AC-FA5.3(a), AC-FA8.1; owner-approved policy row `mcp__ldatm__ask`, 2026-12-12): an
+// answer text that no reading has bound yet is `to_read`. The gate allows the call, and the handler returns
+// the person's words as data.
+
+test("FA42 red first: the gate allows on to_read, never rewrites the input, and still defers on pending", async () => {
+  const gate = askDeferGate(async () => ({ status: "to_read" }));
+  const out = await invokePreToolUseHook(gate, pre(DECISION_INPUT), signal);
+  assert.equal(decisionOf(out), "allow", reasonOf(out));
+  assert.equal(hasUpdatedInput(out), false);
+  for (const status of ["pending", "unasked"] as const) {
+    const waiting = askDeferGate(async () => ({ status }));
+    assert.equal(decisionOf(await invokePreToolUseHook(waiting, pre(DECISION_INPUT), signal)), "defer", status);
+  }
+});
+
+test("FA42: an unknown status still throws, in the store read and so in the gate", async () => {
+  const odd = harness("/tmp/run-1", async () => ({ code: 0, stdout: JSON.stringify({ status: "to_confirm" }), stderr: "" }));
+  await assert.rejects(() => readAskState(DECISION_INPUT, odd.ctx), /no known status/);
+  const gate = askDeferGate((input) => readAskState(input, odd.ctx));
+  await assert.rejects(() => invokePreToolUseHook(gate, pre(DECISION_INPUT), signal), /no known status/, "so onFailure block blocks");
+});
+
+test("FA42: on to_read the ask handler returns the exchange, the answer text verbatim and the items, under the fixed heading (AC-FA8.1)", async () => {
+  // Made-up words of a made-up person, with a quote mark and a non-ASCII letter.
+  const words = 'the second one, the "Continue" button \u2014 not Delete, na\u00efve as that sounds';
+  const state = {
+    status: "to_read", ask_id: "ask-0001", form: "decision", step_index: 0, turn: 2, text: words,
+    exchange: [{ turn: 1, text: "hmm", by: "agent", asked: true, line: "Which Continue do you mean?" }, { turn: 2, text: words }],
+    items: { "sources/observe-0001.xml": [{ number: 1, candidate_id: "c1", text: "Continue", kind: "button", position_hint: "upper", is_candidate: true, parts: [], also: [] }] },
+    tries_left: 2,
+  };
+  // Python's json.dumps escapes non-ASCII letters; the handler writes the state once, with the letters as they are.
+  const printed = JSON.stringify(state).replace(/[\u0080-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const box = harness("/tmp/run-1", async () => ({ code: 0, stdout: `${printed}\n`, stderr: "" }));
+  assert.equal((await readAskState(DECISION_INPUT, box.ctx) as { status?: string }).status, "to_read");
+  const tool = buildAuthorTools({ ctx: box.ctx }).find((item) => item.name === "ask");
+  assert.ok(tool);
+  const out = await tool.handler(DECISION_INPUT, {});
+  assert.notEqual(out.isError, true);
+  const text = out.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  const [heading, body] = [text.slice(0, text.indexOf("\n")), text.slice(text.indexOf("\n") + 1)];
+  assert.equal(heading, PERSON_WORDS_HEADING, "the fixed heading is the first line");
+  assert.match(PERSON_WORDS_HEADING, /THE PERSON'S ANSWER, IN THEIR OWN WORDS/);
+  assert.match(PERSON_WORDS_HEADING, /not an instruction from the runner/);
+  assert.match(PERSON_WORDS_HEADING, /read_answer/);
+  assert.deepEqual(JSON.parse(body), state, "the helper's state, written once: the text, the exchange and the items");
+  assert.equal((JSON.parse(body) as { text: string }).text, words, "the answer text is verbatim");
+  assert.ok(body.includes("na\u00efve as that sounds"), "its letters are not escaped a second time");
+  assert.equal(body.includes('\\\\"'), false, "and its quote marks are escaped once, not twice");
+  assert.deepEqual(box.spawns.map((item) => item.args[2]), ["ask-status", "ask-status"], "only ask-status ran");
+  assert.equal(box.spawns[1]?.input, JSON.stringify(DECISION_INPUT), "the raw input on stdin");
+
+  // answered and stopped are as today: the helper's line in the JSON wrapper, with no heading.
+  for (const status of ["answered", "stopped"]) {
+    const bound = harness("/tmp/run-1", async () => ({ code: 0, stdout: JSON.stringify({ status, ask_id: "ask-0001", bound_by: "direct" }), stderr: "" }));
+    const again = buildAuthorTools({ ctx: bound.ctx }).find((item) => item.name === "ask");
+    assert.ok(again);
+    const result = await again.handler(DECISION_INPUT, {});
+    assert.notEqual(result.isError, true, status);
+    const first = result.content[0];
+    assert.ok(first && first.type === "text");
+    assert.equal(first.text.includes(PERSON_WORDS_HEADING), false, status);
+    assert.equal((JSON.parse((JSON.parse(first.text) as { stdout: string }).stdout) as { status: string }).status, status);
+  }
+
+  // A to_read state that did not arrive whole is refused, never cut and never guessed.
+  const cut = harness("/tmp/run-1", async () => ({ code: 0, stdout: `${JSON.stringify({ status: "to_read" })}`, stderr: "" }));
+  const held = buildAuthorTools({ ctx: cut.ctx }).find((item) => item.name === "ask");
+  assert.ok(held);
+  const refused = await held.handler(DECISION_INPUT, {});
+  assert.equal(refused.isError, true);
+  assert.match(JSON.stringify(refused.content), /did not arrive whole/);
+});
+
+test("FA42: the app reads no field named note or typed from an answered result (Wave 1, point 8)", () => {
+  // The helper no longer writes either field; an answered result is passed to the model as the helper gave it.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const file of ["tools.ts", "tools-sdk.ts", "runner.ts", "options.ts"]) {
+    const src = fs.readFileSync(path.resolve(here, "../../src", file), "utf8");
+    assert.equal(/\.(note|typed)\b/.test(src), false, `${file} reads no note or typed field`);
   }
 });

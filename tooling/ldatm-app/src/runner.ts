@@ -8,7 +8,7 @@ import { query, type Options, type SDKResultMessage, type SDKUserMessage, type S
 import { readBinding, repositoryRoot } from "./binding.js";
 import { decide } from "./gate.js";
 import { writeFailure } from "./meta.js";
-import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, spendCap } from "./options.js";
+import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, readOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
@@ -185,7 +185,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   const ctx = toolContext(args, binding, exec, intake, abort.signal, gate.fixtureSource, gate.fixtureSha256);
   let prior: Prior | undefined;
   if (args.resume === true) {
-    const ready = await prepareResume(ctx, cap, limitMs, log);
+    const ready = await prepareResume(ctx, cap, limitMs, log, { model: args.model, stopLossUsd, ports });
     if ("exit" in ready) return ready.exit;
     prior = ready.prior;
   }
@@ -453,30 +453,185 @@ async function openAsk(deferred: DeferredToolUse, ctx: ToolContext, usage: Usage
   return { kind: "deferred", deferred };
 }
 
-/** The resumed session lost the deferred tool: pause again on the same ask, so `--resume` still finds it. */
-async function repause(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
+/**
+ * Pause again on the same open ask, to record what a segment used: its session id, spend and turns. The helper
+ * keeps the first `paused_at` and the `deferred_tool_use` first written, so `--resume` still finds the call.
+ */
+async function pauseAgain(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<boolean> {
   const ran = await spawnHelper("author_observe_act.py", "appium", [
     "pause", "--run-dir", ctx.runDir, "--open-kind", "ask", "--open-id", openId, "--arm", "C",
     "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns),
   ], ctx);
-  if (ran.code !== 0) {
-    log(`pause exited ${ran.code}: ${ran.stdout.trim()}`);
-    return { kind: "runner_error", className: "pause" };
-  }
+  if (ran.code !== 0) log(`pause exited ${ran.code}: ${ran.stdout.trim()}`);
+  return ran.code === 0;
+}
+
+/** The resumed session lost the deferred tool: pause again on the same ask, so `--resume` still finds it. */
+async function repause(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
+  if (!(await pauseAgain(openId, ctx, usage, log))) return { kind: "runner_error", className: "pause" };
   log("the deferred tool was not in the resumed session; the run stays paused");
   return { kind: "paused_unavailable" };
 }
 
+/** What a read segment needs beyond the tool context: the run's model, its stop-loss and the runner's ports. */
+interface ReadDeps {
+  model: string;
+  stopLossUsd: number;
+  ports: RunPorts;
+}
+
+/** How a read segment's query ended: `ok` only for a `success` result. Anything else leaves the run paused. */
+type ReadEnding = { ok: true; deferred: boolean } | { ok: false; why: string };
+
+function classifyRead(event: Extract<LoopEvent, { type: "result" }>): ReadEnding {
+  if (event.stop_reason === "tool_deferred_unavailable" || event.terminal_reason === "tool_deferred_unavailable") {
+    return { ok: false, why: "tool_deferred_unavailable" };
+  }
+  switch (event.subtype) {
+    case "success":
+      if (event.is_error) return { ok: false, why: "an SDK error result" };
+      if (event.stop_reason === "refusal") return { ok: false, why: "a model refusal" };
+      // A deferred ask in a read segment opens no form: the open ask's own status decides what follows.
+      return { ok: true, deferred: event.stop_reason === "tool_deferred" || event.terminal_reason === "tool_deferred" };
+    case "error_max_turns":
+      return { ok: false, why: `max_turns: ${event.num_turns}` };
+    case "error_max_budget_usd":
+      return { ok: false, why: `stop_loss_usd: ${event.total_cost_usd}` };
+    case "error_during_execution":
+      return { ok: false, why: "error_during_execution" };
+    case "error_max_structured_output_retries":
+      return { ok: false, why: "error_max_structured_output_retries" };
+    default: {
+      const unhandled: never = event.subtype;
+      return { ok: false, why: String(unhandled) };
+    }
+  }
+}
+
 /**
- * `--resume` (permission policy row "Paused exit and --resume"): no model call until `ask-status` reports a
- * bound answer and the helper's `resume` reports `matched` or `rebuilt`. Returns the exit code instead when
- * the run stays paused (no answer, a blocked screen, a review), ends (a C answer, no budget), or is refused.
+ * The read segment (free-text spec AC-FA5.3 to AC-FA5.6; plan section 1, choice 4; owner-approved policy rows
+ * of 2026-12-12): one `query()` on the paused session, with `readOptions` and the fixed read prompt, in which
+ * the run's agent calls `ask` again and sends its reading through `read_answer`. No device session is open and
+ * the helper's `resume` has not run. It never calls `ask-open`: a deferred `ask` here opens no form.
+ *
+ * Whatever the query's result, what it used is recorded: through the helper's `pause`, which keeps the
+ * deferred call as first written, and in agent-session.json. Returns the usage after the segment, and `ok`
+ * only when the result was `success`; the caller reads `ask-status` again to see what the reading did.
+ */
+async function readSegment(
+  ctx: ToolContext,
+  paused: Prior,
+  limitMs: number,
+  deps: ReadDeps,
+  log: (line: string) => void,
+): Promise<{ exit: number } | { prior: Prior; ended: ReadEnding }> {
+  const now = deps.ports.now ?? Date.now;
+  const abort = new AbortController();
+  const readCtx: ToolContext = { ...ctx, signal: abort.signal };
+  const toolCalls: Array<{ name: string; exit_code: number }> = [];
+  const state: { stopped?: string } = {};
+  // An abort here ends the read segment only. The run stays paused, and the ask's status decides the exit.
+  const stop = (why: string): void => {
+    if (state.stopped !== undefined) return;
+    state.stopped = why;
+    abort.abort();
+  };
+  const host: ToolHost = {
+    ctx: readCtx,
+    stopped: () => state.stopped !== undefined,
+    onResult: (name, result) => {
+      toolCalls.push({ name, exit_code: result.exit_code });
+    },
+    onRefused: (name) => {
+      toolCalls.push({ name, exit_code: 2 });
+    },
+    onFault: (name, err) => {
+      toolCalls.push({ name, exit_code: 1 });
+      stop(`runner_error ${errorClass(err)}`);
+    },
+  };
+  const tools = buildAuthorTools(host);
+  const options = readOptions({
+    model: deps.model,
+    cwd: ctx.runDir,
+    stopLossUsd: deps.stopLossUsd,
+    systemPrompt: fs.readFileSync(promptPath(), "utf8"),
+    abortController: abort,
+    mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host, tools) },
+    askGate: askDeferGate((input) => readAskState(input, readCtx)),
+    resume: { sessionId: paused.sessionId, spentUsd: paused.spentUsd, turns: paused.turns },
+  });
+
+  const started = now();
+  const cancelTimer = (deps.ports.timer ?? realTimer)(() => {
+    stop(`stop_loss_minutes: ${Math.floor((paused.activeMs + now() - started) / 60_000)}`);
+  }, limitMs - paused.activeMs);
+  const used = { sessionId: paused.sessionId, spend: paused.spentUsd, turns: paused.turns };
+  let ended: ReadEnding | undefined;
+  try {
+    // The prompt's one slot is the paused call's id. The answer text reaches the agent as the ask tool's result.
+    const events = (deps.ports.query ?? liveQuery)({ prompt: readPrompt(paused.deferredId), options, tools });
+    for await (const event of events) {
+      if (event.session_id !== "") used.sessionId = event.session_id;
+      if (event.type === "session") continue;
+      // AC-FA5.6: read turns count toward the run's caps, whatever ended the segment.
+      used.turns = paused.turns + event.num_turns;
+      used.spend = Math.max(event.total_cost_usd, paused.spentUsd);
+      ended ??= classifyRead(event);
+    }
+  } catch (err) {
+    // A single-shot query() throws after an error result, and after an abort; the first ending stands.
+    ended ??= { ok: false, why: state.stopped ?? `runner_error ${errorClass(err)}` };
+  } finally {
+    cancelTimer();
+  }
+  if (state.stopped !== undefined) ended = { ok: false, why: state.stopped };
+  ended ??= { ok: false, why: "the query ended with no result" };
+
+  const after: Prior = {
+    ...paused,
+    sessionId: used.sessionId,
+    spentUsd: used.spend,
+    turns: used.turns,
+    activeMs: paused.activeMs + now() - started,
+    toolCalls: [...paused.toolCalls, ...toolCalls],
+  };
+  // The spend is recorded before anything else is decided: one run's stop-loss holds across every resume.
+  if (!(await pauseAgain(paused.openId, ctx, { sessionId: after.sessionId, spend: after.spentUsd, turns: after.turns }, log))) {
+    writeFailure(ctx.runDir, "no_progress: runner_error pause");
+    return { exit: 1 };
+  }
+  try {
+    writeSessionRecord(ctx.runDir, {
+      session_id: after.sessionId,
+      model_id: deps.model,
+      turn_count: after.turns,
+      spend_usd: after.spentUsd,
+      ended_by: "read_segment",
+      active_s: after.activeMs / 1000,
+      tool_calls: after.toolCalls,
+    });
+  } catch (err) {
+    log(`agent-session.json was not written: ${err instanceof Error ? err.message : "write failed"}`);
+    return { exit: 1 };
+  }
+  return { prior: after, ended };
+}
+
+/**
+ * `--resume` (permission policy row "Paused exit and --resume"): no device-segment model call until
+ * `ask-status` reports a bound answer and the helper's `resume` reports `matched` or `rebuilt`. When the
+ * latest submit is an answer text nobody has read (`to_read`), a read segment runs first (owner's approval of
+ * 2026-12-12): one model turn with no device, after which `ask-status` is read again. Returns the exit code
+ * instead when the run stays paused (no answer, a reading that needs the person, a read segment that did not
+ * end in success, a blocked screen, a review), ends (a C answer, no budget), or is refused.
  */
 async function prepareResume(
   ctx: ToolContext,
   cap: number,
   limitMs: number,
   log: (line: string) => void,
+  deps: ReadDeps,
 ): Promise<{ exit: number } | { prior: Prior }> {
   const state = readObject(path.join(ctx.runDir, "pause-state.json"));
   if (state === null) {
@@ -499,10 +654,50 @@ async function prepareResume(
     log("--resume refused: pause-state.json names no deferred ask call to recall");
     return { exit: 2 };
   }
-  const asked = await spawnHelper("author_observe_act.py", "python", ["ask-status", "--run-dir", ctx.runDir, "--ask-id", open.id], ctx);
+  const openId: string = open.id;
+  const askStatus = () => spawnHelper("author_observe_act.py", "python", ["ask-status", "--run-dir", ctx.runDir, "--ask-id", openId], ctx);
+  const session = readObject(path.join(ctx.runDir, "agent-session.json"));
+  let prior: Prior = {
+    sessionId,
+    openId,
+    deferredId: deferred.id,
+    spentUsd: typeof state.spend_usd === "number" ? state.spend_usd : 0,
+    turns: typeof state.turns === "number" ? state.turns : 0,
+    activeMs: typeof session?.active_s === "number" ? session.active_s * 1000 : 0,
+    toolCalls: Array.isArray(session?.tool_calls) ? (session.tool_calls as Prior["toolCalls"]) : [],
+  };
+  let asked = await askStatus();
+  let read = false;
+  if (asked.code === 0 && helperResult(asked.stdout) === "to_read") {
+    // AC-FA5.3: the latest submit is an answer text nobody has read. The run's agent reads it in a read
+    // segment, before any device session opens. A segment with no cap left never calls the model.
+    const spent = capsSpent(prior, cap, limitMs);
+    if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log);
+    log(`${open.id}: the person answered in their own words; the agent reads the answer before the device resumes`);
+    const segment = await readSegment(ctx, prior, limitMs, deps, log);
+    if ("exit" in segment) return segment;
+    prior = segment.prior;
+    if (!segment.ended.ok) {
+      // Any result other than success leaves the run paused, never success (permission policy row).
+      log(`the read segment ended without success (${segment.ended.why}); the run stays paused`);
+      return { exit: PAUSED_EXIT };
+    }
+    if (segment.ended.deferred) log("an ask deferred in the read segment opens no form; the open ask decides what follows");
+    read = true;
+    asked = await askStatus();
+  }
   const status = helperResult(asked.stdout);
   const reason = parseObject(asked.stdout)?.reason;
+  if (asked.code === 0 && status === "to_read") {
+    log(`${open.id}: the read segment sent no reading that code accepted; the run stays paused, and the next --resume reads again`);
+    return { exit: PAUSED_EXIT };
+  }
   if (asked.code === 0 && status === "pending") {
+    if (read) {
+      // AC-FA5.5: the reading needs a confirm, or asks the person back. The helper served the next form.
+      log(`${open.id}: the reading needs the person: ${String(parseObject(asked.stdout)?.url)}; the run stays paused`);
+      return { exit: PAUSED_EXIT };
+    }
     log(`no bound answer yet for ${open.id}; the run stays paused`);
     return { exit: PAUSED_EXIT };
   }
@@ -518,14 +713,15 @@ async function prepareResume(
     log(`--resume refused: ask-status exited ${asked.code} (${asked.stdout.trim()})`);
     return { exit: 2 };
   }
-  const session = readObject(path.join(ctx.runDir, "agent-session.json"));
-  const spentUsd = typeof state.spend_usd === "number" ? state.spend_usd : 0;
-  const turns = typeof state.turns === "number" ? state.turns : 0;
-  const activeMs = typeof session?.active_s === "number" ? session.active_s * 1000 : 0;
+  if (read) {
+    // AC-FA6.3: a checked reading bound with no confirm. The reading's sentence is printed, so the person
+    // who is not asked again can see what was understood.
+    const summary = parseObject(asked.stdout)?.summary;
+    log(`${open.id}: the agent's reading bound with no confirm. It read the answer as: ${typeof summary === "string" ? summary : "(no sentence was recorded)"}`);
+  }
   // Caps across a resume: one run's stop-loss holds, so a segment with nothing left never calls the model.
-  if (cap - spentUsd <= 0) return endBeforeQuery(ctx.runDir, `stop_loss_usd: ${spentUsd} of ${cap}`, log);
-  if (TURN_CAP - turns <= 0) return endBeforeQuery(ctx.runDir, `max_turns: ${turns}`, log);
-  if (limitMs - activeMs <= 0) return endBeforeQuery(ctx.runDir, `stop_loss_minutes: ${Math.floor(activeMs / 60_000)}`, log);
+  const spent = capsSpent(prior, cap, limitMs);
+  if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log);
   const resumed = await spawnHelper("author_observe_act.py", "appium", ["resume", "--run-dir", ctx.runDir], ctx);
   if (resumed.code === PAUSED_EXIT) {
     log(`${String(parseObject(resumed.stdout)?.reason ?? "resume_blocked")}; the run stays paused`);
@@ -535,8 +731,15 @@ async function prepareResume(
     log(`--resume refused: the helper's resume exited ${resumed.code} (${resumed.stdout.trim()})`);
     return { exit: 2 };
   }
-  const calls = Array.isArray(session?.tool_calls) ? (session.tool_calls as Prior["toolCalls"]) : [];
-  return { prior: { sessionId, openId: open.id, deferredId: deferred.id, spentUsd, turns, activeMs, toolCalls: calls } };
+  return { prior };
+}
+
+/** The stop-loss a paused run has already used up, as its failure reason, or null while every cap has room. */
+function capsSpent(prior: Prior, cap: number, limitMs: number): string | null {
+  if (cap - prior.spentUsd <= 0) return `stop_loss_usd: ${prior.spentUsd} of ${cap}`;
+  if (TURN_CAP - prior.turns <= 0) return `max_turns: ${prior.turns}`;
+  if (limitMs - prior.activeMs <= 0) return `stop_loss_minutes: ${Math.floor(prior.activeMs / 60_000)}`;
+  return null;
 }
 
 /** A tool_use id as the API writes it, e.g. `toolu_01AbC…`: letters, digits, `_` and `-` only. */
@@ -557,8 +760,28 @@ export function recallPrompt(toolUseId: string): string {
 
 /** The template with its one slot filled. The id goes in literally (no replacement patterns). */
 export function fillRecall(template: string, toolUseId: string): string {
+  return fillSlot(template, toolUseId, "resume-recall.md");
+}
+
+/**
+ * The read segment's prompt (free-text spec AC-FA5.3, AC-FA8.3; owner-approved policy row "Paused exit and
+ * --resume", 2026-12-12). It is a fixed file with one slot, the paused call's id. It tells the agent to call
+ * `ask` again with the same input and then `read_answer`, and it holds the reading rules. It never holds an
+ * answer text: that reaches the agent as the `ask` tool's result (plan section 1, choice 5). The text is
+ * model-facing, so it lives in `prompts/resume-read.md`, beside the recall prompt.
+ */
+export function readPrompt(toolUseId: string): string {
+  return fillRead(fs.readFileSync(readPath(), "utf8"), toolUseId);
+}
+
+/** The read template with its one slot filled, as `fillRecall` fills the recall template. */
+export function fillRead(template: string, toolUseId: string): string {
+  return fillSlot(template, toolUseId, "resume-read.md");
+}
+
+function fillSlot(template: string, toolUseId: string, file: string): string {
   const parts = template.trimEnd().split(RECALL_SLOT);
-  if (parts.length !== 2) throw new Error(`prompts/resume-recall.md must hold ${RECALL_SLOT} exactly once`);
+  if (parts.length !== 2) throw new Error(`prompts/${file} must hold ${RECALL_SLOT} exactly once`);
   return parts.join(toolUseId);
 }
 
@@ -669,6 +892,10 @@ function promptPath(): string {
 
 function recallPath(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/resume-recall.md");
+}
+
+function readPath(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/resume-read.md");
 }
 
 function appDirFromHere(): string {

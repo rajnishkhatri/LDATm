@@ -8,12 +8,18 @@ import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 import {
   PERMISSION_POLICY_DOC,
+  READ_TURN_CAP,
   REMOVED_BUILTINS,
   SKIP_DEFERRED_ON_RESUME,
   allowedToolNames,
   authorOptions,
   closedSetGuard,
+  closedSetNames,
   invokePreToolUseHook,
+  readAllowedToolNames,
+  readOptions,
+  readSetGuard,
+  readSetNames,
   registeredPreToolUseHooks,
   spendCap,
 } from "../src/options.js";
@@ -208,4 +214,98 @@ test("the AA43 policy table has a capability row and an exposure row for each of
   }
   // The approval is the owner's. The table says either that it is not approved, or who approved it and when.
   assert.match(doc, /^\*\*Approval:\*\* (NOT approved|approved by the owner on \d{4}-\d{2}-\d{2}, quoted below)\./m);
+});
+
+// FA43 (free-text spec AC-FA5.1, AC-FA5.3(c), AC-FA5.6, AC-FA5.7; owner-approved policy rows of 2026-12-12).
+
+const READ_BASE = {
+  model: "model-m",
+  cwd: "/tmp/run-1",
+  stopLossUsd: 25,
+  systemPrompt: "Author contract",
+  askGate,
+  resume: { sessionId: "sess-1", spentUsd: 1.5, turns: 4 },
+};
+
+function decisionOf(output: Awaited<ReturnType<typeof invokePreToolUseHook>>): string | undefined {
+  return output.hookSpecificOutput?.hookEventName === "PreToolUse" ? output.hookSpecificOutput.permissionDecision : undefined;
+}
+
+test("FA43 red first: readOptions allows no device tool: its one allow rule is read_answer, and its guard denies the six", async () => {
+  const options = readOptions(READ_BASE);
+  assert.deepEqual(options.allowedTools, ["mcp__ldatm__read_answer"]);
+  for (const name of APPROVED_ALLOWS) {
+    assert.equal((options.allowedTools ?? []).includes(name), false, `${name} has no allow rule in a read segment`);
+  }
+  const guard = registeredPreToolUseHooks(options)[0];
+  assert.ok(guard);
+  const signal = new AbortController().signal;
+  for (const name of APPROVED_ALLOWS) {
+    const out = await invokePreToolUseHook(guard, preTool(name, {}), signal);
+    assert.equal(decisionOf(out), "deny", `${name} is denied by the read segment's closed-set guard`);
+  }
+});
+
+test("FA43: the read segment's options are static: dontAsk, both hooks block on failure, a small turn cap, the run's model and its remaining spend", () => {
+  const options = readOptions(READ_BASE);
+  assert.equal(options.permissionMode, "dontAsk");
+  assert.deepEqual(options.allowedTools, readAllowedToolNames());
+  assert.deepEqual(readSetNames(), ["mcp__ldatm__ask", "mcp__ldatm__read_answer"]);
+  assert.deepEqual(options.tools, []);
+  assert.deepEqual(options.disallowedTools, [...REMOVED_BUILTINS]);
+  assert.deepEqual(options.settingSources, []);
+  assert.deepEqual(options.plugins, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(options, "canUseTool"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(options, "sandbox"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(options, "agents"), false);
+
+  const matchers = options.hooks?.PreToolUse ?? [];
+  assert.deepEqual(Object.keys(options.hooks ?? {}), ["PreToolUse"]);
+  assert.equal(matchers.length, 2);
+  assert.equal(matchers[0]?.matcher, undefined, "the closed-set guard runs on every call");
+  assert.equal(matchers[0]?.onFailure, "block");
+  assert.equal(matchers[1]?.matcher, "mcp__ldatm__ask");
+  assert.equal(matchers[1]?.onFailure, "block");
+  assert.deepEqual(registeredPreToolUseHooks(options), [readSetGuard, askGate], "the read guard, then the same ask gate");
+
+  // AC-FA5.6: read turns count toward the run's caps. AC-FA5.7: the reader is the run's own model.
+  assert.equal(READ_TURN_CAP, 6);
+  assert.equal(options.maxTurns, 6, "the smaller of READ_TURN_CAP and the 146 turns left");
+  assert.equal(readOptions({ ...READ_BASE, resume: { sessionId: "sess-1", spentUsd: 1.5, turns: 147 } }).maxTurns, 3, "the smaller is what is left");
+  assert.equal(options.maxBudgetUsd, 24 - 1.5, "the spend cap minus the recorded spend");
+  assert.equal(options.model, "model-m");
+  assert.equal(options.model, authorOptions(READ_BASE).model, "one reader: the model the device segment runs with");
+  assert.equal(options.systemPrompt, "Author contract");
+  assert.equal(options.resume, "sess-1");
+  assert.equal(options.env?.[SKIP_DEFERRED_ON_RESUME], "1", "the paused call is skipped, not replayed");
+  assert.equal(options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+  assert.throws(() => readOptions({ ...READ_BASE, resume: { sessionId: "sess-1", spentUsd: 24, turns: 4 } }), /no budget left/);
+  assert.throws(() => readOptions({ ...READ_BASE, resume: { sessionId: "sess-1", spentUsd: 1, turns: 150 } }), /no budget left/);
+});
+
+test("FA43: in a read segment only ask and read_answer pass the guard; in the device segment read_answer is denied and has no allow rule", async () => {
+  const signal = new AbortController().signal;
+  const read = registeredPreToolUseHooks(readOptions(READ_BASE))[0];
+  assert.ok(read);
+  assert.equal(read, readSetGuard);
+  for (const name of readSetNames()) {
+    assert.deepEqual(await invokePreToolUseHook(read, preTool(name, {}), signal), {}, name);
+  }
+  for (const name of ["Bash", "mcp__ldatm__read_answer_extra", "mcp__ldatm__review", "mcp__other__read_answer"]) {
+    assert.equal(decisionOf(await invokePreToolUseHook(read, preTool(name, {}), signal)), "deny", name);
+  }
+  const denied = await invokePreToolUseHook(read, preTool("mcp__ldatm__act", { step_index: 0 }), signal);
+  const reason = denied.hookSpecificOutput?.hookEventName === "PreToolUse" ? String(denied.hookSpecificOutput.permissionDecisionReason) : "";
+  assert.match(reason, /paused on a person's answer/);
+  assert.match(reason, /mcp__ldatm__ask and mcp__ldatm__read_answer/, "the deny says what to call instead");
+  // The guard fails closed here too: a throw blocks under onFailure "block".
+  await assert.rejects(() => invokePreToolUseHook(read, preTool("mcp__ldatm__read_answer", undefined), signal), /tool_input/);
+  await assert.rejects(() => invokePreToolUseHook(read, preTool("", {}), signal), /tool_name/);
+
+  const device = authorOptions({ model: "model-m", cwd: "/tmp/run-1", stopLossUsd: 25, systemPrompt: "Author contract", askGate });
+  assert.equal(closedSetNames().includes("mcp__ldatm__read_answer"), false, "the device segment's closed set does not hold read_answer");
+  assert.equal((device.allowedTools ?? []).includes("mcp__ldatm__read_answer"), false);
+  const guard = registeredPreToolUseHooks(device)[0];
+  assert.ok(guard);
+  assert.equal(decisionOf(await invokePreToolUseHook(guard, preTool("mcp__ldatm__read_answer", {}), signal)), "deny");
 });

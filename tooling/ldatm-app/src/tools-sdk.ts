@@ -16,8 +16,10 @@ import {
   askShapeRefusal,
   askTimingRefusal,
   callTool,
+  READ_TOOL,
+  REGISTERED_TOOL_NAMES,
   TOOL_DESCRIPTIONS,
-  TOOL_NAMES,
+  type RegisteredToolName,
   type AskState,
   type ToolContext,
   type ToolResult,
@@ -89,6 +91,31 @@ const askDecisionShape = {
   decisions: z.array(z.object(decisionShape).strict()),
 };
 
+/**
+ * One reading of a person's answer text (free-text spec AC-FA8.2). `answer` is an answer of Table R5 or, on the
+ * signed form, `accept`, `pick` or `stop`; `row` is a candidate id for a `pick` and null otherwise. The helper,
+ * not this schema, checks what the values mean: the quotes, what the ask offers, and whether a row can be
+ * picked (AC-FA1). `question`, `kept` and `proposals` may be left out, as the helper reads them.
+ */
+const readingShape = {
+  ask_id: z.string().min(1),
+  summary: z.string().min(1),
+  sure: z.boolean(),
+  question: z.string().optional(),
+  answers: z.array(
+    z.object({
+      decision: z.number().int().nonnegative(),
+      answer: z.enum(["pick", "go_on", "wrong_tap", "back", "note", "stop", "accept"]),
+      row: z.string().min(1).nullable(),
+      quote: z.string(),
+    }).strict(),
+  ),
+  kept: z.array(z.object({ kind: z.enum(["run_rule", "later_step", "tool_feedback", "other"]), text: z.string().min(1), quote: z.string() }).strict()).optional(),
+  proposals: z.array(
+    z.object({ decision: z.number().int().nonnegative(), row: z.string().min(1), confidence: z.enum(["high", "medium", "low"]), reason: z.string() }).strict(),
+  ).optional(),
+};
+
 const askSignedSchema = z.object(askSignedShape).strict();
 const askDecisionSchema = z.object(askDecisionShape).strict();
 
@@ -142,7 +169,8 @@ export const toolShapes = {
     rows: askSignedShape.rows.optional(),
     phrase: askSignedShape.phrase,
   },
-} satisfies Record<(typeof TOOL_NAMES)[number], z.ZodRawShape>;
+  read_answer: readingShape,
+} satisfies Record<RegisteredToolName, z.ZodRawShape>;
 
 /** Strict schemas built from the registered shapes. A field outside plan §3 fails safeParse. */
 export const authorSchemas = {
@@ -154,6 +182,7 @@ export const authorSchemas = {
   finalize: z.object(toolShapes.finalize).strict(),
   // A strict union: the signed form as signed (AC-AS10.1(p)), or the decision form. No input is both.
   ask: z.union([askSignedSchema, askDecisionSchema]),
+  read_answer: z.object(toolShapes.read_answer).strict(),
 };
 
 /** An input that holds `decisions` is read as the decision form, so a refusal names that form's field. */
@@ -170,7 +199,8 @@ function gateDecision(decision: "allow" | "deny" | "defer", reason: string): Syn
 
 /**
  * `askDeferGate` (arm C permission policy): `defer` while no answer is bound to this exact input, `allow` once
- * one is, never `updatedInput`. Registered with matcher `mcp__ldatm__ask` and `onFailure: "block"`, so a store
+ * one is, or once an answer text for it waits to be read (`to_read`; owner's approval of 2026-12-12, task FA12),
+ * never `updatedInput`. Registered with matcher `mcp__ldatm__ask` and `onFailure: "block"`, so a store
  * read that throws, or a state this gate doesn't know, blocks the call. It never catches into `{}`.
  *
  * The helper decides what "bound to this exact input" means (AC-AS6.10): it reports `unasked` for the same
@@ -201,6 +231,9 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
     const state = await readAsk(toolInput as Record<string, unknown>);
     if ("status" in state) {
       if (state.status === "answered" || state.status === "stopped") return gateDecision("allow", "a person's answer is bound to this input");
+      // AC-FA5.3(a): the person answered in their own words and no reading has bound yet. The handler returns
+      // the words as data; nothing is bound until `read_answer` passes the helper's checks.
+      if (state.status === "to_read") return gateDecision("allow", "a person's answer text for this input is waiting to be read");
       return gateDecision("defer", "waiting for a person's answer on the ask form");
     }
     if (state.refused === "ask_shape") {
@@ -236,7 +269,8 @@ export interface ToolHost {
 }
 
 export function buildAuthorTools(host: ToolHost): Array<SdkMcpToolDefinition<any>> {
-  return TOOL_NAMES.map((name) => defineTool(name, host));
+  // One server shape for every segment: the options, not the tool list, decide which names may run.
+  return REGISTERED_TOOL_NAMES.map((name) => defineTool(name, host));
 }
 
 export function createAuthorServer(host: ToolHost, tools: Array<SdkMcpToolDefinition<any>> = buildAuthorTools(host)) {
@@ -248,7 +282,7 @@ export function createAuthorServer(host: ToolHost, tools: Array<SdkMcpToolDefini
   });
 }
 
-function defineTool(name: (typeof TOOL_NAMES)[number], host: ToolHost): SdkMcpToolDefinition<any> {
+function defineTool(name: RegisteredToolName, host: ToolHost): SdkMcpToolDefinition<any> {
   const description = TOOL_DESCRIPTIONS[name];
   const annotations = annotationsFor(name);
   if (name === "observe") {
@@ -260,10 +294,13 @@ function defineTool(name: (typeof TOOL_NAMES)[number], host: ToolHost): SdkMcpTo
   if (name === "write_plan") {
     return tool(name, description, toolShapes.write_plan, (args) => run(name, args, host), { annotations });
   }
+  if (name === READ_TOOL) {
+    return tool(name, description, toolShapes.read_answer, (args) => run(name, args, host), { annotations });
+  }
   return tool(name, description, toolShapes[name], (args) => run(name, args, host), { annotations });
 }
 
-function annotationsFor(name: (typeof TOOL_NAMES)[number]): {
+function annotationsFor(name: RegisteredToolName): {
   readOnlyHint: boolean;
   destructiveHint: boolean;
   idempotentHint: boolean;
@@ -273,10 +310,18 @@ function annotationsFor(name: (typeof TOOL_NAMES)[number]): {
   if (name === "observe") return { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
   if (name === "act") return { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
   if (name === "write_plan" || name === "stamp") return { readOnlyHint: false, destructiveHint: false, idempotentHint: true };
+  // read_answer can bind the ask's answers or open the next form, and a second call for one text is another try.
+  if (name === READ_TOOL) return { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
   return { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
 }
 
-function refusalAdvice(result: ToolResult): string {
+/** What each next move of a refused reading tells the model to do (AC-FA1.4, `DR-FA1`). */
+const READ_MOVES: Record<string, string> = {
+  read_again: "Send one corrected reading for the same answer text.",
+  paused: "The run pauses for the person. End your turn and call no other tool.",
+};
+
+function refusalAdvice(name: string, result: ToolResult): string {
   let parsed: { refused?: unknown; next?: unknown; sentence?: unknown } | undefined;
   try {
     const value = JSON.parse(result.stdout);
@@ -285,6 +330,11 @@ function refusalAdvice(result: ToolResult): string {
     parsed = undefined;
   }
   if (parsed?.refused === "free_text_credential") return " Repeat the call with the field put right.";
+  if (name === READ_TOOL) {
+    const move = typeof parsed?.next === "string" ? READ_MOVES[parsed.next] : undefined;
+    // A reading refused with no move (nothing is to be read, or the helper could not check it) is not retried.
+    return move !== undefined ? ` Next: ${String(parsed?.next)}. ${move}` : " Do not send this reading again. End your turn.";
+  }
   if (typeof parsed?.next === "string") {
     const sentence = typeof parsed.sentence === "string" ? ` ${parsed.sentence}` : "";
     return ` Next: ${parsed.next}.${sentence}`;
@@ -323,13 +373,13 @@ async function run(
   // A fixture act is recorded, not refused for something the model can fix. In a fixture run every act ends
   // here, so advice to try another candidate would steer the model into more rows (AC-AA11.3, DR-AA3).
   // A helper refusal carries its own next move. That sentence replaces the fixed advice (AC-AS10.5).
-  const advice = refusalAdvice(result);
+  const advice = refusalAdvice(name, result);
   const text = failed
     ? `${name} failed: ${result.error ?? `the helper exited ${result.exit_code}`}. ${JSON.stringify({
         exit_code: result.exit_code,
         stdout: result.stdout,
         record: result.record ?? null,
       })}${advice}`
-    : JSON.stringify({ exit_code: result.exit_code, stdout: result.stdout, record: result.record ?? null });
+    : (result.text ?? JSON.stringify({ exit_code: result.exit_code, stdout: result.stdout, record: result.record ?? null }));
   return { content: [{ type: "text", text }], isError: failed };
 }

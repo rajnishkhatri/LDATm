@@ -9,6 +9,7 @@ import test from "node:test";
 import { invokePreToolUseHook, registeredPreToolUseHooks, SKIP_DEFERRED_ON_RESUME } from "../src/options.js";
 import {
   parseAuthorArgs,
+  readPrompt,
   recallPrompt,
   runAuthor,
   type LoopEvent,
@@ -1032,5 +1033,443 @@ test("AS60: a deferred decision-form ask opens at its integer step_index, 0 incl
     assert.equal(await run(box, { execFile: fake.execFile, query }), 1);
     assert.equal(meta(box.run).failure_reason, "no_progress: runner_error tool_deferred step_index");
     assert.equal(fake.spawned.some((item) => item.sub === "ask-open"), false);
+  });
+});
+
+// FA44 (free-text spec AC-FA5.2 to AC-FA5.6, AC-FA6.3; owner-approved policy row "Paused exit and --resume",
+// 2026-12-12): on `to_read`, `--resume` runs a read segment before the device resume. The readings are written
+// by hand, the helper is a fake, and no model is called.
+
+/** A decision-form ask, the paused call of the FA44 cases. */
+const PAUSED_ASK = { id: "toolu_01", name: "mcp__ldatm__ask", input: DECISION_ASK };
+
+/** A reading as AC-FA8.2 shapes it. The quote is a made-up person's made-up words. */
+const READING = {
+  ask_id: "ask-0001",
+  summary: "You want the lower Continue button, number 2.",
+  sure: true,
+  question: "",
+  answers: [{ decision: 0, answer: "pick", row: "c2", quote: "number 2" }],
+  kept: [],
+  proposals: [],
+};
+
+const TO_READ = {
+  status: "to_read", ask_id: "ask-0001", form: "decision", step_index: 0, turn: 1, text: "number 2, the lower one",
+  exchange: [{ turn: 1, text: "number 2, the lower one" }],
+  items: { "sources/observe-0001.xml": [{ number: 2, candidate_id: "c2", text: "Continue", kind: "button", position_hint: "lower", is_candidate: true, parts: [], also: [] }] },
+  tries_left: 2,
+};
+const BOUND_ANSWER = {
+  status: "answered", ask_id: "ask-0001", form: "decision", step_index: 0,
+  answers: [{ position: 0, phrase: "Continue", prose_ref: 1, answer: "pick", row: "c2", read: true }],
+  bound_by: "checked_tap", exchange: [{ turn: 1, text: "number 2, the lower one", by: "agent", asked: false, line: READING.summary }], summary: READING.summary,
+};
+
+function pausedOnDecision(box: World): void {
+  pauseState(box);
+  const file = path.join(box.run, "pause-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  fs.writeFileSync(file, `${JSON.stringify({ ...state, deferred_tool_use: PAUSED_ASK })}\n`);
+}
+
+/** A fake helper whose ask moves from `to_read` to what `read-answer` leaves: `answered`, `pending` or `to_read`. */
+function readingHelper(after: "answered" | "pending" | "to_read" = "answered") {
+  const ask = { status: "to_read" as "to_read" | "answered" | "pending" };
+  const states = {
+    to_read: TO_READ,
+    answered: BOUND_ANSWER,
+    pending: { status: "pending", ask_id: "ask-0001", url: "http://127.0.0.1:9/", turn: 2 },
+  };
+  const fake = helpers({
+    "ask-status": async () => ({ code: 0, stdout: JSON.stringify(states[ask.status]) }),
+    "read-answer": async () => {
+      ask.status = after;
+      if (after === "answered") return { code: 0, stdout: JSON.stringify({ result: "ok", outcome: "bound", ...BOUND_ANSWER }) };
+      if (after === "pending") return { code: 0, stdout: JSON.stringify({ result: "ok", outcome: "confirm", status: "pending", ask_id: "ask-0001", turn: 2, url: "http://127.0.0.1:9/", next: "paused" }) };
+      return { code: 2, stdout: JSON.stringify({ result: "refused", reason: "reading_quote", detail: "a quote is not in the person's words", tries_left: 1, next: "read_again" }) };
+    },
+    resume: { code: 0, stdout: JSON.stringify({ result: "matched", session_id: "sess-1" }) },
+  });
+  return { ...fake, ask };
+}
+
+test("FA44 red first: on to_read the helper's resume is not called before the read segment ends", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("answered");
+    const during: string[][] = [];
+    const { query, seen } = scripted(async function* (call, input) {
+      yield { type: "session", session_id: "sess-1" };
+      if (seen.length === 1) {
+        const asked = await call("ask", DECISION_ASK);
+        assert.equal(asked.isError, false, asked.text);
+        const read = await call("read_answer", READING);
+        assert.equal(read.isError, false, read.text);
+        during.push(fake.spawned.map((item) => item.sub));
+        yield result("success", { num_turns: 3, total_cost_usd: 2.0 });
+        return;
+      }
+      void input;
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.5 });
+    });
+    const code = await run(box, { execFile: fake.execFile, query }, undefined, true);
+    assert.equal(seen.length, 2, "a read segment, then the device segment");
+    assert.deepEqual(during[0], ["ask-status", "ask-status", "read-answer"], "while the read segment ran, no resume and no device call");
+    const order = fake.spawned.map((item) => item.sub);
+    assert.ok(order.indexOf("resume") > order.indexOf("read-answer"), `resume comes after the reading: ${order.join(",")}`);
+    assert.equal(code, 0);
+  });
+});
+
+
+type Said = { isError: boolean; text: string };
+
+/**
+ * The read segment as a model would run it: `ask` again, then one reading. What the two tools said goes into
+ * `said` and is checked after the run: an assertion thrown inside a scripted query would look like a query
+ * that threw, which a read segment turns into a paused exit.
+ */
+async function readTurn(call: Call, said: Said[], reading: Record<string, unknown> = READING): Promise<void> {
+  said.push(await call("ask", DECISION_ASK));
+  said.push(await call("read_answer", reading));
+}
+
+/** The `ask` call returned the person's words and the `read_answer` call was not an error. */
+function assertRead(said: Said[]): void {
+  assert.equal(said.length, 2);
+  assert.equal(said[0]?.isError, false, said[0]?.text);
+  assert.match(String(said[0]?.text), /the lower one/, "ask returned the person's answer text");
+  assert.equal(said[1]?.isError, false, said[1]?.text);
+}
+
+function pauseFile(box: World): Record<string, unknown> {
+  return JSON.parse(fs.readFileSync(path.join(box.run, "pause-state.json"), "utf8")) as Record<string, unknown>;
+}
+
+test("FA44: pending makes no query call, records nothing and reads nothing (AC-FA5.2)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = helpers({ "ask-status": { code: 0, stdout: JSON.stringify({ status: "pending", ask_id: "ask-0001", url: "u", turn: 1 }) } });
+    const never = counting();
+    assert.equal(await run(box, { execFile: fake.execFile, query: never.query }, undefined, true), PAUSED);
+    assert.equal(never.calls, 0);
+    assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status"], "no pause, no reading, no device resume");
+  });
+});
+
+test("FA44: a bound reading goes on to the device segment in the same process and the runner prints the reading's sentence (AC-FA5.3, AC-FA5.4, AC-FA6.3)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("answered");
+    const logs: string[] = [];
+    const said: Said[] = [];
+    const clock = handTimer();
+    let at = 0;
+    const { query, seen } = scripted(async function* (call) {
+      if (seen.length === 1) {
+        // The SDK may answer a resume under another session id; the device segment must resume that one.
+        yield { type: "session", session_id: "sess-2" };
+        await readTurn(call, said);
+        yield result("success", { session_id: "sess-2", num_turns: 3, total_cost_usd: 2.0 });
+        return;
+      }
+      yield { type: "session", session_id: "sess-2" };
+      await call("finalize");
+      yield result("success", { session_id: "sess-2", num_turns: 2, total_cost_usd: 2.5 });
+    });
+    const code = await run(
+      box,
+      { execFile: fake.execFile, query, timer: clock.timer, now: () => (at += 30_000) - 30_000, log: (line) => logs.push(line) },
+      undefined,
+      true,
+    );
+    assert.equal(code, 0);
+    assert.equal(seen.length, 2);
+    assertRead(said);
+
+    const read = seen[0];
+    assert.ok(read);
+    assert.equal(read.prompt, readPrompt("toolu_01"), "the read prompt is the fixed file with the paused call's id");
+    assert.equal(typeof read.prompt === "string" && read.prompt.includes("the lower one"), false, "no answer text is in the prompt");
+    assert.deepEqual(read.options.allowedTools, ["mcp__ldatm__read_answer"]);
+    assert.equal(read.options.permissionMode, "dontAsk");
+    assert.equal(read.options.resume, "sess-1", "the read segment resumes the paused session");
+    assert.equal(read.options.maxTurns, 6);
+    assert.equal(read.options.maxBudgetUsd, 24 - 1.5);
+    assert.equal(read.options.env?.[SKIP_DEFERRED_ON_RESUME], "1");
+
+    const device = seen[1];
+    assert.ok(device);
+    assert.equal(device.prompt, recallPrompt("toolu_01"));
+    assert.equal(device.options.resume, "sess-2", "the device segment resumes the session the read segment ended in");
+    assert.equal(device.options.maxBudgetUsd, 24 - 2.0, "the read segment's spend is off the device segment's budget");
+    assert.equal(device.options.maxTurns, 150 - 7, "the read segment's turns are off the device segment's turns");
+    assert.deepEqual(clock.ms, [62 * 60_000 - 600_000, 62 * 60_000 - 630_000], "read time is active time");
+
+    assert.deepEqual(
+      fake.spawned.map((item) => item.sub),
+      ["ask-status", "ask-status", "read-answer", "pause", "ask-status", "resume", "start-record", "finalize"],
+    );
+    const paused = fake.spawned.find((item) => item.sub === "pause");
+    assert.ok(paused);
+    assert.equal(flag(paused.args, "--open-id"), "ask-0001");
+    assert.equal(flag(paused.args, "--session-id"), "sess-2");
+    assert.equal(flag(paused.args, "--spend-usd"), "2");
+    assert.equal(flag(paused.args, "--turns"), "7");
+    const sent = fake.spawned.find((item) => item.sub === "read-answer");
+    assert.ok(sent);
+    assert.deepEqual(JSON.parse(sent.input ?? ""), READING, "the reading goes to the helper on stdin");
+    assert.equal(sent.args.join(" ").includes("lower Continue"), false, "and never on argv");
+
+    assert.ok(logs.some((line) => line.includes(READING.summary)), `the reading's sentence is printed: ${logs.join(" | ")}`);
+    const record = session(box.run);
+    assert.equal(record.session_id, "sess-2");
+    assert.equal(record.turn_count, 9);
+    assert.equal(record.spend_usd, 2.5);
+    assert.deepEqual(record.tool_calls, [
+      { name: "observe", exit_code: 0 },
+      { name: "ask", exit_code: 0 },
+      { name: "read_answer", exit_code: 0 },
+      { name: "finalize", exit_code: 0 },
+    ]);
+  });
+});
+
+test("FA44: a reading that needs a confirm exits paused with no device call, and its spend is recorded (AC-FA5.5)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("pending");
+    const logs: string[] = [];
+    const said: Said[] = [];
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await readTurn(call, said, { ...READING, sure: false });
+      yield result("success", { num_turns: 3, total_cost_usd: 2.0 });
+    });
+    const code = await run(box, { execFile: fake.execFile, query, log: (line) => logs.push(line) }, undefined, true);
+    assert.equal(code, PAUSED);
+    assertRead(said);
+    assert.match(String(said[1]?.text), /outcome\\?":\\?"confirm/, "the tool result names the confirm");
+    assert.equal(seen.length, 1, "no device segment");
+    assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status", "ask-status", "read-answer", "pause", "ask-status"]);
+    assert.ok(logs.some((line) => line.includes("http://127.0.0.1:9/")), "the confirm form's address is printed");
+    assert.equal(meta(box.run).status, undefined, "a paused run is not failed");
+    const record = session(box.run);
+    assert.equal(record.ended_by, "read_segment");
+    assert.equal(record.turn_count, 7);
+    assert.equal(record.spend_usd, 2.0);
+  });
+});
+
+test("FA44: a read segment that sends no reading, or only a refused one, exits paused (AC-FA5.5)", async () => {
+  for (const sends of ["nothing", "refused"] as const) {
+    await inWorld(async (box) => {
+      pausedOnDecision(box);
+      const fake = readingHelper("to_read");
+      const said: Said[] = [];
+      const { query, seen } = scripted(async function* (call) {
+        yield { type: "session", session_id: "sess-1" };
+        if (sends === "refused") await readTurn(call, said);
+        yield result("success", { num_turns: 2, total_cost_usd: 1.8 });
+      });
+      const code = await run(box, { execFile: fake.execFile, query }, undefined, true);
+      assert.equal(code, PAUSED, sends);
+      if (sends === "refused") {
+        assert.equal(said[1]?.isError, true, "a refused reading is an error result");
+        assert.match(String(said[1]?.text), /reading_quote/);
+        assert.match(String(said[1]?.text), /Send one corrected reading/);
+      }
+      assert.deepEqual(
+        fake.spawned.map((item) => item.sub),
+        sends === "refused" ? ["ask-status", "ask-status", "read-answer", "pause", "ask-status"] : ["ask-status", "pause", "ask-status"],
+        "the ask is read again after the segment",
+      );
+      assert.equal(seen.length, 1);
+      assert.equal(fake.spawned.some((item) => item.sub === "resume"), false, "no device resume");
+      assert.equal(fake.spawned.filter((item) => item.sub === "pause").length, 1, "the spend is recorded");
+      assert.equal(meta(box.run).status, undefined);
+    });
+  }
+});
+
+test("FA44: any read segment result other than success leaves the run paused, never success, even when the reading bound (AC-FA5.6)", async () => {
+  const endings: Array<{ name: string; event?: LoopEvent }> = [
+    { name: "error_max_turns", event: result("error_max_turns", { num_turns: 6, total_cost_usd: 2.2 }) },
+    { name: "error_max_budget_usd", event: result("error_max_budget_usd", { num_turns: 2, total_cost_usd: 24 }) },
+    { name: "error_during_execution", event: result("error_during_execution", { num_turns: 1, total_cost_usd: 1.6 }) },
+    { name: "error_max_structured_output_retries", event: result("error_max_structured_output_retries", { num_turns: 1, total_cost_usd: 1.6 }) },
+    { name: "is_error", event: result("success", { is_error: true, num_turns: 1, total_cost_usd: 1.6 }) },
+    { name: "refusal", event: result("success", { stop_reason: "refusal", num_turns: 1, total_cost_usd: 1.6 }) },
+    { name: "tool_deferred_unavailable", event: result("success", { stop_reason: "tool_deferred_unavailable", num_turns: 1, total_cost_usd: 1.6 }) },
+    { name: "thrown" },
+    { name: "no result" },
+  ];
+  for (const ending of endings) {
+    await inWorld(async (box) => {
+      pausedOnDecision(box);
+      const fake = readingHelper("answered");
+      const said: Said[] = [];
+      const { query, seen } = scripted(async function* (call) {
+        yield { type: "session", session_id: "sess-1" };
+        await readTurn(call, said);
+        if (ending.name === "thrown") throw new Error("the transport closed");
+        if (ending.event) yield ending.event;
+      });
+      const code = await run(box, { execFile: fake.execFile, query }, undefined, true);
+      assert.equal(code, PAUSED, ending.name);
+      assertRead(said);
+      assert.equal(seen.length, 1, `${ending.name}: no device segment in this process`);
+      assert.equal(fake.spawned.some((item) => item.sub === "resume"), false, ending.name);
+      const paused = fake.spawned.find((item) => item.sub === "pause");
+      assert.ok(paused, `${ending.name}: what the segment used is recorded`);
+      const turns = ending.event && ending.event.type === "result" ? 4 + ending.event.num_turns : 4;
+      assert.equal(flag(paused.args, "--turns"), String(turns), ending.name);
+      assert.equal(meta(box.run).status, undefined, `${ending.name}: paused, not failed`);
+    });
+  }
+});
+
+test("FA44: the wall clock firing in a read segment ends that segment only; the run stays paused", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("to_read");
+    const clock = handTimer();
+    const { query, seen } = scripted(async function* (_call, input) {
+      yield { type: "session", session_id: "sess-1" };
+      clock.fire();
+      throwIfAborted(input);
+      yield result("success");
+    });
+    const code = await run(box, { execFile: fake.execFile, query, timer: clock.timer }, undefined, true);
+    assert.equal(code, PAUSED);
+    assert.equal(seen.length, 1);
+    assert.equal(clock.cancelled, 1, "the read segment's timer is cancelled");
+    assert.equal(meta(box.run).status, undefined);
+  });
+});
+
+test("FA44: with no cap left, a to_read resume makes no query call and ends the run (AC-FA5.6)", async () => {
+  for (const used of [{ spend_usd: 24 }, { turns: 150 }, { active_s: 62 * 60 }] as const) {
+    await inWorld(async (box) => {
+      pausedOnDecision(box);
+      if ("active_s" in used) {
+        const file = path.join(box.run, "agent-session.json");
+        fs.writeFileSync(file, `${JSON.stringify({ ...session(box.run), ...used })}\n`);
+      } else {
+        fs.writeFileSync(path.join(box.run, "pause-state.json"), `${JSON.stringify({ ...pauseFile(box), ...used })}\n`);
+      }
+      const fake = readingHelper("answered");
+      const never = counting();
+      const code = await run(box, { execFile: fake.execFile, query: never.query }, undefined, true);
+      assert.equal(code, 3, JSON.stringify(used));
+      assert.equal(never.calls, 0);
+      assert.deepEqual(fake.spawned.map((item) => item.sub), ["ask-status"]);
+      assert.match(String(meta(box.run).failure_reason), /^(stop_loss_usd|max_turns|stop_loss_minutes): /);
+    });
+  }
+});
+
+test("FA44: the read segment's turns and spend count toward the caps: a read that uses the last turns ends the run before the device segment (AC-FA5.6)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    fs.writeFileSync(path.join(box.run, "pause-state.json"), `${JSON.stringify({ ...pauseFile(box), turns: 146, spend_usd: 20 })}\n`);
+    const fake = readingHelper("answered");
+    const said: Said[] = [];
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await readTurn(call, said);
+      yield result("success", { num_turns: 4, total_cost_usd: 21 });
+    });
+    const code = await run(box, { execFile: fake.execFile, query }, undefined, true);
+    assertRead(said);
+    assert.equal(seen.length, 1, "no device segment");
+    assert.equal(seen[0]?.options.maxTurns, 4, "the read segment gets the smaller of its own cap and what is left");
+    assert.equal(seen[0]?.options.maxBudgetUsd, 24 - 20);
+    assert.equal(code, 3);
+    assert.equal(meta(box.run).failure_reason, "max_turns: 150");
+    assert.equal(fake.spawned.some((item) => item.sub === "resume"), false);
+  });
+});
+
+test("FA44: a deferred ask inside a read segment opens no form; the open ask decides, and the run stays paused", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("to_read");
+    const logs: string[] = [];
+    const { query, seen } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield result("success", {
+        stop_reason: "tool_deferred",
+        deferred_tool_use: { id: "toolu_09", name: "mcp__ldatm__ask", input: DECISION_ASK },
+        num_turns: 1,
+        total_cost_usd: 1.6,
+      });
+    });
+    const code = await run(box, { execFile: fake.execFile, query, log: (line) => logs.push(line) }, undefined, true);
+    assert.equal(code, PAUSED);
+    assert.equal(seen.length, 1);
+    assert.equal(fake.spawned.some((item) => item.sub === "ask-open"), false, "ask-open is not called");
+    assert.deepEqual(pauseFile(box).deferred_tool_use, PAUSED_ASK, "the first paused call is still the one to recall");
+  });
+});
+
+test("FA44: a failed pause after a read segment is a runner error, never a device resume", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("answered");
+    const base = fake.execFile;
+    const execFile: ExecFileFn = async (file, args, options) => {
+      const at = args.findIndex((arg) => arg.endsWith(".py"));
+      if (args[at + 1] === "pause") return { code: 1, stdout: "{}", stderr: "" };
+      return base(file, args, options);
+    };
+    const said: Said[] = [];
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await readTurn(call, said);
+      yield result("success", { num_turns: 3, total_cost_usd: 2.0 });
+    });
+    const code = await run(box, { execFile, query }, undefined, true);
+    assert.equal(code, 1);
+    assertRead(said);
+    assert.equal(seen.length, 1);
+    assert.equal(meta(box.run).failure_reason, "no_progress: runner_error pause");
+    assert.equal(fake.spawned.some((item) => item.sub === "resume"), false);
+  });
+});
+
+test("FA44: the real helper's pause, called after a read segment, keeps deferred_tool_use and the first paused_at", async () => {
+  const helper = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../ldatm-skills-bundle/_ldatm/author_observe_act.py");
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("pending");
+    const pauses: Array<{ status: number | null; stdout: string }> = [];
+    const execFile: ExecFileFn = async (file, args, options) => {
+      const at = args.findIndex((arg) => arg.endsWith(".py"));
+      if (args[at + 1] !== "pause") return fake.execFile(file, args, options);
+      // The real helper, on the test's own folder: no device, no network, no model.
+      const ran = spawnSync("python3", ["-B", helper, ...args.slice(at + 1)], { encoding: "utf8" });
+      pauses.push({ status: ran.status, stdout: ran.stdout });
+      return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
+    };
+    const said: Said[] = [];
+    const { query } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-2" };
+      await readTurn(call, said, { ...READING, sure: false });
+      yield result("success", { session_id: "sess-2", num_turns: 3, total_cost_usd: 2.0 });
+    });
+    const code = await run(box, { execFile, query }, undefined, true);
+    assertRead(said);
+    assert.equal(pauses.length, 1);
+    assert.equal(pauses[0]?.status, 0, pauses[0]?.stdout);
+    assert.equal(code, PAUSED);
+    const state = pauseFile(box);
+    assert.deepEqual(state.deferred_tool_use, PAUSED_ASK, "the paused call is kept as first written");
+    assert.equal(state.paused_at, "2026-12-09T12:00:00Z", "the first pause time is kept");
+    assert.equal(state.session_id, "sess-2");
+    assert.equal(state.spend_usd, 2);
+    assert.equal(state.turns, 7);
   });
 });

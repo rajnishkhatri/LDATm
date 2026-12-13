@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { STEP_KEYS } from "../src/plan-schema.js";
-import { TOOL_DESCRIPTIONS, TOOL_NAMES, type ToolContext } from "../src/tools.js";
+import { REGISTERED_TOOL_NAMES, TOOL_DESCRIPTIONS, TOOL_NAMES, type ToolContext } from "../src/tools.js";
 import { authorSchemas, buildAuthorTools, toolShapes } from "../src/tools-sdk.js";
 
 const ctx: ToolContext = {
@@ -16,14 +16,15 @@ const ctx: ToolContext = {
   execFile: async () => ({ code: 0, stdout: "", stderr: "" }),
 };
 
-test("the registered tool names are the six and each description comes from tools.ts", () => {
+test("the registered tool names are the eight, read_answer last, and each description comes from tools.ts (FA41)", () => {
   const tools = buildAuthorTools({ ctx });
   assert.deepEqual(
     tools.map((item) => item.name),
-    [...TOOL_NAMES],
+    ["observe", "act", "write_plan", "stamp", "lint", "finalize", "ask", "read_answer"],
   );
+  assert.deepEqual(tools.map((item) => item.name), [...REGISTERED_TOOL_NAMES]);
   for (const item of tools) {
-    assert.equal(item.description, TOOL_DESCRIPTIONS[item.name as (typeof TOOL_NAMES)[number]]);
+    assert.equal(item.description, TOOL_DESCRIPTIONS[item.name as (typeof REGISTERED_TOOL_NAMES)[number]]);
   }
 });
 
@@ -72,7 +73,7 @@ test("the SDK step shape names exactly the step fields writePlan accepts (IB54)"
 test("the registered input schemas are the shapes the strict schemas are built from", () => {
   const tools = buildAuthorTools({ ctx });
   for (const item of tools) {
-    const name = item.name as (typeof TOOL_NAMES)[number];
+    const name = item.name as (typeof REGISTERED_TOOL_NAMES)[number];
     assert.equal(item.inputSchema, toolShapes[name], name);
     // ask is a strict union of two objects (AS59); its members are checked in the test below.
     if (name === "ask") continue;
@@ -181,5 +182,6 @@ test("the ask schema takes the decision form and the signed form, and nothing be
     Object.keys(toolShapes.ask).sort(),
     ["decisions", "observe_path", "phrase", "proposal", "prose_step", "reason", "rows", "step_index", "trigger"],
   );
-  assert.deepEqual([...TOOL_NAMES].length, 7, "the closed tool set is still seven names");
+  assert.deepEqual([...TOOL_NAMES].length, 7, "the device segment's closed tool set is still seven names");
+  assert.deepEqual([...REGISTERED_TOOL_NAMES].length, 8, "and the server registers eight (FA41)");
 });

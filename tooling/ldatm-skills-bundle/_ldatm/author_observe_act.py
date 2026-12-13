@@ -3607,7 +3607,9 @@ def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, s
           transport=None, clock=None, deferred=None) -> dict:
     """AC-IB4.3: write ``pause-state.json``, append a ``pause`` record, and close the Appium session.
 
-    A run already paused keeps its first ``paused_at`` and gets no second ``pause`` record.
+    A run already paused keeps its first ``paused_at`` and gets no second ``pause`` record. A later pause on
+    the same open ask that passes no deferred call keeps the one first written: arm C's runner pauses again
+    after a read segment, or when the resumed session lost the tool, and ``--resume`` still needs the call's id.
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
@@ -3628,6 +3630,8 @@ def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, s
     if deferred is not None:
         # Arm C: the deferred call the resumed session will fire again (claude-code-hooks.md, defer).
         state["deferred_tool_use"] = deferred
+    elif previous.get("open") == state["open"] and isinstance(previous.get("deferred_tool_use"), dict):
+        state["deferred_tool_use"] = previous["deferred_tool_use"]
     state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
     if not previous.get("paused_at"):
         _append_jsonl(run_dir / "author-steps.jsonl",
@@ -6876,6 +6880,18 @@ def _selftest_ask_input() -> None:
                 and state.get("session_id") == "sess-1" and state.get("arm") == "C",
                 f"IB31: ask-open records the input's sha256, and pause-state.json keeps deferred_tool_use, "
                 f"rc={rc} ask={ask!r} state={state!r}")
+        # FA44 (plan step 2.4): the runner pauses again on the same ask after a read segment, to record its
+        # spend, turns and session id. That pause passes no deferred call, and the first one is kept.
+        again = pause(run, open_kind="ask", open_id="ask-0001", arm="C", session_id="sess-1", spend_usd=1.75, turns=6)
+        _expect(again.get("deferred_tool_use") == state["deferred_tool_use"] and again.get("spend_usd") == 1.75
+                and again.get("turns") == 6 and again.get("paused_at") == state.get("paused_at")
+                and json.loads((run / "pause-state.json").read_text(encoding="utf-8")) == again,
+                f"a second pause on the same ask keeps deferred_tool_use as first written, again={again!r}")
+        other = pause(Path(tmp), open_kind="ask", open_id="ask-0002", arm="C", session_id="sess-1")
+        _expect("deferred_tool_use" not in other, f"a pause with no earlier state carries no deferred call, other={other!r}")
+        (Path(tmp) / "pause-state.json").write_text(json.dumps(again) + "\n", encoding="utf-8")
+        moved = pause(Path(tmp), open_kind="ask", open_id="ask-0002", arm="C", session_id="sess-1")
+        _expect("deferred_tool_use" not in moved, f"a pause on another ask does not carry the first ask's deferred call, moved={moved!r}")
         rc, out = _out_of(ask_status_input, run, reordered)
         _expect(rc == 0 and out.get("status") == "pending" and out.get("ask_id") == "ask-0001",
                 f"the same input in another key order finds the ask, pending, rc={rc} out={out!r}")
