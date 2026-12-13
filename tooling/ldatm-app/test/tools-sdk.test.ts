@@ -133,7 +133,7 @@ test("act takes a prose step, a probe, and a refusal's next move (AC-AS10.1, AC-
   });
   const act = tools.find((item) => item.name === "act");
   assert.ok(act);
-  const out = await act.handler({ ...base, prose_ref: 1 }, {});
+  const out = await act.handler({ ...base, prose_ref: 1, expect: "leave", confidence: 0.9, reason: "the label" }, {});
   const text = out.content.map((part) => ("text" in part ? part.text : "")).join("\n");
   assert.equal(text.includes("other_row"), true, text);
   assert.equal(text.includes(sentence), true, text);
@@ -150,7 +150,7 @@ test("act takes a prose step, a probe, and a refusal's next move (AC-AS10.1, AC-
   });
   const again = credential.find((item) => item.name === "act");
   assert.ok(again);
-  const held = await again.handler({ ...base, prose_ref: 1 }, {});
+  const held = await again.handler({ ...base, prose_ref: 1, expect: "leave", confidence: 0.9, reason: "the label" }, {});
   const heldText = held.content.map((part) => ("text" in part ? part.text : "")).join("\n");
   assert.equal(heldText.includes("Repeat the call with the field put right."), true, heldText);
   assert.equal(heldText.includes("Try a different candidate"), false, heldText);

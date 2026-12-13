@@ -54,16 +54,19 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    the page source. Read the latest observe for that step. Commit a
    `candidate_id` that line marks `unique`. Do not invent a selector, and do
    not commit a weaker rung when `strongest_unique` is higher.
-2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll --prose-ref <prose step>`.
+2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll --prose-ref <prose step> --expect leave|stay --confidence <0 to 1> --free-text -`.
    One gesture. Every act names the walk, with one of two flags and never
    both: `--prose-ref` and the number of the prose step the act carries out,
    or `--helper dismiss|unplanned_screen|wait|return` for an act no prose step
-   names. The walk checks no act that names neither. `--expect leave|stay`
-   says whether the gesture should leave its screen; a later act of the same
-   prose step keeps the latest one declared. `--confidence` is your score for
-   the row, from 0 to 1; below 0.6 a trial is refused `low_confidence`. Send
-   the trial's reason and instruction as one JSON object on stdin, with
-   `--free-text -`. A typed secret is `--text-env KEY`, read from
+   names. The walk checks no act that names neither. An act with `--prose-ref`
+   also gives `--expect`, `--confidence` and a one-line reason; without one of
+   them it is refused and nothing is recorded. act_fields: Repeat the call with
+   the field put right. `--expect leave|stay` says whether the gesture should
+   leave its screen; a later act of the same prose step keeps the latest one
+   declared. `--confidence` is your score for the row, from 0 to 1; below 0.6 a
+   trial is refused `low_confidence`. Send the reason, and the instruction when
+   the test's words single out the row, as one JSON object on stdin, with
+   `--free-text -`: `{"reason": "...", "instruction": "..."}`. A typed secret is `--text-env KEY`, read from
    `credentials.env_path` inside the process. Never put the secret on argv.
    Non-secret text uses `act --text`; a secret uses `--text-env` with a key name, never the value.
    The jsonl stores `text_input_redacted` `[typed]`.
@@ -128,7 +131,9 @@ expands the profile into `SETUP_STEPS`; do not author the credential screen into
 the test-body plan while that profile matches. A reason that begins
 `login_profile_miss:` is a pin miss for this build — re-pin the profile with
 `author_stamp.py pin-login`, not a cue to copy login steps out of
-`author-plan.json`.
+`author-plan.json`. `login_profile_miss: kind` is not a pin miss: a row of the
+profile carries `kind`, and `pin-login` refuses such a row. Pin the profile
+again only from login steps without it.
 
 ## Prose steps and targets (AC-IB10.1)
 
@@ -187,7 +192,9 @@ it, and never the text a step types. Write no plan step for a detour: a
 probe, a return tap, a failed trial's tap, or a helper act taken inside one.
 Carry out a person's answer to an alert or sheet ask with helper
 unplanned_screen at a fresh step_index, and give that act's step no
-assist_trigger.
+assist_trigger. Take that fresh step_index before you ask: the observe the ask
+cites, the ask and the act that carries out its answer share it, and no
+earlier act has it. That step is never an assist.
 
 Code decides whether a step is certain (C1–C3, AC-IB2.1). You can only
 escalate: no plan or tool field marks a step certain (AC-IB2.3).
@@ -410,7 +417,9 @@ field put right. After uncertain_step, ask about the words it names, citing
 the observe the record names. judge_first: Observe. return_first: Take the
 one return tap, or observe so the helper rebuilds. After ask_shape, fix the
 decision and field it names, and ask again. After a failed rebuild, ask at
-once with the device's decision.
+once with the device's decision. The device's decision names the word whose
+trial or probe left the path: its `phrase` and `prose_ref`, with `rows` empty
+and `pick` and `confidence` null.
 
 While an ask is open, `observe`, `act` and `ask-open` refuse `paused`, and
 nothing is recorded. paused: Call no device command. When `ask-status` says
@@ -433,8 +442,9 @@ the review form's URL instead of sealing:
   or a probe step;
 - R3 resolved ambiguity: any answered ask, or any binding, reused ones included;
 - R4 uncertainty: `low_confidence`, an `authored_rung` weaker than the step's
-  strongest unique rung, `terminal_anchor_unproven`, or a `deadline_s` above 15
-  (AC-IB1.5);
+  strongest unique rung, a tap authored on the rung that finds the item only by
+  its position (`fragile_rung`), `terminal_anchor_unproven`, or a `deadline_s`
+  above 15 (AC-IB1.5);
 - R5 setup substitution: a non-empty `setup_covers`, or an `intake.json`
   changed since the Glance was approved.
 

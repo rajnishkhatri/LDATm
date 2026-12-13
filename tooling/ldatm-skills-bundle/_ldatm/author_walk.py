@@ -587,14 +587,21 @@ def g_memory_rejected(state, call):
     return None
 
 
+def effect_of(own, declared) -> str:
+    """The effect of an act that names a prose step: its own `expect`, else the one its step's acts declared
+    (AC-AS10.1(d)). With neither, as in a line an older run wrote, it is `leave`: the wait, the judge, the
+    fold and the locator map all read it here, so none of them treats such a tap as another kind."""
+    for value in (own, declared):
+        if value in ("leave", "stay"):
+            return value
+    return "leave"
+
+
 def g_stay_unchecked(state, call):
     key = trial_key(state, call)
     if key is None:
         return None
-    expect = call.get("expect")
-    if expect is None:
-        expect = _step(state, key[0]).get("expect")
-    if expect != "stay":
+    if effect_of(call.get("expect"), _step(state, key[0]).get("expect")) != "stay":
         return None
     if call.get("gesture", "tap") == "tap":
         return None
@@ -873,9 +880,7 @@ def do_act(state, call) -> dict:
                 continue
             if len(candidates(copied, other)) == 1:
                 copied["settled"] = copied["settled"] | {other}
-        expect = call.get("expect")
-        if expect is None:
-            expect = _step(copied, call.get("prose_ref")).get("expect")
+        expect = effect_of(call.get("expect"), _step(copied, call.get("prose_ref")).get("expect"))
         person = bool(key and person_row(copied, key, call.get("row")))
         # screen_changed is a device fact. Absent means the gesture may have left; observe decides.
         lands = call.get("screen_changed", True)
@@ -965,9 +970,7 @@ def observe(state, facts) -> dict:
     call = copied.get("pending_act") or {}
     before = copied.get("act_rows") or []
     changed = _identity_set(after) != from_ids
-    expect = call.get("expect")
-    if kind == "trial" and expect is None and key is not None:
-        expect = _step(copied, key[0]).get("expect")
+    expect = effect_of(call.get("expect"), _step(copied, key[0]).get("expect") if kind == "trial" and key is not None else None)
     if kind == "trial" and expect == "leave" and not changed and not facts.get("judge_deadline_hit"):
         return copied
     copied["judge"] = None
@@ -1550,12 +1553,11 @@ def _recorded_key(value):
 
 
 def _act_expect(state, row):
-    """The act's declared expect, else the one its prose step declared (AC-AS10.1(d))."""
-    expect = row.get("expect")
-    if expect in ("leave", "stay"):
-        return expect
+    """effect_of for an act line. None for an act that names no prose step."""
     prose = row.get("prose_ref")
-    return _step(state, prose).get("expect") if type(prose) is int else None
+    if type(prose) is not int:
+        return row.get("expect") if row.get("expect") in ("leave", "stay") else None
+    return effect_of(row.get("expect"), _step(state, prose).get("expect"))
 
 
 def _judge_waits(state, judge, act_line) -> bool:
@@ -1775,13 +1777,14 @@ def _fold_wrong_tap(state, key, row) -> None:
         probed.pop(arrival, None)
     state.update(locks=locks, arrival_pending=frozenset(pending), settled=frozenset(settled), probes=probes,
                  extra=extra, notes=frozenset(notes), probe_rows=probed, due=due)
-    state["off_path"] = (start, False, owned)
+    state["off_path"] = state["after_back"] = (start, False, owned)
     state["seen"] = None
 
 
 def _fold_answer(state, row) -> None:
     """An answered ask. The decision form's answers name their decision by position."""
     state["paused"] = None
+    state["after_back"] = None
     asks = state["asks"]
     ask = asks.get(row.get("ask_id")) or {}
     decisions = ask.get("decisions") or []
@@ -1839,13 +1842,14 @@ def _fold_answer(state, row) -> None:
 
 def _fold_resume(state, row) -> None:
     """Table R5 back: the resume after a back answer ran the return check against the detour's start. A
-    pass clears the device's ask_due and off_path, and the next act needs a new observe."""
+    pass clears the device's ask_due and that detour, and the next act needs a new observe. The detour of a
+    wrong_tap in the same answer stays open: Table R5 applies back first."""
     if row.get("return_check") != "passed":
         return
     due = dict(state["due"])
     due.pop("device", None)
     state["due"] = due
-    state["off_path"] = None
+    state["off_path"] = state["after_back"]
     state["seen"] = None
 
 
@@ -1867,7 +1871,7 @@ def fold(rows, start, memory) -> dict:
         "seen": None, "alert": None, "acts": (), "judge": None, "locks": {}, "failed": {},
         "settled": frozenset(), "arrival_pending": frozenset(), "probes": {}, "probe_rows": {}, "extra": {},
         "due": {}, "late": frozenset(), "notes": frozenset(), "low": frozenset(), "answer_failed": frozenset(),
-        "off_path": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
+        "off_path": None, "after_back": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
         "observe_line": None, "act_lines": {}, "asks": {},
         "ref_max": 0, "typed_at": frozenset(), "cite_line": {}, "lock_lines": {},
     }
@@ -2746,6 +2750,43 @@ def _cause_cases() -> list[str]:
     return out
 
 
+def _wrong_tap_clears() -> list[str]:
+    """F40 (AS67, Table R5 wrong_tap): the arrival words of the withdrawn act's step lose everything that act's
+    screen gave them, in the answer and in the fold of its line. A person's lock and other steps' words stand."""
+    out: list[str] = []
+    shown, probed, pending, asked, person = ((2, word) for word in ("Home", "Posts", "Pages", "Media", "Plans"))
+    own, earlier, start = (2, "Go"), (1, "Menu"), 3
+
+    def state() -> dict:
+        return _ready(
+            word_table={1: {"own": ["Open"], "arrival": ["Menu"], "dont": [], "conflict": [], "expect": "leave"},
+                        2: {"own": ["Go"], "arrival": ["Home", "Posts", "Pages", "Media", "Plans"], "dont": [], "conflict": [], "expect": "leave"},
+                        3: {"own": ["Save"], "arrival": [], "dont": [], "conflict": [], "expect": "leave"}},
+            rows=[_screen_row("a", "Go"), _screen_row("b", "Go")],
+            locks={own: ("trial", "a"), shown: ("shown", "s"), probed: ("probe", "p"), person: ("person", "q"), earlier: ("shown", "m")},
+            last_leave={2: (4, own, start)}, arrival_pending=frozenset({pending, asked}), settled=frozenset({shown, probed, earlier}),
+            probes={probed: 1, pending: 1, earlier: 1}, extra={asked: 1, earlier: 1}, notes=frozenset({asked, earlier}),
+            probe_rows={pending: frozenset({"p"}), earlier: frozenset({"m"})}, due={asked: "probe_failed"}, after_back=None)
+
+    folded = state()
+    _fold_wrong_tap(folded, asked, {"phase": "ask_answer", "lock_withdrawn": [{"prose_ref": 2, "word": "Go", "act_line": 4}], "act_line": 4})
+    answered = answer(state(), [(asked, ("wrong_tap", None))])
+    for label, got in (("the answer", answered), ("the fold", folded)):
+        if got.get("locks") != {person: ("person", "q"), earlier: ("shown", "m")}:
+            out.append(f"AS67: {label}: the step's own trial lock and its arrival words' shown and probe locks go, and no other: {got.get('locks')!r}")
+        want = {"arrival_pending": frozenset(), "settled": frozenset({earlier}), "probes": {earlier: 1}, "extra": {earlier: 1},
+                "notes": frozenset({earlier}), "due": {}}
+        for field, value in want.items():
+            if got.get(field) != value:
+                out.append(f"AS67: {label}: {field} holds only what another step's words had, got {got.get(field)!r}, want {value!r}")
+        if got.get("failed") != {own: frozenset({"a"})} or got.get("off_path") != (start, False, own) or got.get("seen") is not None:
+            out.append(f"AS67: {label}: the row is a failed trial and the walk is off its path from the act's observe, got "
+                       f"{got.get('failed')!r} {got.get('off_path')!r} {got.get('seen')!r}")
+    if folded.get("probe_rows") != {earlier: frozenset({"m"})}:
+        out.append(f"AS67: the fold: a probed row of the step's arrival words may be probed again, got {folded.get('probe_rows')!r}")
+    return out
+
+
 def _answer_failures() -> list[str]:
     """One case per Table R5 row, plus finalize (AS26), written before answer."""
     _sample, err = _call_walk("answer", _ready(), [((1, "Go"), ("go_on", None))])
@@ -3135,8 +3176,13 @@ def _fold_failures() -> list[str]:
     elif refusal(held, {"call": "act", "prose_ref": 1, "row": tuple(b) + (0,)}) is None \
             or refusal(held, {"call": "act", "prose_ref": 1, "row": tuple(b) + (0,)})[0] != "judge_pending":
         out.append(f"F8: the next act is not refused judge_pending: {refusal(held, {'call': 'act', 'prose_ref': 1, 'row': tuple(b) + (0,)})!r}")
-    judged = fold(waiting + [{"phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "failed",
-                              "trial_outcome": "screen_unchanged", "judge_deadline_hit": True}], table, {})
+    closed = waiting + [{"phase": "observe", "step_index": 1, "act_line": 2, "trial_result": "failed",
+                         "trial_outcome": "screen_unchanged", "judge_deadline_hit": True}]
+    # Spec section 2, "Step's act": a committed act that no line calls a detour. An act still waiting for its
+    # judge is one, and stops being one when its trial is judged failed.
+    if [id(act) for act in step_acts(waiting)] != [id(waiting[1])] or step_acts(closed) != []:
+        out.append(f"F8: an act is a step's act until its trial is judged failed: {step_acts(waiting)!r} {step_acts(closed)!r}")
+    judged = fold(closed, table, {})
     if judged.get("judge") is not None or judged.get("failed") != {(1, "Go"): frozenset({tuple(a)})}:
         out.append(f"F8: the judging line did not close the trial: judge {judged.get('judge')!r} failed {judged.get('failed')!r}")
     unsettled = [waiting[0], {key: value for key, value in waiting[1].items() if key != "settle_outcome"}, waiting[2]]
@@ -3252,6 +3298,7 @@ def selftest() -> int:
     platform_type = "XCUI" + "ElementType"
     if platform_type in here.read_text(encoding="utf-8"):
         failures.append("platform element type named")
+    failures.extend(_wrong_tap_clears())
     failures.extend(_r1_failures())
     failures.extend(_r2_failures())
     failures.extend(_r3_failures())

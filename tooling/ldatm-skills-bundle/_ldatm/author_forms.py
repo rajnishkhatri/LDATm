@@ -469,13 +469,15 @@ def reproduce_steps(lines: list[dict], keys) -> list[str]:
     lock a later record withdrew is not listed, and a leave tap a person called wrong (Table R5 wrong_tap)
     is told as that."""
     wanted = {(str(key[0]), key[1]) for key in keys if isinstance(key, (list, tuple)) and len(key) == 2}
-    withdrawn = {(str(item.get("prose_ref")), item.get("word"), item.get("act_line"))
-                 for row in lines for item in row.get("lock_withdrawn") or [] if isinstance(item, dict)}
+    # The last line that withdrew a lock of each word. The record names the act that ended the lock, which for
+    # a wrong_tap is not the act that made it, so a lock is matched by its word and by coming before that line.
+    withdrawn = {(str(item.get("prose_ref")), item.get("word")): at for at, row in enumerate(lines)
+                 for item in row.get("lock_withdrawn") or [] if isinstance(item, dict)}
     wrong_taps = {row.get("act_line") for row in lines if row.get("phase") == "ask_answer" and row.get("lock_withdrawn")}
     out = []
-    for row in lines:
+    for at, row in enumerate(lines):
         for lock in (row.get("lock") or []) if row.get("phase") == "observe" else []:
-            if not isinstance(lock, dict) or (str(lock.get("prose_ref")), lock.get("word"), lock.get("act_line")) in withdrawn:
+            if not isinstance(lock, dict) or withdrawn.get((str(lock.get("prose_ref")), lock.get("word")), -1) > at:
                 continue
             where = "The Expected block" if lock.get("prose_ref") == "E" else f'Prose step {lock.get("prose_ref")}'
             out.append(f'{where}: {_quoted(lock.get("word"))} is {_identity_item(lock.get("row_identity"))} '
@@ -1018,17 +1020,17 @@ def submit_reason(request: dict, sub: dict) -> tuple[str | None, str | None, dic
     if is_signed(request):
         # AC-FA9.2: A and C are direct answers. B and D are given through the box.
         if choice is None and len(answers) == 1 and isinstance(answers[0], dict) and answers[0].get("position") == 0:
-            choice = {"accept": "A", "stop": "C"}.get(answers[0].get("answer"), "")
+            choice = next((letter for answer, letter in (("accept", "A"), ("stop", "C")) if answers[0].get("answer") == answer), "")
         if choice not in ("A", "C"):
             return "choice", "Press A or C, or answer in the box.", None
         return None, None, {"kind": "direct", "choice": choice}
-    positions = [item.get("position") for item in answers if isinstance(item, dict)]
-    if choice is not None or len(positions) != len(answers) or sorted(map(str, positions)) != sorted(map(str, range(len(decisions)))):
+    positions = [item.get("position") for item in answers if isinstance(item, dict) and type(item.get("position")) is int]
+    if choice is not None or len(positions) != len(answers) or sorted(positions) != list(range(len(decisions))):
         return "answers", "Press one button for every decision, or answer in the box.", None
     bound = []
     for item in sorted(answers, key=lambda entry: entry["position"]):
         decision = decisions[item["position"]]
-        offered = {(answer, row) for answer, row, _label in direct_offers(request, decision)}
+        offered = [(answer, row) for answer, row, _label in direct_offers(request, decision)]
         if (item.get("answer"), item.get("row")) not in offered:
             return "answer", f'For {_quoted(decision.get("phrase"))}: that is not one of this decision\'s buttons.', None
         kept = {"position": item["position"], "answer": item["answer"]}
@@ -2016,6 +2018,12 @@ def _selftest_decision_form() -> None:
         want = (20 / 390 * 100, 100 / 844 * 100, 100 / 390 * 100, 40 / 844 * 100)
         _expect(mark is not None and all(abs(float(got) - exp) < 0.01 for got, exp in zip(mark.groups(), want)),
                 f"AC-AS7.5(b): a marker is a box scaled from the row's bounds and the PNG's size, got {mark and mark.groups()!r}")
+        # F40 (AC-AS7.5(b)): a decision with no candidate still has a marker on the row its probe went through.
+        probed = dict(request, decisions=[dict(request["decisions"][3], probed=[ids["del"]])])
+        shot = decision_screens(run, probed)
+        item = item_of(request_items(probed, shot)["sources/observe-0003.xml"], ids["del"])
+        _expect(item is not None and f'id="m-0-{item["number"]}"' in render_decision_html(probed, shot, "tok"),
+                "AC-AS7.5(b): a probed row has its marker, also where the decision has no candidate")
         _expect(f'data-mark="m-0-{number["go2"]}"' in listed and "mouseenter" in page and "classList.add('hot')" in page,
                 "AC-AS7.5(c) as amended by AC-FA2.4: pointing at an item's line highlights its marker")
         _expect(f'm-0-{number["far"]}"' not in page and "no marker: this item lies outside the picture" in line["far"],
@@ -2108,6 +2116,10 @@ def _selftest_decision_form() -> None:
             f"have worked, got {after!r}")
 
 
+# A JSON value of every type a field may wrongly hold. "0" is a position written as text.
+_WRONG_TYPES = ([], {}, ["pick"], {"a": 1}, 5, -1, 0.5, True, None, "", "0")
+
+
 def _selftest_decision_answers() -> None:
     """AS57 as amended by FA28, FA29 (AC-AS6.6, AC-AS7.7, AC-FA2.1 to AC-FA2.3): the decision form's buttons are
     the walk's offered answers that name no item, and a direct submit binds every decision or none."""
@@ -2166,6 +2178,22 @@ def _selftest_decision_answers() -> None:
             reason, why, bound = check(*answers)
             _expect(reason == want and isinstance(why, str) and why != "" and bound is None,
                     f"AC-AS6.6: {label} is refused {want} and says why, got {reason!r} {why!r}")
+        # F39 (AC-AS6.6(d)): a submit whose fields hold the wrong type is refused. It never raises, so the form
+        # stays up and its token unused.
+        for field in ("position", "answer", "row"):
+            for value in _WRONG_TYPES:
+                if field == "row" and value is None:
+                    continue
+                reason, why, bound = check(dict(good, **{field: value}), stop)
+                _expect(reason in ("answer", "answers") and isinstance(why, str) and bound is None,
+                        f"AC-AS6.6(d): {field} {value!r} is refused, got {reason!r} {bound!r}")
+        for value in (*_WRONG_TYPES, [None], [[good]], [5, stop]):
+            for sub in ({"answers": value}, {"text": value}, {"confirm": value}, {"choice": value}):
+                if sub.get("confirm") is True:
+                    continue
+                reason, why, bound = submit_reason(request, sub)
+                _expect(isinstance(reason, str) and isinstance(why, str) and bound is None or sub.get("text") == "0",
+                        f"AC-AS6.6(d): {sub!r} is refused, got {reason!r} {bound!r}")
         reason, why, bound = check(good, stop, text="the lower one")
         _expect(reason == "mixed" and why == MIXED_SUBMIT and bound is None,
                 f"AC-FA2.1: text in the box together with a button is refused, got {reason!r}")
@@ -2590,6 +2618,11 @@ def _selftest_signed_form() -> None:
                           ({"answers": [{"position": 0, "answer": "stop"}]}, {"kind": "direct", "choice": "C"}),
                           ({"text": "it is the site title"}, {"kind": "text", "text": "it is the site title"})):
             _expect(submit_reason(request, sub) == (None, None, want), f"AC-FA9.2: {sub!r} is accepted as {want!r}, got {submit_reason(request, sub)!r}")
+        for value in _WRONG_TYPES:
+            for sub in ({"choice": value}, {"answers": [{"position": 0, "answer": value}]}, {"answers": [{"position": value, "answer": "accept"}]}):
+                reason, why, stored = submit_reason(request, sub)
+                _expect(isinstance(reason, str) and isinstance(why, str) and stored is None,
+                        f"AC-AS6.6(d): on the signed form {sub!r} is refused, got {reason!r} {stored!r}")
         for sub in ({"choice": "B", "picked_row": "site-title-button"}, {"choice": "D", "free_text": "not sure"},
                     {"answers": [{"position": 0, "answer": "pick", "row": "c3"}]}):
             reason, why, stored = submit_reason(request, sub)

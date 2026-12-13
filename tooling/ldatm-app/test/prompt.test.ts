@@ -239,6 +239,47 @@ test("AS61: the prompt, the skill and the ask description say when to ask, on wh
   assert.equal(/named target with no matching row/.test(ask), false, "the description no longer says to ask where the spec says try or probe");
 });
 
+test("F35: the texts give the device's decision its shape, and keep an alert ask and its act on one step_index (AC-AS6.2(d), AC-AS1.1(c), AC-AS14.1)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const prompt = fs.readFileSync(path.resolve(here, "../../prompts/author-system.md"), "utf8");
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  const device = "The device's decision names the word whose trial or probe left the path: its phrase and prose_ref, with rows empty and pick and confidence null.";
+  const fresh = "Carry out a person's answer to an alert or sheet ask with helper unplanned_screen at a fresh step_index, and give that act's step no assist_trigger.";
+  const shared = "Take that fresh step_index before you ask: the observe the ask cites, the ask and the act that carries out its answer share it, and no earlier act has it. That step is never an assist.";
+  for (const [name, text] of [["prompt", prompt], ["skill", skill.replace(/`/g, "")]] as const) {
+    const flat = text.replace(/\s+/g, " ");
+    assert.ok(flat.includes(device), `${name}: the device's decision`);
+    assert.ok(flat.includes(`${fresh} ${shared}`), `${name}: rule (o), then the one step_index`);
+  }
+  assert.ok(TOOL_DESCRIPTIONS.ask.includes(device), "description: the device's decision");
+  assert.ok(TOOL_DESCRIPTIONS.ask.includes("For an alert or sheet, step_index is a fresh one that the cited observe already carries and the answering act will carry."), "description: one step_index");
+});
+
+test("F35: the skill lists every R4 reason, and does not answer login_profile_miss: kind with another pin (AC-AS8.7, AC-AS14.2)", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  const flat = skill.replace(/`/g, "").replace(/\s+/g, " ");
+  const r4 = flat.slice(flat.indexOf("- R4 uncertainty:"), flat.indexOf("- R5 setup substitution:"));
+  for (const reason of ["low_confidence", "strongest unique rung", "terminal_anchor_unproven", "deadline_s above 15", "fragile_rung"]) {
+    assert.ok(r4.includes(reason), `R4 names ${reason}: ${r4}`);
+  }
+  assert.ok(flat.includes("login_profile_miss: kind is not a pin miss: a row of the profile carries kind, and pin-login refuses such a row. Pin the profile again only from login steps without it."), "the skill says what kind needs");
+});
+
+test("F23: the skill's act for a prose step declares its effect, confidence and reason (AC-AS10.1(d))", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const skill = fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8");
+  const spans = [...skill.replace(/\s+/g, " ").matchAll(/`(act [^`]*)`/g)].map((match) => match[1]);
+  const forProse = spans.filter((span) => span.includes("--prose-ref"));
+  assert.ok(forProse.length >= 1, JSON.stringify(spans));
+  for (const span of forProse) {
+    for (const flag of ["--expect leave|stay", "--confidence", "--free-text -"]) assert.ok(span.includes(flag), `${flag}: ${span}`);
+  }
+  const prompt = fs.readFileSync(path.resolve(here, "../../prompts/author-system.md"), "utf8");
+  assert.ok(prompt.includes("Name the prose step on every act, even when its row also matches a word of another prose step, and give expect, confidence and a one-line reason with it."));
+  for (const text of [skill.replace(/`/g, "").replace(/\s+/g, " ")]) assert.ok(text.includes("act_fields: Repeat the call with the field put right."));
+});
+
 // FA45 (free-text spec AC-FA8.3): the read segment's prompt is fixed, with one slot, the paused call's id.
 
 test("FA45 red first: prompts/resume-read.md holds its one slot, {{tool_use_id}}, exactly once", () => {

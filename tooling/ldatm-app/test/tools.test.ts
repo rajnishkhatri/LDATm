@@ -62,6 +62,9 @@ function runDir(): string {
 
 const SECURE = "XCUIElementTypeSecureTextField";
 
+/** What an act that names a prose step declares (AC-AS10.1(d)). */
+const DECLARED = { expect: "leave", confidence: 0.9, reason: "the visible label" } as const;
+
 /** Appends one observe row, the shape `ladder_index.candidate_table` gives each candidate (only the fields AC-AA8.4 reads). */
 function writeObserve(run: string, stepIndex: number, candidates: Array<{ candidate_id: string; type: string }>): void {
   fs.appendFileSync(
@@ -144,7 +147,7 @@ test("observe xml, an unknown key, and both text fields refuse with zero spawns"
 });
 
 test("AC-AA8.4: a key name is typed only into a secure text field from the latest observe of its step", async () => {
-  const keyed = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1 } as const;
+  const keyed = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1, ...DECLARED } as const;
   const refusedCases: Array<[string, (run: string) => void]> = [
     ["a plain text field", (run) => writeObserve(run, 1, [{ candidate_id: "c1", type: "XCUIElementTypeTextField" }])],
     ["a candidate missing from that observe", (run) => writeObserve(run, 1, [{ candidate_id: "c2", type: SECURE }])],
@@ -193,7 +196,7 @@ test("AC-AA8.4: a key name is typed only into a secure text field from the lates
 
     // Non-secret text on a plain field is not affected.
     const plain = harness(run);
-    await callTool("act", { step_index: 1, candidate_id: "c0", rung: "id", gesture: "type", text: "hello", prose_ref: 1 }, plain.ctx);
+    await callTool("act", { step_index: 1, candidate_id: "c0", rung: "id", gesture: "type", text: "hello", prose_ref: 1, ...DECLARED }, plain.ctx);
     assert.equal(plain.calls.length, 1);
     assert.equal(flagValue(plain.calls[0].args, "--text"), "hello");
   } finally {
@@ -257,6 +260,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
         rung: "text",
         gesture: "tap",
         prose_ref: 1,
+        ...DECLARED,
         text: "hello",
         finished_query: "Saved",
         in_progress_query: "Saving",
@@ -292,7 +296,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     const dashed = harness(run);
     await callTool(
       "act",
-      { step_index: 0, candidate_id: "-c1", rung: "id", gesture: "type", text: "--draft -10%", finished_query: "-x", prose_ref: 1 },
+      { step_index: 0, candidate_id: "-c1", rung: "id", gesture: "type", text: "--draft -10%", finished_query: "-x", prose_ref: 1, ...DECLARED },
       dashed.ctx,
     );
     const dashedArgs = dashed.calls[0].args;
@@ -303,7 +307,7 @@ test("write_plan spawns nothing and act flags use the plan table", async () => {
     // AC-AA8.4: a key name needs the candidate to be a secure text field in the latest observe of its step.
     writeObserve(run, 0, [{ candidate_id: "c1", type: SECURE }]);
     const keyed = harness(run);
-    await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1 }, keyed.ctx);
+    await callTool("act", { step_index: 0, candidate_id: "c1", rung: "id", gesture: "type", text_env: "WP_ADMIN_PASS", prose_ref: 1, ...DECLARED }, keyed.ctx);
     assert.equal(flagValue(keyed.calls[0].args, "--text-env"), "WP_ADMIN_PASS");
     assert.equal(flagValue(keyed.calls[0].args, "--text"), undefined);
   } finally {
@@ -337,7 +341,7 @@ test("observe and act return the appended jsonl line, none, or an error over 64 
     };
     const act = await callTool(
       "act",
-      { step_index: 0, candidate_id: "c-line", rung: "id", gesture: "tap", prose_ref: 1 },
+      { step_index: 0, candidate_id: "c-line", rung: "id", gesture: "tap", prose_ref: 1, ...DECLARED },
       { ...harness(run).ctx, execFile: actExec },
     );
     assert.equal(act.exit_code, 2);
@@ -367,7 +371,7 @@ test("a fixture observe passes one xml path and a fixture act records four keys 
   const fixture = path.join(run, "screen.xml");
   fs.writeFileSync(fixture, "<hierarchy/>\n");
   const actInput = { step_index: 3, candidate_id: "c-named", rung: "text", gesture: "tap" as const };
-  const namedAct = { ...actInput, prose_ref: 1 };
+  const namedAct = { ...actInput, prose_ref: 1, ...DECLARED };
   try {
     const observe = harness(run);
     observe.ctx.fixtureSource = fixture;
@@ -502,7 +506,7 @@ test("a fixture act or plan refuses a candidate_id that reads as a secret or a k
 
     // On a live run the act line goes to author-steps.jsonl, and the helper's own argv check applies.
     const live = harness(run);
-    await callTool("act", { step_index: 0, candidate_id: "WP_ADMIN_PASS", rung: "id", gesture: "tap", prose_ref: 1 }, live.ctx);
+    await callTool("act", { step_index: 0, candidate_id: "WP_ADMIN_PASS", rung: "id", gesture: "tap", prose_ref: 1, ...DECLARED }, live.ctx);
     assert.equal(live.calls.length, 1);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
@@ -578,6 +582,46 @@ test("stamp refuses without spawning or writing when the intake gives no usable 
   }
 });
 
+test("F23: act with prose_ref declares expect, confidence and a one-line reason, or no helper is spawned (AC-AS10.1(d))", async () => {
+  const run = runDir();
+  try {
+    const base = { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1 };
+    const full = { ...base, ...DECLARED };
+    const without = (key: string): Record<string, unknown> => Object.fromEntries(Object.entries(full).filter(([name]) => name !== key));
+    const cases: Array<[string, Record<string, unknown>, string[]]> = [
+      ["none of the three", base, ["expect", "confidence", "reason"]],
+      ["no expect", without("expect"), ["expect"]],
+      ["no confidence", without("confidence"), ["confidence"]],
+      ["no reason", without("reason"), ["reason"]],
+      ["an expect that is neither leave nor stay", { ...full, expect: "maybe" }, ["expect"]],
+      ["a confidence above 1", { ...full, confidence: 1.5 }, ["confidence"]],
+      ["a confidence that is no number", { ...full, confidence: "high" }, ["confidence"]],
+      ["a blank reason", { ...full, reason: "  " }, ["reason"]],
+      ["a reason of two lines", { ...full, reason: "the label\nand the place" }, ["reason"]],
+    ];
+    for (const [label, input, fields] of cases) {
+      const box = harness(run);
+      const result = await callTool("act", input, box.ctx);
+      assert.equal(box.calls.length, 0, label);
+      assert.notEqual(result.exit_code, 0, label);
+      assert.match(result.error ?? "", /^act refused: /, label);
+      for (const field of ["expect", "confidence", "reason"]) {
+        assert.equal(new RegExp(`\\b${field} \\(`).test(result.error ?? ""), fields.includes(field), `${label}: ${field}: ${result.error}`);
+      }
+      assert.ok((result.error ?? "").includes("Repeat the call with the field put right."), label);
+    }
+    // A complete act spawns, and a helper act, which tries no word, needs none of the three.
+    for (const input of [full, { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", helper: "return" }]) {
+      const box = harness(run);
+      await callTool("act", input, box.ctx);
+      assert.equal(box.calls.length, 1, JSON.stringify(input));
+    }
+    assert.match(TOOL_DESCRIPTIONS.act, /With prose_ref, also give expect \(leave or stay\), confidence \(0 to 1\) and reason \(one line\)/);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
 test("act free text goes on stdin, and exactly one of prose_ref and helper is required (AC-AS10.1, AC-AS10.2, AC-AS10.4)", async () => {
   const run = runDir();
   try {
@@ -586,7 +630,7 @@ test("act free text goes on stdin, and exactly one of prose_ref and helper is re
     const instruction = "Tap the quoted Go";
     await callTool(
       "act",
-      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, reason, instruction },
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, expect: "leave", confidence: 0.9, reason, instruction },
       box.ctx,
     );
     const args = box.calls[0]?.args ?? [];
@@ -598,7 +642,7 @@ test("act free text goes on stdin, and exactly one of prose_ref and helper is re
 
     for (const input of [
       { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap" },
-      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, helper: "probe" },
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, ...DECLARED, helper: "probe" },
     ]) {
       const refused = harness(run);
       const result = await callTool("act", input, refused.ctx);
@@ -609,7 +653,7 @@ test("act free text goes on stdin, and exactly one of prose_ref and helper is re
     const secret = harness(run);
     const hidden = await callTool(
       "act",
-      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", prose_ref: 1, text: "password: hunter2" },
+      { step_index: 1, candidate_id: "c1", rung: "id", gesture: "type", prose_ref: 1, ...DECLARED, text: "password: hunter2" },
       secret.ctx,
     );
     assert.equal(secret.calls.length, 0);

@@ -97,7 +97,7 @@ export const TOOL_DESCRIPTIONS: Record<RegisteredToolName, string> = {
   observe:
     "Read the current screen for one step_index (integer >= 0). The result is the candidate table from that observe. Commit a candidate_id whose state at strongest_unique is unique.",
   act:
-    "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Name exactly one of prose_ref, the prose step this act carries out, and helper (dismiss, unplanned_screen, wait, probe, or return). Try candidates in order, each at most once, and lock and move on when one works. Never tap an avoided row or a row with tappable false. Probe once for an expected word that no item shows, through a row that opens a further screen, then return. Do not ask in place of a try or a probe. A quoted value the step types is typed, not tried or probed. On expect stay, declare text, text_env, or finished_query when the effect is not the tapped item's own value. reason and instruction are free text, not arguments. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
+    "Perform exactly one gesture, tap, type, or scroll, on candidate_id at rung. Name exactly one of prose_ref, the prose step this act carries out, and helper (dismiss, unplanned_screen, wait, probe, or return). With prose_ref, also give expect (leave or stay), confidence (0 to 1) and reason (one line). Try candidates in order, each at most once, and lock and move on when one works. Never tap an avoided row or a row with tappable false. Probe once for an expected word that no item shows, through a row that opens a further screen, then return. Do not ask in place of a try or a probe. A quoted value the step types is typed, not tried or probed. On expect stay, declare text, text_env, or finished_query when the effect is not the tapped item's own value. reason and instruction are free text, not arguments. Non-secret text goes in text. A secret is a key name in text_env, and that name must be one the intake already lists. A completion claim names both queries from that observe. A write claim with no check that ran is not_checked.",
   write_plan:
     "Write the plan. Each step has step_index, prose, candidate_id, and authored_rung. A step whose act departed its screen also has arrival_query. A dismiss or unplanned_screen helper step also has assist_trigger, the type and label of the element that shows the notice. Do not include a selector. While a login profile is set, do not put a credential-screen step in the plan.",
   stamp: "Stamp the plan into the replay script. Pass no fields.",
@@ -107,8 +107,8 @@ export const TOOL_DESCRIPTIONS: Record<RegisteredToolName, string> = {
     "Ask the person. Call ask alone in a turn, with no other tool call. The run pauses until a person answers on a form, with a button or in their own words; the answer is this tool's result. " +
     "When the result is the person's answer text and not bound answers, send your reading of it with read_answer before any other tool. " +
     "Ask on its own screen for a step's own word that no item shows where the step would act on it, unless it is the text the step types. Do not ask while an untried tappable candidate remains, or for an expected word before its one probe. Never ask about a word that holds a lock, except in the device's decision, or about an own word of a step the walk has not reached. " +
-    "For a word the test names, use the decision form: observe_path (the one observe the ask cites), step_index (the lowest step_index among the decisions, an integer >= 0), and decisions, a list of {phrase, prose_ref, step_index, rows, pick, reasoning, confidence}. prose_ref is one prose step number, or \"E\" for the Expected block. rows are the word's candidate ids on that observe, and pick is one of them. For a word with no candidate, rows is empty and pick and confidence are null. " +
-    "For anything else, use the signed form: an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt about something that is not a word the test names (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. " +
+    "For a word the test names, use the decision form: observe_path (the one observe the ask cites), step_index (the lowest step_index among the decisions, an integer >= 0), and decisions, a list of {phrase, prose_ref, step_index, rows, pick, reasoning, confidence}. prose_ref is one prose step number, or \"E\" for the Expected block. rows are the word's candidate ids on that observe, and pick is one of them. For a word with no candidate, rows is empty and pick and confidence are null. The device's decision names the word whose trial or probe left the path: its phrase and prose_ref, with rows empty and pick and confidence null. " +
+    "For anything else, use the signed form: an alert or sheet the plan doesn't name (T2), a prose step to skip or reorder (T3), your own doubt about something that is not a word the test names (T4), or anything else (T5). Give step_index, trigger, prose_step (the prose step's number as a string, such as \"2\", or \"E\" for the Expected block; not the step's text), a one-sentence proposal, your reason, rows (candidate ids or labels from the observe at observe_path), observe_path, and the prose phrase when you bind one. For an alert or sheet, step_index is a fresh one that the cited observe already carries and the answering act will carry. " +
     "Never mix the two forms in one call. A refused ask serves no form and does not pause the run: follow the next move it names.",
   read_answer:
     "Send your reading of the person's latest answer text to an ask. Call it only after ask returned that text on a resume, and before any other tool. " +
@@ -391,6 +391,12 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
   const hasProse = "prose_ref" in input;
   const hasHelper = "helper" in input;
   if (hasProse === hasHelper) return refused("act refused: name exactly one of prose_ref and helper");
+  if (hasProse) {
+    const missing = undeclared(input);
+    if (missing.length > 0) {
+      return refused(`act refused: an act with prose_ref needs ${missing.join(", ")}. Repeat the call with the field put right.`);
+    }
+  }
   const flags: string[] = [];
   for (const [key, flag] of ACT_VALUES) {
     if (!(key in input)) continue;
@@ -434,6 +440,19 @@ async function act(input: Record<string, unknown>, ctx: ToolContext): Promise<To
     };
   }
   return runLogged("author_observe_act.py", "appium", ["act", "--run-dir", ctx.runDir, ...flags], ctx, freeText);
+}
+
+/**
+ * AC-AS10.1(d): an act for a prose step declares its effect, its confidence and a one-line reason. Returns what is
+ * missing or malformed. The helper's command line holds the same check (`act_fields`).
+ */
+function undeclared(input: Record<string, unknown>): string[] {
+  const { expect, confidence, reason } = input;
+  const missing: string[] = [];
+  if (expect !== "leave" && expect !== "stay") missing.push("expect (leave or stay)");
+  if (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1)) missing.push("confidence (a number from 0 to 1)");
+  if (typeof reason !== "string" || reason.trim() === "" || /[\r\n]/.test(reason)) missing.push("reason (one line)");
+  return missing;
 }
 
 const SECURE_TEXT_FIELD = "XCUIElementTypeSecureTextField";

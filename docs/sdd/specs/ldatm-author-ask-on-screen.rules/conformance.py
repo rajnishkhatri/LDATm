@@ -472,6 +472,20 @@ def _refusal_tails(test, seen, edges, parent):
     return tails
 
 
+def _two_answer_tail(edges, parent):
+    """The shallowest edge whose one ask is answered back for the device and wrong_tap for a word, or None.
+
+    _targets keeps one trace per answer name, so no trace there answers two decisions. The order of these two
+    matters (Table R5: back is applied first), so one such ask is replayed as a tail, in line mode."""
+    memo, found = {}, []
+    for src, lst in edges.items():
+        for label, dst in lst:
+            choice = label[1] if label[0] == "answer" else None
+            if isinstance(choice, tuple) and {"back", "wrong_tap"} <= {act for _key, (act, _row) in choice}:
+                found.append((_depth(parent, src, memo), src, label, dst))
+    return min(found, key=lambda edge: edge[0])[1:] if found else None
+
+
 def _replay(test, parent, seen, key, tail=()):
     lines = []
     trace = []
@@ -1045,6 +1059,7 @@ def _replay_lines(test, parent, key, helper_module, pending_leave=False, tail=()
 
 
 PENDING_LEAVE_RUNS: list[str] = []
+TWO_ANSWER_RUNS: list[str] = []
 
 
 def check_test_lines(test) -> int:
@@ -1065,6 +1080,12 @@ def check_test_lines(test) -> int:
         message, trace = _replay_lines(test, parent, src, M, tail=[(src, label, dst)])
         if message:
             return _fail(test["name"] + f" (lines, the call refused {cause})", message, trace)
+    two = _two_answer_tail(edges, parent)
+    if two is not None:
+        TWO_ANSWER_RUNS.append(test["name"])
+        message, trace = _replay_lines(test, parent, two[0], M, tail=[two])
+        if message:
+            return _fail(test["name"] + " (lines, back and wrong_tap in one answer)", message, trace)
     pending = _pending_leave_key(test, seen, parent)
     if pending is not None:
         PENDING_LEAVE_RUNS.append(test["name"])
@@ -1134,8 +1155,12 @@ def main(argv=None) -> int:
     if mode in ("lines", "both") and not argv and not PENDING_LEAVE_RUNS:
         print("no test reaches a leave trial whose tap left the screen as it was (the pending-leave case)")
         return 1
+    if mode in ("lines", "both") and not argv and not TWO_ANSWER_RUNS:
+        print("no test reaches an ask answered back and wrong_tap at once")
+        return 1
     elapsed = time.perf_counter() - started
-    print(f"conformance: {len(chosen)} tests ({mode}) in {elapsed:.1f}s; pending-leave case on {len(PENDING_LEAVE_RUNS)}")
+    print(f"conformance: {len(chosen)} tests ({mode}) in {elapsed:.1f}s; pending-leave case on {len(PENDING_LEAVE_RUNS)}, "
+          f"back-and-wrong_tap case on {len(TWO_ANSWER_RUNS)}")
     return 0
 
 

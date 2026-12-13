@@ -435,7 +435,6 @@ def alert_nodes(xml: str) -> list[dict]:
 
 
 _DONT_OPEN = re.compile(r"(?i)(?:^|[,;]|[.!?]\s+)(do not|don['\u2019]t|never)\b")
-_QUOTE_CHARS = {'"': '"', "\u201c": "\u201d", "'": "'"}
 _KIND_NAMES = {
     "Button": "button",
     "StaticText": "text",
@@ -453,32 +452,22 @@ _ARRIVAL_NOUNS = ("screen", "page")
 
 
 def _dont_spans(text: str) -> list[tuple[int, int]]:
-    """Don't-tap clauses. A mark inside quotes does not end one. An apostrophe inside a word (user's, don't)
-    opens no quote, as in `_QUOTED`: a single quote opens one only after a character that is not a word
-    character or another apostrophe."""
+    """Don't-tap clauses. A mark inside quotes does not end one. `_QUOTED` says what is quoted, here and for
+    the named targets, so an apostrophe inside a word (user's, don't) or at its start ('til) opens no quote."""
     spans = []
     for match in _DONT_OPEN.finditer(text):
-        start = match.start(1)
-        quote = None
         end = len(text)
         index = match.end(1)
         while index < len(text):
-            char = text[index]
-            if quote:
-                if char == quote:
-                    quote = None
-                index += 1
+            quoted = _QUOTED.match(text, index)
+            if quoted is not None:
+                index = quoted.end()
                 continue
-            inside_word = char == "'" and index > 0 and (text[index - 1].isalnum() or text[index - 1] in "_'\u2019")
-            if char in _QUOTE_CHARS and not inside_word:
-                quote = _QUOTE_CHARS[char]
-                index += 1
-                continue
-            if char in ".;:!?":
+            if text[index] in ".;:!?":
                 end = index
                 break
             index += 1
-        spans.append((start, end))
+        spans.append((match.start(1), end))
     return spans
 
 
@@ -674,12 +663,13 @@ def _prose_key(ref):
     return ref
 
 
-def _decision_rows(ask: dict, answer: dict, refs) -> tuple[list, list]:
+def _decision_rows(ask: dict, answer: dict, refs, standing: set) -> tuple[list, list]:
     """What a decision-form answer bound for these prose steps: the phrases and their rows, in decision order.
 
     AC-IB3.2 as amended: an answered decision for that prose step whose answer is a row. The helper writes
     the row as a row identity (a list); a typed answer it matched to one row is a pick. A decision for
-    another prose step, a note, go_on and stop bind nothing here."""
+    another prose step, a note, go_on and stop bind nothing here, nor does a pick whose lock no longer
+    stands: `standing` holds each standing person lock (_person_picks)."""
     wanted = {_prose_key(ref) for ref in refs if not isinstance(ref, bool)} if isinstance(refs, list) else set()
     decisions = ask.get("decisions") if isinstance(ask.get("decisions"), list) else []
     phrases, bound = [], []
@@ -692,9 +682,25 @@ def _decision_rows(ask: dict, answer: dict, refs) -> tuple[list, list]:
             continue
         if _prose_key(decisions[at].get("prose_ref")) not in wanted:
             continue
+        if _pick_key(decisions[at], row) not in standing:
+            continue
         phrases.append(decisions[at].get("phrase"))
         bound.append(row)
     return phrases, bound
+
+
+def _pick_key(decision: dict, row) -> tuple:
+    """A picked row by its prose step, its word and its identity. An older ask names its word by the phrase."""
+    word = decision.get("word") if "word" in decision else decision.get("phrase")
+    return _prose_key(decision.get("prose_ref")), word, json.dumps(row)
+
+
+def _person_picks(run_dir: Path, rows: list) -> set:
+    """The standing locks a person's pick made, by _pick_key, from the one list of standing locks (AC-AS8.2)."""
+    from author_walk import standing_locks
+
+    return {_pick_key(lock, lock["row_identity"]) for lock in standing_locks(*_walk_fold(run_dir, rows))
+            if lock["source"] == "person"}
 
 
 def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list | None, str | None]:
@@ -725,7 +731,7 @@ def _bindings(run_dir: Path, rows: list, plan_steps: list[dict]) -> tuple[list |
         if ask is None or answer is None:
             return None, "binding_unconfirmed"
         if ask.get("form") == "decision":
-            phrases, bound = _decision_rows(ask, answer, step.get("prose_ref"))
+            phrases, bound = _decision_rows(ask, answer, step.get("prose_ref"), _person_picks(run_dir, rows))
             if not bound:
                 return None, "binding_unconfirmed"
             records.append({
@@ -781,7 +787,8 @@ def _ir_locks(run_dir: Path, rows: list) -> list[dict]:
 
     Which locks stand is author_walk.standing_locks over the fold, the list the helper's route and review
     read: a withdrawn lock is not written, and a later lock of the same word is. A trial, probe or shown
-    lock holds its judging observe. A person's lock holds the ask id, the token's sha256 and the answer time."""
+    lock holds its judging observe. A person's lock holds the ask id, the token's sha256, the answer time and,
+    on the decision form, the decision's position in the ask (AC-AS8.1)."""
     from author_walk import standing_locks
 
     intake, _reason = _load_json_object(run_dir / "intake.json", "intake")
@@ -800,6 +807,13 @@ def _ir_locks(run_dir: Path, rows: list) -> list[dict]:
         if row.get("phase") == "ask_answer":
             evidence = {"ask_id": row.get("ask_id"), "token_sha256": row.get("token_sha256"),
                         "answered_at": row.get("answered_at"), "answer_line": index}
+            ask = next((item for item in lines if item.get("phase") == "ask" and item.get("ask_id") == row.get("ask_id")), {})
+            if ask.get("form") == "decision":
+                evidence["decision"] = next(
+                    (item["position"] for item in row.get("answers") or []
+                     if isinstance(item, dict) and item.get("answer") in ("pick", "typed")
+                     and _pick_key(ask["decisions"][item["position"]], item.get("row"))
+                     == _pick_key(lock, lock["row_identity"])), None)
             locked_at = row.get("answered_at")
         elif source == "shown":
             evidence = {"observe_line": index}
@@ -1708,6 +1722,9 @@ def pin_login(destination, steps_path, tree_sha256, subjects_root=None) -> int:
     if _has_secret(loaded):
         return _refuse("secret")
     for step in loaded:
+        # AC-AS14.2: stamp refuses a profile row that carries `kind`, so none is written here.
+        if "kind" in step:
+            return _refuse("kind")
         if step.get("gesture") == "type" and (not _nonempty_text(step, "text_env") or _nonempty_text(step, "text")):
             return _refuse("type_step")
     if not isinstance(tree_sha256, str) or tree_sha256 == "":
@@ -1820,6 +1837,25 @@ def _index_conflict(values) -> bool:
             return True
         seen.add(value)
     return False
+
+
+# What author-meta.json says of the views (AC-AS13.1 to AC-AS13.3), beside its `unavailable` entries.
+VIEW_META = ("views", "main_flow_sha256", "main_flow_reason")
+# A stop names these two records without a file name (AC-AS12.3(c)). A run that stamps holds both.
+_STOP_RECORD_NAMES = ("replay script", "last observe page source")
+
+
+def _without_stale(run_dir: Path, meta: dict) -> dict:
+    """author-meta.json without what an earlier stamp or a stop said that this stamp makes untrue: its views
+    and fingerprint, which derive_views writes again, and the records listed as missing that now exist."""
+    kept = {key: value for key, value in meta.items() if key not in VIEW_META}
+    if isinstance(meta.get("unavailable"), list):
+        kept["unavailable"] = [
+            item for item in meta["unavailable"]
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+            and item["name"] not in _STOP_RECORD_NAMES and not (run_dir / item["name"]).is_file()
+        ]
+    return kept
 
 
 def derive_views(run_dir) -> None:
@@ -1956,7 +1992,7 @@ def stamp(run_dir, profile=None) -> int:
     script = script_text.encode("utf-8")
     (run_dir / "author-ir.json").write_bytes(blob)
     (run_dir / script_name).write_bytes(script)
-    stored = dict(meta)
+    stored = _without_stale(run_dir, meta)
     stored["script_path"] = script_name
     stored["script_stamped_by"] = "author_stamp"
     stored["script_sha256"] = hashlib.sha256(script).hexdigest()
@@ -2652,6 +2688,21 @@ def _selftest_profile() -> None:
             "--subjects-root", str(subjects),
         ])
         _expect(code == 2 and not typed_dest.exists(), f"a type step without text_env must write no profile, code={code} out={out!r}")
+
+        # F35 (AC-AS14.2): stamp refuses a profile row that carries `kind`, so pinning one writes no profile.
+        for name, kind in (("assist", "assist"), ("null", None)):
+            kinds = root / f"kind-{name}-steps.json"
+            _write_json(kinds, [*steps, {"authored_rung": "id", "candidate_id": "c2", "gesture": "tap", "prose": "close the tip", "kind": kind}])
+            kind_dest = subjects / f"kind-{name}.json"
+            code, out = _invoke([
+                "pin-login",
+                "--destination", str(kind_dest),
+                "--tree-sha256", "a" * 64,
+                "--steps", str(kinds),
+                "--subjects-root", str(subjects),
+            ])
+            _expect(code == 2 and _one_object(out).get("reason") == "kind" and not kind_dest.exists(),
+                    f"AC-AS14.2: a step that carries kind ({kind!r}) must write no profile, code={code} out={out!r}")
 
         dest = subjects / "login.json"
         code, out = _invoke([
@@ -4290,6 +4341,12 @@ def _selftest_assists() -> None:
         _expect(t2_answered_steps([*_t2_ask(1), *_t2_ask(4, ask_id="ask-0002"), *_t2_ask(5, "T1", "ask-0003"),
                                    _t2_ask(6, ask_id="ask-0004")[0]]) == {1, 4},
                 "AC-AS14.1(e): the answered T2 asks' step indexes")
+        # F40: an ask on the decision form carries its triggers on its decisions.
+        form = [{"phase": "ask", "form": "decision", "ask_id": "ask-0005", "step_index": 7, "decisions": [{"trigger": "T1"}, {"trigger": "T2"}]},
+                {"phase": "ask_answer", "ask_id": "ask-0005"},
+                {"phase": "ask", "form": "decision", "ask_id": "ask-0006", "step_index": 8, "decisions": [{"trigger": "T1"}]},
+                {"phase": "ask_answer", "ask_id": "ask-0006"}]
+        _expect(t2_answered_steps(form) == {7}, "AC-AS14.1(e): a decision's T2 trigger counts as its ask's")
 
 
 def _selftest_assist_replay() -> None:
@@ -4444,6 +4501,13 @@ def _selftest_word_table() -> None:
              for t in _step_targets('Do not tap Cancel, use the user\'s "Save". Tap "Go".', "1")}
     _expect(marks == {"Save": ("own", True, False), "Go": ("own", False, False)},
             f"F18: a possessive inside a don't-tap clause leaves the next sentence's word an own word, got {marks!r}")
+    for opened in ("'til the list loads", "in the '90s list"):
+        marks = {t["word"]: t["dont_tap"] for t in _step_targets(f'Don\'t tap "Cancel" {opened}. Tap "Go".', "1")}
+        _expect(marks == {"Cancel": True, "Go": False},
+                f"F31: an apostrophe that starts a word ({opened}) opens no quote, got {marks!r}")
+    marks = {t["word"]: t["dont_tap"] for t in _step_targets("Don't tap 'Cancel. Now' or 'Skip'. Tap 'Go'.", "1")}
+    _expect(marks == {"Cancel. Now": True, "Skip": True, "Go": False},
+            f"F31: a mark inside single quotes does not end the clause, got {marks!r}")
     marks = {t["word"]: t["dont_tap"] for t in _step_targets("Never tap Cancel, I don't mean 'Skip'. Tap 'Go'.", "1")}
     _expect(marks == {"Skip": True, "Go": False}, f"F18: a quoted phrase still opens after a word's apostrophe, got {marks!r}")
     # One word whatever its case or spacing: inside a don't-tap clause and outside one, it is conflicting.
@@ -4703,6 +4767,17 @@ def _selftest_views() -> None:
         _expect(code == 0 and _one_object(out) == {"result": "ok"} and (plain / "author-ir.json").read_bytes() == ir_bytes
                 and "RuntimeError" in noted.getvalue(),
                 f"a view made to fail leaves stamp's exit 0 and its one result line, code={code} out={out!r} err={noted.getvalue()!r}")
+        # F33 (AC-AS13.1(b), AC-AS12.3(c)): what an earlier stamp or a stop recorded is not carried forward.
+        stale = meta_of(plain)
+        _expect(not any(key in stale for key in ("views", "main_flow_sha256", "main_flow_reason")),
+                f"a stamp whose views fail names no view and no fingerprint of an earlier one, got {stale!r}")
+        _write_json(plain / "author-meta.json", dict(stale, unavailable=[
+            {"name": "author-ir.json", "reason": "missing"}, {"name": "flow.py", "reason": "missing"},
+            {"name": "replay script", "reason": "missing"}, {"name": "author-start.json", "reason": "missing"}]))
+        code, out = _invoke(["stamp", "--run-dir", str(plain)])
+        listed = [item.get("name") for item in meta_of(plain).get("unavailable") or [] if item.get("name") not in author_views.VIEW_FILES]
+        _expect(code == 0 and listed == ["author-start.json"] and meta_of(plain).get("main_flow_sha256") == sha,
+                f"AC-AS12.3(c): after a stop, a stamp lists only the records the folder still lacks, code={code} got {listed}")
 
 
 _PLAIN_IR = (
@@ -4825,6 +4900,15 @@ def _selftest_locks() -> None:
                                                        told({"position": 0, "answer": "note", "row": None})], [1])
         _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
                 f"F12: a note binds nothing, code={code} out={out!r}")
+        # F29 (AC-IB3.2 as amended, AC-AS8.2): the pick failed on its screen, so its lock no longer stands.
+        taken = dict(_act(prose_ref=1, trial_for=[1, "Go"], expect="leave"), row_identity=go_row)
+        withdrawn = dict(_observe(), act_line=4, trial_result="failed",
+                         lock_withdrawn=[{"prose_ref": 1, "word": "Go", "act_line": 4}])
+        code, out, binding = stamped("decision-withdrawn", [asked(decision("Go", 1)),
+                                                            told({"position": 0, "answer": "pick", "row": go_row}),
+                                                            taken, withdrawn], [1])
+        _expect(code == 2 and out.get("reason") == "binding_unconfirmed",
+                f"F29: a binding_ref to a pick whose lock was withdrawn refuses, code={code} out={out!r} binding={binding!r}")
         code, out, binding = stamped("decision-expected", [asked(decision("My Site", "E")),
                                                            told({"position": 0, "answer": "pick", "row": go_row})], [1, "E"])
         _expect(code == 0 and binding.get("rows") == [go_row],

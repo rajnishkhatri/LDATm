@@ -200,7 +200,7 @@ async function inWorld(body: (box: World) => Promise<void>): Promise<void> {
   }
 }
 
-const ACT = { step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1 };
+const ACT = { step_index: 0, candidate_id: "c1", rung: "id", gesture: "tap", prose_ref: 1, expect: "leave", confidence: 0.9, reason: "the label" };
 
 test("start-record runs after the gate and before the first model call (AC-AS12.4)", async () => {
   await inWorld(async (box) => {

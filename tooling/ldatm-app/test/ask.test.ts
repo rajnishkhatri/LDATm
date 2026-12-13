@@ -229,6 +229,10 @@ test("IB30: the real exec passes stdin, and the real helper answers ask-status -
     helpersDir: path.join(repoRoot, "tooling", "ldatm-skills-bundle", "_ldatm"),
     execFile: defaultExecFile,
   };
+  // F22 (AC-AS6.14): with no observe after the latest act, an ask on the signed form is told to observe first.
+  const early = await readAskState({ ...INPUT, step_index: 0 }, ctx);
+  assert.ok("refused" in early && early.refused === "stale_observe", JSON.stringify(early));
+  fs.writeFileSync(path.join(run, "author-steps.jsonl"), `${JSON.stringify({ phase: "observe", step_index: 1, candidates: [] })}\n`);
   assert.deepEqual(await readAskState({ ...INPUT, step_index: 0 }, ctx), { refused: "ask_shape", field: "step_index" });
 });
 

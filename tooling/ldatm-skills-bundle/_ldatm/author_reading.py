@@ -787,6 +787,38 @@ def _selftest_proposals() -> None:
             "proposals that are no list give none, and an entry that is no object is dropped")
 
 
+@_case("F39 wrong types")
+def _selftest_wrong_types() -> None:
+    """AC-FA1.4, AC-FA8.2: a reading whose fields hold the wrong type is refused reading_shape, and a proposal
+    with one is dropped. Neither ever raises, so a malformed reading costs one try and no more."""
+    wrong = ([], {}, ["c2"], {"a": 1}, 5, -1, 0.5, True, None, "", "0")
+    good = _answer(0, "pick", "the Posts button", "c2")
+    kept = {"kind": "other", "text": "wait longer", "quote": "the Posts button"}
+    for value in (*wrong, "c2", float("nan")):
+        _expect(_refusal([_decision()], _TEXT, value) == ("refused", "reading_shape"), f"a reading that is {value!r} is refused")
+    for signed in (False, True):
+        for field in ("decision", "answer", "row", "quote"):
+            for value in wrong:
+                outcome = _refusal([_decision()], _TEXT, _reading(dict(good, **{field: value})), signed=signed)
+                _expect(outcome[0] == "refused" and outcome[1] in REASONS, f"an answer whose {field} is {value!r} is refused, got {outcome!r}")
+        for field in ("summary", "sure", "question", "answers", "kept", "proposals"):
+            for value in wrong:
+                outcome = _refusal([_decision()], _TEXT, dict(_reading(good, question="Which one?"), **{field: value}), signed=signed)
+                # An entry of `proposals` that is no object is dropped on its own (AC-FA4.1), and the rest stand.
+                fine = value in ([], "") or (field == "sure" and value is True) or (field in ("summary", "question") and value == "0") \
+                    or (field == "proposals" and isinstance(value, list))
+                _expect(outcome == ("refused", "reading_shape") or fine, f"a reading whose {field} is {value!r} is refused, got {outcome!r}")
+        for field in ("kind", "text", "quote"):
+            for value in wrong:
+                outcome = _refusal([_decision()], _TEXT, _reading(good, kept=[dict(kept, **{field: value})]), signed=signed)
+                _expect(outcome[0] == "refused" or (field == "text" and value == "0"), f"a kept note whose {field} is {value!r} is refused, got {outcome!r}")
+    for field in ("decision", "row", "confidence"):
+        for value in wrong:
+            stays, dropped = kept_proposals([dict({"decision": 0, "row": "c2", "confidence": "low", "reason": ""}, **{field: value})], [_decision()])
+            _expect((stays == [] and len(dropped) == 1) or (field == "row" and value == ["c2"]),
+                    f"a proposal whose {field} is {value!r} is dropped, got {stays!r}")
+
+
 @_case("FA26 the signed form")
 def _selftest_signed() -> None:
     form = [{"offered": [["accept", None], ["pick", None], ["stop", None]], "own": False, "candidates": [], "pick": None,
