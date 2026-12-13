@@ -363,7 +363,7 @@ async function runSegment(
     for await (const event of query({ prompt: promptFor(ended), options, tools })) {
       if (event.type === "session") {
         segment.sessionId = event.session_id;
-      } else {
+      } else if (event.type === "result") {
         segment.result = event;
         // An open input stream ends once the segment has its result, so the session can close.
         end();

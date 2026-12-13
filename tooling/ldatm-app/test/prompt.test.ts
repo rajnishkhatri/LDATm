@@ -107,6 +107,11 @@ test("the prompt and the skill state try, probe, then the refusal's next move (A
     "expect: stay",
     "finished_query",
     "tapped item's value alone",
+    // AC-AS2.15: a stay tap that left its screen, in a step that names no word.
+    "the next observe carries act_result: failed",
+    "a tap an observe marks act_result: failed",
+    "name expect: leave when leaving the screen is what the step asks for",
+    'the prose step\'s number and the words "step N"',
   ];
   const moves: Array<[string, string]> = [
     ["stale_observe", "Observe"],

@@ -188,14 +188,14 @@ function committedAct(row: Record<string, unknown>): boolean {
 function namedActLine(row: Record<string, unknown>): number | undefined {
   const line = row.act_line;
   if (typeof line !== "number" || !Number.isInteger(line) || line < 1) return undefined;
-  if (row.trial_result === "failed" || pyTruthy(row.lock_withdrawn)) return line;
+  if (row.trial_result === "failed" || row.act_result === "failed" || pyTruthy(row.lock_withdrawn)) return line;
   return undefined;
 }
 
 function judgingMark(row: Record<string, unknown>, actLine: number): Record<string, unknown> | undefined {
   if (row.act_line !== actLine) return undefined;
-  if (row.trial_result === "alert" || row.probe_result === "alert") return undefined;
-  if (row.trial_result === "failed" || pyTruthy(row.lock_withdrawn)) return row;
+  if (row.trial_result === "alert" || row.probe_result === "alert" || row.act_result === "alert") return undefined;
+  if (row.trial_result === "failed" || row.act_result === "failed" || pyTruthy(row.lock_withdrawn)) return row;
   if (row.probe_result === "found" || row.probe_result === "failed") return row;
   return undefined;
 }
@@ -222,7 +222,7 @@ function detourClose(rows: Array<Record<string, unknown>>, opener: number): numb
   return undefined;
 }
 
-/** Hand copy of author_walk.step_acts. A failed trial, a probe, a return tap, and a helper act inside the detour are not steps. */
+/** Hand copy of author_walk.step_acts. A failed trial, a failed step act, a probe, a return tap, and a helper act inside the detour are not steps. */
 export function stepActs(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const named = new Set<number>();
   for (const row of rows) {

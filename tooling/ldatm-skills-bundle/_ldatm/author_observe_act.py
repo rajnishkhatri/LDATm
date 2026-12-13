@@ -560,7 +560,7 @@ def _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_d
         # judge_pending: an alert the test does not name judges nothing, checks no arrival, runs no return check.
         record["alert"] = alert
         if judge is not None:
-            record["probe_result" if judge[0] == "probe" else "trial_result"] = "alert"
+            record[{"probe": "probe_result", "left": "act_result"}.get(judge[0], "trial_result")] = "alert"
             record["act_line"] = judge[4]
         record["latches"] = _latches_of(state)
         return
@@ -727,6 +727,9 @@ def _withdrawn_records(before: dict, after: dict, act_line: int) -> list[dict]:
 # session that is gone. RuntimeError: the boot script failed. SubprocessError: the boot timed out.
 DEVICE_ERRORS = (OSError, RuntimeError, subprocess.SubprocessError)
 DEVICE_LOST = "no_progress: device_lost"
+# How long one session boot may take. The slowest of 307 recorded boots took 99.3 s (median 1.5 s). A dead
+# device can cost two boots before the run ends, so a longer wait doubles.
+BOOT_WAIT_S = 120
 
 
 class _DeviceLost(Exception):
@@ -2174,8 +2177,9 @@ def _typed_pairs(rows: list[dict], table: dict) -> set[tuple]:
             if isinstance(target, dict) and isinstance(target.get("position"), int):
                 at[target["position"]] = (key, _folded(target.get("word") or ""))
     found = set()
+    kept = _step_ids(rows)
     for row in rows:
-        if row.get("phase") == "act" and isinstance(row.get("typed_word"), int):
+        if row.get("phase") == "act" and id(row) in kept and isinstance(row.get("typed_word"), int):
             pair = at.get(row["typed_word"])
             if pair is not None and pair[0] == _ref_key(row.get("prose_ref")):
                 found.add(pair)
@@ -2260,7 +2264,8 @@ def _detour_observes(rows: list[dict], step_index) -> list[dict]:
         if row.get("step_index") != step_index or row.get("helper") == "return":
             continue
         if row.get("probe") is not True and not any(
-            later.get("act_line") == index + 1 and later.get("trial_result") == "failed" for later in rows[index + 1:]
+            later.get("act_line") == index + 1 and "failed" in (later.get("trial_result"), later.get("act_result"))
+            for later in rows[index + 1:]
         ):
             continue
         end = len(rows)
@@ -3693,8 +3698,8 @@ def _deferred_call(run_dir: Path, tool_use_id, tool_name, proposal_path) -> dict
     return {"id": tool_use_id, "name": tool_name, "input": proposal} if isinstance(proposal, dict) else None
 
 
-def _plan_steps_by_index(run_dir: Path) -> dict:
-    plan, unreadable = _load_meta(run_dir / "author-plan.json")
+def _plan_steps_by_index(run_dir: Path, name: str = "author-plan.json") -> dict:
+    plan, unreadable = _load_meta(run_dir / name)
     steps = plan.get("steps") if isinstance(plan, dict) and not unreadable else None
     return {step.get("step_index"): step for step in steps or [] if isinstance(step, dict)}
 
@@ -3745,19 +3750,27 @@ def _anchor_holds(run_dir: Path, rows: list[dict], anchor, page: str) -> bool:
 
 def _resume_anchor(run_dir: Path, rows: list[dict]):
     """AC-IB4.2 as amended: what the resumed screen is checked against. A row it must show once: the last
-    step's arrival anchor; before any navigation, its act's row. Where neither names a row (no step's act yet,
-    or the last one left its screen and no plan names its anchor), ``{"row_set": <observe path>}`` (AC-AS6.11)."""
+    step's arrival anchor, where a step of an accepted stamp names one; where the act stayed on its screen, its
+    act's row. A name is used only when one row of the last observe before the pause carries it (CQ-AS122).
+    Everywhere else, ``{"row_set": <observe path>}`` (AC-AS6.11)."""
     acts = [(position, row) for position, row in enumerate(rows) if id(row) in _step_ids(rows)]
     if not acts:
         return _row_set_anchor(rows)
     position, last = acts[-1]
     after = _observes_after_act(rows, position)
-    planned = _plan_steps_by_index(run_dir).get(last.get("step_index")) or {}
-    if planned.get("arrival_query"):
-        return _stable_query(after[-1] if after else None, planned["arrival_query"])
-    if last.get("settle_outcome") != "departed":
-        return _stable_query(_act_observe(rows, position), last.get("candidate_id"))
-    return _row_set_anchor(rows)
+    accepted = _plan_steps_by_index(run_dir, "author-ir.json").get(last.get("step_index")) or {}
+    if accepted.get("arrival_query"):
+        name = _stable_query(after[-1] if after else None, accepted["arrival_query"])
+    elif last.get("settle_outcome") != "departed":
+        name = _stable_query(_act_observe(rows, position), last.get("candidate_id"))
+    else:
+        return _row_set_anchor(rows)
+    paused = next((index for index in range(len(rows) - 1, -1, -1) if rows[index].get("phase") == "pause"), len(rows))
+    observed = next((row for row in reversed(rows[:paused]) if row.get("phase") == "observe"), None)
+    page, reason = _page_xml(run_dir, observed) if observed is not None else (None, "no_observe")
+    if reason or not isinstance(page, str) or query_count(page, name) != 1:
+        return _row_set_anchor(rows)
+    return name
 
 
 def _back_answered(rows: list[dict], ask_id) -> bool:
@@ -4336,6 +4349,23 @@ def _lock_exchange(rows: list[dict], lock: dict) -> dict | None:
             "summary": said[-1] if said else None}
 
 
+def _taken_back(run_dir: Path, rows: list[dict]) -> list[dict]:
+    """AC-AS8.3 (CQ-AS123): each failed step act, in the shape of a failed trial, with its prose step."""
+    found = []
+    for row in rows:
+        line = row.get("act_line")
+        if row.get("phase") != "observe" or row.get("act_result") != "failed" or type(line) is not int or not 1 <= line <= len(rows):
+            continue
+        act = rows[line - 1]
+        found.append({
+            "prose_ref": act.get("prose_ref"), "candidate_id": act.get("candidate_id"),
+            "observe_path": (_act_observe(rows, line - 1) or {}).get("page_source_path"), "reason": act.get("reason"),
+            "reason_withheld": act.get("reason_withheld"), "instruction": act.get("instruction"),
+            "confidence": act.get("confidence"), "result": "failed", "outcome": row.get("act_outcome"),
+        })
+    return found
+
+
 def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dict], dict]:
     """AC-AS8.3: for each standing lock, what the review shows: its source, rank, reason and confidence, its
     candidate rows with the chosen and the untried, its trials with outcomes, and whether a step's act
@@ -4471,11 +4501,15 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
             })
     named = set()
     steps = []
+    taken_back = _taken_back(run_dir, rows)
     for step, span in zip(ir["steps"], _step_spans(rows)):
         refs = [str(ref) for ref in step.get("prose_ref") or []] if isinstance(step.get("prose_ref"), list) else []
         named.update(refs)
+        mine = [item for item in taken_back if str(item["prose_ref"]) in refs]
+        taken_back = [item for item in taken_back if item not in mine]
         steps.append({
             "step_index": step.get("step_index"),
+            "taken_back": mine,
             "prose": [{"ref": ref, "text": prose.get(ref, "")} for ref in refs],
             "authored": step,
             "arrival_query": step.get("arrival_query"),
@@ -4485,6 +4519,11 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
         })
     intake = _load_meta(run_dir / "intake.json")[0] or {}
     locks, open_words, screens = _review_locks(run_dir, rows)
+    shots = {row.get("page_source_path"): row for row in rows if row.get("phase") == "observe"}
+    for item in _taken_back(run_dir, rows):
+        shot = shots.get(item["observe_path"])
+        if shot is not None:
+            screens.setdefault(item["observe_path"], {key: shot.get(key) for key in ("screenshot", "screenshot_reason")})
     return {
         "run_id": intake.get("run_id") or run_dir.name,
         "items": items,
@@ -4493,6 +4532,8 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
         "word_table": _start_table(run_dir),
         "locks": locks,
         "open_words": open_words,
+        # A failed step act whose prose step no plan step names.
+        "taken_back": taken_back,
         "screens": screens,
         # AC-FA7.3: the run's kept words, once.
         "kept_words": _kept_words(rows),
@@ -4881,7 +4922,7 @@ class AppiumTransport:
 
     def boot(self, caps: dict, script: str) -> str:
         python = wda_derived_path(self.run_dir).parents[2] / "toolchains" / "appium-venv" / "bin" / "python"
-        proc = subprocess.run([str(python), "-B", "-c", script], capture_output=True, text=True, timeout=240)
+        proc = subprocess.run([str(python), "-B", "-c", script], capture_output=True, text=True, timeout=BOOT_WAIT_S)
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "boot failed").strip()
             raise RuntimeError(detail[:300])
@@ -6942,7 +6983,8 @@ _MOVES = {("sign-in", "continueButton"): "site", ("site", "Blog Details Table"):
 
 
 def _paused_run(root: Path, name: str) -> Path:
-    """An AA60-shaped run paused on an answered ask: one departed tap, one probe, an anchored plan."""
+    """An AA60-shaped run paused on an answered ask: one departed tap, one probe and its return tap, and a
+    plan that no stamp accepted."""
     run = root / "runs" / name
     run.mkdir(parents=True)
     _write_intake(run)
@@ -6957,6 +6999,8 @@ def _paused_run(root: Path, name: str) -> Path:
         _observed(run, 2, AA60_SITE_XML, "observe-0002.xml"),
         _committed(2, candidate_id="c2", probe=True),
         _observed(run, 3, _POSTS_XML, "observe-0003.xml"),
+        _committed(3, candidate_id="c1", helper="return"),
+        _observed(run, 4, AA60_SITE_XML, "observe-0004.xml"),
         *_asked("ask-0001", 1, "A"),
     ])
     (run / "author-plan.json").write_text(json.dumps({"steps": [dict(_AA60_STEP, candidate_id="c2", authored_rung="id")]}),
@@ -9734,6 +9778,24 @@ class _FlakyDevice(_FakeSession):
             self.dead = True
         if self.on_gesture == "drop_after":
             self.stale |= set(self.alive)
+
+
+def _selftest_boot_wait() -> None:
+    """R4 (L16): one session boot has a bounded wait, above the slowest boot on record (99.3 s of 307)."""
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "subjects" / "runs" / "run-boot"
+        run.mkdir(parents=True)
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("python", 1)) as ran:
+            try:
+                AppiumTransport(run).boot({}, "pass")
+                raised = None
+            except DEVICE_ERRORS as exc:
+                raised = exc
+        _expect(isinstance(raised, subprocess.TimeoutExpired), f"a boot that hangs is a device error, got {raised!r}")
+        _expect(ran.call_args.kwargs.get("timeout") == BOOT_WAIT_S and 100 <= BOOT_WAIT_S <= 120,
+                f"R4: a boot waits 100 to 120 s, got {ran.call_args.kwargs.get('timeout')}")
 
 
 def _selftest_device_lost() -> None:
@@ -13001,7 +13063,8 @@ def _selftest_resume_row_set() -> None:
             run = _paused_run(root, f"row-set-{name}")
             (run / "author-plan.json").unlink()
             lines = [row for row in _read_jsonl(run / "author-steps.jsonl")
-                     if row.get("probe") is not True and row.get("page_source_path") != "sources/observe-0003.xml"]
+                     if row.get("probe") is not True and row.get("helper") != "return"
+                     and row.get("page_source_path") not in ("sources/observe-0003.xml", "sources/observe-0004.xml")]
             observe = next(row for row in lines if row.get("page_source_path") == "sources/observe-0002.xml")
             observe.update(_observed(run, 2, twice, "observe-0002.xml"))
             _write_lines(run / "author-steps.jsonl", lines)
@@ -13017,6 +13080,38 @@ def _selftest_resume_row_set() -> None:
                     and last.get("anchor") == {"row_set": "sources/observe-0002.xml"},
                     f"AC-IB4.2: with no arrival anchor a resume on the {name} screen is {want}, checked by the row set, "
                     f"rc={rc} out={out!r} last={last!r}")
+
+        # CQ-AS122 (2026-12-13): which names are a row to look for. The plan a refused stamp left names an
+        # anchor, and so may an accepted stamp's steps; a name on no row, or on two, names no row.
+        by_rows = {"row_set": "sources/observe-0002.xml"}
+        step = {"step_index": 1, "arrival_query": "site-title-button"}
+        for label, page, files, want in (
+            ("a plan no stamp accepted", AA60_SITE_XML, {"author-plan.json": step}, by_rows),
+            ("an accepted step, on one row", AA60_SITE_XML, {"author-ir.json": step}, "site-title-button"),
+            ("an accepted step, on two rows", twice, {"author-ir.json": step}, by_rows),
+            ("an accepted step, on no row", AA60_SITE_XML, {"author-ir.json": dict(step, arrival_query="Nowhere")}, by_rows),
+            ("an accepted step and a newer plan", AA60_SITE_XML,
+             {"author-ir.json": step, "author-plan.json": dict(step, arrival_query="Posts")}, "site-title-button"),
+        ):
+            run = _paused_run(root, "anchor-" + label.replace(" ", "-").replace(",", ""))
+            (run / "author-plan.json").unlink()
+            for file_name, named in files.items():
+                (run / file_name).write_text(json.dumps({"steps": [named]}) + "\n", encoding="utf-8")
+            lines = [_observed(run, 1, AA60_SIGN_IN_XML, "observe-0001.xml"),
+                     _committed(candidate_id="c2", settle_outcome="departed"),
+                     _observed(run, 2, page, "observe-0002.xml"), *_asked("ask-0001", 1, "A")]
+            got = _resume_anchor(run, lines)
+            _expect(got == want, f"AC-IB4.2, CQ-AS122: {label}: the resume check is {want!r}, got {got!r}")
+        # The act's own row, where the act stayed: named by one row it is looked for, by two it is not.
+        for label, page, want in (("one row", AA60_SITE_XML, "site-title-button"), ("two rows", twice, by_rows)):
+            run = _paused_run(root, "own-row-" + label.replace(" ", "-"))
+            (run / "author-plan.json").unlink()
+            first = _observed(run, 1, AA60_SITE_XML, "observe-0001.xml")
+            cid = next(row["candidate_id"] for row in first["candidates"] if row.get("node_id") == "site-title-button")
+            lines = [first, _committed(candidate_id=cid, settle_outcome="present"),
+                     _observed(run, 2, page, "observe-0002.xml"), *_asked("ask-0001", 1, "A")]
+            got = _resume_anchor(run, lines)
+            _expect(got == want, f"AC-IB4.2, CQ-AS122: the act's row, on {label}: the resume check is {want!r}, got {got!r}")
 
 
 def _selftest_act_screen() -> None:
@@ -13123,6 +13218,119 @@ def _selftest_undeclared_effect() -> None:
                 f"AC-AS2.14: a trial with no expect waits for its screen as a leave, rc={rc} reads={len(reads)} line={rows[-1]!r}")
         _expect(_effect(rows, _ir_locks(run, rows)[0]["evidence"]["act_line"]) == "leave",
                 f"AC-AS13.8: the locator map names its effect, got {_effect(rows, 2)!r}")
+
+
+def _selftest_failed_step_act() -> None:
+    """AC-AS2.15, CQ-AS123 (2026-12-13): a tap that should stay and whose row is gone, in a step that names no
+    word. The next observe records it as failed and opens its detour; one return tap closes it. The review shows
+    it with its prose step, and it is no plan step."""
+    import contextlib
+    import io
+
+    from author_forms import render_review_html, reproduce_steps, review_screens
+    from author_walk import _device_decision, step_acts
+
+    f = _review_fixtures()
+    screen, node, target, then, cid = f["screen"], f["node"], f["target"], f["then"], f["cid"]
+    grid = screen(node("p1", "Photo one", 16), node("p2", "Photo two", 120), node("sync", "Sync", 220), node("done", "Done", 300))
+    chosen = screen(node("p1", "Photo one", 16, value="chosen"), node("p2", "Photo two", 120), node("sync", "Sync", 220),
+                    node("done", "Done", 300), node("count", "1 chosen", 16))
+    preview = screen(node("big", "Preview", 16), node("back", "Back", 120))
+    table = [{"prose_ref": "1", "text": "Choose one photo.", "targets": []},
+             {"prose_ref": "2", "text": 'Turn on "Sync".', "targets": [target("Sync", 0)]},
+             {"prose_ref": "E", "text": "Welcome", "targets": [target("Welcome", 1, "arrival")]}]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+
+        def walk(name: str):
+            run = root / name
+            f["pin"](run, table)
+            _write_intake(run)
+            run_observe(run, 1, xml_text=grid, clock=_Clock())
+
+            def act(row: str, before: str, after: str, ref=1, **over) -> int:
+                fields = {"prose_ref": ref, "expect": "stay", "confidence": 0.9, "reason": "the photo the step means"}
+                if over:
+                    fields = over
+                return run_act(run, ref, candidate_id=cid(run, row), authored_rung="id", gesture="tap", clock=_Clock(),
+                               fetch=then(before, after), min_polls=1, **fields)
+
+            return run, act, lambda: _lines(run / "author-steps.jsonl")
+
+        run, act, lines = walk("mis-tap")
+        _expect(act("p2", grid, preview) == 0 and lines()[-1].get("settle_outcome") == "departed",
+                f"the tap opens the photo, and its row is gone: {lines()[-1]!r}")
+        _expect(run_observe(run, 1, xml_text=preview, clock=_Clock()) == 0, "the judging observe is written")
+        judged = lines()[-1]
+        _expect((judged.get("act_result"), judged.get("act_outcome"), judged.get("act_line")) == ("failed", "left_screen", 2)
+                and judged.get("off_path_set") == {"start_line": 1, "return_taken": False, "word": [1, "step 1"]}
+                and (judged.get("latches") or {}).get("off_path") == {"return_taken": False, "word": [1, "step 1"]}
+                and not judged.get("trial_result") and not judged.get("ask_due_set"),
+                f"AC-AS2.15: the judging observe records the failed step act and opens its detour, got "
+                f"{ {key: judged.get(key) for key in ('act_result', 'act_outcome', 'act_line', 'off_path_set', 'latches')} }")
+        _expect(act("big", preview, preview) == 2 and lines()[-1].get("cause") == "off_path",
+                f"AC-AS4.1: no act is taken on the wrong screen, got {lines()[-1]!r}")
+        _expect(act("back", preview, grid, helper="return") == 0, "the one return tap is taken")
+        run_observe(run, 1, xml_text=grid, clock=_Clock())
+        _expect(lines()[-1].get("return_check") == "passed" and "off_path" not in (lines()[-1].get("latches") or {}),
+                f"AC-AS4.1: the return check closes the detour, got {lines()[-1]!r}")
+        p1 = cid(run, "p1")
+        _expect(act("p1", grid, chosen) == 0, "the second photo is tapped")
+        run_observe(run, 1, xml_text=chosen, clock=_Clock())
+        rows = lines()
+        _expect(not any(rows[-1].get(key) for key in ("act_result", "off_path_set", "act_line")),
+                f"a stay act whose row is still there has nothing to judge, though the row set changed: {rows[-1]!r}")
+        _expect([row.get("candidate_id") for row in step_acts(rows)] == [p1],
+                f"section 2, Step's act: the failed step act is a detour: {step_acts(rows)!r}")
+        told = reproduce_steps(rows, [(1, "step 1")])
+        _expect(told == ["For prose step 1: tapped the button “Photo two”: left this screen."],
+                f"AC-AS7.4: the steps to reproduce of its device ask name the tap that left, got {told!r}")
+        ir = {"steps": [{"step_index": 1, "prose_ref": [1]}]}
+        request = _review_request(run, rows, ir, [])
+        back = request["steps"][0].get("taken_back")
+        _expect(isinstance(back, list) and len(back) == 1 and back[0].get("prose_ref") == 1
+                and back[0].get("observe_path") == "sources/observe-0001.xml" and back[0].get("outcome") == "left_screen"
+                and back[0].get("reason") == "the photo the step means" and request.get("taken_back") == []
+                and "sources/observe-0001.xml" in request["screens"],
+                f"AC-AS8.3: the review lists the act with its prose step, got {back!r}")
+        page = render_review_html(request, "t", review_screens(run, request))
+        _expect(page.count('class="taken-back"') == 1 and "Failed act, taken back" in page and "“Photo two”" in page
+                and "left this screen" in page.split('class="taken-back"')[1].split("</section>")[0]
+                and page.index('class="taken-back"') > page.index("<h2>Step 1</h2>"),
+                "AC-AS8.3: the review page shows the failed step act inside its step")
+        loose = _review_request(run, rows, {"steps": []}, [])
+        _expect(len(loose.get("taken_back") or []) == 1
+                and 'class="taken-back"' in render_review_html(loose, "t", review_screens(run, loose)),
+                f"AC-AS8.3: an act whose prose step no plan step names is still shown, got {loose.get('taken_back')!r}")
+        _expect(_review_items(run, rows[:1], {"steps": []}, {"prose_unnumbered": False, "deviations": {}}, [])
+                == _review_items(run, rows, {"steps": []}, {"prose_unnumbered": False, "deviations": {}}, []),
+                "AC-AS8.3: a failed step act raises no item of its own")
+
+        # An own word the act settled is open again, and an alert on the next screen leaves the act unjudged.
+        run, act, lines = walk("word")
+        detail = screen(node("detail", "Sync details", 16), node("back", "Back", 120))
+        _expect(act("p2", grid, detail, ref=2) == 0 and lines()[-1].get("settled") == [[2, "Sync"]]
+                and not lines()[-1].get("trial_for"), f"the act settles the own word its screen shows once: {lines()[-1]!r}")
+        run_observe(run, 2, xml_text=screen(
+            '<XCUIElementTypeAlert type="XCUIElementTypeAlert" name="Allow" label="Allow" visible="true" x="40" y="300" '
+            'width="300" height="200">' + node("ok", "OK", 60) + "</XCUIElementTypeAlert>"), clock=_Clock())
+        waits = lines()[-1]
+        _expect(waits.get("act_result") == "alert" and waits.get("act_line") == 2 and not waits.get("trial_result")
+                and (waits.get("latches") or {}).get("judge_pending") is True,
+                f"AC-AS1.5: an alert the test does not name leaves the act unjudged, got {waits!r}")
+        run_observe(run, 2, xml_text=detail, clock=_Clock())
+        _expect(lines()[-1].get("act_result") == "failed" and (2, "Sync") not in _walk_state(run, lines())["settled"],
+                f"AC-AS2.15: the word waits for an act that works, got {lines()[-1]!r}")
+        state = _walk_state(run, lines())
+        _expect(_device_decision(dict(state, due={"device": "device_off_path"}),
+                                 [{"prose_ref": 2, "phrase": "step 2", "rows": [], "pick": None, "confidence": None}]) == 0,
+                "AC-AS6.2(d): a device ask names the detour by its prose step")
+        # AC-AS2.11: a word counts as typed only when a step's act typed it.
+        words = {2: {"targets": [{"word": "Hello", "position": 0}]}}
+        typed = [{"phase": "observe"}, dict(_committed(2, gesture="type", settle_outcome="departed"), prose_ref=2, typed_word=0)]
+        taken = [*typed, {"phase": "observe", "act_line": 2, "act_result": "failed"}]
+        _expect(len(_typed_pairs(typed, words)) == 1 and _typed_pairs(taken, words) == set(),
+                f"AC-AS2.11: text typed by an act that was taken back covers no word, got {_typed_pairs(taken, words)!r}")
 
 
 def _selftest_steady_sets() -> None:
@@ -13289,6 +13497,7 @@ def selftest() -> int:
     _selftest_one_act_screen()
     _selftest_undeclared_effect()
     _selftest_steady_sets()
+    _selftest_failed_step_act()
     _selftest_live_polling()
     _selftest_words_after_withdrawal()
     _selftest_signed_stale()
@@ -13309,6 +13518,7 @@ def selftest() -> int:
     _selftest_one_lock_list()
     _selftest_aa60_like()
     _selftest_screenshot()
+    _selftest_boot_wait()
     _selftest_device_lost()
     _selftest_decision_ask()
     _selftest_decision_answered()

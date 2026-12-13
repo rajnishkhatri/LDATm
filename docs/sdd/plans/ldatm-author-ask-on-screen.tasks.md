@@ -464,7 +464,7 @@ One run of the `gallery-block` test with `claude-opus-5-5`; its record is on the
 
 | Id | Finding | Evidence |
 |----|---------|----------|
-| L17 | **No answer that means "this screen is right" settles an expected word that no row shows.** The person said so three times about "My Site": `go_on` on the decision form, a note read from their own words, and accept on the signed form. The word stayed `arrival_pending` after each, its one probe was used, and the run ended `attempted_and_failed` with no script. `L1` is an earlier case of the third. This is what `FT8` is for, behind `D4`. | `author-steps.jsonl` lines 16, 29 and 33, and the fold after each. In a replay of the fold in memory, only a pick of a row clears the word; `finalize` is then no longer refused `arrival_pending`. `author-meta.json`: `no_progress: loop ended without finalize`. |
+| L17 | **No answer that means "this screen is right" settles an expected word that no row shows.** The person said so three times about "My Site": `go_on` on the decision form, a note read from their own words, and accept on the signed form. The word stayed `arrival_pending` after each, its one probe was used, and the run ended `attempted_and_failed` with no script. `L1` is an earlier case of the third. This is what `FT8` is for, behind `D4`. **Update, AA60 attempt 8 (2026-12-13):** a typed answer now has a way out: the agent reads it as a `pick` of its own marker, and one confirm press locks the word (`FA81`). The form's buttons still have no such answer. | `author-steps.jsonl` lines 16, 29 and 33, and the fold after each. In a replay of the fold in memory, only a pick of a row clears the word; `finalize` is then no longer refused `arrival_pending`. `author-meta.json`: `no_progress: loop ended without finalize`. |
 
 ## Replan proposal, 2026-12-12 — NOT approved
 
@@ -677,6 +677,102 @@ Still open after this round:
 - When the writing of the views fails as a whole, the view files of an earlier stamp stay in the run folder. `author-meta.json` no longer names them, and nothing reads a view.
 - By `DR-FA4` the form lists a text-less row only when it is a control or a candidate. A probe made through another text-less row, such as a list, has no marker.
 
+## Round 1 — started 2026-12-13
+
+**Approval.** The owner answered "Yes, start Round 1" on 2026-12-13. `R1` to `R5` fix code inside the signed specs. `S1` and `S2` change signed text, so they were drafted below first. The owner approved both the same day ("Approve both"), and both are done (last part of this round). No live run and no model call was made.
+
+| Id | State | What changed | Red first |
+|---|---|---|---|
+| `R1` | Done earlier, as `F25` (commit `6b00475`) | — | — |
+| `R2` | Done | When the app itself ends a run (a review pause, a stop by the helper, the clock), it aborts the query, and an aborted query sends no `result` message. The turns and the spend were read only from that message, so both stayed 0, and a resumed run lost its earlier figures too. Now the earlier figures stand, the turns are counted from the assistant messages, and the spend is read from the session transcript (`src/transcript-spend.ts`). When no total is found, the record carries `spend_missing: true`. The launch log names a review pause with the form's address, and an API error by its SDK name. | 4 tests in `runner.test.ts`, 4 in `transcript-spend.test.ts` |
+| `R3` | Done | Each of the review form's six refusals has its own sentence, and the page shows it in place of the raw code. After a good submit the page says the decision is saved. | `_selftest_review` |
+| `R4` | Done, at 120 s and not 60 s | The long wait was the helper's 240 s limit on one session boot, taken twice. Of 307 recorded boots the median took 1.5 s, and the slowest took 70.6 s and 99.3 s. A limit of 60 s would have ended both, so `BOOT_WAIT_S` is 120. A dead device now ends the run after about 4 minutes, not 8. | `_selftest_boot_wait` |
+| `R5` | Done, outside Git | `check_secret_absent.py` searches every key whose name does not say it is plain (`WP_PORT`, a user name, an address and the like). It prints each key it leaves out. An unknown name counts as a secret. The three seed 1 folders, which ended in `value_too_short`, now read `absent`. | 6 tests, 5 red |
+
+Outside Git too: `launch_author.py` no longer passes on any `CLAUDE*` variable of the session that starts it (finding 10 of AA60 attempt 8).
+
+Two facts about `R2` to know:
+- **The transcript's cost line is not documented.** The SDK's types say a resumed session continues from the total its transcript saved. The line's shape (`cost-state`, `totalCostUSD`) was read from three recorded runs. If an SDK version changes it, the record says `spend_missing`, and no run fails.
+- **The spend cap does count across segments.** A resumed segment gets the cap less what `pause-state.json` says was spent, as a test already shows. Nothing resumes after a review pause or a stop, so the missing figures never raised a cap.
+
+**Gates.** App: typecheck 0, 191 tests pass with no credentials, `cas_ap_check.mjs` 0 findings, `cas_guard_check.mjs` 0 errors. Helpers: `run_selftests.py` 0 for all 14, `conformance.py` passes its 28 tests.
+
+**Found on the way, not fixed.** `intake_form.py selftest` hung once, at 0% CPU, while the machine was loaded. It passed 8 other times. Its ask thread (line 1926) is not a daemon, so when the main test stops early the process waits for that thread for ever, and the reason is not printed. The file is unchanged by this round.
+
+### Draft text for `S1` — approved 2026-12-13, "Approve both"
+
+**What it fixes.** `L13`: a resume was blocked on a screen that had not moved, because the row it checked for was named by a plan the stamp had refused, and two rows carried the name.
+
+**Proposed text.** In §3.1, the AC-IB4.2 row, after "The signed check stands where it names a row.", add:
+
+> It names a row only when both hold: (a) exactly one row of the last observe before the pause carries the name; and (b) where the name is an arrival anchor, it comes from the steps an accepted stamp wrote (`author-ir.json`), never from a plan alone.
+
+The next sentence then reads: "Where it names none (no step's act yet, the last step's act left its screen and no accepted step names its arrival anchor, or the name is on no row or on several), the check is that the resume observe shows the same set of row identities …". The rest stands. No table and no model rule changes.
+
+**Tried on the 20 recorded resumes.**
+
+| Recorded | With the proposed rule |
+|---|---|
+| 17 `matched` | still matched |
+| 2 `blocked` (`L13`) | matched: the screen had not moved |
+| 1 `matched` (seed 1, first run, line 48) | not matched: the screen had moved. 4 of its 16 rows were left, and the resume showed 30. The check used then missed this. |
+
+**The cost.** The row set is a stricter check. A screen whose rows change by themselves, such as a clock or a counter in a label, would block or rebuild. None of the 20 did.
+
+### Draft text for `S2` — approved 2026-12-13, "Approve both"
+
+**What it fixes.** `L11`: a tap that should stay on its screen opened another one. Its step names no word, so it was not a trial, nothing marked it failed, and nothing could take it back.
+
+**The board's wording does not work, so the draft differs.** The proposal said "whose screen changed". By §2 that means the sets of row identities differ. All 25 recorded acts that declare `expect: stay` change that set: typing adds a clear button, and choosing a photo changes a label. The rule would have failed every one, 24 of them good. The settle outcome `departed` holds for one of the 25: the mis-tap. Trials already use this test (`left_screen`, AC-AS1.5).
+
+**Proposed text.**
+1. §2, a new entry: "**Failed step act:** a step's act that is not a trial, names `expect: stay`, and whose `settle_outcome` is `departed`. It is a detour. It is not a trial: it counts toward no cap, bars no row and sets no word's `ask_due`."
+2. §2, Judging observe: "a step's act that names `expect: leave`" becomes "a step's act that is not a trial".
+3. §2, Detour: "a failed trial's gesture" becomes "a failed trial's or a failed step act's gesture". In the same entry, and in `off_path`, AC-AS4.1 and Table R3's `off_path` row, "a failed trial or a probe" becomes "a failed trial, a failed step act or a probe".
+4. §2, Step's act: to what makes an act row a detour, add "in an `act_result` of `failed`".
+5. AC-AS1.5, a new field: "`act_result`: `failed`, with `act_outcome` `left_screen` and `act_line`, on the judging observe's line of a failed step act; `alert` as for `trial_result`."
+6. A new AC-AS2.15: "WHEN the judging observe of a failed step act is taken, the helper MUST record `act_result`, set `off_path` from the act's observe (AC-AS4.1), and remove each own word that this act settled, so the step waits for an act that works."
+7. AC-AS8.3: the review shows a failed step act with its prose step, as a failed act that was taken back.
+
+Table R1, Table R2, Table R4 and Table R5 do not change. The agent's way back is the one it has after a failed trial: one return tap, then an observe, which rebuilds when the screen is not back.
+
+**Tried in the model, on a scratch copy.** The signed files are unchanged. Four new cases and the 28 signed ones were searched to the end.
+
+| Case | Today | With the rule |
+|---|---|---|
+| The mis-tap, and the return tap works | 216 states can end only in a stop or a rejection, and 344 more have used up a word's tries | 0 and 0 |
+| The return tap does nothing, and a rebuild runs | 216 and 344 | 0 and 0 |
+| Neither works | 216 and 344 | 0 and 0: the device ask's "back" answer is the way out |
+| The step names a word, so the act is a trial | 0 | 0, the same states |
+| The 28 signed cases | as signed | the same results and the same number of states in each |
+
+**What it does not do.**
+- A wrong tap that stays on its screen, such as the wrong photo chosen, still passes. Code cannot see it.
+- It stops no repeat of the same mis-tap. The 60-minute clock and the spend cap do.
+- An agent that should have said `leave` gets its act taken back, and says `leave` on the next try.
+
+**On approval:** the spec text, then `rules.py` and `tests.py` with the new cases, then the helper red first, the prompt and the skill text, and every gate.
+
+### `S1` and `S2` — done 2026-12-13
+
+| Id | What changed | Red first |
+|---|---|---|
+| `S1` (`CQ-AS122`) | `_resume_anchor` takes an arrival anchor from `author-ir.json` only, and uses a name only when one row of the last observe before the pause carries it. Everywhere else the row sets are compared. | `_selftest_resume_row_set` |
+| `S2` (`CQ-AS123`) | `author_walk.py` judges a step's act that says it stays and settled `departed`: the next observe records `act_result`, opens the detour and gives back the words the act settled. The app's copy of the step filter (`plan-schema.ts`) follows it. The review page shows the act inside its step, with its picture. The prompt, the skill and the `ask` tool's description tell the agent. | `_left_failures`, `_selftest_failed_step_act`, 2 logs in `plan-schema.test.ts`, 4 sentences in `prompt.test.ts` |
+
+**Three things the draft did not say.** Each is written under `CQ-AS123` in the spec.
+- A device ask must name the word of the detour it is about, and a failed step act was for no word. Its word is now the prose step N and the text `step N`.
+- The sentence of Table R1's row 4 (`off_path`) names the failed step act too. The draft said Table R1 does not change. What the row refuses is the same.
+- AC-AS10.2(n), the prompt's list of taps that are no plan step, names it too.
+
+One more line changed with `S2`: `route` counts a typed word as covered only when a step's act typed it, as AC-AS2.11 says. It also counted the text of an act that was later taken back.
+
+**Tried on the recorded runs.** `S1` gives the result the draft's table shows on all 20 resumes. Of the 25 recorded `stay` acts that are no trial, in 260 run folders, `S2` takes back one: the mis-tap of `L11`.
+
+**Gates.** Model: the search finds no dead end in the 4 new cases, and the 28 older ones have the same results and the same number of states. `conformance.py` passes 32 tests, by states and by lines. Helpers: `run_selftests.py` 0 for all 14. App: typecheck 0, 197 tests pass with no credentials, `cas_ap_check.mjs` 0 findings, `cas_guard_check.mjs` 0 errors, the guard probe 0. `skill_sync.py` 0 drifted, `okf_lint.py` 0 warnings.
+
+**Not shown yet.** No live run has used either rule. The prompt and the skill text changed, so the next live run needs a new eval version first.
+
 ## Measurement (offline, read-only, outside Git)
 
 Each probe runs from a session scratchpad, over run folders under `~/Documents/LDATm-subjects/runs/`, and records its result, script and sha256 under `~/Documents/LDATm-subjects/measurers/`. None prints page text or reads `.env`.
@@ -773,6 +869,7 @@ Every path and function the tasks cite was found by `grep` at `a9ebdc7`, at the 
 | AC-AS2.12 | AS21, AS29 |
 | AC-AS2.13 | AS21 |
 | AC-AS2.14 | AS23, AS31 |
+| AC-AS2.15 | `S2` (Round 1, 2026-12-13) |
 | AC-AS3.1 | AS21 |
 | AC-AS3.2 | AS23, AS37 |
 | AC-AS3.3 | AS23, AS31 |

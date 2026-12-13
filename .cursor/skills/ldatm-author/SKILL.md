@@ -189,7 +189,8 @@ it, and never try, probe or ask for it. In `prose_targets`, list every named
 target the observe result lists for the step's prose steps. Add a phrase
 beyond them only when it reads on a visible row exactly as the prose writes
 it, and never the text a step types. Write no plan step for a detour: a
-probe, a return tap, a failed trial's tap, or a helper act taken inside one.
+probe, a return tap, a failed trial's tap, a tap an observe marks
+act_result: failed, or a helper act taken inside one.
 Carry out a person's answer to an alert or sheet ask with helper
 unplanned_screen at a fresh step_index, and give that act's step no
 assist_trigger. Take that fresh step_index before you ask: the observe the ask
@@ -230,6 +231,13 @@ text_env for typed text, and finished_query for a tap whose effect is not a
 change of the tapped item's own value, such as a field that takes focus or a
 row that expands in place. A stay tap that declares no check is judged by the
 tapped item's value alone.
+
+A tap with expect: stay that is not a trial, such as one in a step that names
+no word, is checked too. When the tapped item is gone from the next screen, the
+next observe carries act_result: failed, and the act is taken back: it is not the step's act, and off_path is
+set. Take the one return tap, or observe so the helper rebuilds. Then act
+again: pick another row or another gesture, or name expect: leave when leaving
+the screen is what the step asks for.
 
 Probe only for an expected word that is pending: one the refusal
 `arrival_pending` names, or the latest observe lists under `latches.arrival_pending`.
@@ -461,7 +469,9 @@ one return tap, or observe so the helper rebuilds. After ask_shape, fix the
 decision and field it names, and ask again. After a failed rebuild, ask at
 once with the device's decision. The device's decision names the word whose
 trial or probe left the path: its `phrase` and `prose_ref`, with `rows` empty
-and `pick` and `confidence` null.
+and `pick` and `confidence` null. When the tap that left was for no word, they
+are the prose step's number and the words "step N", as `latches.off_path.word`
+gives them.
 
 While an ask is open, `observe`, `act` and `ask-open` refuse `paused`, and
 nothing is recorded. paused: Call no device command. The record's own `next`

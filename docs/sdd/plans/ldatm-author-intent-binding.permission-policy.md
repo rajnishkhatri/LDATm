@@ -229,3 +229,12 @@ Probe: not run again (no guard, option or handler changed since the Phase 4 gate
 Live run: launch_author.py with --resume, four resumes, two read segments; allowed calls ran as the rows say; no denied call was attempted
 Status: provisional: the allow side of the free-text rows is proved by one live run; the deny side and a pick bound from a reading are not
 ```
+
+**Second live run of 2026-12-13 (AA60 attempt 8).** `run-20261213-135409-aa60-seed8-attempt8-freetext`, on `claude-opus-5-5` at `d3d32be`. It adds one thing to the run above: a `pick` was bound from a reading after the person's confirm press, and nothing was bound before that press. Four read segments that the API refused bound nothing and left the run paused. Still not seen live: the deny side, a pick bound with no press, and a page text that pushes a reading.
+
+```
+Policy table: unchanged
+Probe: guard-probe.js 60 pass, 0 fail; no-key app tests 183 pass, 0 fail (2026-12-13, before d3d32be was committed)
+Live run: launch_author.py with --resume, six resumes, one completed read segment; no denied call was attempted
+Status: provisional: the deny side of the free-text rows is not proved live
+```

@@ -327,6 +327,30 @@ test("the plan's step filter matches the helper where a detour closes (AC-AS8.8,
       ],
       want: ["outside"],
     },
+    {
+      name: "a failed step act that left its screen closes on the return check (AC-AS2.15)",
+      log: [
+        { phase: "observe", step_index: 2 },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "opened", prose_ref: 2, expect: "stay", settle_outcome: "departed" },
+        { phase: "observe", step_index: 2, act_result: "failed", act_outcome: "left_screen", act_line: 2, off_path_set: { start_line: 1, return_taken: false, word: [2, "step 2"] } },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "back", helper: "return" },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "inside", helper: "dismiss" },
+        { phase: "observe", step_index: 2, return_check: "passed" },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "outside", helper: "dismiss" },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "retry", prose_ref: 2 },
+      ],
+      want: ["outside", "retry"],
+    },
+    {
+      name: "an alert after a step act judges nothing (AC-AS1.5)",
+      log: [
+        { phase: "observe", step_index: 2 },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "opened", prose_ref: 2, expect: "stay", settle_outcome: "departed" },
+        { phase: "observe", step_index: 2, act_result: "alert", act_line: 2 },
+        { phase: "act", committed: true, step_index: 2, candidate_id: "dismiss", helper: "dismiss" },
+      ],
+      want: ["opened", "dismiss"],
+    },
   ];
   for (const item of cases) {
     const helper = helperActs(item.log);

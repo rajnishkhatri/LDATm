@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { query, type Options, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
 import { readBinding, repositoryRoot } from "./binding.js";
 import { decide } from "./gate.js";
@@ -11,6 +11,7 @@ import { traceHelpers } from "./helper-trace.js";
 import { writeFailure } from "./meta.js";
 import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, readOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
+import { transcriptSpend } from "./transcript-spend.js";
 import { terminalReason, type TerminalPrefix } from "./terminal.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
 import { readAskState, spawnHelper, type ExecFileFn, type FixtureAct, type FixturePlan, type ToolContext } from "./tools.js";
@@ -37,6 +38,8 @@ const DEFERRED_INPUT_FILE = "deferred-tool-use.json";
 /** What the runner reads from the SDK stream. Tool results reach the runner through the tool host, never here. */
 export type LoopEvent =
   | { type: "session"; session_id: string }
+  /** One model turn: an assistant message id not seen before. Counted only when no result event comes. */
+  | { type: "step"; session_id: string }
   | {
       type: "result";
       subtype: ResultSubtype;
@@ -49,6 +52,8 @@ export type LoopEvent =
       deferred_tool_use?: DeferredToolUse;
       result?: string;
       errors?: string[];
+      /** The last assistant message's `error`, such as `billing_error` (mirror:typescript.md, `SDKAssistantMessage`). */
+      api_error?: string;
     };
 
 export interface QueryInput {
@@ -82,6 +87,8 @@ export interface RunPorts {
   query?: QueryFn;
   timer?: TimerFn;
   log?: (line: string) => void;
+  /** The session's total cost when the query gave no result event. */
+  transcriptSpend?: (sessionId: string, floor: number) => Promise<number | null>;
 }
 
 type Ending =
@@ -208,7 +215,9 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   const toolCalls: Array<{ name: string; exit_code: number }> = [];
   const fixtureActs: FixtureAct[] = [];
   const fixturePlans: FixturePlan[] = [];
-  const captured = { sessionId: "", turns: 0, spend: 0 };
+  // What the earlier segments used stands until this one adds to it.
+  const captured = { sessionId: "", turns: prior?.turns ?? 0, spend: prior?.spentUsd ?? 0 };
+  let sawResult = false;
   const state: { ending?: Ending; sawFinalize: boolean } = { sawFinalize: false };
 
   // The first ending wins. Every ending that is not the SDK's own result aborts the query,
@@ -229,6 +238,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       if (name === "finalize" && result.exit_code === 0) state.sawFinalize = true;
       // AC-IB6.7: the run ends paused for review; the helper serves and applies the decision, never the model.
       if (name === "finalize" && result.exit_code === PAUSED_EXIT && helperResult(result.stdout) === "awaiting_review") {
+        log(`paused for a person's review: ${String(parseObject(result.stdout)?.url)}`);
         stop({ kind: "paused_review" });
         return;
       }
@@ -271,6 +281,12 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     for await (const event of events) {
       captured.sessionId = event.session_id;
       if (event.type === "session") continue;
+      if (event.type === "step") {
+        captured.turns += 1;
+        continue;
+      }
+      sawResult = true;
+      if (event.api_error !== undefined) log(`the SDK reported an API error: ${event.api_error}`);
       // Record the result's figures first, whatever ended the run. A resumed session's cost "continues from
       // the total its transcript saved" (sdk.d.ts, total_cost_usd), so the recorded spend never goes back.
       captured.turns = (prior?.turns ?? 0) + event.num_turns;
@@ -285,6 +301,15 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     }
   } finally {
     cancelTimer();
+  }
+
+  // AC-AA9.1: an ending that aborts the query gets no result event, so its turns are the steps counted above and
+  // its cost is the transcript's total. With neither, the record says this segment's spend is missing.
+  let spendMissing = false;
+  if (!sawResult && captured.sessionId !== "") {
+    const total = await (ports.transcriptSpend ?? transcriptSpend)(captured.sessionId, captured.spend);
+    if (total === null) spendMissing = true;
+    else captured.spend = Math.max(total, captured.spend);
   }
 
   // finalize exit 0 has set `status: authored`, which no later write changes, so the run is authored.
@@ -311,6 +336,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       model_id: args.model,
       turn_count: captured.turns,
       spend_usd: captured.spend,
+      ...(spendMissing ? { spend_missing: true } : {}),
       ended_by: endedBy(ending),
       active_s: (priorMs + now() - started) / 1000,
       tool_calls: [...(prior?.toolCalls ?? []), ...toolCalls],
@@ -503,7 +529,7 @@ function classifyRead(event: Extract<LoopEvent, { type: "result" }>): ReadEnding
   }
   switch (event.subtype) {
     case "success":
-      if (event.is_error) return { ok: false, why: "an SDK error result" };
+      if (event.is_error) return { ok: false, why: `an SDK error result${event.api_error !== undefined ? `: ${event.api_error}` : ""}` };
       if (event.stop_reason === "refusal") return { ok: false, why: "a model refusal" };
       // A deferred ask in a read segment opens no form: the open ask's own status decides what follows.
       return { ok: true, deferred: event.stop_reason === "tool_deferred" || event.terminal_reason === "tool_deferred" };
@@ -588,7 +614,7 @@ async function readSegment(
     const events = (deps.ports.query ?? liveQuery)({ prompt: readPrompt(paused.deferredId), options, tools });
     for await (const event of events) {
       if (event.session_id !== "") used.sessionId = event.session_id;
-      if (event.type === "session") continue;
+      if (event.type === "session" || event.type === "step") continue;
       // AC-FA5.6: read turns count toward the run's caps, whatever ended the segment.
       sawResult = true;
       used.turns = paused.turns + event.num_turns;
@@ -890,16 +916,31 @@ const realTimer: TimerFn = (fire, ms) => {
 /** The SDK loop a live run uses. Exported for the IB35 defer probe, so it drives the SDK the same way. */
 export const liveQuery: QueryFn = ({ prompt, options }) => liveLoop(prompt, options);
 
-async function* liveLoop(prompt: string | AsyncIterable<SDKUserMessage>, options: Options): AsyncIterable<LoopEvent> {
+function liveLoop(prompt: string | AsyncIterable<SDKUserMessage>, options: Options): AsyncIterable<LoopEvent> {
+  return loopEvents(query({ prompt, options }));
+}
+
+/** The SDK's message stream as the events the runner reads. */
+export async function* loopEvents(messages: AsyncIterable<SDKMessage>): AsyncIterable<LoopEvent> {
   // mirror:agent-loop.md#handle-the-result
   let announced = false;
-  for await (const message of query({ prompt, options })) {
+  let apiError: string | undefined;
+  const steps = new Set<string>();
+  for await (const message of messages) {
     // Keep the session id from the first message, so an aborted run still records it.
     if (!announced && "session_id" in message && typeof message.session_id === "string" && message.session_id !== "") {
       announced = true;
       yield { type: "session", session_id: message.session_id };
     }
-    if (message.type === "result") yield sdkResult(message);
+    if (message.type === "assistant") {
+      apiError = message.error;
+      // mirror:cost-tracking.md: one step can send several assistant messages that share one id.
+      if (!steps.has(message.message.id)) {
+        steps.add(message.message.id);
+        yield { type: "step", session_id: message.session_id };
+      }
+    }
+    if (message.type === "result") yield { ...sdkResult(message), ...(apiError !== undefined ? { api_error: apiError } : {}) };
   }
 }
 

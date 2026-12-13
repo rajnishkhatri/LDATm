@@ -110,7 +110,7 @@ def _project(test, st):
         kind, key, row, frm, idx, person = st["judge"]
         act_rows = _screen_rows(test, frm)
         judge = (kind, key, row, _identity_set(act_rows), idx, person)
-        prose = st["acts"][idx][1] if kind == "step" else (key[0] if isinstance(key, tuple) else None)
+        prose = st["acts"][idx][1] if kind in ("step", "left") else (key[0] if isinstance(key, tuple) else None)
         pending = {
             "call": "probe" if kind == "probe" else "act",
             "prose_ref": prose,
@@ -144,6 +144,7 @@ def _project(test, st):
         "low": frozenset(st["low"]),
         "notes": frozenset(st["notes"]),
         "answer_failed": frozenset(st["answer_failed"]),
+        "act_settled": frozenset(st["act_settled"]),
         "acts": st["acts"],
         "last_leave": dict(st.get("last_leave") or {}),
         "alert_rows": frozenset(),
@@ -179,6 +180,7 @@ def _project_call(test, st, call):
             "expect": _expect(test, call["n"]),
             "gesture": "tap",
             "screen_changed": to != screen,
+            "settle_outcome": "present" if R.on_screen(test, to, call["row"]) else "departed",
         }
     if kind == "probe":
         return {

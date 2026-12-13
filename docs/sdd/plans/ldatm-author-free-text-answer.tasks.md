@@ -573,3 +573,23 @@ Hard limits: git diff e824d80 over the rules folder, author_walk.py and tooling/
 Live run: not run. No simulator, no model call, no network.
 Status: provisional: the eval version and the live run are the owner's and are not done; nothing is committed
 ```
+
+### Live result, 2026-12-13: AA60 attempt 8 checks `FA81` to `FA84`
+
+The four rows were committed as `d3d32be`, the owner had eval version `ff70b90f0197` ("v14 accepted-screen pick") cut, and one AA60 run followed. It ended `authored` and sealed, and the owner passed AA60 with it ("Yes, AA60 passes"). The record is "AA60 attempt 8" on [the Author board](ldatm-author-agent.tasks.md).
+
+| Id | Seen live? |
+|---|---|
+| FA81 | **Yes, in one run.** The person accepted the screen and named no item. The agent's first reading was a `pick` of its own marker with `sure: false`; one confirm press locked the word, and `stamp` then passed. |
+| FA82 | **Yes.** The `to_read` state listed `pick`, `note`, `wrong_tap` and `stop`. No reading was refused `reading_not_offered`; attempt 7 had one. |
+| FA83 | **Not reached.** No note was given, so the extra probe is still not seen, and its cause is still a hypothesis. |
+| FA84 | **Not reached.** `finalize` did not refuse. |
+
+This also shows live what `FA14` left open in part: a `pick` bound from a reading after a confirm press. A pick bound with no press (a named item) is still not seen. One run is one case, not a rate.
+
+**New findings.**
+
+| # | Finding | Status |
+|---|---|---|
+| 9 | A read segment that the API refuses says only "an SDK error result" in the launch log. The reason (`billing_error`) is only in the transcript. | Fixed in Round 1, 2026-12-13 (`R2`): the log names the SDK's error. Not seen live yet |
+| 10 | `launch_author.py` passes `CLAUDE_CODE_ENTRYPOINT` from a desktop session on to the app, and calls were then refused "Credit balance is too low". Without the variable they passed. Why it has that effect is not known, and segment 1 ran with it set. | Fixed in Round 1, 2026-12-13, outside Git: the launcher passes on no `CLAUDE*` variable of the session around it. Not run live yet |

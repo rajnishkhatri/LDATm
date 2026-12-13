@@ -54,6 +54,16 @@ ASK_ID = re.compile(r"ask-[0-9]{4,}")
 # AC-IB6.2-AC-IB6.4. An approved assist is offered only once Wave C is built (AC-IB9).
 REVIEW_DECISIONS = ("approve", "reject", "prevent_in_setup")
 ITEM_DECISIONS = ("keep", "prevent_in_setup", "reject")
+# The sentence the review form shows for each refusal of `review_answer_reason`. The codes stay the record.
+REVIEW_REFUSALS = {
+    "decision": "Choose one decision: approve, reject, or prevent in setup.",
+    "reviewer": "Type your name in the Reviewer box to approve.",
+    "justification": "Type why you approve in the Justification box. It cannot be empty.",
+    "reason": "Type why you reject the test in the Reason box. It cannot be empty.",
+    "note": "Type what setup should do in the Note box. It cannot be empty.",
+    "decisions": "The choices on the items do not fit this decision. To approve, keep every item. To set a lock to reject, "
+                 "reject the whole test.",
+}
 START_WAIT_S = 5.0
 
 
@@ -317,7 +327,9 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     if (k.startsWith('item:')) { (data.decisions = data.decisions || {})[k.slice(5)] = v; } else { data[k] = v; }
   }
   const r = await fetch('/submit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
-  document.getElementById('out').textContent = r.status + ' ' + await r.text();
+  let got = {};
+  try { got = await r.json(); } catch (e) { got = {}; }
+  document.getElementById('out').textContent = r.ok ? 'Your decision is saved. You can close this page.' : got.why || got.error || String(r.status);
 });
 </script>
 """
@@ -392,12 +404,15 @@ def decision_screens(run_dir, request: dict) -> dict:
 
 
 def review_screens(run_dir, request: dict) -> dict:
-    """Each observe the review's locks, and the trials of a word that ends with no lock, are shown on (AC-AS8.3)."""
+    """Each observe the review's locks, the trials of a word that ends with no lock, and the failed step acts
+    are shown on (AC-AS8.3)."""
     cited = []
     for lock in [*(request.get("locks") or []), *(request.get("open_words") or [])]:
         if isinstance(lock, dict):
             cited.append(lock.get("observe_path"))
             cited += [trial.get("observe_path") for trial in lock.get("trials") or [] if isinstance(trial, dict)]
+    cited += [item.get("observe_path") for holder in [request, *(request.get("steps") or [])] if isinstance(holder, dict)
+              for item in holder.get("taken_back") or [] if isinstance(item, dict)]
     noted = request.get("screens") if isinstance(request.get("screens"), dict) else {}
     return _read_screens(Path(run_dir), cited, noted, strict=False)
 
@@ -488,6 +503,12 @@ def reproduce_steps(lines: list[dict], keys) -> list[str]:
         if not isinstance(act, dict) or act.get("phase") != "act":
             continue
         key = act.get("trial_for") or act.get("probe_for")
+        if row.get("act_result") == "failed":
+            # A failed step act was for no word: its detour is named by its prose step (AC-AS2.15).
+            if (str(act.get("prose_ref")), f"step {act.get('prose_ref')}") in wanted:
+                out.append(f"For prose step {act.get('prose_ref')}: tapped {_identity_item(act.get('row_identity'))}: "
+                           f"{_TRIAL_OUTCOMES['left_screen']}.")
+            continue
         if not isinstance(key, (list, tuple)) or len(key) != 2 or (str(key[0]), key[1]) not in wanted:
             continue
         item = _identity_item(act.get("row_identity"))
@@ -1248,12 +1269,26 @@ def _open_word_html(index: int, word: dict, screens: dict, order: list) -> str:
             f'ended with no lock</h3><ol>{"".join(shown)}</ol></section>')
 
 
+def _taken_back_html(prefix: str, items, screens: dict) -> str:
+    """AC-AS8.3: each failed step act of a prose step, as a failed act that was taken back. It has no choice."""
+    shown = []
+    for number, item in enumerate([entry for entry in items or [] if isinstance(entry, dict)], start=1):
+        marks: list[str] = []
+        rows = _marked_rows(f"tb-{prefix}-{number}", [{"candidate_id": item.get("candidate_id")}],
+                            screens.get(item.get("observe_path")), marks)
+        shown.append(f'<section class="taken-back"><h3>Failed act, taken back: prose step {_esc(item.get("prose_ref"))}</h3>'
+                     f"<p>This tap should have stayed on its screen, and it left it. It is in no step of the script.</p>"
+                     f'{_review_picture(screens, list(screens), item.get("observe_path"), marks)}'
+                     f'<p>{"".join(rows)}</p>{_trial_html(item, screens)}</section>')
+    return "".join(shown)
+
+
 def _locks_html(request: dict, screens: dict) -> tuple[str, str, set]:
     """The review's lock sections, the style rules that carry each screenshot once, and the ids of the lock
     items whose choice a lock section carries (AC-AS8.6)."""
     locks = [item for item in request.get("locks") or [] if isinstance(item, dict)]
     opened = [item for item in request.get("open_words") or [] if isinstance(item, dict)]
-    if not locks and not opened:
+    if not locks and not opened and not screens:
         return "", "", set()
     by_lock = {}
     for item in request.get("items") or []:
@@ -1266,7 +1301,7 @@ def _locks_html(request: dict, screens: dict) -> tuple[str, str, set]:
     placed = [by_lock.pop(_lock_key(lock), None) for lock in locks]
     body = "".join(_lock_html(index, lock, screens, order, placed[index]) for index, lock in enumerate(locks))
     body += "".join(_open_word_html(index, word, screens, order) for index, word in enumerate(opened))
-    return (f"<h2>Locks</h2>{body}", f".pic.bg{{width:320px;background-size:100% 100%}}{style}",
+    return (f"<h2>Locks</h2>{body}" if body else "", f".pic.bg{{width:320px;background-size:100% 100%}}{style}",
             {item.get("id") for item in placed if item})
 
 
@@ -1323,7 +1358,7 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
             f'<table><tr><th>Prose</th><th>Authored step</th></tr><tr><td>{prose}</td>'
             f'<td><pre>{_esc(json.dumps(step.get("authored"), indent=2, sort_keys=True))}</pre>'
             f'<p>Arrival anchor: <code>{_esc(step.get("arrival_query") or "(none)")}</code></p></td></tr></table>'
-            f'{reason}{asks}<h3>Rows before</h3>{_rows_table(step.get("rows_before") or [])}'
+            f'{reason}{asks}{_taken_back_html(str(index), step.get("taken_back"), screens or {})}<h3>Rows before</h3>{_rows_table(step.get("rows_before") or [])}'
             f'<h3>Rows after</h3>{_rows_table(step.get("rows_after") or [])}</section>'
         )
     run_items = "".join(f'<p class="item">{_esc(item.get("id"))} {_esc(item.get("trigger"))}: '
@@ -1339,6 +1374,7 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
 <h1>Review {_esc(request.get("run_id"))}</h1>
 <p>{len(items)} trigger item(s). Every authored step is shown beside its prose step.</p>
 {run_items}{unnamed}{''.join(sections)}
+{_taken_back_html("run", request.get("taken_back"), screens or {})}
 {lock_sections}
 {_kept_html(request)}
 {_word_table_html(request["word_table"]) if isinstance(request.get("word_table"), list) else ""}
@@ -1416,7 +1452,7 @@ def make_server(run_dir, form: str, ask_id: str | None = None, port: int = 0, tu
             else:
                 reason = review_answer_reason(request, sub)
                 if reason:
-                    self._json(400, {"error": reason})
+                    self._json(400, {"error": reason, "why": REVIEW_REFUSALS[reason]})
                     return
                 answer = _review_fields(sub)
             refused = write_answer(paths, supplied, answer)
@@ -1692,6 +1728,28 @@ def _selftest_review(run: Path) -> None:
             "AC-IB6.2: a rejection with an empty reason is rejected")
     _expect(review_answer_reason(request, {"decision": "prevent_in_setup", "note": "dismiss in setup"}) is None,
             "AC-IB6.2: prevent in setup carries a note")
+    # R3 (L5): each refusal has its own sentence for the person, and the page shows it.
+    for code in ("decision", "reason", "note", "reviewer", "justification", "decisions"):
+        _expect(len(REVIEW_REFUSALS.get(code, "")) > 20, f"R3: the review form says why it refused {code}")
+    _expect("justification" in REVIEW_REFUSALS["justification"].lower(), "R3: the sentence names the empty box")
+    with tempfile.TemporaryDirectory() as tmp:
+        own = form_paths(Path(tmp), "review")
+        own["request"].parent.mkdir(parents=True, exist_ok=True)
+        own["request"].write_text(json.dumps(request), encoding="utf-8")
+        httpd, token = make_server(Path(tmp), "review")
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            code, body = _post(url, {"token": token, **dict(approve, justification=" ")})
+            _expect(code == 400 and body == {"error": "justification", "why": REVIEW_REFUSALS["justification"]}
+                    and not own["answer"].exists(), f"R3: the refusal carries its sentence, got {code} {body}")
+            code, _body = _post(url, {"token": token, **approve})
+            _expect(code == 200 and own["answer"].is_file(), f"R3: the same page then takes the decision, got {code}")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
 
 
 def _selftest_review_locks() -> None:
