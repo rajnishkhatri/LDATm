@@ -314,7 +314,9 @@ command: code checks the reading, and only a bound answer is an answer.
      item the person named in their own words. It is the person's lock for
      that word, so act on that row, and it needs no `binding_ref`. An answer
      of `note` is the person's guidance for another try: read their words in
-     the answer's `exchange`, then go on by the rules above. `go_on` changes
+     the answer's `exchange`, then go on by the rules above. A note on an
+     expected word gives that word one more probe: take it through another
+     row, where the person's words point, before you ask again. `go_on` changes
      nothing for that word. Any `stop` ends the run `attempted_and_failed`
      with `ask_stopped: <step_index>`, the lowest one set to stop.
 
@@ -332,7 +334,9 @@ open, so call no device command: `observe`, `act` and `ask-open` refuse
 The `to_read` result holds `text`, the person's latest answer text, verbatim;
 `exchange`, the answer texts of this ask in order, the unread one last;
 `items`, the numbered items of each cited screen, listed under its observe
-path, with the numbers the form shows; and `tries_left`. Each item has its
+path, with the numbers the form shows; `offered`, the answers each decision
+is offered: its `answers` by name, and in `pick` which rows a pick may name;
+and `tries_left`. Each item has its
 `number`, `candidate_id`, `text` and `kind`. It also has `parts`, the ids of
 the labels and images inside a button; `also`, the texts of those labels that
 the button itself does not show; `position_hint`, such as "2nd of 3", where
@@ -373,6 +377,10 @@ How to read the answer:
   accept, pick and stop. On the decision form they are `pick`, `note`,
   `go_on`, `wrong_tap`, `back` and `stop`, and code refuses an answer the ask
   does not offer that decision.
+- The result's `offered` list says, for each decision, which answers code
+  takes from you: send no other answer. Where its `pick` is `any_item`, a
+  pick of any listed item is offered, also of one that does not show the
+  word.
 - A pick's row is one of the rows you gave that decision in the ask, where
   the person means one of them. That holds also when they name the button
   around it: an item's `parts` are the labels and images inside it. For any
@@ -382,6 +390,12 @@ How to read the answer:
   says the last tap was wrong: that step is undone, and you try another item.
   `back` means the person says the device is back on the screen the form
   showed.
+- When the person says the screen is the right one for an expected word and
+  names no item, send a pick of the one listed item you think marks that
+  screen, the one your own reasoning in the ask named, with `sure: false`.
+  The person then confirms it with one press. A note or `go_on` leaves the
+  word open, and the run cannot finish on an open word. Send a note only when
+  the person's words guide another try, such as where to look.
 - When one reading leads and you have some doubt, send it with `sure: false`
   and ask no open question. The person then confirms it with one press, which
   costs them less than answering a question.

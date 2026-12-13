@@ -460,6 +460,12 @@ One run of the `gallery-block` test with `claude-opus-5-5`; its record is on the
 | L15 | **Five asks and six segments for one 13-step test.** Three of the asks came from one mis-tap. Each ask closes the session and costs a resume. | `author-steps.jsonl`: five `ask`, five `resume`. |
 | L16 | **A screen read hung for about eight minutes before the run ended `device_lost`.** The helper's observe on the block picker did not return, where the first run's took 16 s. The run ended as Wave 2 specifies, but only after the long wait, and the session record again shows 0 turns and $0 (`L7`, now also for a `no_progress` ending). The cause on the device side was not traced. | Seed 1's second run: the tool call list ends `observe` exit 3; `author-meta.failure_reason` is `no_progress: device_lost`; `active_s` 703. |
 
+### From AA60 attempt 7, the first free-text run (2026-12-13)
+
+| Id | Finding | Evidence |
+|----|---------|----------|
+| L17 | **No answer that means "this screen is right" settles an expected word that no row shows.** The person said so three times about "My Site": `go_on` on the decision form, a note read from their own words, and accept on the signed form. The word stayed `arrival_pending` after each, its one probe was used, and the run ended `attempted_and_failed` with no script. `L1` is an earlier case of the third. This is what `FT8` is for, behind `D4`. | `author-steps.jsonl` lines 16, 29 and 33, and the fold after each. In a replay of the fold in memory, only a pick of a row clears the word; `finalize` is then no longer refused `arrival_pending`. `author-meta.json`: `no_progress: loop ended without finalize`. |
+
 ## Replan proposal, 2026-12-12 — NOT approved
 
 **Trigger.** A blocked task and live findings: AA61 seed 1 ran three times and produced no script, and AA60's two attempts showed how the forms feel in use (`L1`–`L16` above). The owner asked for the replan ("Yes, replan"). Nothing below is started. No signed spec text, model file or approved policy row is changed by this proposal; each change to one needs the owner's approval at its own step.

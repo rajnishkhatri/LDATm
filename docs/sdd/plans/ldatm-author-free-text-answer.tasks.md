@@ -14,7 +14,7 @@ tags: [sdd, tasks, mobile-test-automation, ldatm, author, human-in-the-loop]
 
 # Tasks: a free-text answer that the run's agent reads on resume and code checks
 
-**Status: TASKS-OK 2026-12-12.** Asked "Do you give TASKS-OK and accept ADR 0024, with the three recommended answers to the open items?", the owner answered "Approve both". So the three open items of the Cross-check take their recommended answers, and `FA10`, `FA11` and `FA15` are done. Agent-drafted the same day. Law: [`../specs/ldatm-author-free-text-answer.spec.md`](../specs/ldatm-author-free-text-answer.spec.md) (SPEC-OK 2026-12-12). Plan: [`ldatm-author-free-text-answer.plan.md`](ldatm-author-free-text-answer.plan.md) (PLAN-OK 2026-12-12). ADR: [ADR 0024](../../architecture/adrs/application/mobile-test-automation/0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (Accepted 2026-12-12). Board: [`ldatm-author-ask-on-screen.tasks.md`](ldatm-author-ask-on-screen.tasks.md), Round 2 of its replan. **Wave 1 (`FA20` to `FA39`) is done, 2026-12-12:** its gate `FA39` passed, and the owner asked for the commit ("commit Wave 1"). Commit `7f58385` on branch `author-aa60-attempts-5-6-record` holds the four helper files only; it is not pushed. This file, the spec, the plan and ADR 0024 are not committed yet. The helper now reports `to_read`, which the app cannot handle until Wave 2, so no live run is made between the waves. **Wave 2 (`FA12`, `FA41` to `FA46`) is done, 2026-12-12:** the owner approved the policy rows ("Approve the rows (Recommended)"), the app handles `to_read` with a read segment, and gate `FA46` passed. Its status is provisional, because no live run was made. The owner asked for the commit ("commit Wave 2"). Commit `d1c9255` on the same branch holds 15 files: the app's source, prompts and tests, the policy file, and one helper change. It is not pushed. The helper change is `pause` keeping `deferred_tool_use`, which the owner allowed ("Fix the helper here (Recommended)"). This file, the spec, the plan and ADR 0024 are still not committed. **Wave 3's code-free part (`FA50`, `FA51`) is done, 2026-12-12:** the skill text of `ldatm-author` names `to_read`, `read-answer` and `paused` and tells an agent that calls the helper itself how to read an answer; the sync tool wrote its two projected copies; gate `FA51` passed. The owner asked for the commit ("Commit the working tree changes with a sensible message"). Commit `321809b` on the same branch holds the three skill files only; it is not pushed. This file, the spec, the plan and ADR 0024 are still not committed. `FA13` (the eval version) and `FA14` (the live run) are the owner's and are not done, so the status stays provisional. **Phase 4, convergence, 2026-12-12:** three reviewers read the three commits and reported 25 findings, two of them important, both on the path that binds with no click. They are sorted at the end of this file: `FA60` to `FA62` wait for the owner's word, `FA63` to `FA76` are fix tasks, and `FA77` is the gate. No fix is made yet. `FA13` now waits for `FA75` and `FA76`. **`FA60` is answered, 2026-12-12:** the owner said "Both rules"; the spec is amended and `FA78` is its fix task. **`FA61` is answered, 2026-12-12:** the owner said "Yes, tighten it"; `DR-FA3` is amended and `FA79` is its fix task. **`FA62` is answered and done, 2026-12-12:** the owner said "Change the words"; the policy row's Gap words now say two layers for four of the six tools. So `FA60` to `FA62` are all answered, and the fix tasks `FA63` to `FA76`, `FA78` and `FA79` are open. **The fix tasks are done and gate `FA77` passed, 2026-12-12:** the owner said "Start the fixes". `FA63` to `FA76`, `FA78` and `FA79` were each done red first, in the helper, the app, the app's read prompt and the skill text. The results, the gate's output and nine points found while fixing are at the end of this file, under "Phase 4 results". Nothing of it is committed. One point is the owner's to confirm: after `FA78`, a "yes" typed on a confirm form no longer binds the row that form showed. `FA13` and `FA14` are still the owner's and are not done, so the status stays provisional. **That point is answered and done, 2026-12-13:** the owner said "No, change it"; task `FA80`, at the end of this file, amended the spec and made a text that agrees, sent on a confirm form, confirm the reading that form showed. The gate was run again and passed. Nothing is committed.
+**Status: TASKS-OK 2026-12-12.** Asked "Do you give TASKS-OK and accept ADR 0024, with the three recommended answers to the open items?", the owner answered "Approve both". So the three open items of the Cross-check take their recommended answers, and `FA10`, `FA11` and `FA15` are done. Agent-drafted the same day. Law: [`../specs/ldatm-author-free-text-answer.spec.md`](../specs/ldatm-author-free-text-answer.spec.md) (SPEC-OK 2026-12-12). Plan: [`ldatm-author-free-text-answer.plan.md`](ldatm-author-free-text-answer.plan.md) (PLAN-OK 2026-12-12). ADR: [ADR 0024](../../architecture/adrs/application/mobile-test-automation/0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (Accepted 2026-12-12). Board: [`ldatm-author-ask-on-screen.tasks.md`](ldatm-author-ask-on-screen.tasks.md), Round 2 of its replan. **Wave 1 (`FA20` to `FA39`) is done, 2026-12-12:** its gate `FA39` passed, and the owner asked for the commit ("commit Wave 1"). Commit `7f58385` on branch `author-aa60-attempts-5-6-record` holds the four helper files only; it is not pushed. This file, the spec, the plan and ADR 0024 are not committed yet. The helper now reports `to_read`, which the app cannot handle until Wave 2, so no live run is made between the waves. **Wave 2 (`FA12`, `FA41` to `FA46`) is done, 2026-12-12:** the owner approved the policy rows ("Approve the rows (Recommended)"), the app handles `to_read` with a read segment, and gate `FA46` passed. Its status is provisional, because no live run was made. The owner asked for the commit ("commit Wave 2"). Commit `d1c9255` on the same branch holds 15 files: the app's source, prompts and tests, the policy file, and one helper change. It is not pushed. The helper change is `pause` keeping `deferred_tool_use`, which the owner allowed ("Fix the helper here (Recommended)"). This file, the spec, the plan and ADR 0024 are still not committed. **Wave 3's code-free part (`FA50`, `FA51`) is done, 2026-12-12:** the skill text of `ldatm-author` names `to_read`, `read-answer` and `paused` and tells an agent that calls the helper itself how to read an answer; the sync tool wrote its two projected copies; gate `FA51` passed. The owner asked for the commit ("Commit the working tree changes with a sensible message"). Commit `321809b` on the same branch holds the three skill files only; it is not pushed. This file, the spec, the plan and ADR 0024 are still not committed. `FA13` (the eval version) and `FA14` (the live run) are the owner's and are not done, so the status stays provisional. **Phase 4, convergence, 2026-12-12:** three reviewers read the three commits and reported 25 findings, two of them important, both on the path that binds with no click. They are sorted at the end of this file: `FA60` to `FA62` wait for the owner's word, `FA63` to `FA76` are fix tasks, and `FA77` is the gate. No fix is made yet. `FA13` now waits for `FA75` and `FA76`. **`FA60` is answered, 2026-12-12:** the owner said "Both rules"; the spec is amended and `FA78` is its fix task. **`FA61` is answered, 2026-12-12:** the owner said "Yes, tighten it"; `DR-FA3` is amended and `FA79` is its fix task. **`FA62` is answered and done, 2026-12-12:** the owner said "Change the words"; the policy row's Gap words now say two layers for four of the six tools. So `FA60` to `FA62` are all answered, and the fix tasks `FA63` to `FA76`, `FA78` and `FA79` are open. **The fix tasks are done and gate `FA77` passed, 2026-12-12:** the owner said "Start the fixes". `FA63` to `FA76`, `FA78` and `FA79` were each done red first, in the helper, the app, the app's read prompt and the skill text. The results, the gate's output and nine points found while fixing are at the end of this file, under "Phase 4 results". Nothing of it is committed. One point is the owner's to confirm: after `FA78`, a "yes" typed on a confirm form no longer binds the row that form showed. `FA13` and `FA14` are still the owner's and are not done, so the status stays provisional. **That point is answered and done, 2026-12-13:** the owner said "No, change it"; task `FA80`, at the end of this file, amended the spec and made a text that agrees, sent on a confirm form, confirm the reading that form showed. The gate was run again and passed. Nothing is committed. **`FA13` is done and `FA14`'s run is made, 2026-12-13:** the eval version is `57292d891f6a` ("v13 free-text answer"), and one live AA60 run went through two read segments. `maxTurns` counts turns for each `query()` call. The run ended `attempted_and_failed` at the stamp, and no `pick` was bound from a reading, so that part of the free-text path is still unproved live. The results are at the end of this file.
 
 Paths are under `tooling/ldatm-skills-bundle/_ldatm/` unless noted. App paths are under `tooling/ldatm-app/`. "The rules folder" is `docs/sdd/specs/ldatm-author-ask-on-screen.rules/`. Line numbers were read on 2026-12-12 at `0cdc1a9` plus the work tree. They drift, so each one names its function too.
 
@@ -58,8 +58,8 @@ Every criterion of spec §4 has a pass/fail cell below. These are checked in a s
 | FA10 | **TASKS-OK.** The owner reads this list and its Stage-4 record, and answers the open items in the Cross-check. | — | This file's status line quotes TASKS-OK, with the owner's words and a date. No code task starts before it. **Done 2026-12-12:** "Approve both". |
 | FA11 | **Accept ADR 0024, before any Wave 2 code.** At acceptance, ADR 0022 and ADR 0023 each gain a dated note that links to it, and the index line changes from Proposed to Accepted. | FA10 | ADR 0024's status reads Accepted, with the owner's words and a date. Both earlier ADRs link to it. `okf_lint.py` exits 0. No Wave 2 task (`FA41`–`FA46`) starts before it. **Done 2026-12-12:** "Approve both"; both earlier ADRs carry the note. |
 | FA12 | **Approve the arm C policy rows of plan §9, before any Wave 2 code.** On approval the rows are written into [`ldatm-author-intent-binding.permission-policy.md`](ldatm-author-intent-binding.permission-policy.md): the new row `mcp__ldatm__read_answer`; the six other tools in a read segment; the changed rows `mcp__ldatm__ask`, "Paused exit and `--resume`" and the answer store; the threat row's sentence. Load `cas-guard` first. | FA10 | The policy file quotes the owner's approval with a date, and its table holds the rows. `FA41`–`FA45` start only after it. **Done 2026-12-12:** "Approve the rows (Recommended)"; the policy file's §5 holds the record, and its table and threat table hold the rows. |
-| FA13 | **One eval version, before the live run.** The owner adds `tooling/ldatm-app/prompts/resume-read.md` to the eval binding's file lists if they name prompt files one by one, and cuts one version for Waves 1 to 3, with the owner's label. No version is cut at a wave gate. | FA51 | `eval_ledger.py check`, run from the subjects workspace, exits 0, and `prompt-versions.md` names the new version, its label and its commit. |
-| FA14 | **One live AA60 run on the free-text path, only when the owner asks.** One live task at a time, with the model the owner picks and under the owner's cost cap. | FA13 | The Author board records the run folder and, for each ask: the answer texts, each reading's outcome, how the lock was bound, and the number of resumes. It also records the four live-only facts of plan step 3.3. No run artifact enters Git. |
+| FA13 | **One eval version, before the live run.** The owner adds `tooling/ldatm-app/prompts/resume-read.md` to the eval binding's file lists if they name prompt files one by one, and cuts one version for Waves 1 to 3, with the owner's label. No version is cut at a wave gate. | FA51 | `eval_ledger.py check`, run from the subjects workspace, exits 0, and `prompt-versions.md` names the new version, its label and its commit. **Done 2026-12-13:** version `57292d891f6a`, label "v13 free-text answer", at the merge commit `3a517f5` (`e824d80` gives the same id), previous `cce1d824a990`. The owner gave the label in the approval dialog, to "Which label do you give it, and may I write the entry?". The binding was not edited: `tooling/ldatm-app/prompts/*` already covers `resume-read.md`. `eval_ledger.py check` → exit 0 (0 warnings, 0 failures); the lint gate → 0 failures. |
+| FA14 | **One live AA60 run on the free-text path, only when the owner asks.** One live task at a time, with the model the owner picks and under the owner's cost cap. | FA13 | The Author board records the run folder and, for each ask: the answer texts, each reading's outcome, how the lock was bound, and the number of resumes. It also records the four live-only facts of plan step 3.3. No run artifact enters Git. **Run made and recorded, 2026-12-13:** `run-20261213-130400-aa60-seed8-attempt7-freetext`, `claude-opus-5-5`, $1.77 of the owner's $5 cap; the record is "AA60 attempt 7" on [the Author board](ldatm-author-agent.tasks.md). Two read segments ran, and the four live-only facts are recorded. The answer texts are described there, not quoted: they stay in the run folder. Not seen live: a `pick` bound from a reading, with or without a click. The run itself ended `attempted_and_failed` at the stamp. See "`FA13` and `FA14` results" at the end of this file. |
 | FA15 | **Link this file from the ask-on-screen board,** after TASKS-OK. Docs only. | FA10 | The board links here, and `okf_lint.py` exits 0. **Done 2026-12-12:** the board's replan subsection links this file. |
 
 ---
@@ -146,10 +146,10 @@ Wave 2's session reported these points. None changes the signed spec's words. Po
 | 2 | `read_answer` is denied, not removed, where it may not run, and the six device tools stay visible in a read segment. One server shape serves every segment. | In the code; the policy file's Gap column says so, and the owner approved it. |
 | 3 | `question`, `kept` and `proposals` are optional in the app's zod shape. AC-FA8.2 lists them and does not say which are required. The helper's `reading_shape` check is the one that binds. | In the code. |
 | 4 | A read segment whose result is not `success` exits 5 even when its reading bound. The next `--resume` finds `answered` and goes on. | In the code; within "any result other than `success` leaves the run paused". |
-| 5 | The device segment's recall prompt says "in your last turn", though a read segment may now come between. The file's bytes are asserted, so it was left as is. | Open; look at it after the first live run (`FA14`). |
+| 5 | The device segment's recall prompt says "in your last turn", though a read segment may now come between. The file's bytes are asserted, so it was left as is. | Looked at, 2026-12-13 (`FA14`): in the one device segment that followed a read segment, the agent called `ask` first, as the prompt asks. One observation; the file is unchanged. |
 | 6 | On a resume, `start-record` runs after the read segment's model call. It writes nothing new on a resume. | In the code; no change. |
 | 7 | Red first was not strict for 11 of the 12 `FA44` cases: the first was red before the code, the rest came after. Five key checks were then switched off one at a time, and each made at least one case fail. | Reported, not redone. |
-| 8 | Live-only facts: that a second `query()` on one session in one process behaves as the first, that the session id holds across the two, and that the agent calls `ask` again as the read prompt asks. The tests use a fake `query`. | Open until `FA14`. |
+| 8 | Live-only facts: that a second `query()` on one session in one process behaves as the first, that the session id holds across the two, and that the agent calls `ask` again as the read prompt asks. The tests use a fake `query`. | Seen live, 2026-12-13 (`FA14`): all three held in one run. See "`FA13` and `FA14` results". |
 
 Wave 2's hand-over note for Wave 3 is outside Git: `~/Library/Application Support/Claude/side-session-notes/local_a30c6fa6-0821-40f5-a396-3f786f3b08dd/wave2-free-text-answer-handover.md`.
 
@@ -406,3 +406,170 @@ Status: provisional: FA13 and FA14 are the owner's and are not done
 2. **One known weak spot.** A text that opens with a word of agreement and then points elsewhere without naming an item, such as "yes, the top one", reads as agreement. It binds only if the agent also sends the reading the form showed. The review shows the text and the label.
 3. **The runner's line.** For a bind of this kind the runner prints "the agent's reading bound with no confirm". The words are not exact for a typed yes. They are not changed here.
 4. **`FA13`.** The read prompt and the skill text changed once more.
+
+## `FA13` and `FA14` results (2026-12-13)
+
+Both rows were asked for by the owner ("lets check this in a new session: the eval version (FA13) and the live run (FA14). The first thing to check in that live run is whether maxTurns: 6 counts turns per query() call."). No helper, app, prompt, skill or rules file was changed.
+
+**`FA13`.** Done; its row holds the record.
+
+**`maxTurns`, offline first.** No page says in one sentence how `maxTurns` counts on a resumed session. Three places point one way:
+
+- `docs/reference/claude-agent-sdk/configuration.md`, "Limit turns and spend": with streaming input "the session stays alive past a cap result, and the max-turns count starts over".
+- `docs/reference/claude-agent-sdk/skills.md`, "Compact history with `/compact`": the example runs one `query()` with `maxTurns: 2`, then a second on the same conversation with `continue: true, maxTurns: 1`.
+- The installed SDK's types (`sdk.d.ts`, 0.3.337): `maxTurns` is the "Maximum number of conversation turns before the query stops" (line 2107), and a result's `num_turns` "counts model round-trips within one turn" (line 6607).
+
+The owner chose to confirm it in the first read segment ("First read segment (Recommended)"), with no probe.
+
+**`FA14`: the run.** `~/Documents/LDATm-subjects/runs/run-20261213-130400-aa60-seed8-attempt7-freetext/`, `claude-opus-5-5`, 40 turns, about $1.77 (estimate) of the owner's $5 cap, five launches (one start and four resumes), exits `5`, `5`, `5`, `5`, `3`. The full record is "AA60 attempt 7" on [the Author board](ldatm-author-agent.tasks.md). Before the run: the app build exit 0, and `npm --prefix tooling/ldatm-app test`, run with no credentials, exit 0 (181 pass, 0 fail).
+
+| Read segment | Turns before | `maxTurns` | Turns used | Cost | Session id | Calls | Outcome | Device segment after it |
+|---|---|---|---|---|---|---|---|---|
+| 1 (`ask-0002`, first text) | 22 | 6 | 4 | $0.16 | held | `ask`, `read_answer` (refused `reading_not_offered`), `read_answer` | `confirm`: a `note`, `sure: true` | none: exit `5`, a confirm form |
+| 2 (`ask-0002`, text on the confirm form) | 26 | 6 | 3 | $0.13 | held | `ask`, `read_answer` | `bound`, `bound_by: agreed`, with kept words (`later_step`) | same process; `matched`; the agent called `ask` first |
+
+The result subtype of a read segment is not written to any file. Segment 2's was `success`, since the runner goes on to the device segment only then. Segment 1 used 4 of 6 turns, so it did not end `error_max_turns`.
+
+| Live-only fact | Result |
+|---|---|
+| `R2.8`: `maxTurns: 6` counts turns for each `query()` call | **Yes.** 4 and 3 turns ran under a cap of 6, on a session with 22 and 26 turns behind it. |
+| `R2.1`, second half: `total_cost_usd` on a resumed session carries on | **Yes.** The recorded spend rose by each read segment's cost; had the total started from zero, `Math.max` would have kept the paused figure. The SDK's own comment says the same (`sdk.d.ts` line 6533). |
+| A second `query()` on one session in one process behaves as the first | **Yes**, once: read segment 2 and the device segment after it ran in one process. |
+| The session id holds across the read segment and the device segment | **Yes.** One id for all six segments. |
+| The agent calls `ask` again, then sends one reading | **Yes**, in both read segments. In the first it sent two readings, because the first was refused. |
+| The recall prompt ("in your last turn") after a read segment | **Worked**, once. |
+
+**Not proved by this run.** No reading held a `pick`, so these were not seen live: a named item binding with no click; a pick that waits for a confirm press; `ask_back` and proposals after a no; a refused row; a reading on the signed form (the owner answered `ask-0001` and `ask-0003` with a button). The deny side of the policy rows was not reached either: the agent called no device tool in a read segment and no `read_answer` in a device segment.
+
+**Found in the run, for the owner. None is fixed.**
+
+1. **The run could not finish from the owner's words.** After the failed probe, `ask-0002` offered a pick of a listed item, a note, wrong tap or stop. The owner's text said the screen was right and to continue, and named no item. The agent read it as `go_on` (not offered, refused), then as a `note`. A note binds nothing, so "My Site" stayed pending and `stamp` refused `arrival_pending` four times. An accepted signed-form ask (`ask-0003`) did not clear it. Attempt 5 met the same wall, and attempt 6 passed it only because the owner named a row. Open: should the read prompt lead the agent to propose a pick of the row it already suspects (it named the site title button in its own reasoning), with `sure: false`; or should the form offer an answer that accepts the screen?
+2. **The first reading cost a try on an answer the ask did not offer.** `go_on` was offered on `ask-0001` and not on `ask-0002`. Whether the `to_read` result makes the offered answers plain enough to the agent was not checked.
+3. **Kept words changed nothing.** The owner's request to change the step so that it passes was kept as `later_step` and bound nothing, as the spec says. The run then failed on the very step the words were about.
+4. **`finalize` refused with no reason.** In segment 5 the tool result held exit code 2 and an empty stdout.
+5. **A read segment's figures are not logged.** `launch.log` holds no turn count, cost or result subtype for a segment, and `agent-session.json` is overwritten at each pause. This session took snapshots while the run was going.
+6. **The owner's cost cap is not in code.** The Glance form's `stop_loss_usd` is a hidden field fixed at 25, so the app's cap was $24. The $5 cap was held by checking the recorded spend at each pause, and by a 10-minute limit on each segment.
+7. **The runner's line for a typed yes** still says "bound with no confirm" (point 3 of "Open after `FA80`").
+8. **The row asks for the answer texts on the board.** This session was told to keep answer texts out of Git, so the board describes them. The owner may decide which rule stands.
+
+```
+Eval version: 57292d891f6a "v13 free-text answer" at 3a517f5; eval_ledger.py check → exit 0
+Build: npx tsc -p tsconfig.json (tooling/ldatm-app) → exit 0
+Tier: npm --prefix tooling/ldatm-app test, no credentials → exit 0; 181 pass, 0 todo, 0 fail
+Live run: one run, approved by the owner (model claude-opus-5-5, cap $5): estimated spend $1.77, 40 turns; ended attempted_and_failed (no_progress: loop ended without finalize)
+Secrets: check_secret_absent.py → exit 0 (66 files absent, the transcript included)
+Git: no run artifact, page source, screenshot or answer text added
+Status: FA13 done. FA14: the run is made and recorded; the read segment, the session and the cap facts are proved live; a pick bound from a reading and the deny side are not.
+```
+
+### Replan, 2026-12-13: finding 1, no answer accepts the screen for an expected word
+
+`sdd-replan`, for finding 1 above. This entry records the owner's choice and the route. No spec text, plan, task, code, prompt, skill text or rules file was changed. No model was called and no run was made.
+
+**What the records show.** Read in the run folder: the `ask`, `ask_text`, `reading` and `ask_answer` records of `author-steps.jsonl`, and `asks/ask-0002.json`.
+
+- `ask-0002` offered `typed`, `note`, `wrong_tap` and `stop`. `go_on` was not offered. The form's buttons were wrong tap and stop.
+- The agent named the site title button as its best guess in its own reasoning, on `ask-0001` and on `ask-0002`. AC-AS6.2 of the ask-on-screen spec makes a decision for a word with no candidate carry no row and no pick. So the form could not offer "Accept the agent's pick".
+- The first answer text named no item. Try 1 read it as `go_on`: refused `reading_not_offered`. Try 2 read it as `note`: `confirm`, then `bound` by a typed yes (`bound_by: agreed`). A note locks nothing.
+- After the note bound, `ask_due` was cleared and `arrival_pending` stayed (the observe after `ask-0003`). Only a pick of a row clears the word; `L17` on the ask-on-screen board holds that check, and attempt 6 shows it live.
+- **Checked offline, with no model:** `check_reading`, as it stands at `e824d80`, was run on the recorded `ask-0002` with a hand-made reading: a `pick` of the title button's row, quoting the owner's own first text. Every check passes and the outcome is `confirm`, with `sure` true or false. So today's code takes that reading, and one press would have locked the word. A `go_on` reading is refused, as in the run.
+
+**The options put to the owner.**
+
+| | A. Reading rules only | C. The agent's guess as a button | B. A new answer, "this screen is the one" |
+|---|---|---|---|
+| What changes | The read prompt and the skill text, in the same words. When the person accepts the screen for an expected word and names no item, the agent sends a `pick` of the row it suspects, with `sure: false`. | The ask may carry the agent's best-guess row for a word with no candidate, and the form offers "Accept the agent's pick". | Table R5 gets a new answer for an arrival word after a failed probe. |
+| What the person does | Answers in words, resumes, presses "Yes, do this" or types a yes, resumes. | One press on the first form. No read turn. | One press, or words and one confirm. |
+| What it locks | The word to the suspected row, source `person`, as attempt 6 did. | The same. | A lock with no row. What replay then checks is `D4`, which is not measured. |
+| What the review shows | The item, the answer texts, the reading's sentence, and that it was confirmed. | The item, bound `direct`. | A new kind of item. |
+| Rules model and conformance run | No change. `conformance.py` and `explore.py` pass as they are (AC-FA9.1). | Tables R4 and R5 keep their effects; AC-AS6.2 changes. Expected: no model change. Not shown. | `rules.py`, Tables R4 and R5, the search and `conformance.py` all change. |
+| Size | Small. A new eval version and one live run. | Medium. | Large. It is `FT8`, Round 3 of the approved order. |
+| Weak spot | It rests on the agent following the rule; no code forces it. The agent reads "the screen is right" as a tap the person did not name. The confirm form is the guard. | It still needs the agent to give a guess. | It needs `D4` answered first. |
+
+Recommended: A. The owner's `D5` answer already covers it: a reading that rests on the agent's best guess waits for one confirm.
+
+**The owner's choice.** Asked "AA60 attempt 7 could not finish: after a failed probe, no answer lets you accept the screen for "My Site", a word no item shows. Which fix do you want?", the owner answered **"A: reading rules (Recommended)"**.
+
+Asked "Which smaller findings from the same run should go into the same change?", the owner chose **"Offered answers in read"**, **"Note gives one more probe"** and **"finalize with no reason"**, and did not choose "Read segment figures". With them the owner wrote: "if there is no ambiguity or question is related to previous answer, don't ask and deduce it from reasoning. in case confidence score is low or there is ambiguity or issue is showstopper, then ask. don". The text ends there.
+
+**What goes into the change.** `sdd-spec` writes the text and the tasks; these rows only name the scope.
+
+| Row | What | Source | Likely touches (the agent's reading, for `sdd-spec` to confirm) |
+|---|---|---|---|
+| 1 | **Option A.** When the person accepts the screen for an expected word and names no item, the reading is a `pick` of the row the agent suspects, with `sure: false`. | Finding 1; `L17` | AC-FA8.3; `prompts/resume-read.md` and the skill text, in the same words. Tables R1 to R5 and the model stay. |
+| 2 | **The agent sees what the ask offers when it reads.** Today the `to_read` result holds the text, the exchange and the items, and no list of offered answers (`_ask_state`, `author_observe_act.py:3214`). It must also be plain that where `typed` is listed, a pick of any listed item is offered (AC-FA1.2). Row 1 needs this. | Finding 2 | AC-FA5.3(a), AC-FA8.1; the helper's `to_read` state; one prompt sentence. |
+| 3 | **A note gives an arrival word one more probe, and the agent is told so.** | A hypothesis, see below | The skill text's decision-form answer section; the app's prompt. |
+| 4 | **`finalize` gives its reason when it refuses.** | Finding 4 | Not known until the cause is found. |
+
+**Hypotheses, not shown.**
+
+- Row 3. Table R5 gave "My Site" one more probe after the note. The agent then wrote that its probe was used up, and asked on the signed form. The cause may be that nothing told it: the skill text says a note is "guidance for another try" and does not name the probe. The record that would check it: the `ask` result in segment 4 of the run's transcript.
+- Row 4. The cause of the empty result is not known. The first check, with no model: run the helper's `finalize` on a copy of the run folder and read its exit code, stdout and stderr.
+
+**What stays out.**
+
+- Finding 3 (kept words): it works as the spec says. A change to the test's text is `FT9`.
+- Finding 5 (a read segment's figures): the owner did not choose it. It stays with `L7`.
+- Findings 6 to 8 were not part of this replan.
+- Options B and C. B stays `FT8`, behind `D4`, in Round 3. C is not started.
+
+**The owner's sentence on asking, and how it is read here.** The readings are the agent's, not the owner's.
+
+- As a rule for the run's agent: when an answer leaves no doubt, or a new question is about what the person has just answered, the agent goes on from its own reasoning and does not open another ask. Attempt 7 asked about "My Site" on three asks and one confirm form. Rows 1 and 3 work that way.
+- As a rule for this session: do not ask a question whose answer follows from the last one.
+- Not read into it: a bind with no confirm. Under option A the person still gets one confirm form, because `D5` ("Only checked taps") and AC-IB2.3 stand. If the owner means that this press should go too, that changes `D5` and AC-IB2.3; `sdd-spec` raises it in its clarify pass only if the text cannot be written without it.
+
+**What happens to the rows above.**
+
+- `FA13`: stays done for `57292d891f6a`. The change edits a prompt and the skill text, so it needs a new eval version before its live run.
+- `FA14`: stays as recorded. Its two unproven parts, a pick bound from a reading and the deny side, move to the next live run, which is also the proof of row 1.
+- AA60 on [the Author board](ldatm-author-agent.tasks.md): still not passed. Its next attempt comes after this change.
+- No task above is rewritten.
+
+**Route.** The scope changed, so the spec is amended first: `sdd-spec`, then the plan and the tasks, then `sdd-implement`. Hard limits for that work, from AC-FA9: no line of `rules.py` and no cause, answer, "Offered for" rule or effect of Tables R1 to R5 changes; `conformance.py` and `explore.py` pass unchanged at every gate.
+
+### Result, 2026-12-13: the four rows are fixed directly (`FA81` to `FA84`)
+
+After the replan above the owner wrote: "lets just skip sdd-* ceremonies and fix them directly". So the route changed: no spec amendment, no plan and no task rows were written. The four rows were fixed in the same session, each red first. Nothing is committed. No model was called, no simulator was used and no run was made. The ids `FA81` to `FA84` are only names for the checks below.
+
+| Id | Row | What changed | Red first | Where the check lives |
+|---|---|---|---|---|
+| FA81 | 1, option A | `prompts/resume-read.md` and the skill text, in the same words. When the person says the screen is the right one for an expected word and names no item, the agent sends a `pick` of the one listed item it thinks marks that screen, the one its own reasoning in the ask named, with `sure: false`. A note or `go_on` leaves the word open. A note is only for words that guide another try. | The new test failed: the sentences were absent. | `test/prompt.test.ts`, test "FA81, FA82" |
+| FA82 | 2 | The `to_read` result holds `offered`: for each decision its `answers` by name, and in `pick` which rows a pick may name (`any_item`, `candidates` or none). `typed` is never shown; it is told as a pick of any listed item. The list is read from the same decisions the reading is checked against (`offered_summary` in `author_reading.py`, called in `_ask_state`). The read prompt, the skill text and the result's fixed heading name it. The app passes the helper's state on whole, so `src/tools.ts` changed in its heading and one comment only. | `_selftest_to_read` failed: `offered` was absent. The app's heading check failed. | `author_reading.py`, case "FA82 what the agent is told each decision offers", which also shows that every answer told passes the offered check and no other does; `author_observe_act.py`, `_selftest_to_read`; `test/ask.test.ts`, test `FA42` |
+| FA83 | 3 | `prompts/author-system.md` and the skill text say: a note on an expected word gives that word one more probe, taken through another row, before the agent asks again. | The new test failed: the sentence was absent. | `test/prompt.test.ts`, test `FA83` |
+| FA84 | 4 | Every refusal of `finalize` prints a reason. With no stamped plan it prints `not_stamped`, with `next: stamp` and one sentence. The other silent exits are named too: `meta_unreadable`, `carried_run`, `steps_missing`, `rung_unknown`, `script_names_helper`, `completion_pair`, `server_check_missing`, `server_check_secret`, `block_query_missing`, `started_at_unreadable`, `duration_unreadable`, `no_steps`. The order of the checks and every exit code are unchanged. | `_selftest_finalize_reasons` failed: exit 2 and nothing printed. | `author_observe_act.py`, `_selftest_finalize_reasons`; it also fails if any path of `finalize` returns 2 with no reason |
+
+**The cause of finding 4, now shown.** On a scratch copy of the run folder, with no model and no device, the helper's `finalize` exited 2 and printed nothing on stdout or stderr. The folder holds no `author-ir.json`, because every `stamp` had refused `arrival_pending`. `finalize` reads the stamped plan first (`_accepted_ir`) and returned before any check that names a reason. After the fix the same command on the same copy prints `not_stamped`. The app needed no change: it reads only the exit code and `awaiting_review` from a `finalize` result.
+
+**What the agent would now be told on the recorded asks** (computed from the run's own ask files, with no model): `ask-0001`: `go_on`, `pick`, `note`, `wrong_tap`, `stop`, with a pick of any listed item. `ask-0002`: the same without `go_on`. `ask-0003`, the signed form: `accept`, `pick`, `stop`.
+
+**Not proven. Only a live run can show these.**
+
+- That the agent follows the new rule and sends the pick. No code forces it.
+- That the agent uses the extra probe after a note. Row 3 is still a hypothesis: the transcript of segment 4 was not read.
+- The lock that a pick of the agent's own marker leaves is a lock to one row, as in attempt 6. Whether that row's locator holds on another site is `D4`'s question and is not answered here.
+
+**Left as it was.**
+
+- The spec was not amended, on the owner's word. Its text is behind the code in two places: AC-FA5.3(a) and AC-FA8.1 do not name `offered` in the `to_read` result, and AC-FA8.3 does not list the new reading rules (it says "at least", so the six it lists still hold). The reasons that `finalize` prints are in no spec table; they are not causes of Table R1.
+- Tables R1 to R5, `rules.py`, `author_walk.py` and `tooling/ldatm-authoring-skill/` are untouched.
+- The "Go on" button of `ask-0001` still leaves an expected word open when the person presses it. That is the form's side (options B and C), not this change.
+- Selftests that call `finalize` without catching its output now print the refusal lines. They pass as before.
+
+**Before a live run.** Two prompts and the skill text changed, so a new eval version is needed (the owner's row, as `FA13` was). The next AA60 attempt is then the proof of `FA81`.
+
+```
+Policy table: no row changed
+Typecheck: npm --prefix tooling/ldatm-app run typecheck → exit 0
+Tier: npm --prefix tooling/ldatm-app test, with no credentials and a fresh CLAUDE_CONFIG_DIR → exit 0; 183 pass, 0 todo, 0 fail (181 before, and 3 failing while red)
+Anti-patterns: cas_ap_check.mjs → exit 0 before and after; 0 findings, 1 info (runner.ts:894, as before), 0 stale
+Guard checker: cas_guard_check.mjs → exit 0; 0 errors, 0 warnings
+Probe: npx tsc -p tsconfig.json → exit 0; node dist/src/guard-probe.js → exit 0 (60 pass, 0 fail)
+Helpers: python3 -B run_selftests.py → 14 helpers PASS (author_reading: 16 cases; author_forms: "form script under node")
+Rules: python3 -B conformance.py → exit 0 (28 tests, 101.8 s); explore.py not run again: it reads only the rules folder, which is unchanged
+Skill text: fa50_check.py → 0 failures; skill_sync.py fix wrote the two projected copies; skill_sync.py check → exit 0 (0 drifted)
+Docs: okf_lint.py → 0 warnings, 0 failures
+Hard limits: git diff e824d80 over the rules folder, author_walk.py and tooling/ldatm-authoring-skill/ → empty
+Live run: not run. No simulator, no model call, no network.
+Status: provisional: the eval version and the live run are the owner's and are not done; nothing is committed
+```

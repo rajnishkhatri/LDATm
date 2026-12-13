@@ -375,3 +375,40 @@ test("FA45: no prompt holds an answer text, and the system prompt and the ask de
   assert.ok(system.includes("only a bound answer is an answer"));
   assert.ok(system.includes("An answer of note is the person's guidance for another try: read their words in the answer's exchange"));
 });
+
+// FA81 to FA83 (replan of 2026-12-13, AA60 attempt 7): the person accepted the screen for an expected word and
+// named no item; the agent read that as go_on, which the ask did not offer, then as a note, which locks nothing.
+
+test("FA81, FA82: the read prompt and the skill text hold the same rules for an accepted screen and for the offered answers", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const flat = (text: string): string => text.replace(/`/g, "").replace(/\s+/g, " ");
+  const prompt = flat(fs.readFileSync(path.join(PROMPTS, "resume-read.md"), "utf8"));
+  const skill = flat(fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8"));
+  for (const [rule, sentence] of [
+    ["FA82: send only an answer the ask offers",
+      "The result's offered list says, for each decision, which answers code takes from you: send no other answer."],
+    ["FA82: where typed was offered, a pick of any listed item is offered",
+      "Where its pick is any_item, a pick of any listed item is offered, also of one that does not show the word."],
+    ["FA81: an accepted screen with no item named is a pick of the agent's own marker, unsure",
+      "When the person says the screen is the right one for an expected word and names no item, send a pick of the one listed item you think marks that screen, the one your own reasoning in the ask named, with sure: false."],
+    ["FA81: a note or go_on leaves the word open",
+      "A note or go_on leaves the word open, and the run cannot finish on an open word."],
+    ["FA81: when a note is the reading",
+      "Send a note only when the person's words guide another try, such as where to look."],
+  ] as const) {
+    assert.ok(prompt.includes(sentence), `prompts/resume-read.md: ${rule}`);
+    assert.ok(skill.includes(sentence), `SKILL.md: ${rule}`);
+  }
+  assert.ok(prompt.includes("and the answers each decision is offered"), "the read prompt says the ask result holds the offered answers");
+  assert.ok(skill.includes("offered, the answers each decision is offered"), "the skill text names the to_read field offered");
+});
+
+test("FA83: the system prompt and the skill text say that a note on an expected word gives one more probe", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const flat = (text: string): string => text.replace(/`/g, "").replace(/\s+/g, " ");
+  const system = flat(fs.readFileSync(path.join(PROMPTS, "author-system.md"), "utf8"));
+  const skill = flat(fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8"));
+  const sentence = "A note on an expected word gives that word one more probe: take it through another row, where the person's words point, before you ask again.";
+  assert.ok(system.includes(sentence), "prompts/author-system.md");
+  assert.ok(skill.includes(sentence), "SKILL.md");
+});

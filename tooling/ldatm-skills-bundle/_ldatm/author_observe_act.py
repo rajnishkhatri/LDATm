@@ -2566,14 +2566,14 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     meta_path = run_dir / "author-meta.json"
     existing, unreadable = _load_meta(meta_path)
     if unreadable:
-        return 2
+        return _refused("meta_unreadable")
     if existing.get("status") == "awaiting_review":
         return _refused("awaiting_review", url=existing.get("review_url"))
     if existing.get("carried_from") not in (None, ""):
-        return 2
+        return _refused("carried_run")
     jsonl_path = run_dir / "author-steps.jsonl"
     if not jsonl_path.is_file():
-        return 2
+        return _refused("steps_missing")
     raw = jsonl_path.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     counts = {key: 0 for key in RUNG_COUNT_KEYS}
@@ -2581,13 +2581,13 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         if id(row) in _step_ids(rows):
             rung = row.get("authored_rung")
             if rung not in counts:
-                return 2
+                return _refused("rung_unknown", step_index=row.get("step_index"))
             counts[rung] += 1
     for script in sorted(run_dir.glob("*.py")):
         if script.name == "replay_runtime.py":
             continue
         if "author_observe_act" in script.read_text(encoding="utf-8"):
-            return 2
+            return _refused("script_names_helper", script=script.name)
     server_check = None
     for position, row in enumerate(rows):
         if id(row) not in _step_ids(rows):
@@ -2596,14 +2596,14 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         if row.get("completion_claim") is True:
             later = _observes_after_act(rows, position)
             if not _completion_pair_holds(observe, later, row.get("finished_query"), row.get("in_progress_query")):
-                return 2
+                return _refused("completion_pair", step_index=row.get("step_index"))
             if row.get("write_claim") is True and "server_check" not in row:
-                return 2
+                return _refused("server_check_missing", step_index=row.get("step_index"))
             if "server_check" in row and _secret_text(row.get("server_check")):
-                return 2
+                return _refused("server_check_secret", step_index=row.get("step_index"))
         if "expected_count" in row and row.get("expected_count") is not None:
             if _row_for_query(observe, row.get("end_state_block_query")) is None:
-                return 2
+                return _refused("block_query_missing", step_index=row.get("step_index"))
         if "server_check" in row:
             server_check = row.get("server_check")
     earliest_text = None
@@ -2614,19 +2614,21 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
             continue
         stamp = parse_helper_stamp(row.get("started_at"))
         if stamp is None:
-            return 2
+            return _refused("started_at_unreadable")
         if earliest is None or stamp < earliest:
             earliest = stamp
             earliest_text = row["started_at"]
         duration = row.get("duration_s")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)):
-            return 2
+            return _refused("duration_unreadable")
         total += float(duration)
     if earliest_text is None:
-        return 2
+        return _refused("no_steps")
     ir = _accepted_ir(run_dir, rows, existing)
     if ir is None:
-        return 2
+        # No stamped plan matches the committed steps: stamp never ran, it refused, or an act followed it.
+        return _refused("not_stamped", next="stamp",
+                        detail="no stamped plan matches the committed steps: run stamp, and follow its refusal if it refuses")
     reason = _arrival_refusal(run_dir, rows, ir)
     if reason:
         return _refused(reason)
@@ -3166,7 +3168,7 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
     (AC-FA5.3); a direct answer, a confirm, or a text whose checked reading bound at once is ``answered``,
     recorded the first time it is seen (AC-IB3.6). A stop ends the run (AC-IB3.3, AC-AS6.7)."""
     from author_forms import bound_answer, form_paths, latest_turn, set_aside
-    from author_reading import READ_TRIES
+    from author_reading import READ_TRIES, offered_summary
 
     try:
         form_paths(run_dir, "ask", ask_id)
@@ -3211,9 +3213,13 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
             first = _form_request(form_paths(run_dir, "ask", ask_id))
             if first is None:
                 return {"result": "refused", "reason": "ask_request_unreadable"}, 2
+            # What each decision offers, read from the decisions the reading is checked against, so the agent
+            # sends no answer the check refuses `reading_not_offered` (AA60 attempt 7 lost a try that way).
+            told = offered_summary(*_reading_decisions(ask, first))
             result = {"status": "to_read", "ask_id": ask_id, "form": "signed" if signed else "decision",
                       "step_index": ask.get("step_index"), "turn": turn, "text": text, "exchange": exchange,
-                      "items": first.get("items") or {}, "tries_left": max(0, READ_TRIES - len(tried))}
+                      "items": first.get("items") or {}, "offered": told,
+                      "tries_left": max(0, READ_TRIES - len(tried))}
             if tried:
                 result["refused"] = [row.get("reason") for row in tried]
             return result, 0
@@ -6434,6 +6440,40 @@ def _finalize_out(run_dir: Path, **kwargs) -> tuple[int, dict]:
         rc = finalize(run_dir, **kwargs)
     text = buf.getvalue().strip()
     return rc, (json.loads(text) if text else {})
+
+
+def _selftest_finalize_reasons() -> None:
+    """FA84: a refused finalize always says why. AA60 attempt 7 ended on an exit 2 with nothing printed: the
+    stamp had refused, so no stamped plan existed, and finalize returned before any check that names a reason."""
+    import inspect
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def run_of(name: str) -> Path:
+            run = root / name
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                      [{"step_index": 1, "prose_ref": [1]}])
+            return run
+
+        run = run_of("no-stamp")
+        (run / "author-ir.json").unlink()
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("result") == "refused" and out.get("reason") == "not_stamped" and out.get("next") == "stamp"
+                and isinstance(out.get("detail"), str) and _status_of(run) != "authored",
+                f"FA84 red first: finalize with no stamped plan says not_stamped and names stamp, rc={rc} out={out!r}")
+        run = run_of("bad-meta")
+        (run / "author-meta.json").write_text("not json\n", encoding="utf-8")
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("reason") == "meta_unreadable", f"FA84: an unreadable author-meta.json, rc={rc} out={out!r}")
+        run = run_of("no-steps")
+        (run / "author-steps.jsonl").unlink()
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("reason") == "steps_missing", f"FA84: no author-steps.jsonl, rc={rc} out={out!r}")
+    body = inspect.getsource(finalize)
+    _expect("return 2\n" not in body, "FA84: no path of finalize returns 2 without printing a reason")
 
 
 def _selftest_finalize_arrival_seal() -> None:
@@ -10137,6 +10177,11 @@ def _selftest_to_read() -> None:
                 and out.get("items") == request["items"] and out.get("tries_left") == 2 and out.get("form") == "decision"
                 and lines(run, "ask_answer") == [],
                 f"AC-FA8.1: to_read carries the exchange, the answer text verbatim and the items, and binds nothing, out={out!r}")
+        told = (out.get("offered") or [{}])[0]
+        _expect(len(out.get("offered") or []) == 1 and told.get("decision") == 0 and told.get("pick") == "any_item"
+                and told.get("rows") == [go_a, go_b] and set(told.get("answers") or []) == {"go_on", "pick", "note", "stop"}
+                and "typed" not in json.dumps(out.get("offered")),
+                f"FA82 red first: to_read tells the agent which answers each decision is offered, out={out.get('offered')!r}")
         rc, again = _out_of(ask_status_input, run, json.dumps(ask))
         texts = lines(run, "ask_text")
         _expect(rc == 0 and again == out and len(texts) == 1 and texts[0].get("text") == words and texts[0].get("turn") == 1
@@ -10216,6 +10261,8 @@ def _selftest_to_read() -> None:
         _expect(rc == 0 and out.get("status") == "to_read" and out.get("form") == "signed" and out.get("items") == request["items"]
                 and out.get("exchange") == [{"turn": 1, "text": "use the site title"}] and lines(run, "ask_answer") == [],
                 f"AC-FA9.2: a text on the signed form is to_read, rc={rc} out={out!r}")
+        _expect(out.get("offered") == [{"decision": 0, "answers": ["accept", "pick", "stop"], "pick": "any_item", "rows": []}],
+                f"FA82: on the signed form to_read tells accept, a pick of a listed row, and stop, out={out.get('offered')!r}")
 
 
 def _reading(ask_id: str = "ask-0001", **over) -> str:
@@ -13402,6 +13449,7 @@ def selftest() -> int:
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
+    _selftest_finalize_reasons()
     _selftest_finalize_arrival_seal()
     _selftest_route()
     _selftest_ask()
