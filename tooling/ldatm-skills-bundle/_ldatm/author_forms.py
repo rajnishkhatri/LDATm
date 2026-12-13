@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""LDATm Author: the ask and review forms (AC-IB3.4, AC-IB3.5, AC-IB6.3, AC-IB6.6).
+"""LDATm Author: the ask and review forms (AC-IB3.4, AC-IB3.5, AC-IB6.3, AC-IB6.6, AC-FA2, AC-FA3.4, AC-FA4.2,
+AC-FA5.5, AC-FA6, AC-FA9.2).
 
 Subcommands:
-  serve     --run-dir D --form ask --ask-id X   Serve one form on 127.0.0.1 until a bound answer arrives
+  serve     --run-dir D --form ask --ask-id X [--turn N]   Serve one form on 127.0.0.1 until one submit is accepted
             --run-dir D --form review
   start     Same arguments: serve detached, print {"url", "pid"} as JSON
   selftest  Offline checks with temporary folders; no device, no model
 
+An ask is an exchange of forms, one per turn: the first form, then a confirm form or an ask-back form for
+each later turn. Every form of an ask offers one free-text box and each decision's direct answers as
+buttons; no item on the picture or in the item list is a choice. A submit is a text, a direct answer for
+every decision, or a confirm, and never a mix. This module stores the submit; reading a text is the run's
+agent's job and checking the reading is `author_reading`'s.
+
 Each served form issues a one-time token (mode 600 next to the request). A post must carry it, and the
 answer is written by exclusive create, so a second answer is rejected and the first stays. This is
 AC-H4.1's bar: a raised bar, not a cryptographic guarantee against a same-host agent (CQ-H3).
-Rows are rendered by code from the cited page source. Model text is labelled as the agent's, escaped,
+Items are listed by code from the cited page source. Model text is labelled as the agent's, escaped,
 and never truncated. Applying a decision to author-meta.json is the helper's job, not this module's.
 """
 from __future__ import annotations
@@ -37,13 +44,13 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
-from author_stamp import _row_kind, _visible_elements, keyboard_candidate_ids, page_rows, rows_matching
+from author_reading import item_of, listed_items
+from author_stamp import _row_kind, _visible_elements, keyboard_candidate_ids, page_rows
 from ladder_index import candidate_table, document_screen_box
 from replay_runtime import ASSIST_DECISION, assist_item
 
 ASK_ID = re.compile(r"ask-[0-9]{4,}")
 # AC-IB3.5: A accept, B another row on the right screen, C wrong screen (stop), D free text (binds nothing).
-ASK_CHOICES = ("A", "B", "C", "D")
 # AC-IB6.2-AC-IB6.4. An approved assist is offered only once Wave C is built (AC-IB9).
 REVIEW_DECISIONS = ("approve", "reject", "prevent_in_setup")
 ITEM_DECISIONS = ("keep", "prevent_in_setup", "reject")
@@ -62,19 +69,33 @@ def _nonempty(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-def form_paths(run_dir, form: str, ask_id: str | None = None) -> dict[str, Path]:
-    """Where a form's request, token, answer and server state live. An ask id is ``ask-NNNN``."""
+def form_paths(run_dir, form: str, ask_id: str | None = None, turn: int = 1) -> dict[str, Path]:
+    """Where a form's request, token, answer and server state live. An ask id is ``ask-NNNN``.
+
+    AC-FA5.5: each form of an ask's exchange is one turn, with its own request, token and answer. Turn 1
+    keeps the plain names; turn n from 2 up adds ``.t<n>``."""
     run_dir = Path(run_dir)
     if form == "ask":
         if not isinstance(ask_id, str) or not ASK_ID.fullmatch(ask_id):
             raise ValueError("ask_id")
+        if type(turn) is not int or turn < 1:
+            raise ValueError("turn")
         base = run_dir / "asks"
-        return {"request": base / f"{ask_id}.json", "token": base / f"{ask_id}.token",
-                "answer": base / f"{ask_id}.answer.json", "server": base / f"{ask_id}.server.json"}
+        stem = ask_id if turn == 1 else f"{ask_id}.t{turn}"
+        return {"request": base / f"{stem}.json", "token": base / f"{stem}.token",
+                "answer": base / f"{stem}.answer.json", "server": base / f"{stem}.server.json"}
     if form == "review":
         return {"request": run_dir / "review-request.json", "token": run_dir / "review.token",
                 "answer": run_dir / "review-decision.json", "server": run_dir / "review-server.json"}
     raise ValueError("form")
+
+
+def latest_turn(run_dir, ask_id: str) -> int:
+    """The newest form of an ask's exchange: the last turn that has a request. Turn 1 when none has."""
+    turn = 1
+    while form_paths(run_dir, "ask", ask_id, turn + 1)["request"].is_file():
+        turn += 1
+    return turn
 
 
 def _write_private(path: Path, data: bytes) -> None:
@@ -173,44 +194,6 @@ def _inside(run_dir: Path, relative) -> Path | None:
     path = (run_dir / relative).resolve()
     root = run_dir.resolve()
     return path if path == root or root in path.parents else None
-
-
-def _row_query(row: dict) -> str:
-    """The query a picked row binds: its accessibility id, else its label, else its candidate id."""
-    for key in ("name", "label"):
-        if _nonempty(row.get(key)):
-            return row[key]
-    return row["candidate_id"]
-
-
-def ask_rows(run_dir, request: dict) -> list[dict]:
-    """The cited observe's distinguishing rows (a name, label or value), read by code from its page source."""
-    path = _inside(Path(run_dir), request.get("observe_path"))
-    if path is None or not path.is_file():
-        raise FileNotFoundError("observe_path")
-    rows = [row for row in page_rows(path.read_text(encoding="utf-8"))
-            if any(_nonempty(row.get(key)) for key in ("name", "label", "value"))]
-    return [dict(row, query=_row_query(row)) for row in rows]
-
-
-def ask_answer_reason(rows: list[dict], answer: dict) -> str | None:
-    choice = answer.get("choice")
-    if choice not in ASK_CHOICES:
-        return "choice"
-    if choice == "B" and answer.get("picked_row") not in {row["query"] for row in rows}:
-        return "picked_row"
-    if choice == "D" and not _nonempty(answer.get("free_text")):
-        return "free_text"
-    return None
-
-
-def _ask_fields(answer: dict) -> dict:
-    kept = {"choice": answer["choice"]}
-    if answer["choice"] == "B":
-        kept["picked_row"] = answer["picked_row"]
-    if answer["choice"] == "D":
-        kept["free_text"] = answer["free_text"]
-    return kept
 
 
 def review_answer_reason(request: dict, answer: dict) -> str | None:
@@ -340,31 +323,6 @@ document.getElementById('f').addEventListener('submit', async (e) => {
 """
 
 
-def render_ask_html(request: dict, rows: list[dict], token: str) -> str:
-    """AC-IB3.5: the prose step, the agent's proposal and reason, the cited rows with the proposed ones
-    highlighted, and the four choices."""
-    proposed = {row for row in request.get("rows") or [] if isinstance(row, str)}
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>LDATm ask {_esc(request.get("ask_id"))}</title>
-<style>{_STYLE}</style></head><body>
-<h1>Ask {_esc(request.get("ask_id"))}: step {_esc(request.get("step_index"))}, trigger {_esc(request.get("trigger"))}</h1>
-<h2>Prose step {_esc(request.get("prose_step"))}</h2><pre>{_esc(request.get("prose_text") or "")}</pre>
-<p>Named target: <b>{_esc(request.get("phrase") or "(none)")}</b></p>
-{_agent_block("Agent's proposal", request.get("proposal"))}
-{_agent_block("Agent's reason", request.get("reason"))}
-<form id="f">
-<input type="hidden" name="token" value="{_esc(token)}">
-<h2>Rows on the cited screen ({_esc(request.get("observe_path"))}), read from its page source</h2>
-{_rows_table(rows, proposed, pick=True)}
-<fieldset><legend>Your answer</legend>
-<label><input type="radio" name="choice" value="A"> A: accept the proposal</label><br>
-<label><input type="radio" name="choice" value="B"> B: right screen, another anchor (pick a row above)</label><br>
-<label><input type="radio" name="choice" value="C"> C: wrong screen, stop the run</label><br>
-<label><input type="radio" name="choice" value="D"> D: free text (binds nothing; the agent must ask again)</label><br>
-<textarea name="free_text" rows="4" cols="80"></textarea>
-</fieldset>
-<button type="submit">Send answer</button></form><pre id="out"></pre>{_SUBMIT_JS}</body></html>"""
-
-
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -455,9 +413,8 @@ _NO_PICTURE = {
     "no_device": "this screen was read without a device",
     "unreadable_picture": "the saved screenshot could not be read",
 }
+# DR-FA5: the code-written labels of AC-AS7.7(d), (e), unchanged.
 _ANSWER_LABELS = {
-    "typed": "The item isn't listed: type its exact screen text",
-    "note": "Try again with my note (write it in the note box below)",
     "go_on": "Go on: this word needs no answer",
     "wrong_tap": "The last tap was wrong: undo that step and try another item",
     "back": "The device is back on that screen: go on",
@@ -583,37 +540,84 @@ _DECISION_STYLE = """
 .mark{position:absolute;box-sizing:border-box;border:2px solid #c2410c;color:#c2410c;font-size:11px;font-weight:700}
 .mark.hot{background:rgba(194,65,12,.35)}
 section.decision{border:1px solid #ddd;border-radius:8px;padding:10px;margin:12px 0}
-ul.rows{list-style:none;padding-left:0}
+ul.rows,ul.items,ul.would,ul.proposals{list-style:none;padding-left:0}
+ul.items{columns:2;font-size:13px}
+ul.items li{break-inside:avoid}
+p.direct button{margin:2px 8px 2px 0}
+button[aria-pressed="true"]{outline:3px solid #c2410c}
+ol.exchange{list-style:none;padding-left:0}
+li.turn{border-left:4px solid #ddd;padding-left:10px;margin:10px 0}
+li.turn.newest{border-left-color:#2563eb}
+p.built{color:#666;font-size:13px}
 """
 
-_DECISION_JS = """
+# AC-FA2.5: what the form says about answering. It does not say how an answer has to be worded.
+HELP_LINE = "Answer in your own words. You can name an item by its number, its text or where it is."
+EMPTY_SUBMIT = "Type an answer in the box, or press a button."
+MIXED_SUBMIT = "Use the box or a button, not both."
+NO_CONFIRM = "This page has nothing to confirm."
+ACCEPT_PICK = "Accept the agent's pick"
+CONFIRM_BUTTON = "Yes, do this"
+# AC-FA6.4, DR-FA5: every heading, legend and fold label of an ask's forms is one of these fixed strings.
+# None is a statement about the run.
+HEADINGS = (
+    "Which item does the test mean?", "Put the device back on the screen it left", "A question about this step",
+    "The screen", "Items on this screen", "Steps to reproduce", "Decision", "Agent's reasoning", "Agent's proposal",
+    "Agent's reason", "Your answer", "Your reply", "The conversation so far", "What the agent understood", "The agent asks",
+    "The agent's suggestions", "Details", "Saved", "The test's steps and named targets",
+)
+# AC-FA2.3: the answers that name no item. A person gives one by pressing its button; it needs no reading.
+DIRECT_ANSWERS = ("go_on", "wrong_tap", "back", "stop")
+_SIGNED_LABELS = {"accept": "A: accept the proposal", "stop": "C: wrong screen, stop the run"}
+# AC-FA3.4: what a confirm form says would happen, one code-written line per decision.
+_WOULD_LABELS = {"pick": "Use this item", "note": "Try again with what you wrote", "accept": "Accept the agent's proposal",
+                 "signed_stop": "Wrong screen: stop the run"}
+# AC-FA1.4, AC-FA1.5: the ask-back that code opens. Its line is written by code and names the failed check.
+CODE_LINES = {
+    "reading_shape": "The agent's reading of your answer could not be used: it was not in the shape the tool takes. "
+                     "Please answer again, or press a button.",
+    "reading_quote": "The agent's reading quoted words that are not in your answer. Please answer again, or press a button.",
+    "reading_not_offered": "The agent's reading gave an answer that this question does not offer. Please answer again, "
+                           "or press a button.",
+    "reading_row": "The agent's reading picked an item that cannot be picked here. Please name another item, or press a button.",
+    "open": "The agent's reading did not answer every decision on this page. Please answer each one, or press the buttons.",
+}
+
+_ASK_JS = """
 <script>
 const f = document.getElementById('f');
-function chosen() {
-  const out = [];
-  for (let i = 0; i < Number(f.dataset.n); i++) {
-    const r = f.querySelector('input[name="d' + i + '"]:checked');
-    if (!r) { continue; }
-    if (r.value.startsWith('pick:')) { out.push({position: i, answer: 'pick', row: r.value.slice(5)}); }
-    else if (r.value === 'typed') { out.push({position: i, answer: 'typed', text: f.querySelector('[name="t' + i + '"]').value}); }
-    else { out.push({position: i, answer: r.value}); }
-  }
-  return out;
-}
-f.addEventListener('change', () => {
+const n = Number(f.dataset.n);
+const box = f.querySelector('[name="text"]');
+const marked = {};
+function chosen() { return Object.keys(marked).sort((a, b) => a - b).map((k) => marked[k]); }
+function after() {
   const picked = chosen();
   document.getElementById('after').textContent = picked.some((a) => a.answer === 'stop')
     ? 'The run stops: a decision is set to stop the run, and no answer is bound.'
     : picked.some((a) => a.answer === 'back')
     ? 'The run reads the device again and goes on only if it shows the screen in the picture. Otherwise it stays paused.'
-    : 'The run resumes with your answers once you send them.';
-});
-f.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const body = {token: f.querySelector('[name="token"]').value, answers: chosen(), note: f.querySelector('[name="note"]').value};
+    : 'The run resumes with your answer once you send it.';
+}
+async function send(body) {
+  body.token = f.querySelector('[name="token"]').value;
   const r = await fetch('/submit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  document.getElementById('out').textContent = r.status + ' ' + await r.text();
-});
+  let got = {};
+  try { got = await r.json(); } catch (e) { got = {}; }
+  if (r.ok && got.page) { document.getElementById('answer').innerHTML = got.page; return; }
+  document.getElementById('out').textContent = got.why || got.error || String(r.status);
+}
+f.querySelectorAll('button[data-answer]').forEach((b) => b.addEventListener('click', () => {
+  const d = Number(b.dataset.d);
+  const a = {position: d, answer: b.dataset.answer};
+  if (b.dataset.row) { a.row = b.dataset.row; }
+  marked[d] = a;
+  f.querySelectorAll('button[data-d="' + d + '"]').forEach((o) => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+  after();
+  if (n === 1) { send({text: box.value, answers: chosen()}); }
+}));
+const yes = document.getElementById('yes');
+if (yes) { yes.addEventListener('click', () => send({text: box.value, answers: chosen(), confirm: true})); }
+f.addEventListener('submit', (e) => { e.preventDefault(); send({text: box.value, answers: chosen()}); });
 document.querySelectorAll('[data-mark]').forEach((el) => {
   const mark = document.getElementById(el.dataset.mark);
   if (!mark) { return; }
@@ -624,165 +628,439 @@ document.querySelectorAll('[data-mark]').forEach((el) => {
 """
 
 
-def _decision_html(position: int, decision: dict, request: dict, screen: dict, marks: list[str]) -> str:
-    by_id = {row["candidate_id"]: row for row in screen["rows"]}
-    offered = {(item[0], item[1]) for item in decision.get("offered") or [] if isinstance(item, (list, tuple)) and len(item) == 2}
-    device = decision.get("device") is True
-    # AC-AS7.6(i): the device's decision names no row, so it shows no candidate line and draws no marker.
-    cands = [] if device else [item for item in decision.get("candidates") or []
-                               if isinstance(item, dict) and item.get("candidate_id") in by_id]
-    texts = [_describe(by_id[item["candidate_id"]], screen["size"]) for item in cands]
-    lines = []
-    for number, (item, text) in enumerate(zip(cands, texts), start=1):
-        cid = item["candidate_id"]
-        mark_id = f"m-{position}-{number}"
-        notes = []
-        if screen["png"] is not None:
-            box = _marker_box(by_id[cid]["box"], screen["size"], screen["png"])
-            if box is None:
-                notes.append("no marker: this item lies outside the picture")
-                mark_id = None
-            else:
-                notes.append(f"marker {position + 1}.{number}")
-                marks.append(f'<div class="mark" id="{mark_id}" style="left:{box[0]:.3f}%;top:{box[1]:.3f}%;'
-                             f'width:{box[2]:.3f}%;height:{box[3]:.3f}%">{position + 1}.{number}</div>')
-        else:
+def _local_time() -> str:
+    """The local time of the machine that serves the form, which is the person's own (127.0.0.1)."""
+    return datetime.now().astimezone().strftime("%H:%M")
+
+
+def is_signed(request: dict) -> bool:
+    """The signed form (AC-IB3.5) is every ask request that is not a decision form."""
+    return request.get("form") != "decision"
+
+
+def form_decisions(request: dict) -> list[dict]:
+    """The ask's decisions. The signed form holds one: its named target, with accept, pick and stop."""
+    if not is_signed(request):
+        return [item for item in request.get("decisions") or [] if isinstance(item, dict)]
+    return [{"phrase": request.get("phrase"), "signed": True, "pick": None, "candidates": [], "avoided": [],
+             "cited_observe_path": request.get("observe_path"),
+             "offered": [["accept", None], ["pick", None], ["stop", None]]}]
+
+
+def _offer_pairs(decision: dict) -> set:
+    return {(entry[0], entry[1]) for entry in decision.get("offered") or [] if isinstance(entry, (list, tuple)) and len(entry) == 2}
+
+
+def direct_offers(request: dict, decision: dict) -> list[tuple]:
+    """AC-FA2.3: the code-drawn buttons of one decision, as (answer, row, label): "Accept the agent's pick"
+    where the decision has a pick the walk offers, then the offered answers that name no item. On the
+    signed form: A and C."""
+    if is_signed(request):
+        return [("accept", None, _SIGNED_LABELS["accept"]), ("stop", None, _SIGNED_LABELS["stop"])]
+    offered = _offer_pairs(decision)
+    pick = decision.get("pick")
+    out = [("pick", pick, ACCEPT_PICK)] if isinstance(pick, str) and ("pick", pick) in offered else []
+    return out + [(answer, None, _ANSWER_LABELS[answer]) for answer in DIRECT_ANSWERS if (answer, None) in offered]
+
+
+def _decision_screen(request: dict, decision: dict, screens: dict):
+    rel = decision.get("cited_observe_path")
+    return rel if rel in screens else request.get("observe_path")
+
+
+def _proposed_ids(request: dict, screen: dict) -> list[str]:
+    """The candidate ids of the rows a signed-form ask proposes, which it names by id, name, label or value."""
+    wanted = {query for query in request.get("rows") or [] if isinstance(query, str)}
+    return [row["candidate_id"] for row in screen["rows"]
+            if wanted & {row.get("candidate_id"), row.get("name"), row.get("label"), row.get("value")} - {None, ""}]
+
+
+def request_items(request: dict, screens: dict) -> dict:
+    """AC-FA2.4, DR-FA4: the listed items of each cited screen, keyed by its page source path. One numbering
+    per screen. The items the request already holds are used as they are, so the form, the agent and the
+    name check read one list. A screen that only the device's decision cites lists none (AC-AS7.6(i))."""
+    held = request.get("items") if isinstance(request.get("items"), dict) else {}
+    signed = is_signed(request)
+    found = {}
+    for rel, screen in screens.items():
+        if isinstance(held.get(rel), list):
+            found[rel] = held[rel]
+            continue
+        mine = [item for item in form_decisions(request)
+                if item.get("device") is not True and _decision_screen(request, item, screens) == rel]
+        if not mine:
+            found[rel] = []
+            continue
+        wanted = _proposed_ids(request, screen) if signed else [
+            entry.get("candidate_id") for item in mine for entry in item.get("candidates") or [] if isinstance(entry, dict)]
+        found[rel] = listed_items(screen["rows"], wanted, screen["size"])
+    return found
+
+
+def _item_said(item: dict, screen: dict) -> str:
+    """An item in a person's words (AC-AS7.1): its screen text and kind, or what `_describe` says of a row
+    with no text. Never an accessibility name or an id."""
+    if item.get("text"):
+        return f'{_quoted(item["text"])}, {item.get("kind")}'
+    row = next((entry for entry in screen["rows"] if entry["candidate_id"] == item.get("candidate_id")), None)
+    return _describe(row, screen["size"]) if row else f'unlabelled {item.get("kind")}'
+
+
+def _row_said(candidate_id, items: list, screen: dict) -> str:
+    """A picked or proposed row, written by code from the row: its item's text, kind and marker number."""
+    item = item_of(items, candidate_id)
+    if item is not None:
+        return f'{_item_said(item, screen)}, marker {item["number"]}'
+    row = next((entry for entry in screen["rows"] if entry["candidate_id"] == candidate_id), None)
+    return f"{_describe(row, screen['size'])}, not numbered" if row else "an item this screen does not show"
+
+
+def _item_notes(request: dict, item: dict, decisions: list[dict], proposed: list[str]) -> list[str]:
+    ids = {item["candidate_id"], *(item.get("parts") or [])}
+    notes = []
+    avoided = False
+    for decision in decisions:
+        results = []
+        for entry in decision.get("candidates") or []:
+            if isinstance(entry, dict) and entry.get("candidate_id") in ids and str(entry.get("result") or "untried") not in results:
+                results.append(str(entry.get("result") or "untried"))
+        if results:
+            notes.append(f'a candidate for {_quoted(decision.get("phrase"))}: {" / ".join(results)}')
+        if decision.get("pick") in ids:
+            notes.append(f'the agent\'s pick, confidence {decision.get("confidence")}')
+        avoided = avoided or bool(ids & set(decision.get("avoided") or []))
+    if ids & set(proposed):
+        notes.append("the agent's proposed item")
+    if avoided:
+        notes.append("the test says not to tap it")
+    return notes
+
+
+def _screens_html(request: dict, screens: dict, items: dict) -> str:
+    """AC-FA2.4: each cited screen: the real screenshot with a numbered marker on each listed item, and one
+    line per item. Nothing on the picture or in the list is a choice."""
+    decisions = form_decisions(request)
+    device_only = bool(decisions) and all(item.get("device") is True for item in decisions)
+    # AC-AS6.13(b): the device's decision is shown on the observe its detour started from. An ask that holds
+    # nothing else shows that screen alone: the screen the ask cites is the one the device must leave.
+    shown = [] if device_only else [request.get("observe_path")]
+    starts: dict = {}
+    for position, decision in enumerate(decisions):
+        rel = _decision_screen(request, decision, screens)
+        if rel not in shown:
+            shown.append(rel)
+        if decision.get("device") is True:
+            starts.setdefault(rel, position)
+    out = []
+    for index, rel in enumerate(shown):
+        screen = screens[rel]
+        mine = [item for item in decisions if item.get("device") is not True and _decision_screen(request, item, screens) == rel]
+        proposed = _proposed_ids(request, screen) if is_signed(request) else []
+        marks, lines = [], []
+        for item in items.get(rel) or []:
+            row = next((entry for entry in screen["rows"] if entry["candidate_id"] == item.get("candidate_id")), None)
+            notes = [item["position_hint"]] if item.get("position_hint") else []
+            notes += _item_notes(request, item, mine, proposed)
             mark_id = None
-        if texts.count(text) > 1:
-            notes.append(f"{_ordinal(texts[:number].count(text))} of {texts.count(text)}")
-        notes.append(str(item.get("result") or "untried"))
-        if decision.get("pick") == cid:
-            notes.append(f'agent\'s pick, confidence {decision.get("confidence")}')
-        said = _esc(", ".join([text] + notes))
-        point = f' data-mark="{mark_id}"' if mark_id else ""
-        if ("pick", cid) in offered:
-            lines.append(f'<li><label{point}><input type="radio" name="d{position}" value="pick:{_esc(cid)}"> {said}</label></li>')
+            if screen["png"] is not None:
+                box = _marker_box(row["box"], screen["size"], screen["png"]) if row else None
+                if box is None:
+                    notes.append("no marker: this item lies outside the picture")
+                else:
+                    mark_id = f'm-{index}-{item["number"]}'
+                    marks.append(f'<div class="mark" id="{mark_id}" style="left:{box[0]:.3f}%;top:{box[1]:.3f}%;'
+                                 f'width:{box[2]:.3f}%;height:{box[3]:.3f}%">{item["number"]}</div>')
+            point = f' data-mark="{mark_id}"' if mark_id else ""
+            lines.append(f'<li{point}>{_esc(str(item["number"]) + ". " + ", ".join([_item_said(item, screen)] + notes))}</li>')
+        back = f"Put the device back on this screen (decision {starts[rel] + 1})." if rel in starts else ""
+        if screen["png"] is None:
+            out.append(_no_picture(screen["reason"]) + (
+                f"<p>Put the device back on the screen its detour started from (decision {starts[rel] + 1}). "
+                "The steps to reproduce below lead to it.</p>" if back
+                else "<p>The items below are read from the screen's page source.</p>"))
         else:
-            lines.append(f"<li><span{point}>{said} (no choice)</span></li>")
+            data = base64.b64encode(screen["png"]).decode("ascii")
+            caption = f"<figcaption>{_esc(back)}</figcaption>" if back else ""
+            out.append(f'<figure><div class="pic"><img class="shot" src="data:image/png;base64,{data}" alt="the screen as the '
+                       f'agent saw it">{"".join(marks)}</div>{caption}</figure>')
+        if lines:
+            out.append(f'<h3>Items on this screen</h3><ul class="items">{"".join(lines)}</ul>')
+    return f'<h2>The screen</h2>{"".join(out)}'
+
+
+def _direct_html(request: dict, position: int, decision: dict) -> str:
+    buttons = "".join(
+        f'<button type="button" data-d="{position}" data-answer="{answer}"'
+        f'{" data-row=" + chr(34) + _esc(row) + chr(34) if row else ""}>{_esc(label)}</button>'
+        for answer, row, label in direct_offers(request, decision))
+    return f'<p class="direct">{buttons}</p>'
+
+
+def _decision_html(position: int, decision: dict, request: dict, screen: dict, items: list) -> str:
+    """One decision: the word, the test's step, what the screen shows for it, the agent's pick and
+    reasoning, and the decision's direct answers (AC-FA2.3). It offers no choice per row."""
+    device = decision.get("device") is True
     phrase = _esc(_quoted(decision.get("phrase")))
+    # AC-AS7.6(i): the device's decision names no row.
+    cands = [] if device else [entry.get("candidate_id") for entry in decision.get("candidates") or [] if isinstance(entry, dict)]
+    numbers = sorted({found["number"] for found in (item_of(items, cid) for cid in cands) if found})
     if device:
         rows_html = "<p>The device is not on the screen in the picture. Put it back on that screen, then answer.</p>"
-    elif not cands:
+    elif not numbers:
         rows_html = f"<p>No item on this screen shows {phrase}.</p>"
     else:
-        rows_html = f'<ul class="rows">{"".join(lines)}</ul>'
-        if decision.get("pick") is None:
-            rows_html += "<p>The agent picked none.</p>"
-    others = []
-    for answer, _row in decision.get("offered") or []:
-        if answer == "pick" or answer not in _ANSWER_LABELS:
-            continue
-        extra = f' <input type="text" name="t{position}" size="40">' if answer == "typed" else ""
-        others.append(f'<label><input type="radio" name="d{position}" value="{answer}"> {_esc(_ANSWER_LABELS[answer])}</label>{extra}<br>')
+        listed = ", ".join(str(number) for number in numbers)
+        rows_html = f'<p>On the screen above, {"item" if len(numbers) == 1 else "items"} {listed} {"shows" if len(numbers) == 1 else "show"} {phrase}.</p>'
+        picked = item_of(items, decision.get("pick"))
+        rows_html += (f'<p>The agent picked item {picked["number"]}, confidence {_esc(decision.get("confidence"))}.</p>' if picked
+                      else "<p>The agent picked none.</p>")
     ref = decision.get("prose_ref")
     place = "the Expected block" if ref == "E" else f'step {_esc(str(ref))} of {_esc(str(request.get("steps_total")))}'
     role = "the step expects it" if decision.get("role") == "arrival" or ref == "E" else "the step taps it"
     head = f"Put the device back on the screen it left while looking for {phrase}" if device else f"{phrase}: {role}"
     return f"""<section class="decision" id="d-{position}">
-<h2>{position + 1}. {head}</h2>
+<h2>Decision</h2><p class="word">{position + 1}. {head}</p>
 <p>From {_esc(request.get("test_file") or "the test file")}, {place}:</p><pre>{_esc(decision.get("prose_text") or "")}</pre>
 {rows_html}
 {_agent_block("Agent's reasoning", decision.get("reasoning"))}
-<fieldset><legend>Your answer{"" if device else f" for {phrase}"}</legend>{"".join(others)}</fieldset>
+{_direct_html(request, position, decision)}
 </section>"""
 
 
-def render_decision_html(request: dict, screens: dict, token: str) -> str:
-    """AC-AS7: the decision form. One picture per cited screen, the real screenshot with code-drawn boxes over
-    it; one section per decision with one line per candidate row; code-written steps to reproduce."""
-    decisions = [item for item in request.get("decisions") or [] if isinstance(item, dict)]
-    marks: dict = {rel: [] for rel in screens}
-    sections = []
-    starts: dict = {}
-    device_only = bool(decisions) and all(item.get("device") is True for item in decisions)
-    # AC-AS6.13(b): the device's decision is shown on the observe its detour started from. An ask that holds
-    # nothing else shows that screen alone: the screen the ask cites is the one the device must leave.
-    shown = [] if device_only else [request.get("observe_path")]
-    for position, decision in enumerate(decisions):
-        rel = decision.get("cited_observe_path") if decision.get("cited_observe_path") in screens else request.get("observe_path")
-        if rel not in shown:
-            shown.append(rel)
-        if decision.get("device") is True:
-            starts.setdefault(rel, position)
-        sections.append(_decision_html(position, decision, request, screens[rel], marks[rel]))
-    pictures = []
-    for rel in shown:
-        screen = screens[rel]
-        back = f"Put the device back on this screen (decision {starts[rel] + 1})." if rel in starts else ""
-        if screen["png"] is None:
-            pictures.append(_no_picture(screen["reason"]) + (
-                f"<p>Put the device back on the screen its detour started from (decision {starts[rel] + 1}). "
-                "The steps to reproduce below lead to it.</p>" if back
-                else "<p>The choices below are read from the screen's page source.</p>"))
+def _signed_decision_html(request: dict) -> str:
+    """The signed form's one decision: the prose step, the named target, the agent's proposal and reason, and
+    buttons A and C (AC-IB3.5 as amended, AC-FA9.2)."""
+    decision = form_decisions(request)[0]
+    return f"""<section class="decision" id="d-0">
+<h2>Decision</h2><p class="word">1. Step {_esc(request.get("step_index"))}, trigger {_esc(request.get("trigger"))}, prose step {_esc(request.get("prose_step"))}</p>
+<pre>{_esc(request.get("prose_text") or "")}</pre>
+<p>Named target: <b>{_esc(request.get("phrase") or "(none)")}</b></p>
+{_agent_block("Agent's proposal", request.get("proposal"))}
+{_agent_block("Agent's reason", request.get("reason"))}
+{_direct_html(request, 0, decision)}
+</section>"""
+
+
+def _would_lines(request: dict, screens: dict, items: dict) -> str:
+    """AC-FA3.4: for each decision, one line written by code that says what would happen: the answer's
+    code-written label and, for a pick, the item's screen text, kind and marker number. It is built from
+    the row and the label, never from the agent's sentence."""
+    decisions = form_decisions(request)
+    signed = is_signed(request)
+    lines = []
+    for answer in sorted((item for item in request.get("answers") or [] if isinstance(item, dict)
+                          and type(item.get("position")) is int and 0 <= item["position"] < len(decisions)),
+                         key=lambda item: item["position"]):
+        decision = decisions[answer["position"]]
+        name = answer.get("answer")
+        if name == "pick":
+            rel = _decision_screen(request, decision, screens)
+            said = f'{_WOULD_LABELS["pick"]}: {_row_said(answer.get("row"), items.get(rel) or [], screens[rel])}'
+        elif signed and name == "stop":
+            said = _WOULD_LABELS["signed_stop"]
+        else:
+            said = _WOULD_LABELS.get(name) or _ANSWER_LABELS.get(name) or str(name)
+        lines.append(f'<li>{_esc(f"{answer["position"] + 1}. {_quoted(decision.get("phrase"))}: {said}")}</li>')
+    return f'<ul class="would">{"".join(lines)}</ul>'
+
+
+def _checks_line(request: dict) -> str:
+    """The check results of the reading a form shows, in fixed words (AC-FA6.4)."""
+    said = ["Checked by code: every quote is in your own words, every answer is one this question offers, and every "
+            "picked item can be picked."]
+    flags = [flag for flag in request.get("named") or [] if flag is not None]
+    if request.get("kind") == "confirm":
+        if flags and all(flag is True for flag in flags) and len(flags) == len(request.get("answers") or []):
+            said.append("You named each picked item by its number or its text.")
+        else:
+            said.append("Code cannot tie this to an item you named by its number or its text, so it waits for your yes.")
+        if request.get("sure") is False:
+            said.append("The agent was not sure.")
+    return f'<p class="checks">{_esc(" ".join(said))}</p>'
+
+
+def _exchange_html(request: dict) -> str:
+    """AC-FA6.2: the exchange in order: each answer text verbatim and escaped, and under it one line that
+    says what the agent understood, or what it asked. The newest turn is marked (AC-FA6.4)."""
+    entries = [entry for entry in request.get("exchange") or [] if isinstance(entry, dict)]
+    turns = []
+    for index, entry in enumerate(entries):
+        newest = index == len(entries) - 1
+        if entry.get("by") == "agent":
+            who = "The agent asked" if entry.get("asked") else "The agent understood"
+            under = f'<p class="agent">{who} (the agent\'s words): {_esc(entry.get("line") or "")}</p>'
+        else:
+            under = f'<p class="code-line">{_esc(entry.get("line") or "")}</p>'
+        turns.append(f'<li class="turn{" newest" if newest else ""}"><p>You wrote{" (your newest answer)" if newest else ""}:</p>'
+                     f'<pre>{_esc(entry.get("text") if isinstance(entry.get("text"), str) else "")}</pre>{under}</li>')
+    return f'<h2>The conversation so far</h2><ol class="exchange">{"".join(turns)}</ol>'
+
+
+def _account_html(request: dict, screens: dict, items: dict) -> str:
+    """The one-line account of a later form: what the agent understood, with "Yes, do this" (AC-FA3.4), or
+    what it asks, with its proposals (AC-FA4.2). The per-decision lines and the check results fold under it."""
+    if request.get("kind") == "confirm":
+        return (f'<section id="understood">{_agent_block("What the agent understood", request.get("summary"))}'
+                f'<details open><summary>Details</summary>{_would_lines(request, screens, items)}{_checks_line(request)}</details>'
+                f'<p><button type="button" id="yes">{_esc(CONFIRM_BUTTON)}</button></p></section>')
+    decisions = form_decisions(request)
+    if request.get("asked_by") == "code":
+        asked = f'<p class="code-line">{_esc(CODE_LINES.get(request.get("code_reason")) or CODE_LINES["reading_shape"])}</p>'
+    else:
+        asked = _agent_block("The agent asks", request.get("question"))
+    lines = []
+    for proposal in request.get("proposals") or []:
+        if not isinstance(proposal, dict) or type(proposal.get("decision")) is not int or not 0 <= proposal["decision"] < len(decisions):
             continue
-        data = base64.b64encode(screen["png"]).decode("ascii")
-        caption = f"<figcaption>{_esc(back)}</figcaption>" if back else ""
-        pictures.append(f'<figure><div class="pic"><img class="shot" src="data:image/png;base64,{data}" alt="the screen as the '
-                        f'agent saw it">{"".join(marks[rel])}</div>{caption}</figure>')
+        decision = decisions[proposal["decision"]]
+        rel = _decision_screen(request, decision, screens)
+        item = item_of(items.get(rel) or [], proposal.get("row"))
+        said = f'item {item["number"]}: {_item_said(item, screens[rel])}' if item else _row_said(proposal.get("row"), [], screens[rel])
+        word = f'For {_quoted(decision.get("phrase"))}: ' if len(decisions) > 1 else ""
+        lines.append(f'<li>{_esc(f"{word}{said} · confidence: {proposal.get("confidence")} · {proposal.get("reason") or ""}")}</li>')
+    proposals = (f'<div class="agent"><h3>The agent\'s suggestions</h3><ul class="proposals">{"".join(lines)}</ul>'
+                 f"<p>To take one, name its item in your reply.</p></div>") if lines else ""
+    understood = (f'<p class="agent">The agent understood (the agent\'s words): {_esc(request.get("summary"))}</p>'
+                  if _nonempty(request.get("summary")) else "")
+    return (f'<section id="asks">{asked}{proposals}'
+            f'<details><summary>Details</summary>{understood}{_checks_line(request)}</details></section>')
+
+
+def _ask_page(request: dict, screens: dict, token: str) -> str:
+    """One form of an ask's exchange (AC-FA2, AC-FA3.4, AC-FA4.2, AC-FA6): the first form, a confirm form or
+    an ask-back form, for the decision form and for the signed form. Each offers one free-text box and the
+    decisions' direct answers, and shows the cited screen with its numbered items."""
+    signed = is_signed(request)
+    decisions = form_decisions(request)
+    later = request.get("kind") in ("confirm", "ask_back")
+    items = request_items(request, screens)
+    device_only = bool(decisions) and all(item.get("device") is True for item in decisions)
+    title = ("A question about this step" if signed else
+             "Put the device back on the screen it left" if device_only else "Which item does the test mean?")
+    turn = f', form {_esc(request.get("turn"))} of this ask' if later else ""
+    if signed:
+        sections = _signed_decision_html(request)
+        steps = ""
+    else:
+        sections = "".join(
+            _decision_html(position, decision, request, screens[_decision_screen(request, decision, screens)],
+                           items.get(_decision_screen(request, decision, screens)) or [])
+            for position, decision in enumerate(decisions))
+        listed = "".join(f"<li>{_esc(step)}</li>" for step in request.get("reproduce") or [])
+        rebuild = ("The run rebuilds this screen on resume if the app has left it." if request.get("rebuild_can_run") else
+                   "The run cannot rebuild this screen: the app must be back on this screen before the run resumes.")
+        steps = (f'<h2>Steps to reproduce</h2><ol class="reproduce">{listed}</ol>'
+                 f"<p>You may try these steps on the device. {_esc(rebuild)}</p>")
     moved = ("<p><b>The app has moved on from this screen</b> since the agent read it. Your answer still binds the "
              "word.</p>") if request.get("moved_on") else ""
-    steps = "".join(f"<li>{_esc(step)}</li>" for step in request.get("reproduce") or [])
-    rebuild = ("The run rebuilds this screen on resume if the app has left it." if request.get("rebuild_can_run") else
-               "The run cannot rebuild this screen: the app must be back on this screen before the run resumes.")
+    box = (f'<fieldset><legend>{"Your reply" if later else "Your answer"}</legend><p>{_esc(HELP_LINE)}</p>'
+           f'<textarea name="text" rows="4" cols="80"></textarea><br><button type="submit">Send</button></fieldset>')
+    after = '<p id="after">The run resumes with your answer once you send it.</p>'
+    screen_html = _screens_html(request, screens, items)
+    table = "" if signed else _word_table_html(request.get("word_table"))
+    form_open = f'<div id="answer"><form id="f" data-n="{len(decisions)}"><input type="hidden" name="token" value="{_esc(token)}">'
+    if later:
+        body = (f"{_exchange_html(request)}{form_open}{_account_html(request, screens, items)}{box}{sections}{after}</form></div>"
+                f'<pre id="out"></pre>{screen_html}{steps}')
+    else:
+        body = f'{moved}{screen_html}{steps}{form_open}{sections}{box}{after}</form></div><pre id="out"></pre>'
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>LDATm ask {_esc(request.get("ask_id"))}</title>
 <style>{_STYLE}{_DECISION_STYLE}</style></head><body>
-<h1>Ask {_esc(request.get("ask_id"))}: {"put the device back on the screen it left" if device_only else "which item does the test mean?"}</h1>
-{moved}
-<h2>The screen</h2>{"".join(pictures)}
-<h2>Steps to reproduce</h2><ol class="reproduce">{steps}</ol>
-<p>You may try these steps on the device. {_esc(rebuild)}</p>
-<form id="f" data-n="{len(decisions)}">
-<input type="hidden" name="token" value="{_esc(token)}">
-{"".join(sections)}
-<fieldset><legend>Note for the agent (optional, kept word for word)</legend>
-<textarea name="note" rows="3" cols="80"></textarea></fieldset>
-<p id="after">The run resumes with your answers once you send them.</p>
-<button type="submit">Send answers</button></form><pre id="out"></pre>
-{_word_table_html(request.get("word_table"))}
-{_DECISION_JS}</body></html>"""
+<h1>{title}</h1>
+<p class="built">Ask {_esc(request.get("ask_id"))}{turn}. This page was built at {_esc(_local_time())}.</p>
+{body}
+{table}
+{_ASK_JS}</body></html>"""
 
 
-def decision_answer_reason(request: dict, screens: dict, sub: dict) -> tuple[str | None, str | None, dict | None]:
-    """AC-AS6.6, AC-AS7.7: check one submit of the decision form. Returns (reason, why, the answers to bind).
+def render_decision_html(request: dict, screens: dict, token: str) -> str:
+    """AC-AS7 as amended by AC-FA2: a form of a decision-form ask. One picture per cited screen, the real
+    screenshot with a numbered marker on each listed item; one section per decision; one free-text box."""
+    return _ask_page(request, screens, token)
 
-    Every decision needs one answer, and each must be one the form offers for it. Typed text is matched by
-    code on the decision's cited observe (AC-AS6.6(b)). A refused submit binds nothing."""
-    decisions = [item for item in request.get("decisions") or [] if isinstance(item, dict)]
-    answers = sub.get("answers")
-    note = sub.get("note") if isinstance(sub.get("note"), str) else ""
-    positions = [item.get("position") for item in answers if isinstance(item, dict)] if isinstance(answers, list) else None
-    if positions is None or len(positions) != len(answers) or sorted(map(str, positions)) != sorted(map(str, range(len(decisions)))):
-        return "answers", "Every decision needs exactly one answer.", None
+
+def render_ask_html(request: dict, screens: dict, token: str) -> str:
+    """AC-IB3.5 as amended by AC-FA9.2: a form of a signed-form ask, drawn with the same parts: the prose
+    step, the agent's proposal and reason, buttons A and C, the box, the picture and the items."""
+    return _ask_page(request, screens, token)
+
+
+def ask_screens(run_dir, request: dict) -> dict:
+    """The observes an ask's form shows: a decision form's cited ones, or the signed form's one."""
+    if not is_signed(request):
+        return decision_screens(run_dir, request)
+    noted = request.get("screens") if isinstance(request.get("screens"), dict) else {}
+    return _read_screens(Path(run_dir), [request.get("observe_path")], noted, strict=True)
+
+
+def submit_reason(request: dict, sub: dict) -> tuple[str | None, str | None, dict | None]:
+    """AC-FA2.1, AC-FA2.3, AC-FA3.4: check one submit of an ask's form. Returns (reason, why, what to store).
+
+    A submit is one of three kinds, and a mix is refused: `text`, the person's answer in the box, kept
+    verbatim; `direct`, one pressed button for every decision, each an answer the form offers as a button;
+    `confirm`, a press of "Yes, do this" on a confirm form. A refused submit stores nothing."""
+    text = sub.get("text") if isinstance(sub.get("text"), str) else ""
+    answers = sub.get("answers") if isinstance(sub.get("answers"), list) else []
+    choice = sub.get("choice")
+    confirm = sub.get("confirm") is True
+    kinds = [text.strip() != "", bool(answers) or choice is not None, confirm]
+    if sum(kinds) > 1:
+        return "mixed", MIXED_SUBMIT, None
+    if not any(kinds):
+        return "empty", EMPTY_SUBMIT, None
+    if kinds[0]:
+        return None, None, {"kind": "text", "text": text}
+    if confirm:
+        if request.get("kind") != "confirm":
+            return "confirm", NO_CONFIRM, None
+        return None, None, {"kind": "confirm"}
+    decisions = form_decisions(request)
+    if is_signed(request):
+        # AC-FA9.2: A and C are direct answers. B and D are given through the box.
+        if choice is None and len(answers) == 1 and isinstance(answers[0], dict) and answers[0].get("position") == 0:
+            choice = {"accept": "A", "stop": "C"}.get(answers[0].get("answer"), "")
+        if choice not in ("A", "C"):
+            return "choice", "Press A or C, or answer in the box.", None
+        return None, None, {"kind": "direct", "choice": choice}
+    positions = [item.get("position") for item in answers if isinstance(item, dict)]
+    if choice is not None or len(positions) != len(answers) or sorted(map(str, positions)) != sorted(map(str, range(len(decisions)))):
+        return "answers", "Press one button for every decision, or answer in the box.", None
     bound = []
     for item in sorted(answers, key=lambda entry: entry["position"]):
-        position = item["position"]
-        decision = decisions[position]
-        offered = {(entry[0], entry[1]) for entry in decision.get("offered") or [] if isinstance(entry, (list, tuple)) and len(entry) == 2}
-        answer = item.get("answer")
-        phrase = _quoted(decision.get("phrase"))
-        if answer == "pick" and ("pick", item.get("row")) in offered:
-            bound.append({"position": position, "answer": "pick", "row": item["row"]})
-        elif answer == "typed" and ("typed", None) in offered:
-            screen = screens.get(decision.get("cited_observe_path")) or screens[request.get("observe_path")]
-            hits = rows_matching(item.get("text"), screen["rows"])
-            flags = {entry.get("candidate_id"): entry.get("tappable") for entry in decision.get("candidates") or [] if isinstance(entry, dict)}
-            if not hits:
-                return "typed_none", f"For {phrase}: no item on that screen has that exact text.", None
-            if len(hits) > 1:
-                return "typed_several", f"For {phrase}: {len(hits)} items on that screen have that text. Pick one instead.", None
-            cid = hits[0]["candidate_id"]
-            if cid in (decision.get("avoided") or []):
-                return "typed_avoided", f"For {phrase}: the test says not to tap that item.", None
-            if decision.get("role") == "own" and not flags.get(cid, hits[0]["tappable"]):
-                return "typed_untappable", f"For {phrase}: that item cannot be tapped.", None
-            bound.append({"position": position, "answer": "pick", "row": cid, "typed": True})
-        elif answer != "pick" and answer != "typed" and (answer, None) in offered:
-            if answer == "note" and note.strip() == "":
-                return "note", f"For {phrase}: write the note the agent should try again with.", None
-            bound.append({"position": position, "answer": answer})
+        decision = decisions[item["position"]]
+        offered = {(answer, row) for answer, row, _label in direct_offers(request, decision)}
+        if (item.get("answer"), item.get("row")) not in offered:
+            return "answer", f'For {_quoted(decision.get("phrase"))}: that is not one of this decision\'s buttons.', None
+        kept = {"position": item["position"], "answer": item["answer"]}
+        if item.get("row") is not None:
+            kept["row"] = item["row"]
+        bound.append(kept)
+    return None, None, {"kind": "direct", "form": "decision", "answers": bound}
+
+
+def ack_html(request: dict, stored: dict, when: str) -> str:
+    """AC-FA6.1: what the page says where the answer was given, once a submit is accepted: that it was
+    saved, at what local time, and that the agent reads it when the run resumes or, for a direct answer or
+    a confirm, what happens next."""
+    if stored.get("kind") == "text":
+        lines = [f"Your answer was saved at {when}.", "The agent reads it when the run resumes."]
+    else:
+        if stored.get("kind") == "confirm":
+            given = [item.get("answer") for item in request.get("answers") or [] if isinstance(item, dict)]
+            lines = [f"Your yes was saved at {when}."]
         else:
-            return "answer", f"For {phrase}: that answer is not one the form offers.", None
-    return None, None, {"answers": bound, "note": note}
+            given = [item.get("answer") for item in stored.get("answers") or [] if isinstance(item, dict)]
+            given += ["stop"] if stored.get("choice") == "C" else []
+            lines = [f"Your answer was saved at {when}."]
+        if "stop" in given:
+            lines.append("The run stops when it resumes: a decision is set to stop the run, and no answer is bound.")
+        elif "back" in given:
+            lines.append("When the run resumes it reads the device again, and it goes on only if the device shows the "
+                         "screen in the picture.")
+        else:
+            lines.append("The run goes on with this when it resumes.")
+    said = "".join(f"<p>{_esc(line)}</p>" for line in lines + ["You can close this page."])
+    return f'<section id="ack"><h2>Saved</h2>{said}</section>'
 
 
 def _item_choices(item: dict) -> tuple[str, ...]:
@@ -832,6 +1110,8 @@ def _marked_rows(prefix: str, entries: list, screen: dict | None, marks: list[st
             notes.append(f"{_ordinal(texts[:number].count(text))} of {texts.count(text)}")
         if item.get("state") in _ROW_STATES:
             notes.append(_ROW_STATES[item["state"]])
+        if item.get("agent_pick") is True:
+            notes.append("the agent's pick")
         lines.append(_esc(", ".join([text] + notes)))
     return lines
 
@@ -858,6 +1138,43 @@ def _item_select(item: dict, form: str = "") -> str:
     """One review item's choice. `form` ties a control outside the form element to it."""
     options = "".join(f'<option value="{choice}">{choice.replace("_", " ")}</option>' for choice in _item_choices(item))
     return f'<select name="item:{_esc(item.get("id"))}"{form}>{options}</select>'
+
+
+# AC-FA7.3: how a person's answer was bound, in the review's words.
+_BOUND_BY = {"checked_tap": "a checked tap: the person named the item in their own words, and code checked the reading",
+             "confirm": "confirmed: the person pressed “Yes, do this” on what the agent understood",
+             "direct": "a direct answer: the person pressed a button on the form"}
+
+
+def _exchange_lines(exchange) -> str:
+    """The answer texts of an exchange, each verbatim and escaped, with the line the agent or code wrote under it."""
+    out = []
+    for entry in exchange or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+            continue
+        under = ""
+        if isinstance(entry.get("line"), str) and entry["line"]:
+            who = "Code asked" if entry.get("by") == "code" else "The agent asked" if entry.get("asked") else "The agent understood"
+            under = f"<p>{who}:</p><pre>{_esc(entry['line'])}</pre>"
+        out.append(f"<li><p>The person's answer, turn {_esc(entry.get('turn'))}:</p><pre>{_esc(entry['text'])}</pre>{under}</li>")
+    return f'<ol class="exchange">{"".join(out)}</ol>' if out else ""
+
+
+def _answered_html(lock: dict, screens: dict) -> str:
+    """AC-FA7.3: for a lock that came from an ask's exchange: the agent's pick and reasoning, the answer
+    texts, the reading's sentence, and how the lock was bound."""
+    answered = lock.get("answered")
+    if not isinstance(answered, dict):
+        return ""
+    how = _BOUND_BY.get(answered.get("bound_by")) or "not recorded"
+    texts = "".join(f"<li><p>Turn {_esc(item.get('turn'))}:</p><pre>{_esc(item.get('text') or '')}</pre></li>"
+                    for item in answered.get("texts") or [] if isinstance(item, dict))
+    said = _agent_block("What the agent understood", answered.get("summary")) if _nonempty(answered.get("summary")) else ""
+    picked = ("The agent picked none." if answered.get("pick") is None else
+              f"The agent's pick is marked in the rows below, confidence {_esc(answered.get('confidence'))}.")
+    return (f'<div class="answered"><h4>How this lock was bound</h4><p>{_esc(how)}.</p>'
+            f'{f"<p>The person answered:</p><ol>{texts}</ol>" if texts else ""}{said}'
+            f'<p>{picked}</p>{_agent_block("Agent\'s reasoning in the ask", answered.get("reasoning"))}</div>')
 
 
 def _lock_key(lock: dict) -> str:
@@ -889,7 +1206,7 @@ def _lock_html(index: int, lock: dict, screens: dict, order: list, item: dict | 
     return f"""<section class="lock" id="lock-{index}">
 <h3>{_esc(_quoted(lock.get("word")))}, {place}</h3>
 <p>Source: {_esc(source)} · Rank: {_esc(lock.get("rank") or "does not apply")} · Confidence: {_esc("none recorded" if confidence is None else confidence)}</p>
-{_reason_html(lock) if lock.get("source") == "trial" else ""}{quoted}
+{_reason_html(lock) if lock.get("source") == "trial" else ""}{quoted}{_answered_html(lock, screens)}
 {_review_picture(screens, order, lock.get("observe_path"), marks)}
 <ul class="rows">{"".join(f"<li>{line}</li>" for line in rows)}</ul>
 {f"<h4>Trials</h4><ol>{trials}</ol>" if trials else ""}{acted}
@@ -936,21 +1253,34 @@ def _locks_html(request: dict, screens: dict) -> tuple[str, str, set]:
 
 
 def _ask_html(ask: dict) -> str:
-    """An ask and its answer on the review form. A decision-form ask shows its decisions (AC-AS10.1(r))."""
+    """An ask and its answer on the review form. A decision-form ask shows its decisions (AC-AS10.1(r)).
+    Both forms show the exchange's answer texts and how the answer was bound (AC-FA7.3)."""
+    bound = (f"<p>How it was bound: {_esc(_BOUND_BY.get(ask.get('bound_by')) or 'not recorded')}.</p>"
+             if ask.get("bound_by") or ask.get("exchange") else "")
+    said = _exchange_lines(ask.get("exchange")) + bound
     if ask.get("form") != "decision":
         return (_agent_block(f"Ask {ask.get('ask_id')} proposal", ask.get("proposal"))
                 + _agent_block(f"Ask {ask.get('ask_id')} reason", ask.get("reason"))
-                + f"<p>Answer: <code>{_esc(ask.get('answer'))}</code></p>")
+                + f"<p>Answer: <code>{_esc(ask.get('answer'))}</code></p>" + said)
     out = []
     for decision in ask.get("decisions") or []:
         if not isinstance(decision, dict):
             continue
-        said = str(decision.get("answer") or "no answer") + (" (typed)" if decision.get("typed") else "")
+        answer = str(decision.get("answer") or "no answer") + (" (read from the person's words)" if decision.get("read") else "")
         out.append(_agent_block(f"Ask {ask.get('ask_id')}, {_quoted(decision.get('phrase'))}: agent's reasoning", decision.get("reasoning"))
-                   + f"<p>Cause: <code>{_esc(decision.get('cause'))}</code> · Answer: <code>{_esc(said)}</code></p>")
-    if _nonempty(ask.get("note")):
-        out.append(_agent_block(f"Ask {ask.get('ask_id')}: the person's note", ask.get("note")))
-    return "".join(out)
+                   + f"<p>Cause: <code>{_esc(decision.get('cause'))}</code> · Answer: <code>{_esc(answer)}</code></p>")
+    return "".join(out) + said
+
+
+def _kept_html(request: dict) -> str:
+    """AC-FA7.3, AC-FA7.2: the run's kept words, once: words the person wrote that are no answer. They bind nothing."""
+    lines = "".join(f"<li><code>{_esc(item.get('kind'))}</code>: {_esc(item.get('text') or '')} "
+                    f"<q>{_esc(item.get('quote') or '')}</q></li>"
+                    for item in request.get("kept_words") or [] if isinstance(item, dict))
+    if not lines:
+        return ""
+    return (f'<section id="kept"><h2>Words the person asked to keep</h2><p>The agent kept these from the person\'s answers. '
+            f"They bind nothing. Each line gives the kind, the agent's wording and the person's own words.</p><ul>{lines}</ul></section>")
 
 
 def render_review_html(request: dict, token: str, screens: dict | None = None) -> str:
@@ -992,6 +1322,7 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
 <p>{len(items)} trigger item(s). Every authored step is shown beside its prose step.</p>
 {run_items}{unnamed}{''.join(sections)}
 {lock_sections}
+{_kept_html(request)}
 {_word_table_html(request["word_table"]) if isinstance(request.get("word_table"), list) else ""}
 <form id="f"><input type="hidden" name="token" value="{_esc(token)}">
 <fieldset><legend>Decision</legend>
@@ -1005,20 +1336,18 @@ def render_review_html(request: dict, token: str, screens: dict | None = None) -
 </fieldset><button type="submit">Send decision</button></form><pre id="out"></pre>{_SUBMIT_JS}</body></html>"""
 
 
-def make_server(run_dir, form: str, ask_id: str | None = None, port: int = 0):
-    """One form on 127.0.0.1. It stops serving after it writes a bound answer."""
+def make_server(run_dir, form: str, ask_id: str | None = None, port: int = 0, turn: int = 1):
+    """One form on 127.0.0.1. It stops serving after its one accepted submit (AC-IB3.4). For an ask, `turn`
+    names the form of the exchange it serves (AC-FA5.5)."""
     run_dir = Path(run_dir)
-    paths = form_paths(run_dir, form, ask_id)
+    paths = form_paths(run_dir, form, ask_id, turn) if form == "ask" else form_paths(run_dir, form)
     request = json.loads(paths["request"].read_text(encoding="utf-8"))
-    decision = form == "ask" and request.get("form") == "decision"
-    screens = decision_screens(run_dir, request) if decision else {}
-    rows = ask_rows(run_dir, request) if form == "ask" and not decision else []
     token = form_token(paths["token"])
-    if decision:
-        page = render_decision_html(request, screens, token).encode("utf-8")
+    if form == "ask":
+        screens = ask_screens(run_dir, request)
+        page = (render_ask_html if is_signed(request) else render_decision_html)(request, screens, token).encode("utf-8")
     else:
-        page = (render_ask_html(request, rows, token) if form == "ask"
-                else render_review_html(request, token, review_screens(run_dir, request))).encode("utf-8")
+        page = render_review_html(request, token, review_screens(run_dir, request)).encode("utf-8")
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
@@ -1059,34 +1388,37 @@ def make_server(run_dir, form: str, ask_id: str | None = None, port: int = 0):
             if expected is None or not _nonempty(supplied) or not secrets.compare_digest(sha256_text(supplied), expected):
                 self._json(403, {"error": "token_mismatch"})
                 return
-            if decision:
-                # AC-AS6.6(d): a refused submit binds nothing and leaves the token unused.
-                reason, why, bound = decision_answer_reason(request, screens, sub)
+            if form == "ask":
+                # AC-FA2.1, AC-AS6.6(d): a refused submit binds nothing and leaves the token unused.
+                reason, why, stored = submit_reason(request, sub)
                 if reason:
                     self._json(400, {"error": reason, "why": why})
                     return
-                answer = dict(bound, form="decision")
+                answer = dict(stored, ask_id=ask_id, turn=turn)
             else:
-                reason = ask_answer_reason(rows, sub) if form == "ask" else review_answer_reason(request, sub)
+                reason = review_answer_reason(request, sub)
                 if reason:
                     self._json(400, {"error": reason})
                     return
-                answer = _ask_fields(sub) if form == "ask" else _review_fields(sub)
-            if form == "ask":
-                answer["ask_id"] = ask_id
+                answer = _review_fields(sub)
             refused = write_answer(paths, supplied, answer)
             if refused:
                 self._json(409 if refused == "already_answered" else 403, {"error": refused})
                 return
-            self._json(200, {"status": "answered"})
+            if form == "ask":
+                # AC-FA6.1: the page says, where the answer was given, that it was saved and what happens next.
+                self._json(200, {"status": "saved", "kind": stored["kind"], "page": ack_html(request, stored, _local_time())})
+            else:
+                self._json(200, {"status": "answered"})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     return http.server.HTTPServer(("127.0.0.1", port), Handler), token
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    paths = form_paths(args.run_dir, args.form, args.ask_id)
-    httpd, _token = make_server(args.run_dir, args.form, args.ask_id, int(args.port))
+    turn = int(args.turn)
+    paths = form_paths(args.run_dir, args.form, args.ask_id, turn) if args.form == "ask" else form_paths(args.run_dir, args.form)
+    httpd, _token = make_server(args.run_dir, args.form, args.ask_id, int(args.port), turn)
     port = httpd.server_address[1]
     state = {"url": f"http://127.0.0.1:{port}/", "port": port, "pid": os.getpid()}
     paths["server"].write_text(json.dumps(state) + "\n", encoding="utf-8")
@@ -1098,15 +1430,16 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def start_form(run_dir, form: str, ask_id: str | None = None) -> tuple[dict | None, str | None]:
-    """Serve a form detached, so it outlives the calling process while the run is paused."""
-    paths = form_paths(run_dir, form, ask_id)
+def start_form(run_dir, form: str, ask_id: str | None = None, turn: int = 1) -> tuple[dict | None, str | None]:
+    """Serve a form detached, so it outlives the calling process while the run is paused. For an ask, `turn`
+    names the form of the exchange (AC-FA5.5)."""
+    paths = form_paths(run_dir, form, ask_id, turn) if form == "ask" else form_paths(run_dir, form)
     if not paths["request"].is_file():
         return None, "request_missing"
     paths["server"].unlink(missing_ok=True)
     command = [sys.executable, "-B", str(Path(__file__).resolve()), "serve", "--run-dir", str(run_dir), "--form", form]
     if ask_id is not None:
-        command += ["--ask-id", ask_id]
+        command += ["--ask-id", ask_id, "--turn", str(turn)]
     proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + START_WAIT_S
     while time.monotonic() < deadline:
@@ -1123,7 +1456,7 @@ def start_form(run_dir, form: str, ask_id: str | None = None) -> tuple[dict | No
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    state, reason = start_form(args.run_dir, args.form, args.ask_id)
+    state, reason = start_form(args.run_dir, args.form, args.ask_id, int(args.turn))
     if reason:
         print(json.dumps({"result": "refused", "reason": reason}))
         return 2
@@ -1170,18 +1503,23 @@ def _selftest_ask_form(run: Path) -> None:
     request = _ask_request("ask-0001", proposal)
     paths = form_paths(run, "ask", "ask-0001")
     paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
-    rows = ask_rows(run, request)
-    page = render_ask_html(request, rows, "token-value")
+    screens = ask_screens(run, request)
+    page = render_ask_html(request, screens, "token-value")
     _expect("<script>alert(1)" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page,
             "AC-IB3.5: a <script> in the proposal renders escaped")
     _expect(html.escape(proposal, quote=True) in page, "AC-IB6.6: a 100 KB proposal renders whole, never truncated")
     _expect("Agent&#x27;s proposal" in page and "the agent&#x27;s words" not in page and "(the agent's words)" in page,
             "AC-IB3.5: the proposal is labelled as the agent's")
-    marked = [line for line in page.split("<tr") if line.startswith(' class="proposed"')]
-    _expect(len(marked) == 1 and "site-title-button" in marked[0],
-            f"AC-IB3.5: the proposed row is highlighted, rows read from page source, got {marked!r}")
-    _expect(all(choice in page for choice in ('value="A"', 'value="B"', 'value="C"', 'value="D"')),
-            "AC-IB3.5: four choices")
+    listed = page.split('<ul class="items">')[1].split("</ul>")[0]
+    marked = [line for line in listed.split("<li")[1:] if "the agent&#x27;s proposed item" in line]
+    _expect(len(marked) == 1 and "LDATm Localhost Test Site" in marked[0] and "site-title-button" not in _page_text(page)
+            and "No picture: no screenshot was saved for this screen" in _page_text(page),
+            f"AC-IB3.5 as amended by AC-FA9.2: the proposed item is marked in the item list, read from the page source, "
+            f"with no accessibility name, got {marked!r}")
+    _expect([(answer, label) for _d, answer, _row, label in _buttons(page)]
+            == [("accept", "A: accept the proposal"), ("stop", "C: wrong screen, stop the run")]
+            and page.count("<textarea") == 1 and 'type="radio"' not in page and "<table" not in page,
+            "AC-FA9.2: buttons A and C and one free-text box; B and D have no control of their own")
 
     httpd, token = make_server(run, "ask", "ask-0001", 0)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
@@ -1192,14 +1530,19 @@ def _selftest_ask_form(run: Path) -> None:
         _expect(code == 200 and "ask-0001" in body, "the form serves its page on 127.0.0.1")
         code, body = _post(url, {"token": "wrong", "choice": "A"})
         _expect(code == 403 and not paths["answer"].exists(), f"AC-IB3.4: a wrong token is rejected, got {code} {body}")
-        code, body = _post(url, {"token": token, "choice": "B", "picked_row": "Not On Screen"})
-        _expect(code == 400 and body.get("error") == "picked_row" and not paths["answer"].exists(),
-                f"AC-IB3.5: B picks a rendered row, got {code} {body}")
-        code, body = _post(url, {"token": token, "choice": "D", "free_text": "   "})
-        _expect(code == 400 and body.get("error") == "free_text", f"AC-IB3.5: D records text, got {code} {body}")
+        code, body = _post(url, {"token": token, "choice": "B", "picked_row": "site-title-button"})
+        _expect(code == 400 and body.get("error") == "choice" and body.get("why") and not paths["answer"].exists(),
+                f"AC-FA9.2: B is given through the box, not as a direct answer, got {code} {body}")
+        code, body = _post(url, {"token": token, "choice": "D", "free_text": "look elsewhere"})
+        _expect(code == 400 and body.get("error") == "choice" and not paths["answer"].exists(),
+                f"AC-FA9.2: D is given through the box, not as a direct answer, got {code} {body}")
+        code, body = _post(url, {"token": token, "text": "   "})
+        _expect(code == 400 and body.get("error") == "empty" and body.get("why") == EMPTY_SUBMIT and not paths["answer"].exists(),
+                f"AC-FA2.1: an empty box with no button stores nothing and says why, got {code} {body}")
         code, body = _post(url, {"token": token, "choice": "A"})
         answer, reason = bound_answer(paths)
-        _expect(code == 200 and reason is None and answer and answer["choice"] == "A" and answer["ask_id"] == "ask-0001"
+        _expect(code == 200 and body.get("status") == "saved" and reason is None and answer and answer["kind"] == "direct"
+                and answer["choice"] == "A" and answer["ask_id"] == "ask-0001" and answer["turn"] == 1
                 and answer["token_sha256"] == sha256_text(token), f"AC-IB3.4: a bound A answer, got {code} {answer!r}")
         thread.join(timeout=5)
         _expect(not thread.is_alive(), "the form stops serving after a bound answer")
@@ -1224,6 +1567,43 @@ def _selftest_ask_form(run: Path) -> None:
     except ValueError:
         escaped = False
     _expect(not escaped, "an ask id never names a path outside asks/")
+
+
+def _selftest_turns() -> None:
+    """FA27 (AC-FA5.5, AC-IB3.4 as amended): each form of an exchange has its own request, token and answer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        first, second = form_paths(run, "ask", "ask-0001"), form_paths(run, "ask", "ask-0001", 2)
+        one, two = form_token(first["token"]), form_token(second["token"])
+        _expect(one != two and second["token"] != first["token"]
+                and write_answer(second, one, {"kind": "text", "text": "the top one"}) == "token_mismatch"
+                and not second["answer"].exists(),
+                "AC-FA5.5: turn 2 of an ask has its own token, and a submit with turn 1's token is refused token_mismatch")
+        _expect(write_answer(second, two, {"kind": "text", "text": "the top one"}) is None
+                and write_answer(second, two, {"kind": "confirm"}) == "already_answered"
+                and bound_answer(second)[0]["text"] == "the top one" and bound_answer(first) == (None, None),
+                "AC-IB3.4 as amended: a second submit on one turn's token is refused already_answered, and the first stays")
+        names = {key: path.name for key, path in first.items()}
+        _expect(names == {"request": "ask-0001.json", "token": "ask-0001.token", "answer": "ask-0001.answer.json",
+                          "server": "ask-0001.server.json"} and first == form_paths(run, "ask", "ask-0001", 1),
+                f"turn 1's file names are today's, got {names!r}")
+        _expect({key: path.name for key, path in second.items()}
+                == {"request": "ask-0001.t2.json", "token": "ask-0001.t2.token", "answer": "ask-0001.t2.answer.json",
+                    "server": "ask-0001.t2.server.json"},
+                "turn n's file names add .t<n>")
+        _expect(latest_turn(run, "ask-0001") == 1, "with no later request the latest turn is the first")
+        second["request"].write_text("{}\n", encoding="utf-8")
+        _expect(latest_turn(run, "ask-0001") == 2, "the latest turn is the last one that has a request")
+        aside = set_aside(second)
+        _expect(aside is not None and aside.name == "ask-0001.t2.answer.rejected-1.json" and not second["answer"].exists(),
+                "a rejected answer of a later turn is set aside beside it")
+        for bad in (0, -1, True, "2", 1.0):
+            try:
+                form_paths(run, "ask", "ask-0001", bad)
+                refused = False
+            except ValueError:
+                refused = True
+            _expect(refused, f"a turn that is no whole number from 1 up is refused, got {bad!r}")
 
 
 def _selftest_detached(run: Path) -> None:
@@ -1616,10 +1996,15 @@ def _selftest_decision_form() -> None:
         parts = page.split('<section class="decision"')[1:]
         _expect(len(parts) == 4, f"one section per decision, got {len(parts)}")
         go, boxes, far, none = parts
+        screen_items = request_items(request, decision_screens(run, request))["sources/observe-0003.xml"]
+        number = {name: (item_of(screen_items, cid) or {}).get("number") for name, cid in ids.items()}
+        listed = page.split('<ul class="items">')[1].split("</ul>")[0]
+        line = {name: next((_page_text("<li" + part) for part in listed.split("<li")[1:]
+                            if _page_text("<li" + part).strip().startswith(f"{number[name]}. ")), "") for name in ids}
 
-        _expect("list holding “Inbox”, “Sent”, “Drafts”, …" in _page_text(boxes),
+        _expect("list holding “Inbox”, “Sent”, “Drafts”, …" in line["mailboxes"],
                 "AC-AS7.1: a text-less candidate is named by its kind and the first texts it holds")
-        _expect("unlabelled button, top left" in _page_text(boxes),
+        _expect("unlabelled button, top left" in line["plain"],
                 "AC-AS7.1: else a text-less candidate is named by its kind and position")
         shown = [name for name in ("go1", "go2", "plain", "box0", "Fixture", "XCUIElementType") if name in text]
         _expect(not shown and not re.search(r"\bc\d+\b", text) and "<th>Type" not in page and "<th>Name" not in page,
@@ -1627,14 +2012,17 @@ def _selftest_decision_form() -> None:
 
         _expect('<img class="shot" src="data:image/png;base64,' in page and "<svg" not in page and "<canvas" not in page,
                 "AC-AS7.2, AC-AS7.5(a): the picture is the real screenshot, and nothing draws a stand-in")
-        mark = re.search(r'<div class="mark" id="m-0-1" style="left:([0-9.]+)%;top:([0-9.]+)%;width:([0-9.]+)%;height:([0-9.]+)%">', page)
+        mark = re.search(rf'<div class="mark" id="m-0-{number["go1"]}" style="left:([0-9.]+)%;top:([0-9.]+)%;width:([0-9.]+)%;height:([0-9.]+)%">', page)
         want = (20 / 390 * 100, 100 / 844 * 100, 100 / 390 * 100, 40 / 844 * 100)
         _expect(mark is not None and all(abs(float(got) - exp) < 0.01 for got, exp in zip(mark.groups(), want)),
                 f"AC-AS7.5(b): a marker is a box scaled from the row's bounds and the PNG's size, got {mark and mark.groups()!r}")
-        _expect('data-mark="m-0-2"' in go and "mouseenter" in page and "classList.add('hot')" in page,
-                "AC-AS7.5(c): pointing at a choice highlights its item")
-        _expect("m-2-" not in page and "no marker: this item lies outside the picture" in _page_text(far),
+        _expect(f'data-mark="m-0-{number["go2"]}"' in listed and "mouseenter" in page and "classList.add('hot')" in page,
+                "AC-AS7.5(c) as amended by AC-FA2.4: pointing at an item's line highlights its marker")
+        _expect(f'm-0-{number["far"]}"' not in page and "no marker: this item lies outside the picture" in line["far"],
                 "AC-AS7.2(b): a row with bounds outside the picture is listed with no marker, and the form says so")
+        _expect(not re.search(r"<(input|button|select|textarea|a)\b", listed) and 'type="radio"' not in page
+                and "onclick" not in page.split("<script>")[0],
+                "AC-FA2.4: nothing on the picture or in the item list is a choice")
 
         _expect(html.escape(request["decisions"][0]["prose_text"], quote=True) in go and "sign-in.md" in text
                 and "step 1 of 2" in _page_text(go) and "the Expected block" in _page_text(none),
@@ -1652,12 +2040,15 @@ def _selftest_decision_form() -> None:
         _expect('id="after"' in page and "The run stops" in page,
                 "AC-AS7.4(d): a line says what happens after the answer and follows the choices")
 
-        _expect("1st of 2" in _page_text(go) and "2nd of 2" in _page_text(go) and "failed" in _page_text(go)
-                and "untried" in _page_text(go) and "agent's pick, confidence 0.7" in _page_text(go),
-                "AC-AS7.6(b)-(d): one line per candidate with a position hint for repeated texts, its trial result "
-                "and the agent's pick")
+        _expect("1st of 2" in line["go1"] and "a candidate for “Go”: failed" in line["go1"]
+                and "2nd of 2" in line["go2"] and "a candidate for “Go”: untried" in line["go2"]
+                and "the agent's pick, confidence 0.7" in line["go2"]
+                and f'items {number["go1"]}, {number["go2"]} show “Go”' in _page_text(go)
+                and f'The agent picked item {number["go2"]}, confidence 0.7' in _page_text(go),
+                "AC-AS7.6(b)-(d) as amended by AC-FA2.4: one line per item with a position hint for repeated texts, "
+                "its trial result and the agent's pick, and the decision names its items by number")
         _expect("&lt;b&gt;the agent&#x27;s words&lt;/b&gt; stay verbatim" in go, "AC-AS7.6(e): the reasoning is verbatim and escaped")
-        _expect("No item on this screen shows" in _page_text(none) and 'value="pick:' not in none
+        _expect("No item on this screen shows" in _page_text(none) and "data-row" not in none
                 and "confidence" not in _page_text(none),
                 "AC-AS7.6(f): a word with no candidate shows no row, no pick and no confidence, and says so")
         _expect("The agent picked none" in _page_text(boxes) and "The agent picked none" not in _page_text(go),
@@ -1669,8 +2060,10 @@ def _selftest_decision_form() -> None:
         bare = render_decision_html(blind, decision_screens(run, blind), "tok")
         _expect("<img" not in bare and 'class="mark"' not in bare and "<svg" not in bare
                 and "No picture: the screen was still moving when it was captured" in _page_text(bare)
-                and f'value="pick:{ids["go2"]}"' in bare,
-                "AC-AS7.2(a): with no screenshot the form shows the choices with no picture and says why")
+                and "The items below are read from the screen's page source" in _page_text(bare)
+                and bare.count("<li data-mark") == 0 and bare.split('<ul class="items">')[1].count("<li") >= len(screen_items)
+                and f'data-row="{ids["go2"]}"' in bare,
+                "AC-AS7.2(a): with no screenshot the form shows the items and the answers with no picture and says why")
 
         _expect("moved on" not in text, "AC-AS6.5(c): an ask on the latest, unchanged observe has no moved-on line")
         late = _page_text(render_decision_html(dict(request, late=True, moved_on=False), decision_screens(run, request), "tok"))
@@ -1716,7 +2109,8 @@ def _selftest_decision_form() -> None:
 
 
 def _selftest_decision_answers() -> None:
-    """AS57 (AC-AS6.6, AC-AS7.7): the decision form offers what the walk offers and binds every decision or none."""
+    """AS57 as amended by FA28, FA29 (AC-AS6.6, AC-AS7.7, AC-FA2.1 to AC-FA2.3): the decision form's buttons are
+    the walk's offered answers that name no item, and a direct submit binds every decision or none."""
     import author_walk
 
     word = (1, "Go")
@@ -1726,7 +2120,8 @@ def _selftest_decision_answers() -> None:
              "failed": {word: frozenset({"used"})}, "notes": frozenset(), "locks": {}, "rows": cited}
     answers = author_walk.form_answers(state, word, "trial_cap", cited)
     _expect(answers == [("pick", "a"), ("typed", None), ("note", None), ("stop", None)],
-            f"AC-AS7.7: the form's answers are the walk's offered ones, with typed where Table R4 lists it, got {answers!r}")
+            f"AC-AS7.7: the walk's offered answers are unchanged: a reading may pick an item that is no candidate "
+            f"where Table R4 lists typed, got {answers!r}")
     with tempfile.TemporaryDirectory() as tmp:
         run = Path(tmp)
         request, ids = _decision_fixture(run)
@@ -1742,38 +2137,41 @@ def _selftest_decision_answers() -> None:
         screens = decision_screens(run, request)
         page = render_decision_html(request, screens, "tok")
         go, save = page.split('<section class="decision"')[1:]
-        offered = lambda part: sorted(re.findall(r'name="d\d+" value="([^"]+)"', part))
-        _expect(offered(go) == sorted([f'pick:{ids["go2"]}', "typed", "note", "stop"]),
-                f"AC-AS7.7: a decision offers exactly its offered answers, got {offered(go)!r}")
-        _expect("cannot be tapped" in _page_text(save) and offered(save) == ["stop", "typed"],
-                f"AC-AS7.7(a): for an own word an untappable row is listed with no choice, got {offered(save)!r}")
-        _expect('name="note"' in page, "AC-AS7.7(f): the form offers one optional note")
+        offered = lambda part: [(answer, row) for _d, answer, row, _label in _buttons(part)]
+        _expect(offered(go) == [("pick", ids["go2"]), ("stop", None)] and ACCEPT_PICK in _page_text(go),
+                f"AC-FA2.3: a decision's buttons are the agent's pick, where the walk offers it, and the offered answers "
+                f"that name no item, got {offered(go)!r}")
+        _expect("cannot be tapped" in _page_text(page.split('<ul class="items">')[1].split("</ul>")[0]) and offered(save) == [("stop", None)],
+                f"AC-AS7.7(a): for an own word an untappable row is listed with no button, got {offered(save)!r}")
+        _expect('name="note"' not in page and 'value="typed"' not in page and 'type="radio"' not in page
+                and page.count("<textarea") == 1 and HELP_LINE in _page_text(page),
+                "AC-FA2.2: one free-text box replaces the typed box and the note field, with the help line")
 
-        def check(*answers, note=""):
-            return decision_answer_reason(request, screens, {"answers": list(answers), "note": note})
+        def check(*answers, **more):
+            return submit_reason(request, dict({"answers": list(answers)}, **more))
 
         good = {"position": 0, "answer": "pick", "row": ids["go2"]}
         stop = {"position": 1, "answer": "stop"}
         reason, _why, bound = check(good, stop)
-        _expect(reason is None and bound == {"answers": [good, stop], "note": ""}, f"a well-formed submit binds, got {reason!r} {bound!r}")
+        _expect(reason is None and bound == {"kind": "direct", "form": "decision", "answers": [good, stop]},
+                f"a well-formed direct submit binds, got {reason!r} {bound!r}")
         for label, answers, want in (
             ("a pick of a row that failed a trial", (dict(good, row=ids["go1"]), stop), "answer"),
-            ("an answer the decision does not offer", (good, {"position": 1, "answer": "note"}), "answer"),
+            ("a pick of a row that is not the agent's pick", (dict(good, row=ids["far"]), stop), "answer"),
+            ("an answer the decision does not offer", (good, {"position": 1, "answer": "go_on"}), "answer"),
             ("a decision with no answer", (good,), "answers"),
-            ("typed text that matches no row", ({"position": 0, "answer": "typed", "text": "Missing"}, stop), "typed_none"),
-            ("typed text that matches two rows", ({"position": 0, "answer": "typed", "text": "go"}, stop), "typed_several"),
-            ("typed text that matches an avoided row", ({"position": 0, "answer": "typed", "text": "Delete"}, stop), "typed_avoided"),
-            ("typed text that matches an own word's untappable row", (good, {"position": 1, "answer": "typed", "text": "Save"}), "typed_untappable"),
-            ("a note answer with no note", ({"position": 0, "answer": "note"}, stop), "note"),
+            ("the old typed answer, which is no button now", ({"position": 0, "answer": "typed", "text": "Next"}, stop), "answer"),
+            ("the old note answer, which is no button now", ({"position": 0, "answer": "note"}, stop), "answer"),
         ):
             reason, why, bound = check(*answers)
             _expect(reason == want and isinstance(why, str) and why != "" and bound is None,
                     f"AC-AS6.6: {label} is refused {want} and says why, got {reason!r} {why!r}")
-        reason, _why, bound = check({"position": 0, "answer": "typed", "text": " next "}, stop)
-        _expect(reason is None and bound["answers"][0] == {"position": 0, "answer": "pick", "row": ids["far"], "typed": True},
-                f"AC-AS6.6(b): typed text with one match locks as a pick with typed true, got {reason!r} {bound!r}")
-        reason, _why, bound = check({"position": 0, "answer": "note"}, stop, note="  look under <More>  ")
-        _expect(reason is None and bound["note"] == "  look under <More>  ", f"AC-AS6.6(c): the note is kept verbatim, got {bound!r}")
+        reason, why, bound = check(good, stop, text="the lower one")
+        _expect(reason == "mixed" and why == MIXED_SUBMIT and bound is None,
+                f"AC-FA2.1: text in the box together with a button is refused, got {reason!r}")
+        reason, _why, bound = check(text="  look under <More>  ")
+        _expect(reason is None and bound == {"kind": "text", "text": "  look under <More>  "},
+                f"AC-FA2.1: an answer text is kept verbatim, got {bound!r}")
 
         httpd, token = make_server(run, "ask", "ask-0001", 0)
         url = f"http://127.0.0.1:{httpd.server_address[1]}/"
@@ -1788,15 +2186,16 @@ def _selftest_decision_answers() -> None:
             except urllib.error.HTTPError as exc:
                 code = exc.code
             _expect(code == 404, "AC-AS7.5: no page is served between asks")
-            code, body = _post(url, {"token": token, "answers": [dict(good, row=ids["go1"]), stop], "note": ""})
+            code, body = _post(url, {"token": token, "answers": [dict(good, row=ids["go1"]), stop]})
             _expect(code == 400 and body.get("error") == "answer" and body.get("why") and not paths["answer"].exists(),
                     f"AC-AS6.6(d): an answer the form does not offer is refused and binds nothing, got {code} {body}")
-            code, body = _post(url, {"token": token, "answers": [good], "note": ""})
+            code, body = _post(url, {"token": token, "answers": [good]})
             _expect(code == 400 and not paths["answer"].exists(), f"AC-AS7.7(g): one decision short binds none, got {code} {body}")
-            code, body = _post(url, {"token": token, "answers": [good, stop], "note": "see the header"})
+            code, body = _post(url, {"token": token, "answers": [good, stop]})
             answer, reason = bound_answer(paths)
-            _expect(code == 200 and reason is None and answer and answer["form"] == "decision"
-                    and answer["answers"] == [good, stop] and answer["note"] == "see the header"
+            _expect(code == 200 and "Your answer was saved at" in body.get("page", "") and reason is None and answer
+                    and answer["kind"] == "direct" and answer["form"] == "decision"
+                    and answer["answers"] == [good, stop] and "note" not in answer and answer["turn"] == 1
                     and answer["ask_id"] == "ask-0001" and answer["token_sha256"] == sha256_text(token),
                     f"AC-AS7.7(g): the token stays unused by a refused submit, and one submit binds every decision, "
                     f"got {code} {answer!r}")
@@ -1841,24 +2240,25 @@ def _selftest_device_form() -> None:
                 "AC-AS6.13(b): the form says the device is not on that screen and must be put back on it")
         steps = page.split('<ol class="reproduce">')[1].split("</ol>")[0]
         _expect(steps.count("<li>") == 1 and "left this screen" in steps, "AC-AS6.13(b): the steps to reproduce are shown")
-        _expect('class="rows"' not in section and 'value="pick:' not in section and 'class="mark"' not in page
+        _expect('class="rows"' not in section and "data-row" not in section and 'class="mark"' not in page
+                and '<ul class="items">' not in page
                 and "The agent picked none" not in section and "No item on this screen shows" not in section,
                 "AC-AS7.6(i): the device's decision shows no candidate line")
-        offered = sorted(re.findall(r'name="d\d+" value="([^"]+)"', section))
+        offered = [answer for _d, answer, _row, _label in _buttons(section)]
         _expect(offered == ["back", "stop"] and _ANSWER_LABELS["back"] in _page_text(section)
                 and _ANSWER_LABELS["stop"] in _page_text(section),
                 f"AC-AS6.13(c), AC-AS7.7(e): the device's decision offers back and stop only, got {offered!r}")
         _expect("the step taps it" not in _page_text(section) and "the step expects it" not in _page_text(section)
-                and "put the device back" in page.split("<h1>")[1].split("</h1>")[0],
+                and page.split("<h1>")[1].split("</h1>")[0] == "Put the device back on the screen it left",
                 "the device's decision is headed as a device ask, not as a choice of item")
         _expect("'back'" in page and "goes on only if" in page,
                 "AC-AS7.4(d): the line that says what happens next follows a back answer")
 
         def check(*answers):
-            return decision_answer_reason(lost, screens, {"answers": list(answers), "note": ""})
+            return submit_reason(lost, {"answers": list(answers)})
 
         reason, _why, bound = check({"position": 0, "answer": "back"})
-        _expect(reason is None and bound == {"answers": [{"position": 0, "answer": "back"}], "note": ""},
+        _expect(reason is None and bound == {"kind": "direct", "form": "decision", "answers": [{"position": 0, "answer": "back"}]},
                 f"AC-AS6.13(c): back is bound as it is, with no row, got {reason!r} {bound!r}")
         for answer in ({"answer": "pick", "row": "c1"}, {"answer": "typed", "text": "Go"}, {"answer": "note"},
                        {"answer": "go_on"}, {"answer": "wrong_tap"}):
@@ -1880,6 +2280,330 @@ def _selftest_device_form() -> None:
                 "an ask with a word's decision and the device's shows both screens, each decision's own")
 
 
+def _headings(page: str) -> set:
+    """Every heading, legend and fold label of a page, as a person reads it."""
+    return {html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+            for _tag, text in re.findall(r"<(h[1-6]|legend|summary)\b[^>]*>(.*?)</\1>", page, flags=re.S)}
+
+
+def _buttons(page: str) -> list[tuple]:
+    """The form's direct-answer buttons: (decision, answer, row, label)."""
+    return [(int(at), answer, row or None, html.unescape(label))
+            for at, answer, row, label in re.findall(
+                r'<button type="button" data-d="(\d+)" data-answer="([^"]+)"(?: data-row="([^"]+)")?>([^<]+)</button>', page)]
+
+
+def _selftest_first_form() -> None:
+    """FA28 (AC-FA2.2 to AC-FA2.5, AC-FA6.4, DR-FA5): the first form of an ask: one box, the direct answers,
+    and the numbered items of the cited screen."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        request, ids = _decision_fixture(run)
+        source = run / "sources" / "observe-0003.xml"
+        source.write_text(source.read_text(encoding="utf-8").replace('label="Save"', 'label="&lt;b&gt;Save&lt;/b&gt;"'), encoding="utf-8")
+        screens = decision_screens(run, request)
+        page = render_decision_html(request, screens, "tok")
+        text = _page_text(page)
+        _expect(page.count("<textarea") == 1 and 'type="radio"' not in page and 'type="text"' not in page
+                and 'name="note"' not in page and "type its exact screen text" not in text,
+                "AC-FA2.2: the page holds one free-text box, and no choice per row, typed-text box, note choice or note field")
+        go2, far = ids["go2"], ids["far"]
+        stop, accept = _ANSWER_LABELS["stop"], "Accept the agent's pick"
+        _expect(_buttons(page) == [
+            (0, "pick", go2, accept), (0, "stop", None, stop), (1, "stop", None, stop),
+            (2, "pick", far, accept), (2, "stop", None, stop),
+            (3, "go_on", None, _ANSWER_LABELS["go_on"]), (3, "wrong_tap", None, _ANSWER_LABELS["wrong_tap"]), (3, "stop", None, stop)],
+                f"AC-FA2.3: each direct answer the walk offers has one button with its code-written label, none that is "
+                f"not offered, and Accept the agent's pick only where the decision has a pick, got {_buttons(page)!r}")
+        _expect(_ANSWER_LABELS["stop"] == "None of these: stop the run" and _ANSWER_LABELS["go_on"] == "Go on: this word needs no answer"
+                and _ANSWER_LABELS["wrong_tap"] == "The last tap was wrong: undo that step and try another item"
+                and _ANSWER_LABELS["back"] == "The device is back on that screen: go on" and ACCEPT_PICK == accept
+                and "typed" not in _ANSWER_LABELS,
+                "DR-FA5: the code-written labels of AC-AS7.7(d), (e) are unchanged, and the typed label is gone")
+        items = request_items(request, screens)["sources/observe-0003.xml"]
+        listed = page.split('<ul class="items">')[1].split("</ul>")[0]
+        lines = [_page_text(line) for line in listed.split("<li")[1:]]
+        _expect(len(items) == 11 and len(lines) == 11 and all(f"{item['number']}. " in line for item, line in zip(items, lines))
+                and page.count('class="mark"') == 10 and all(f'id="m-0-{number}"' in page for number in (1, 2, 4, 11))
+                and 'id="m-0-3"' not in page and "no marker: this item lies outside the picture" in lines[2],
+                f"AC-FA2.4: a numbered marker and one line per item; an item outside the picture has a line and no marker, "
+                f"got {len(items)} items, {len(lines)} lines, {page.count('class=' + chr(34) + 'mark' + chr(34))} markers")
+        _expect("2. “Go”, button, 1st of 2, a candidate for “Go”: failed" in lines[1]
+                and "4. “Go”, button, 2nd of 2, a candidate for “Go”: untried, the agent's pick, confidence 0.7" in lines[3],
+                f"AC-FA2.4(b): a candidate's line says so and gives its trial result, with a position hint for a repeated "
+                f"text, got {lines[1]!r} {lines[3]!r}")
+        _expect("“Delete”, button" in lines[9] and "the test says not to tap it" in lines[9],
+                f"AC-FA2.4(c): an avoided row that is listed says the test says not to tap it, got {lines[9]!r}")
+        figure = page.split("<figure>")[1].split("</figure>")[0]
+        _expect(not re.search(r"<(input|button|select|textarea|a)\b", listed + figure) and 'data-mark="m-0-2"' in listed
+                and "mouseenter" in page,
+                "AC-FA2.4(d): nothing on the picture or in the list is a choice, and pointing at a line highlights its marker")
+        _expect("&lt;b&gt;Save&lt;/b&gt;" in listed and "<b>Save</b>" not in page, "AC-FA2.4: an item's text is escaped")
+        _expect("1. unlabelled button, top left" in lines[0] and "list holding “Inbox”, “Sent”, “Drafts”, …" in lines[4]
+                and "6. “Inbox”, text" in lines[5],
+                f"AC-FA2.4(e), AC-AS7.1: an item with no text is named by its kind and what it holds, else by its kind "
+                f"and place, got {lines[0]!r} {lines[4]!r}")
+        shown = [name for name in ("go1", "go2", "plain", "box0", "Fixture", "XCUIElementType") if name in text]
+        _expect(not shown and not re.search(r"\bc\d+\b", text),
+                f"AC-AS6.6(h) as amended: accessibility names and internal ids stay hidden, got {shown!r}")
+        _expect(HELP_LINE == "Answer in your own words. You can name an item by its number, its text or where it is."
+                and page.count(html.escape(HELP_LINE, quote=True)) == 1,
+                "AC-FA2.5: the help line is the fixed string, once")
+        _expect(_headings(page) <= set(HEADINGS) and {"Your answer", "Decision", "The screen", "Items on this screen"} <= _headings(page)
+                and "Your reply" not in _headings(page),
+                f"AC-FA6.4: every heading comes from the tuple of fixed strings, got {sorted(_headings(page) - set(HEADINGS))!r}")
+        _expect({"Your answer", "Your reply", "Yes, do this", "Accept the agent's pick"} <= set(HEADINGS) | {CONFIRM_BUTTON, ACCEPT_PICK},
+                "DR-FA5: the fixed strings")
+        _expect(re.search(r"This page was built at \d\d:\d\d\.", text) is not None, "AC-FA6.4: the page says when it was built")
+
+
+def _exchange_request(run: Path) -> tuple[dict, dict]:
+    """The decision fixture cut to two decisions (“Go”, with a pick, and “Welcome”), as the first form of an ask."""
+    request, ids = _decision_fixture(run)
+    request["decisions"] = [request["decisions"][0], request["decisions"][3]]
+    return request, ids
+
+
+def _selftest_submits() -> None:
+    """FA29 (AC-FA2.1, AC-FA2.3, AC-FA6.1): the three kinds of submit, their refusals, and the acknowledgment."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        request, ids = _exchange_request(run)
+        accept = {"position": 0, "answer": "pick", "row": ids["go2"]}
+        go_on = {"position": 1, "answer": "go_on"}
+        reason, why, stored = submit_reason(request, {"text": "the second one", "answers": [accept, go_on]})
+        _expect(reason == "mixed" and why == MIXED_SUBMIT and stored is None,
+                f"AC-FA2.3(b): a submit with a text and a direct answer is refused, got {reason!r} {why!r}")
+        for label, sub in (("nothing", {}), ("a blank text and no button", {"text": "  \n", "answers": []})):
+            reason, why, stored = submit_reason(request, sub)
+            _expect(reason == "empty" and why == EMPTY_SUBMIT and stored is None,
+                    f"AC-FA2.1: a submit with {label} is refused with the fixed sentence, got {reason!r} {why!r}")
+        _expect(EMPTY_SUBMIT == "Type an answer in the box, or press a button." and MIXED_SUBMIT == "Use the box or a button, not both.",
+                "the two refusal sentences are fixed strings")
+        for label, answers, want in (
+            ("a decision with no direct answer", [accept], "answers"),
+            ("two answers for one decision", [accept, dict(accept), go_on], "answers"),
+            ("a pick of a row that is not the agent's pick", [dict(accept, row=ids["go1"]), go_on], "answer"),
+            ("note, which is no direct answer", [{"position": 0, "answer": "note"}, go_on], "answer"),
+            ("typed, which the form no longer has", [{"position": 0, "answer": "typed", "text": "Go"}, go_on], "answer"),
+            ("an answer the decision is not offered", [accept, {"position": 1, "answer": "back"}], "answer"),
+        ):
+            reason, why, stored = submit_reason(request, {"answers": answers})
+            _expect(reason == want and isinstance(why, str) and why and stored is None,
+                    f"AC-FA2.3: {label} is refused {want} and says why, got {reason!r} {why!r}")
+        reason, why, stored = submit_reason(request, {"answers": [go_on, accept], "text": ""})
+        _expect(reason is None and stored == {"kind": "direct", "form": "decision", "answers": [accept, go_on]},
+                f"AC-FA2.3(a): a direct answer for every decision is accepted, got {reason!r} {stored!r}")
+        reason, why, stored = submit_reason(request, {"text": "  the lower <Go>  "})
+        _expect(reason is None and stored == {"kind": "text", "text": "  the lower <Go>  "},
+                f"AC-FA2.2: an answer text is kept verbatim, got {stored!r}")
+        reason, why, stored = submit_reason(request, {"confirm": True})
+        _expect(reason == "confirm" and stored is None, f"a confirm submit is refused on a form that is not a confirm form, got {reason!r}")
+        confirm = dict(request, kind="confirm", turn=2, answers=[accept, {"position": 1, "answer": "go_on", "row": None}])
+        _expect(submit_reason(confirm, {"confirm": True}) == (None, None, {"kind": "confirm"})
+                and submit_reason(confirm, {"confirm": True, "text": "no, the other"})[0] == "mixed"
+                and submit_reason(confirm, {"text": "no, the other"})[2] == {"kind": "text", "text": "no, the other"},
+                "AC-FA3.4: a confirm form takes a yes, or a new answer text, not both")
+
+        paths = form_paths(run, "ask", "ask-0001")
+        paths["request"].parent.mkdir(parents=True, exist_ok=True)
+        paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
+        httpd, token = make_server(run, "ask", "ask-0001", 0)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            code, body = _post(url, {"token": token, "text": "the second one", "answers": [accept, go_on]})
+            _expect(code == 400 and body.get("error") == "mixed" and body.get("why") == MIXED_SUBMIT and not paths["answer"].exists(),
+                    f"AC-FA2.3(b): a mixed submit is refused and the token stays unused, got {code} {body}")
+            code, body = _post(url, {"token": token})
+            _expect(code == 400 and body.get("error") == "empty" and not paths["answer"].exists() and thread.is_alive(),
+                    f"AC-FA2.1: an empty submit binds nothing, and the server stays up after a refused submit, got {code} {body}")
+            code, body = _post(url, {"token": token, "text": "the lower Go"})
+            answer, reason = bound_answer(paths)
+            said = _page_text(body.get("page") or "")
+            _expect(code == 200 and body.get("status") == "saved" and body.get("kind") == "text" and reason is None
+                    and answer["kind"] == "text" and answer["text"] == "the lower Go" and answer["ask_id"] == "ask-0001"
+                    and answer["turn"] == 1 and answer["token_sha256"] == sha256_text(token),
+                    f"a text submit is stored with its turn and bound to the token, got {code} {answer!r}")
+            _expect(re.search(r"Your answer was saved at \d\d:\d\d\.", said) is not None
+                    and "The agent reads it when the run resumes." in said and _headings(body["page"]) <= set(HEADINGS),
+                    f"AC-FA6.1: the page says the answer was saved, the local time, and that the agent reads it when the run "
+                    f"resumes, got {said!r}")
+            thread.join(timeout=5)
+            _expect(not thread.is_alive(), "the server stops after the accepted submit")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        second = form_paths(run, "ask", "ask-0001", 2)
+        second["request"].write_text(json.dumps(confirm) + "\n", encoding="utf-8")
+        httpd, token = make_server(run, "ask", "ask-0001", 0, turn=2)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            code, body = _get(url)
+            _expect(code == 200 and "Yes, do this" in body, "a later turn's server serves that turn's form")
+            code, body = _post(url, {"token": form_paths(run, "ask", "ask-0001")["token"].read_text(encoding="utf-8").strip(), "confirm": True})
+            _expect(code == 403 and not second["answer"].exists(), f"AC-FA5.5: turn 1's token does not open turn 2, got {code} {body}")
+            code, body = _post(url, {"token": token, "confirm": True})
+            said = _page_text(body.get("page") or "")
+            _expect(code == 200 and body.get("kind") == "confirm" and bound_answer(second)[0]["kind"] == "confirm"
+                    and bound_answer(second)[0]["turn"] == 2 and re.search(r"saved at \d\d:\d\d", said) is not None
+                    and "The run goes on with this when it resumes." in said,
+                    f"AC-FA6.1: an accepted confirm says what happens next, got {code} {said!r}")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        _expect("The run stops when it resumes" in ack_html(request, {"kind": "direct", "answers": [accept, {"position": 1, "answer": "stop"}]}, "09:05")
+                and "saved at 09:05" in ack_html(request, {"kind": "direct", "answers": [accept, go_on]}, "09:05")
+                and "reads the device again" in ack_html(request, {"kind": "direct", "answers": [{"position": 0, "answer": "back"}]}, "09:05"),
+                "AC-FA6.1: an accepted direct submit says what happens next: the run goes on, stops, or checks the device")
+
+
+def _selftest_confirm_form() -> None:
+    """FA30 (AC-FA3.4, AC-FA6.2, AC-FA6.4): the confirm form."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        first, ids = _exchange_request(run)
+        answers = [{"position": 0, "answer": "pick", "row": ids["go2"]}, {"position": 1, "answer": "go_on", "row": None}]
+        exchange = [{"turn": 1, "text": "hm, <i>which</i> one is lower?", "by": "agent", "asked": True, "line": "Do you mean the <b>second</b> Go?"},
+                    {"turn": 2, "text": "the lower Go & go on", "by": "agent", "asked": False, "line": "You mean the first Go, item 2."}]
+        request = dict(first, kind="confirm", turn=3, exchange=exchange, answers=answers, summary="You mean the first Go, item 2.",
+                       sure=True, named=[False, None], checks={"shape": True, "quote": True, "offered": True, "row": True})
+        screens = decision_screens(run, request)
+        page = render_decision_html(request, screens, "tok")
+        text = _page_text(page)
+        would = page.split('<ul class="would">')[1].split("</ul>")[0]
+        other = render_decision_html(dict(request, summary="You mean item 10, <b>Delete</b>."), screens, "tok")
+        _expect("1. “Go”: Use this item: “Go”, button, marker 3" in _page_text(would)
+                and "2. “Welcome”: Go on: this word needs no answer" in _page_text(would)
+                and other.split('<ul class="would">')[1].split("</ul>")[0] == would and "Delete" not in would,
+                f"AC-FA3.4: the per-decision line is built from the row and the label, and a reading whose sentence names "
+                f"another item does not change it, got {_page_text(would)!r}")
+        turns = page.split('<ol class="exchange">')[1].split("</ol>")[0].split("<li")[1:]
+        _expect(len(turns) == 2 and "hm, &lt;i&gt;which&lt;/i&gt; one is lower?" in turns[0] and "the lower Go &amp; go on" in turns[1]
+                and "<i>which</i>" not in page and "Do you mean the &lt;b&gt;second&lt;/b&gt; Go?" in turns[0]
+                and "The agent asked (the agent's words):" in _page_text(turns[0])
+                and "The agent understood (the agent's words): You mean the first Go, item 2." in _page_text(turns[1]),
+                "AC-FA6.2: each earlier answer text is shown verbatim and escaped, with one line under it that says what the "
+                "agent understood or asked")
+        _expect(turns[1].startswith(' class="turn newest"') and not turns[0].startswith(' class="turn newest"')
+                and page.count('class="turn newest"') == 1,
+                "AC-FA6.4: the newest turn is marked")
+        _expect(page.count("<textarea") == 1 and page.count(f'<button type="button" id="yes">{CONFIRM_BUTTON}</button>') == 1
+                and CONFIRM_BUTTON == "Yes, do this" and "<legend>Your reply</legend>" in page and "<legend>Your answer</legend>" not in page,
+                "AC-FA3.4: exactly one box, and Yes, do this")
+        _expect('<div class="agent"><h3>What the agent understood</h3><pre>You mean the first Go, item 2.</pre>' in page
+                and "<b>Delete</b>" not in other and "&lt;b&gt;Delete&lt;/b&gt;" in other,
+                "AC-FA3.4: the reading's sentence is labelled as the agent's, and escaped")
+        _expect("<details" in page and "<summary>Details</summary>" in page and would in page.split("<details")[1].split("</details>")[0]
+                and re.search(r"This page was built at \d\d:\d\d\.", text) is not None,
+                "AC-FA6.4: the per-decision lines and the check results fold under the account, and the page says when it was built")
+        _expect(_buttons(page) == _buttons(render_decision_html(first, screens, "tok")) and len(_buttons(page)) == 5,
+                "AC-FA3.4(c): the direct answers stay offered")
+        _expect(_headings(page) <= set(HEADINGS) and {"The conversation so far", "What the agent understood", "Your reply"} <= _headings(page),
+                f"AC-FA6.4: every heading comes from the tuple of fixed strings, got {sorted(_headings(page) - set(HEADINGS))!r}")
+        off_list = render_decision_html(dict(request, answers=[{"position": 0, "answer": "pick", "row": "c0"}, answers[1]]), screens, "tok")
+        _expect("1. “Go”: Use this item: application holding “Go”, “Go”, “Inbox”, …, not numbered" in _page_text(off_list)
+                and "Fixture" not in _page_text(off_list),
+                "a picked row that is no listed item is still described by code, from the row, with no accessibility name")
+
+
+def _selftest_ask_back_form() -> None:
+    """FA31 (AC-FA4.2, AC-FA1.4, AC-FA6.2, AC-FA6.4): the ask-back form, the agent's and the code-written one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        first, ids = _exchange_request(run)
+        question = "Which <u>Go</u> do you mean, " + ("the one near the top or the one near the bottom, " * 12) + "the lower one?"
+        exchange = [{"turn": 1, "text": "not that one", "by": "agent", "asked": True, "line": question}]
+        proposals = [{"decision": 0, "row": ids["go2"], "confidence": "low", "reason": "it sits <u>under</u> the title"},
+                     {"decision": 0, "row": ids["dim"], "confidence": "high", "reason": "the only other button"}]
+        request = dict(first, kind="ask_back", turn=2, exchange=exchange, question=question, asked_by="agent", proposals=proposals,
+                       summary="You do not mean the first Go.")
+        screens = decision_screens(run, request)
+        page = render_decision_html(request, screens, "tok")
+        listed = page.split('<ul class="proposals">')[1].split("</ul>")[0]
+        _expect(not re.search(r"<(input|button|select|textarea|a)\b", listed) and listed.count("<li") == 2,
+                "AC-FA4.2(b): a proposal line holds no input element, and the form offers no button per proposal")
+        _expect(len(question) > 600 and html.escape(question, quote=True) in page and "<u>Go</u>" not in page
+                and '<div class="agent"><h3>The agent asks</h3>' in page,
+                "AC-FA4.3: a 600-character question is shown whole, escaped and labelled as the agent's")
+        lines = [_page_text(line) for line in listed.split("<li")[1:]]
+        _expect("For “Go”: item 3: “Go”, button · confidence: low · it sits <u>under</u> the title" in lines[0]
+                and "For “Go”: item 9: “Save”, button · confidence: high · the only other button" in lines[1]
+                and "&lt;u&gt;under&lt;/u&gt;" in listed and "The agent's suggestions" in _headings(page),
+                f"AC-FA4.2(a): each proposal is one line: the item's number, text and kind, the confidence word and the "
+                f"reason, got {lines!r}")
+        _expect(page.count("<textarea") == 1 and "Yes, do this" not in page and len(_buttons(page)) == 5
+                and "<legend>Your reply</legend>" in page,
+                "AC-FA4.2: exactly one box, no yes button, and the direct answers stay offered")
+        _expect(_headings(page) <= set(HEADINGS), f"AC-FA6.4: headings are fixed strings, got {sorted(_headings(page) - set(HEADINGS))!r}")
+        _expect(sorted(CODE_LINES) == ["open", "reading_not_offered", "reading_quote", "reading_row", "reading_shape"],
+                "one code-written line per refusal reason, and one for a decision left open")
+        for reason, line in CODE_LINES.items():
+            coded = dict(first, kind="ask_back", turn=2, asked_by="code", code_reason=reason, question="", proposals=[],
+                         exchange=[{"turn": 1, "text": "not that one", "by": "code", "line": line}])
+            shown = render_decision_html(coded, screens, "tok")
+            _expect(shown.count(html.escape(line, quote=True)) >= 1 and "The agent asks" not in shown
+                    and '<ul class="proposals">' not in shown and shown.count("<textarea") == 1
+                    and _headings(shown) <= set(HEADINGS),
+                    f"AC-FA1.4: the code-written ask-back shows the fixed line for {reason}")
+
+
+def _signed_fixture(run: Path) -> dict:
+    """A signed-form request over the AA60 site screen, with a fake screenshot noted for it."""
+    from author_stamp import AA60_SITE_XML
+
+    (run / "sources").mkdir(parents=True, exist_ok=True)
+    (run / "sources" / "observe-0002.xml").write_text(AA60_SITE_XML, encoding="utf-8")
+    (run / "sources" / "observe-0002.png").write_bytes(_fake_png())
+    request = _ask_request("ask-0001", "The site title row shows the My Site screen.")
+    request["screens"] = {"sources/observe-0002.xml": {"screenshot": "sources/observe-0002.png", "screenshot_reason": None}}
+    return request
+
+
+def _selftest_signed_form() -> None:
+    """FA32 (AC-FA9.2, S5): the signed form with the same parts: buttons A and C, the box, the picture and the items."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp)
+        request = _signed_fixture(run)
+        screens = ask_screens(run, request)
+        page = render_ask_html(request, screens, "tok")
+        _expect('<img class="shot" src="data:image/png;base64,' in page and page.count('class="mark"') >= 1,
+                "S5: the signed form shows the cited screenshot with markers")
+        _expect(_buttons(page) == [(0, "accept", None, "A: accept the proposal"), (0, "stop", None, "C: wrong screen, stop the run")]
+                and page.count("<textarea") == 1 and 'type="radio"' not in page and "<legend>Your answer</legend>" in page,
+                f"AC-FA9.2: buttons A and C, and the box, got {_buttons(page)!r}")
+        items = request_items(request, screens)["sources/observe-0002.xml"]
+        listed = page.split('<ul class="items">')[1].split("</ul>")[0]
+        proposed = [line for line in (_page_text("<li" + part) for part in listed.split("<li")[1:]) if "the agent's proposed item" in line]
+        _expect(len(items) >= 1 and listed.count("<li") == len(items) and len(proposed) == 1 and "Blog Details Table" not in _page_text(page)
+                and not re.search(r"<(input|button|select|textarea|a)\b", listed) and "site-title-button" not in _page_text(page),
+                f"AC-FA9.2: the items of the cited screen, with the agent's proposed item marked and no accessibility name, "
+                f"got {proposed!r}")
+        _expect(_headings(page) <= set(HEADINGS) and "A question about this step" in _headings(page),
+                f"AC-FA6.4: headings are fixed strings, got {sorted(_headings(page) - set(HEADINGS))!r}")
+        for sub, want in (({"choice": "A"}, {"kind": "direct", "choice": "A"}), ({"choice": "C"}, {"kind": "direct", "choice": "C"}),
+                          ({"answers": [{"position": 0, "answer": "accept"}]}, {"kind": "direct", "choice": "A"}),
+                          ({"answers": [{"position": 0, "answer": "stop"}]}, {"kind": "direct", "choice": "C"}),
+                          ({"text": "it is the site title"}, {"kind": "text", "text": "it is the site title"})):
+            _expect(submit_reason(request, sub) == (None, None, want), f"AC-FA9.2: {sub!r} is accepted as {want!r}, got {submit_reason(request, sub)!r}")
+        for sub in ({"choice": "B", "picked_row": "site-title-button"}, {"choice": "D", "free_text": "not sure"},
+                    {"answers": [{"position": 0, "answer": "pick", "row": "c3"}]}):
+            reason, why, stored = submit_reason(request, sub)
+            _expect(reason in ("choice", "answer") and why and stored is None,
+                    f"AC-FA9.2: a submit that names B or D directly is refused, got {reason!r} for {sub!r}")
+        confirm = dict(request, kind="confirm", turn=2, summary="You accept the proposal.", choice="A",
+                       answers=[{"position": 0, "answer": "accept", "row": None}],
+                       exchange=[{"turn": 1, "text": "yes that is it", "by": "agent", "asked": False, "line": "You accept the proposal."}])
+        shown = render_ask_html(confirm, screens, "tok")
+        _expect("1. “My Site”: Accept the agent's proposal" in _page_text(shown.split('<ul class="would">')[1].split("</ul>")[0])
+                and "Yes, do this" in shown and shown.count("<textarea") == 1 and _headings(shown) <= set(HEADINGS),
+                "AC-FA9.2: the signed form's confirm form is drawn with the same parts")
+
+
 def _selftest() -> None:
     from author_stamp import AA60_SITE_XML
 
@@ -1891,12 +2615,18 @@ def _selftest() -> None:
         _selftest_ask_form(run)
         _selftest_detached(run)
         _selftest_review(run)
+    _selftest_turns()
     _selftest_review_assist()
     _selftest_review_locks()
     _selftest_lock_choices()
     _selftest_decision_form()
     _selftest_decision_answers()
     _selftest_device_form()
+    _selftest_first_form()
+    _selftest_submits()
+    _selftest_confirm_form()
+    _selftest_ask_back_form()
+    _selftest_signed_form()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1907,13 +2637,15 @@ def main(argv: list[str] | None = None) -> int:
         form.add_argument("--run-dir", required=True)
         form.add_argument("--form", required=True, choices=("ask", "review"))
         form.add_argument("--ask-id", default=None)
+        form.add_argument("--turn", default="1", help="for an ask: which form of its exchange (AC-FA5.5)")
         if name == "serve":
             form.add_argument("--port", default="0")
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
         _selftest()
-        print("selftest: PASS (author_forms token, exclusive answer, escape, whole text, review view, approved assist, detached serve)")
+        print("selftest: PASS (author_forms token, exclusive answer, escape, whole text, review view, approved assist, "
+              "detached serve, turns, free-text box, direct answers, confirm form, ask-back form, signed form)")
         return 0
     if args.cmd == "serve":
         return cmd_serve(args)

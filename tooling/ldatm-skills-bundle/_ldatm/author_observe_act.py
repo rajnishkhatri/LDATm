@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 import argparse
 import base64
 import hashlib
+import html
 import json
 import os
 import subprocess
@@ -764,6 +765,17 @@ def _device_lost(run_dir: Path) -> int:
     return 3
 
 
+def _paused_on_ask(run_dir: Path) -> bool:
+    """AC-FA5.1: is the run paused on an open ask? This reads pause-state.json only, so a run folder
+    without one behaves as it always did."""
+    path = run_dir / "pause-state.json"
+    if not path.is_file():
+        return False
+    state, unreadable = _load_meta(path)
+    opened = state.get("open") if isinstance(state, dict) and not unreadable else None
+    return isinstance(opened, dict) and opened.get("kind") == "ask"
+
+
 def run_observe(
     run_dir,
     step_index: int,
@@ -784,6 +796,9 @@ def run_observe(
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
+    if _paused_on_ask(run_dir):
+        # AC-FA5.1: about the pause only. It is no row of Table R1, and no line is appended.
+        return _refused("paused", next="resume")
     pinned = write_start_record(run_dir, clock)
     if pinned != 0:
         return pinned
@@ -1515,6 +1530,9 @@ def run_act(
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
+    if _paused_on_ask(run_dir):
+        # AC-FA5.1: no act reaches the walk while an ask's exchange is open.
+        return _refused("paused", next="resume")
     stopped = enforce_breaker(run_dir, step_index, clock.now())
     if stopped:
         return stopped
@@ -2919,8 +2937,12 @@ def _decision_request(run_dir: Path, rows: list[dict], state: dict, ask: dict, o
             item["probed"] = [by_id[rid]["candidate_id"] for rid in (state.get("probe_rows") or {}).get(key, ()) if rid in by_id]
             dont = set((state.get("word_table") or {}).get(n, {}).get("dont") or ())
             item["avoided"] = [row["candidate_id"] for row in screen if dont & set(row.get("words") or ())]
+            # AC-FA1.3: what the row check of a reading reads, for every row of the decision's cited observe.
+            item["row_flags"] = {row["candidate_id"]: {"avoided": row["candidate_id"] in item["avoided"],
+                                                       "tappable": bool(row["tappable"]), "failed": row["id"] in failed}
+                                 for row in screen}
         shown.append(item)
-    return {
+    request = {
         "form": "decision", "ask_id": ask_id, "step_index": ask["step_index"], "observe_path": ask["observe_path"],
         "late": late, "moved_on": bool(late and (moved or ask["observe_path"] != latest)),
         "test_file": Path(str((start or {}).get("prose_path") or "")).name,
@@ -2934,6 +2956,19 @@ def _decision_request(run_dir: Path, rows: list[dict], state: dict, ask: dict, o
                     for path, seen in observes.items() if path in {part["path"] for part in parts} | {ask["observe_path"]}},
         "decisions": shown,
     }
+    return _with_items(run_dir, request)
+
+
+def _with_items(run_dir: Path, request: dict) -> dict:
+    """AC-FA2.3, AC-FA2.4: add to an ask's request the listed items of each cited screen, one numbering per
+    screen, and each decision's direct answers. The form, the agent and the name check then read one list."""
+    from author_forms import ask_screens, direct_offers, form_decisions, is_signed, request_items
+
+    request["items"] = request_items(request, ask_screens(run_dir, request))
+    if not is_signed(request):
+        for decision in form_decisions(request):
+            decision["direct"] = [[answer, row, label] for answer, row, label in direct_offers(request, decision)]
+    return request
 
 
 def _ask_open_decision(run_dir: Path, rows: list[dict], ask: dict, *, start, clock, transport, arm, session_id,
@@ -3020,6 +3055,9 @@ def ask_open(run_dir, step_index: int, proposal_path, *, start=None, clock=None,
 
     run_dir = Path(run_dir)
     start = start or start_form
+    if _paused_on_ask(run_dir):
+        # AC-FA5.1: a late ask reads the live screen, and one ask is open at a time.
+        return _refused("paused", next="resume")
     rows = _read_jsonl(run_dir / "author-steps.jsonl")
     source = Path(proposal_path)
     source = source if source.is_absolute() else run_dir / source
@@ -3054,6 +3092,12 @@ def ask_open(run_dir, step_index: int, proposal_path, *, start=None, clock=None,
         "rows": proposal["rows"],
         "observe_path": proposal["observe_path"],
     }
+    # AC-FA9.2, S5: the signed form shows its cited screen and the listed items, as the decision form does.
+    seen = next((row for row in reversed(rows) if row.get("phase") == "observe"
+                 and row.get("page_source_path") == proposal["observe_path"]), {})
+    request["screens"] = {proposal["observe_path"]: {"screenshot": seen.get("screenshot"),
+                                                     "screenshot_reason": seen.get("screenshot_reason")}}
+    _with_items(run_dir, request)
     paths["request"].parent.mkdir(parents=True, exist_ok=True)
     paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
     token = form_token(paths["token"])
@@ -3080,19 +3124,48 @@ def ask_open(run_dir, step_index: int, proposal_path, *, start=None, clock=None,
     return 0
 
 
+def _form_request(paths: dict) -> dict | None:
+    """One form's request, as it was written. None when it cannot be read."""
+    try:
+        value = json.loads(paths["request"].read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _readings(rows: list[dict], ask_id: str, turn: int | None = None) -> list[dict]:
+    """The reading records of an ask, or of one turn of its exchange."""
+    return [row for row in rows if row.get("phase") == "reading" and row.get("ask_id") == ask_id
+            and (turn is None or row.get("turn") == turn)]
+
+
+def _kept_words(rows: list[dict], ask_id: str | None = None) -> list[dict]:
+    """AC-FA7.2: the kept words of every reading that passed its checks, once each, in order."""
+    kept = []
+    for row in rows:
+        if row.get("phase") == "reading" and row.get("outcome") != "refused" and ask_id in (None, row.get("ask_id")):
+            kept += [item for item in row.get("kept") or [] if isinstance(item, dict) and item not in kept]
+    return kept
+
+
 def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
-    """Read an ask's bound answer once. Record it the first time it is seen (AC-IB3.6); a C answer ends the
-    run (AC-IB3.3). No answer yet is ``pending``, never a failure (AC-IB4.1)."""
-    from author_forms import bound_answer, form_paths, set_aside
+    """Read where an ask's exchange stands. The latest form decides (AC-FA5.2): no accepted submit is
+    ``pending``, never a failure (AC-IB4.1); an answer text with no reading that bound is ``to_read``
+    (AC-FA5.3); a direct answer, a confirm, or a text whose checked reading bound at once is ``answered``,
+    recorded the first time it is seen (AC-IB3.6). A stop ends the run (AC-IB3.3, AC-AS6.7)."""
+    from author_forms import bound_answer, form_paths, latest_turn, set_aside
+    from author_reading import READ_TRIES
 
     try:
-        paths = form_paths(run_dir, "ask", ask_id)
+        form_paths(run_dir, "ask", ask_id)
     except ValueError:
         return {"result": "refused", "reason": "ask_unknown"}, 2
     rows = _read_jsonl(run_dir / "author-steps.jsonl")
     ask = next((row for row in rows if row.get("phase") == "ask" and row.get("ask_id") == ask_id), None)
     if ask is None:
         return {"result": "refused", "reason": "ask_unknown"}, 2
+    turn = latest_turn(run_dir, ask_id)
+    paths = form_paths(run_dir, "ask", ask_id, turn)
     answer, reason = bound_answer(paths)
     if reason:
         set_aside(paths)
@@ -3102,22 +3175,101 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
             url = json.loads(paths["server"].read_text(encoding="utf-8")).get("url")
         except (OSError, json.JSONDecodeError):
             url = None
-        return {"status": "pending", "ask_id": ask_id, "url": url}, 0
-    if ask.get("form") == "decision":
-        return _decision_answered(run_dir, rows, ask, answer)
+        return {"status": "pending", "ask_id": ask_id, "url": url, **({"turn": turn} if turn > 1 else {})}, 0
+    later = _form_request(paths) if turn > 1 else {}
+    if later is None:
+        return {"result": "refused", "reason": "ask_request_unreadable"}, 2
+    exchange = [dict(entry) for entry in later.get("exchange") or [] if isinstance(entry, dict)]
+    signed = ask.get("form") != "decision"
+    bound = {"answered_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
+    # An answer file with no kind is one an earlier form wrote: the person's own choices, a direct answer.
+    kind = answer.get("kind", "direct")
+    if kind == "text":
+        text = answer.get("text")
+        if not any(row.get("phase") == "ask_text" and row.get("ask_id") == ask_id and row.get("turn") == turn for row in rows):
+            # AC-FA7.1: the answer text, verbatim, the first time it is read.
+            record = {"phase": "ask_text", "ask_id": ask_id, "turn": turn, "text": text,
+                      "answered_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
+            _append_jsonl(run_dir / "author-steps.jsonl", record)
+            rows.append(record)
+        exchange.append({"turn": turn, "text": text})
+        tried = _readings(rows, ask_id, turn)
+        done = next((row for row in tried if row.get("outcome") == "bound"), None)
+        if done is None:
+            first = _form_request(form_paths(run_dir, "ask", ask_id))
+            if first is None:
+                return {"result": "refused", "reason": "ask_request_unreadable"}, 2
+            result = {"status": "to_read", "ask_id": ask_id, "form": "signed" if signed else "decision",
+                      "step_index": ask.get("step_index"), "turn": turn, "text": text, "exchange": exchange,
+                      "items": first.get("items") or {}, "tries_left": max(0, READ_TRIES - len(tried))}
+            if tried:
+                result["refused"] = [row.get("reason") for row in tried]
+            return result, 0
+        # AC-FA6.3: the reading's sentence is the last line of the exchange.
+        exchange[-1].update(by="agent", asked=False, line=(done.get("reading") or {}).get("summary"))
+        bound.update(bound_by="checked_tap", answers=done.get("answers") or [], choice=done.get("choice"),
+                     summary=(done.get("reading") or {}).get("summary"))
+    elif kind == "confirm":
+        bound.update(bound_by="confirm", answers=later.get("answers") or [], choice=later.get("choice"),
+                     summary=later.get("summary"))
+    else:
+        bound.update(bound_by="direct", answers=answer.get("answers") or [], choice=answer.get("choice"))
+        bound.update({key: answer[key] for key in ("picked_row", "free_text") if key in answer})
+    bound.update(exchange=exchange, kept=_kept_words(rows, ask_id))
+    if signed:
+        return _signed_answered(run_dir, rows, ask, bound)
+    return _decision_answered(run_dir, rows, ask, bound)
+
+
+def _picked_query(run_dir: Path, ask: dict, candidate_id) -> str | None:
+    """AC-IB3.5 choice B: the query a picked row binds: its accessibility id, else its label, else its
+    candidate id on the cited observe."""
+    xml, reason = _page_xml(run_dir, {"page_source_path": ask.get("observe_path")})
+    row = None if reason else next((item for item in page_rows(xml) if item.get("candidate_id") == candidate_id), None)
+    if row is None:
+        return None
+    return next((row[key] for key in ("name", "label") if isinstance(row.get(key), str) and row[key].strip()), candidate_id)
+
+
+def _exchange_fields(bound: dict) -> dict:
+    """AC-FA7.1: what the one binding ask_answer line says about its exchange: how it was bound, each
+    answer text with its turn, and the kept words."""
+    fields = {"bound_by": bound["bound_by"]} if bound.get("bound_by") else {}
+    if bound.get("bound_by") == "confirm":
+        fields["confirmed"] = True
+    if bound.get("exchange"):
+        fields["exchange"] = bound["exchange"]
+    if bound.get("kept"):
+        fields["kept"] = bound["kept"]
+    return fields
+
+
+def _signed_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) -> tuple[dict, int]:
+    """AC-IB3.3, AC-IB3.6, AC-FA9.2: a signed form's bound choice. A and C are direct answers or a confirmed
+    reading; B is a reading's pick; D is an answer text whose reading binds none of them, and binds nothing."""
+    ask_id = ask["ask_id"]
+    choice = bound.get("choice")
+    read = bound.get("bound_by") in ("checked_tap", "confirm")
+    extra = {key: bound[key] for key in ("picked_row", "free_text") if key in bound}
+    if read and choice == "B":
+        row = next((item.get("row") for item in bound.get("answers") or [] if item.get("answer") == "pick"), None)
+        extra["picked_row"] = _picked_query(run_dir, ask, row)
+    if read and choice == "D":
+        texts = [entry.get("text") for entry in bound.get("exchange") or [] if isinstance(entry.get("text"), str)]
+        extra["free_text"] = texts[-1] if texts else ""
+        bound = dict(bound, bound_by=None)  # choice D binds nothing
+    if bound.get("bound_by") == "checked_tap" or (read and choice == "D"):
+        extra["read"] = True
     if not any(row.get("phase") == "ask_answer" and row.get("ask_id") == ask_id for row in rows):
-        record = {"phase": "ask_answer", "ask_id": ask_id, "choice": answer.get("choice"),
-                  "answered_at": answer.get("answered_at"), "token_sha256": answer.get("token_sha256")}
-        for key in ("picked_row", "free_text"):
-            if key in answer:
-                record[key] = answer[key]
+        record = {"phase": "ask_answer", "ask_id": ask_id, "choice": choice,
+                  "answered_at": bound.get("answered_at"), "token_sha256": bound.get("token_sha256"), **extra,
+                  **_exchange_fields(bound)}
         _append_jsonl(run_dir / "author-steps.jsonl", record)
     result = {"status": "answered", "ask_id": ask_id, "step_index": ask.get("step_index"),
-              "proposal_sha256": ask.get("proposal_sha256"), "choice": answer.get("choice")}
-    for key in ("picked_row", "free_text"):
-        if key in answer:
-            result[key] = answer[key]
-    if answer.get("choice") == "C":
+              "proposal_sha256": ask.get("proposal_sha256"), "choice": choice, **extra, **_exchange_fields(bound)}
+    if bound.get("summary"):
+        result["summary"] = bound["summary"]
+    if choice == "C":
         reason = f"ask_stopped: {ask.get('step_index')}"
         _write_failed(run_dir, reason)
         result.update(status="stopped", failure_reason=reason)
@@ -3125,15 +3277,17 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
 
 
 def _decision_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) -> tuple[dict, int]:
-    """AC-AS6.6, AC-AS6.7: a decision form's bound answers. The first read appends plan section 3's ask_answer
+    """AC-AS6.6, AC-AS6.7: a decision form's bound answers: a direct submit's, a confirmed reading's, or a
+    checked reading's that bound at once (AC-FA3.3). The first read appends plan section 3's ask_answer
     record, each answer applied through author_walk.answer; a pick's row is written as its identity. Any
-    stop binds nothing and ends the run, and the record still keeps every decision's answer."""
+    stop binds nothing and ends the run, and the record still keeps every decision's answer. The record
+    also says how it was bound and repeats the exchange's answer texts (AC-FA7.1)."""
     ask_id = ask["ask_id"]
     decisions = [item for item in ask.get("decisions") or [] if isinstance(item, dict)]
     given = sorted((item for item in bound.get("answers") or []
                     if isinstance(item, dict) and type(item.get("position")) is int and 0 <= item["position"] < len(decisions)),
                    key=lambda item: item["position"])
-    note = bound.get("note") if isinstance(bound.get("note"), str) else ""
+    read = bound.get("bound_by") == "checked_tap"
     if not any(row.get("phase") == "ask_answer" and row.get("ask_id") == ask_id for row in rows):
         table = _start_table(run_dir)
         cache: dict = {}
@@ -3155,11 +3309,12 @@ def _decision_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) 
             choice.append((key, (item.get("answer"), row)))
         built = _answer_record(run_dir, rows, ask_id, tuple(choice))
         for item, written in zip(given, built["answers"]):
-            if item.get("typed") is True:
-                written["typed"] = True
+            if read and item.get("answer") == "pick":
+                written["read"] = True  # AC-FA3.3: a checked tap
         record = {"phase": "ask_answer", "ask_id": ask_id, "answered_at": bound.get("answered_at"),
-                  "token_sha256": bound.get("token_sha256"), "note": note, "answers": built["answers"]}
+                  "token_sha256": bound.get("token_sha256"), "answers": built["answers"]}
         record.update({key: value for key, value in built.items() if key not in ("phase", "ask_id", "answers")})
+        record.update(_exchange_fields(bound))
         _append_jsonl(run_dir / "author-steps.jsonl", record)
     answers = []
     for item in given:
@@ -3168,17 +3323,178 @@ def _decision_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) 
                 "answer": item.get("answer")}
         if item.get("answer") == "pick":
             said["row"] = item.get("row")
-        if item.get("typed") is True:
-            said["typed"] = True
+            if read:
+                said["read"] = True
         answers.append(said)
     result = {"status": "answered", "ask_id": ask_id, "form": "decision", "step_index": ask.get("step_index"),
-              "answers": answers, "note": note}
+              "answers": answers, **_exchange_fields(bound)}
+    if bound.get("summary"):
+        result["summary"] = bound["summary"]
     stopped = [decisions[item["position"]].get("step_index") for item in given if item.get("answer") == "stop"]
     if stopped:
         reason = f"ask_stopped: {min(index for index in stopped if type(index) is int)}"
         _write_failed(run_dir, reason)
         result.update(status="stopped", failure_reason=reason)
     return result, 0
+
+
+def _reading_decisions(ask: dict, first: dict) -> tuple[list[dict], bool]:
+    """What `author_reading.check_reading` reads of an ask: for each decision what the walk offers it, whether
+    its word is the step's own, its candidates, its rows' flags and the listed items of its screen. All of it
+    is the first form's request, so the checks read what the person saw."""
+    items = first.get("items") if isinstance(first.get("items"), dict) else {}
+    if ask.get("form") != "decision":
+        return [{"offered": [["accept", None], ["pick", None], ["stop", None]], "own": False, "candidates": [],
+                 "pick": None, "rows": {}, "items": items.get(first.get("observe_path")) or []}], True
+    decisions = []
+    for decision in first.get("decisions") or []:
+        cited = decision.get("cited_observe_path")
+        decisions.append({
+            "offered": decision.get("offered") or [], "own": decision.get("role") == "own", "pick": decision.get("pick"),
+            "candidates": [entry.get("candidate_id") for entry in decision.get("candidates") or [] if isinstance(entry, dict)],
+            "rows": decision.get("row_flags") or {},
+            "items": items.get(cited if cited in items else first.get("observe_path")) or []})
+    return decisions, False
+
+
+def _refused_rows(run_dir: Path, ask_id: str, turn: int) -> list[tuple]:
+    """AC-FA4.1: the rows the person refused in this exchange: each pick a confirm form showed, where the
+    person answered that form with a new answer text and not with "Yes, do this"."""
+    from author_forms import bound_answer, form_paths
+
+    refused = []
+    for at in range(2, turn + 1):
+        paths = form_paths(run_dir, "ask", ask_id, at)
+        request, (answer, _reason) = _form_request(paths) or {}, bound_answer(paths)
+        if request.get("kind") == "confirm" and isinstance(answer, dict) and answer.get("kind") == "text":
+            refused += [(item.get("position"), item.get("row")) for item in request.get("answers") or []
+                        if isinstance(item, dict) and item.get("answer") == "pick"]
+    return refused
+
+
+def _next_form(run_dir: Path, ask_id: str, turn: int, first: dict, fields: dict, start) -> tuple[dict | None, str | None]:
+    """AC-FA5.5: write the next form of an exchange with its own one-time token, and start it. Returns
+    (what the reading record says of the form, None), or (None, why it could not start); then nothing is left."""
+    from author_forms import form_paths, form_token
+
+    paths = form_paths(run_dir, "ask", ask_id, turn)
+    request = dict(first, turn=turn, **fields)
+    paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
+    token = form_token(paths["token"])
+    served, reason = start(run_dir, "ask", ask_id, turn)
+    if reason:
+        paths["request"].unlink(missing_ok=True)
+        paths["token"].unlink(missing_ok=True)
+        return None, reason
+    return {"turn": turn, "kind": fields["kind"], "token_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            "url": (served or {}).get("url")}, None
+
+
+def read_answer(run_dir, ask_id: str, raw, *, start=None, clock=None) -> int:
+    """AC-FA1, AC-FA3, AC-FA4, AC-FA5.5: take the agent's reading of the latest answer text and check it.
+
+    Refused ``not_to_read`` unless the ask's status is ``to_read``. The checks are `author_reading`'s. Every
+    checked reading is recorded on a ``reading`` line. Then, by outcome:
+
+    - ``bound``: the answers are applied as a direct submit's are, and the result is the ask's ``answered`` state;
+    - ``confirm``, ``ask_back``: the next form of the exchange is written and started, and nothing is bound;
+    - ``refused``: the reason is returned (exit 2). After ``READ_TRIES`` refused readings for one answer text
+      the helper opens an ask-back whose line code writes (AC-FA1.4).
+
+    The run stays paused throughout: no session is opened and no line reaches the walk."""
+    from author_forms import CODE_LINES, form_paths, start_form
+    from author_reading import READ_TRIES, check_reading, kept_proposals
+
+    run_dir = Path(run_dir)
+    start = start or start_form
+    clock = clock or _SystemClock()
+    state, rc = _ask_state(run_dir, ask_id)
+    if rc != 0:
+        print(json.dumps(state))
+        return rc
+    if state.get("status") != "to_read":
+        return _refused("not_to_read", ask_id=ask_id, status=state.get("status"))
+    rows = _read_jsonl(run_dir / "author-steps.jsonl")
+    ask = next(row for row in rows if row.get("phase") == "ask" and row.get("ask_id") == ask_id)
+    first = _form_request(form_paths(run_dir, "ask", ask_id))
+    if first is None:
+        return _refused("ask_request_unreadable")
+    turn, exchange = state["turn"], state["exchange"]
+    decisions, signed = _reading_decisions(ask, first)
+    tried = _readings(rows, ask_id, turn)
+
+    def code_ask_back(reason: str) -> tuple[dict | None, str | None]:
+        said = exchange[:-1] + [dict(exchange[-1], by="code", asked=True, line=CODE_LINES[reason])]
+        return _next_form(run_dir, ask_id, turn + 1, first, {
+            "kind": "ask_back", "exchange": said, "question": "", "asked_by": "code", "code_reason": reason,
+            "proposals": [], "summary": ""}, start)
+
+    if len(tried) >= READ_TRIES:
+        # The ask-back that follows the last refused reading could not be started then. Start it now.
+        form, reason = code_ask_back(tried[-1].get("reason"))
+        if reason:
+            return _refused(reason)
+        return _refused("read_tries", ask_id=ask_id, next="paused", status="pending", turn=form["turn"], url=form["url"])
+    try:
+        reading = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        reading = None
+    if isinstance(reading, dict) and reading.get("ask_id") != ask_id:
+        result = check_reading(decisions, [], None, signed=signed)
+        result["detail"] = "ask_id names another ask"
+    else:
+        result = check_reading(decisions, [entry.get("text") for entry in exchange], reading, signed=signed)
+    outcome = result["outcome"]
+    kept, dropped = ([], [])
+    if outcome != "refused":
+        kept, dropped = kept_proposals(reading.get("proposals", []), decisions, _refused_rows(run_dir, ask_id, turn))
+    record = {"phase": "reading", "ask_id": ask_id, "turn": turn, "try": len(tried) + 1, "read_at": _stamp(clock.now()),
+              "reading": reading if reading is not None else {"unreadable": True}, "checks": result["checks"],
+              "named": result["named"], "outcome": outcome, "reason": result["reason"], "proposals_dropped": dropped}
+    if outcome != "refused":
+        record["kept"] = result["kept"]  # AC-FA7.2: verbatim, with their kind
+    if outcome in ("bound", "confirm"):
+        record["answers"] = result["answers"]
+        if signed:
+            record["choice"] = result["choice"]
+    journal = run_dir / "author-steps.jsonl"
+    if outcome == "refused":
+        _append_jsonl(journal, record)
+        left = READ_TRIES - record["try"]
+        if left > 0:
+            return _refused(result["reason"], detail=result["detail"], ask_id=ask_id, tries_left=left, next="read_again")
+        form, reason = code_ask_back(result["reason"])
+        if reason:
+            return _refused(result["reason"], detail=result["detail"], ask_id=ask_id, tries_left=0, next="read_again",
+                            form=reason)
+        return _refused(result["reason"], detail=result["detail"], ask_id=ask_id, tries_left=0, next="paused",
+                        status="pending", turn=form["turn"], url=form["url"])
+    if outcome == "bound":
+        _append_jsonl(journal, record)
+        state, rc = _ask_state(run_dir, ask_id)
+        print(json.dumps({"result": "ok", "outcome": "bound", **state}))
+        return rc
+    if outcome == "confirm":
+        said = exchange[:-1] + [dict(exchange[-1], by="agent", asked=False, line=result["summary"])]
+        fields = {"kind": "confirm", "exchange": said, "answers": result["answers"], "summary": result["summary"],
+                  "sure": reading["sure"], "named": result["named"], "checks": result["checks"], "kept": result["kept"]}
+        if signed:
+            fields["choice"] = result["choice"]
+    else:
+        # AC-FA4.2: the agent's question, or the line code writes for a decision left open (AC-FA1.5).
+        asked_by = "agent" if result["question"] else "code"
+        line = result["question"] or CODE_LINES["open"]
+        said = exchange[:-1] + [dict(exchange[-1], by=asked_by, asked=True, line=line)]
+        fields = {"kind": "ask_back", "exchange": said, "question": result["question"], "asked_by": asked_by,
+                  "code_reason": None if result["question"] else "open", "proposals": kept, "summary": result["summary"]}
+    form, reason = _next_form(run_dir, ask_id, turn + 1, first, fields, start)
+    if reason:
+        return _refused(reason)
+    record["form"] = {key: form[key] for key in ("turn", "kind", "token_sha256")}
+    _append_jsonl(journal, record)
+    print(json.dumps({"result": "ok", "outcome": outcome, "status": "pending", "ask_id": ask_id, "turn": form["turn"],
+                      "url": form["url"], "next": "paused"}))
+    return 0
 
 
 def ask_status(run_dir, ask_id: str) -> int:
@@ -3609,6 +3925,11 @@ def resume(run_dir, *, transport, clock=None, run_script=None) -> int:
     if answer.get("status") == "pending":
         print(json.dumps({"status": "paused", "reason": "answer_pending", "url": answer.get("url")}))
         return PAUSED_EXIT
+    if answer.get("status") == "to_read":
+        # AC-FA5.3: an answer text is read, and its reading checked, before any session opens.
+        print(json.dumps({"status": "paused", "reason": "answer_unread", "ask_id": answer.get("ask_id"),
+                          "turn": answer.get("turn")}))
+        return PAUSED_EXIT
     if answer.get("status") == "stopped":
         print(json.dumps(answer))
         return 2
@@ -3935,6 +4256,24 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
     return items
 
 
+def _lock_exchange(rows: list[dict], lock: dict) -> dict | None:
+    """AC-FA7.3: for a lock a person's answer set, what the review also shows: the agent's pick and reasoning
+    from the ask, the answer texts of the exchange, the reading's sentence, and how the lock was bound.
+    None for every other lock."""
+    line = lock.get("line")
+    answer = rows[line - 1] if type(line) is int and 1 <= line <= len(rows) else {}
+    if answer.get("phase") != "ask_answer":
+        return None
+    _ask, decision = _pick_decision(rows, answer, lock)
+    exchange = [entry for entry in answer.get("exchange") or [] if isinstance(entry, dict)]
+    said = [entry["line"] for entry in exchange
+            if entry.get("by") == "agent" and entry.get("asked") is False and isinstance(entry.get("line"), str)]
+    return {"bound_by": answer.get("bound_by"), "pick": decision.get("pick"), "reasoning": decision.get("reasoning"),
+            "confidence": decision.get("confidence"),
+            "texts": [{"turn": entry.get("turn"), "text": entry["text"]} for entry in exchange if isinstance(entry.get("text"), str)],
+            "summary": said[-1] if said else None}
+
+
 def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dict], dict]:
     """AC-AS8.3: for each standing lock, what the review shows: its source, rank, reason and confidence, its
     candidate rows with the chosen and the untried, its trials with outcomes, and whether a step's act
@@ -4018,6 +4357,10 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
         if own and not several:
             acted = any(id(row) in kept and _ref_key(row.get("prose_ref")) == ref and row.get("row_identity") == identity
                         for row in rows)
+        answered = _lock_exchange(rows, lock) if source == "person" else None
+        for entry in listed if answered else []:
+            if entry["candidate_id"] == answered["pick"]:
+                entry["agent_pick"] = True
         locks.append({
             "prose_ref": ref, "word": word, "source": source,
             "rank": (lock.get("rank") or ("instruction" if act.get("instruction") else "agent")) if source == "trial" else None,
@@ -4027,6 +4370,8 @@ def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dic
             "memory_record": lock.get("memory_record"), "rejected_record": lock.get("rejected_record"),
             "ask_id": lock.get("ask_id"),
         })
+        if answered:
+            locks[-1]["answered"] = answered
     opened = [{"prose_ref": _ref_key(ref), "word": word,
                "trials": [shown(trial) for trial in trials.get((_ref_key(ref), word), []) if trial["result"] == "failed"]}
               for ref, word in _open_failed_words(rows, _standing_locks(run_dir, rows))]
@@ -4047,12 +4392,13 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
             answer = answers.get(row.get("ask_id")) or {}
             given = {item.get("position"): item for item in answer.get("answers") or [] if isinstance(item, dict)}
             asks.setdefault(row.get("step_index"), []).append({
-                "ask_id": row.get("ask_id"), "form": "decision", "note": answer.get("note"),
+                "ask_id": row.get("ask_id"), "form": "decision", "bound_by": answer.get("bound_by"),
+                "exchange": answer.get("exchange") or [],
                 "decisions": [{"phrase": decision.get("phrase"), "prose_ref": decision.get("prose_ref"),
                                "cause": decision.get("cause"), "reasoning": decision.get("reasoning"),
                                "pick": decision.get("pick"), "confidence": decision.get("confidence"),
                                "answer": (given.get(position) or {}).get("answer"),
-                               "typed": (given.get(position) or {}).get("typed") is True}
+                               "read": (given.get(position) or {}).get("read") is True}
                               for position, decision in enumerate(row.get("decisions") or []) if isinstance(decision, dict)],
             })
         elif row.get("phase") == "ask":
@@ -4060,6 +4406,7 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
             asks.setdefault(row.get("step_index"), []).append({
                 "ask_id": row.get("ask_id"), "proposal": row.get("proposal"), "reason": row.get("reason"),
                 "answer": {key: answer[key] for key in ("choice", "picked_row", "free_text") if key in answer} or None,
+                "bound_by": answer.get("bound_by"), "exchange": answer.get("exchange") or [],
             })
     named = set()
     steps = []
@@ -4086,6 +4433,8 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
         "locks": locks,
         "open_words": open_words,
         "screens": screens,
+        # AC-FA7.3: the run's kept words, once.
+        "kept_words": _kept_words(rows),
     }
 
 
@@ -4661,6 +5010,10 @@ def main(argv: list[str] | None = None) -> int:
     keyed = status.add_mutually_exclusive_group(required=True)
     keyed.add_argument("--ask-id")
     keyed.add_argument("--input", choices=("-",), help="read the raw tool input on stdin (arm C)")
+    read = sub.add_parser("read-answer")
+    read.add_argument("--run-dir", required=True)
+    read.add_argument("--ask-id", required=True)
+    read.add_argument("--reading", required=True, choices=("-",), help="read the reading, as JSON, on stdin")
     reviewed = sub.add_parser("review-open")
     reviewed.add_argument("--run-dir", required=True)
     decided = sub.add_parser("review-status")
@@ -4696,6 +5049,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.input == "-":
             return ask_status_input(args.run_dir, sys.stdin.read())
         return ask_status(args.run_dir, args.ask_id)
+    if args.cmd == "read-answer":
+        # AC-FA5.3: the reading quotes the person's words, so it travels on stdin, never on argv.
+        return read_answer(args.run_dir, args.ask_id, sys.stdin.read())
     if args.cmd == "observe":
         return run_observe(
             args.run_dir,
@@ -6306,8 +6662,9 @@ class _FakeForms:
     def __init__(self) -> None:
         self.started: list[tuple] = []
 
-    def __call__(self, run_dir, form, ask_id=None):
-        self.started.append((form, ask_id))
+    def __call__(self, run_dir, form, ask_id=None, turn=1):
+        # A later form of an exchange is recorded with its turn (AC-FA5.5).
+        self.started.append((form, ask_id) if turn == 1 else (form, ask_id, turn))
         return {"url": "http://127.0.0.1:9/", "port": 9, "pid": 0}, None
 
 
@@ -6391,6 +6748,7 @@ def _selftest_ask() -> None:
                 and sum(row.get("phase") == "ask_answer" for row in _read_jsonl(run / "author-steps.jsonl")) == 1,
                 "ask-status reads the same answer and appends no second line")
 
+        _unpause(run)
         rc, out = _out_of(ask_open, run, 1, _proposal(run, "second.json", trigger="T4"), start=forms)
         second = form_paths(run, "ask", "ask-0002")
         _expect(rc == 0 and out.get("ask_id") == "ask-0002", f"a second ask gets the next id, out={out!r}")
@@ -6401,6 +6759,7 @@ def _selftest_ask() -> None:
                 and meta.get("failure_reason") == "ask_stopped: 1" and not (run / "seal-manifest.json").exists(),
                 f"AC-IB3.3: a C answer ends attempted_and_failed with ask_stopped, rc={rc} out={out!r} meta={meta!r}")
 
+        _unpause(run)
         rc, out = _out_of(ask_open, run, 1, _proposal(run, "third.json"), start=forms)
         third = form_paths(run, "ask", "ask-0003")
         third["answer"].write_text(json.dumps({"choice": "A", "token_sha256": "0" * 64}) + "\n", encoding="utf-8")
@@ -9515,7 +9874,8 @@ def _selftest_decision_ask() -> None:
         _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
         paths = form_paths(run, "ask", "ask-0001")
         write_answer(paths, paths["token"].read_text(encoding="utf-8").strip(),
-                     {"form": "decision", "ask_id": "ask-0001", "answers": [{"position": 0, "answer": "note"}], "note": "try the other"})
+                     {"kind": "direct", "form": "decision", "ask_id": "ask-0001", "turn": 1,
+                      "answers": [{"position": 0, "answer": "note"}]})
         rc, out = _out_of(ask_status_input, run, raw)
         _expect(rc == 0 and out.get("status") == "answered" and out.get("ask_id") == "ask-0001",
                 f"a bound answer for this exact input is answered, rc={rc} out={out!r}")
@@ -9551,13 +9911,615 @@ def _selftest_decision_ask() -> None:
                 f"rc={rc} out={out!r} meta={meta!r}")
 
 
-def _bind_decision(run: Path, ask_id: str, answers: list[dict], note: str = "") -> None:
-    """Stand in for the person's submit: bind the answers the form's check let through."""
+def _bind_decision(run: Path, ask_id: str, answers: list[dict]) -> None:
+    """Stand in for the person's answers once they are bound: the stored submit of one press per decision.
+    A test of an answer's effect uses it for any offered answer; how a reading reaches the same answers
+    is `_selftest_read_answer`'s to prove."""
+    _submit(run, ask_id, {"kind": "direct", "form": "decision", "answers": answers})
+
+
+def _unpause(run: Path) -> None:
+    """Stand in for `resume` in a test with no device: the pause ends, so device commands run again (AC-FA5.1)."""
+    (run / PAUSE_STATE).unlink()
+
+
+def _submit(run: Path, ask_id: str, stored: dict, turn: int = 1) -> None:
+    """Stand in for the form: store the one accepted submit of a turn's form, as its server would."""
     from author_forms import form_paths, write_answer
 
-    paths = form_paths(run, "ask", ask_id)
-    write_answer(paths, paths["token"].read_text(encoding="utf-8").strip(),
-                 {"form": "decision", "ask_id": ask_id, "answers": answers, "note": note})
+    paths = form_paths(run, "ask", ask_id, turn)
+    refused = write_answer(paths, paths["token"].read_text(encoding="utf-8").strip(), dict(stored, ask_id=ask_id, turn=turn))
+    _expect(refused is None, f"the fixture's submit is stored, got {refused!r}")
+
+
+def _later_form(run: Path, ask_id: str, turn: int, **fields) -> dict:
+    """Write a later form of an exchange by hand: the first form's request with the fields of its kind."""
+    from author_forms import form_paths, form_token
+
+    first = json.loads(form_paths(run, "ask", ask_id)["request"].read_text(encoding="utf-8"))
+    paths = form_paths(run, "ask", ask_id, turn)
+    request = dict(first, turn=turn, **fields)
+    paths["request"].write_text(json.dumps(request) + "\n", encoding="utf-8")
+    form_token(paths["token"])
+    return request
+
+
+def _selftest_to_read() -> None:
+    """FA33 (AC-FA2.3(a), AC-FA3.4(a), (b), AC-FA5.2, AC-FA8.1): the request's items and direct answers, and the
+    statuses of an exchange: pending, to_read, answered."""
+    import contextlib
+    import io
+
+    from author_forms import ACCEPT_PICK, form_paths
+
+    f = _review_fixtures()
+
+    def lines(run: Path, phase: str) -> list[dict]:
+        return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == phase]
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run, ask = _decision_run(root, "text")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        request = json.loads(form_paths(run, "ask", "ask-0001")["request"].read_text(encoding="utf-8"))
+        items = (request.get("items") or {}).get("sources/observe-0001.xml") or []
+        shown = request["decisions"][0]
+        _expect([(item["number"], item["candidate_id"], item["text"], item["kind"], item["is_candidate"]) for item in items]
+                == [(1, go_a, "Go", "button", True), (2, go_b, "Go", "button", True)],
+                f"AC-FA2.4: the request holds the cited screen's listed items, one numbering per screen, got {items!r}")
+        _expect(shown.get("direct") == [["pick", go_a, ACCEPT_PICK], ["go_on", None, "Go on: this word needs no answer"],
+                                        ["stop", None, "None of these: stop the run"]]
+                and shown.get("row_flags", {}).get(go_b) == {"avoided": False, "tappable": True, "failed": False},
+                f"AC-FA2.3: the request holds each decision's direct answers and its rows' flags, got {shown.get('direct')!r}")
+
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "pending", f"AC-FA5.2: with no submit the status is pending, out={out!r}")
+        words = "  the second Go,\n not the <b>first</b>  "
+        _submit(run, "ask-0001", {"kind": "text", "text": words})
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "to_read",
+                f"FA33 red first: after a text submit ask-status prints to_read, not answered, rc={rc} out={out!r}")
+        _expect(out.get("text") == words and out.get("exchange") == [{"turn": 1, "text": words}] and out.get("turn") == 1
+                and out.get("items") == request["items"] and out.get("tries_left") == 2 and out.get("form") == "decision"
+                and lines(run, "ask_answer") == [],
+                f"AC-FA8.1: to_read carries the exchange, the answer text verbatim and the items, and binds nothing, out={out!r}")
+        rc, again = _out_of(ask_status_input, run, json.dumps(ask))
+        texts = lines(run, "ask_text")
+        _expect(rc == 0 and again == out and len(texts) == 1 and texts[0].get("text") == words and texts[0].get("turn") == 1
+                and isinstance(texts[0].get("answered_at"), str) and isinstance(texts[0].get("token_sha256"), str),
+                f"AC-FA7.1: --input gives the same status, and the text is recorded once on an ask_text line, got {texts!r}")
+        device = _FakeSession(f["twins"])
+        rc, held = _out_of(resume, run, transport=device, clock=_Clock())
+        _expect(rc == PAUSED_EXIT and held.get("status") == "paused" and held.get("reason") == "answer_unread"
+                and device.boots == [] and (run / PAUSE_STATE).is_file(),
+                f"AC-FA5.3: resume does not go on while an answer text is unread, and opens no session, rc={rc} out={held!r}")
+
+        # AC-FA3.4(a): "Yes, do this" binds the answers stored in the confirm form's request.
+        exchange = [{"turn": 1, "text": words, "by": "agent", "asked": False, "line": "You mean the second Go."}]
+        _later_form(run, "ask-0001", 2, kind="confirm", exchange=exchange, summary="You mean the second Go.", sure=True,
+                    answers=[{"position": 0, "answer": "pick", "row": go_b}], named=[False], kept=[],
+                    checks={"shape": True, "quote": True, "offered": True, "row": True})
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "pending" and lines(run, "ask_answer") == [],
+                f"AC-FA5.2: the latest form of the exchange has no submit, so the status is pending, out={out!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        record = (lines(run, "ask_answer") or [{}])[-1]
+        lock = _walk_state(run, _lines(run / "author-steps.jsonl"))["locks"].get((1, "Go"))
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("bound_by") == "confirm"
+                and out.get("answers") == [{"position": 0, "phrase": "Go", "prose_ref": 1, "answer": "pick", "row": go_b}]
+                and record.get("confirmed") is True and record.get("bound_by") == "confirm"
+                and record.get("exchange") == exchange and lock is not None and lock[0] == "person"
+                and len(lines(run, "ask_answer")) == 1,
+                f"AC-FA3.4(a): a confirm binds the stored answers with confirmed: true, out={out!r} record={record!r}")
+
+        # AC-FA3.4(b): an answer text on a confirm form drops the stored reading.
+        run, ask = _decision_run(root, "dropped")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        _out_of(ask_status, run, "ask-0001")
+        first = [{"turn": 1, "text": "the lower one", "by": "agent", "asked": False, "line": "You mean the second Go."}]
+        _later_form(run, "ask-0001", 2, kind="confirm", exchange=first, summary="You mean the second Go.", sure=False,
+                    answers=[{"position": 0, "answer": "pick", "row": go_b}], named=[False], kept=[],
+                    checks={"shape": True, "quote": True, "offered": True, "row": True})
+        _submit(run, "ask-0001", {"kind": "text", "text": "no, the first"}, turn=2)
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "to_read" and out.get("turn") == 2 and out.get("text") == "no, the first"
+                and out.get("exchange") == first + [{"turn": 2, "text": "no, the first"}] and lines(run, "ask_answer") == []
+                and [row.get("turn") for row in lines(run, "ask_text")] == [1, 2],
+                f"AC-FA3.4(b): a text on a confirm form is a new answer text, and the stored reading binds nothing, out={out!r}")
+
+        # AC-FA2.3(a): a direct answer binds as signed, with no reading and no confirm.
+        run, ask = _decision_run(root, "direct")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        _submit(run, "ask-0001", {"kind": "direct", "form": "decision", "answers": [{"position": 0, "answer": "pick", "row": go_a}]})
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        record = (lines(run, "ask_answer") or [{}])[-1]
+        lock = _walk_state(run, _lines(run / "author-steps.jsonl"))["locks"].get((1, "Go"))
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("form") == "decision" and out.get("step_index") == 1
+                and out.get("answers") == [{"position": 0, "phrase": "Go", "prose_ref": 1, "answer": "pick", "row": go_a}]
+                and out.get("bound_by") == "direct" and record.get("bound_by") == "direct"
+                and record.get("answers") == [{"position": 0, "answer": "pick", "row": list(lock[1]) if lock else None}]
+                and isinstance(record.get("answered_at"), str) and isinstance(record.get("token_sha256"), str)
+                and "confirmed" not in record and "exchange" not in record and lines(run, "ask_text") == []
+                and lines(run, "reading") == [] and lock is not None and lock[0] == "person",
+                f"AC-FA2.3(a): a direct submit gives today's ask_answer fields plus bound_by direct, out={out!r} record={record!r}")
+
+        # AC-FA9.2, S5: the signed form's request holds its screen and items, and reports the same statuses.
+        run = root / "signed"
+        run.mkdir()
+        _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        rc, out = _out_of(ask_open, run, 1, _proposal(run, "proposal.json"), start=_FakeForms())
+        request = json.loads(form_paths(run, "ask", "ask-0001")["request"].read_text(encoding="utf-8"))
+        items = (request.get("items") or {}).get("sources/observe-0002.xml") or []
+        _expect(rc == 0 and set(request.get("screens") or {}) == {"sources/observe-0002.xml"}
+                and [item["text"] for item in items] == ["LDATm Localhost Test Site"],
+                f"AC-FA9.2: the signed request holds its cited screen and the listed items, rc={rc} request={request!r}")
+        _submit(run, "ask-0001", {"kind": "text", "text": "use the site title"})
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and out.get("status") == "to_read" and out.get("form") == "signed" and out.get("items") == request["items"]
+                and out.get("exchange") == [{"turn": 1, "text": "use the site title"}] and lines(run, "ask_answer") == [],
+                f"AC-FA9.2: a text on the signed form is to_read, rc={rc} out={out!r}")
+
+
+def _reading(ask_id: str = "ask-0001", **over) -> str:
+    """A reading written by hand, as the agent would send it on stdin (AC-FA8.2). No selftest calls a model."""
+    base = {"ask_id": ask_id, "summary": "You mean the second Go.", "sure": True, "question": "", "answers": [],
+            "kept": [], "proposals": []}
+    base.update(over)
+    return json.dumps(base)
+
+
+def _picks(row, quote: str, decision: int = 0) -> list[dict]:
+    return [{"decision": decision, "answer": "pick", "row": row, "quote": quote}]
+
+
+def _selftest_read_answer() -> None:
+    """FA34 (AC-FA1.4, AC-FA3.3, AC-FA3.5, AC-FA4.4, AC-FA5.5, AC-FA9.2; DR-FA1): read-answer, each outcome
+    with a fake form starter."""
+    import contextlib
+    import io
+
+    from author_forms import CODE_LINES, form_paths
+
+    def lines(run: Path, phase: str) -> list[dict]:
+        return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == phase]
+
+    def opened(root: Path, name: str) -> tuple[Path, dict, _FakeForms]:
+        run, ask = _decision_run(root, name)
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        return run, ask, forms
+
+    def request_of(run: Path, turn: int) -> dict:
+        return json.loads(form_paths(run, "ask", "ask-0001", turn)["request"].read_text(encoding="utf-8"))
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+
+        # AC-FA1.4, red first: a reading whose quote is not the person's binds nothing and is recorded.
+        run, ask, forms = opened(root, "refused")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the second Go")), start=forms)
+        _expect(rc == 2 and out.get("reason") == "not_to_read" and out.get("status") == "pending" and lines(run, "reading") == [],
+                f"read-answer is refused not_to_read while nothing is to be read, rc={rc} out={out!r}")
+        _submit(run, "ask-0001", {"kind": "text", "text": "the second Go"})
+        before = _lines(run / "author-steps.jsonl")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the third Go")), start=forms)
+        record = (lines(run, "reading") or [{}])[-1]
+        _expect(rc == 2 and out.get("result") == "refused" and out.get("reason") == "reading_quote" and out.get("tries_left") == 1
+                and out.get("next") == "read_again" and record.get("reason") == "reading_quote" and record.get("outcome") == "refused"
+                and record.get("try") == 1 and record.get("turn") == 1 and record["checks"] == {"shape": True, "quote": False,
+                                                                                             "offered": None, "row": None}
+                and record["reading"]["answers"] == _picks(go_b, "the third Go") and lines(run, "ask_answer") == []
+                and forms.started == [("ask", "ask-0001")] and len(lines(run, "reading")) == 1
+                and len(_lines(run / "author-steps.jsonl")) == len(before) + 2,
+                f"FA34 red first: a reading that fails the quote check binds nothing and appends a reading record with "
+                f"the reason, rc={rc} out={out!r} record={record!r}")
+        rc, state = _out_of(ask_status, run, "ask-0001")
+        _expect(state.get("status") == "to_read" and state.get("tries_left") == 1 and state.get("refused") == ["reading_quote"],
+                f"AC-FA1.4: the answer text is kept and the agent may send one more reading, got {state!r}")
+
+        # DR-FA1: a second refused reading for one text opens the ask-back whose line code writes; a third call is refused.
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the second Go", decision=5)), start=forms)
+        asked = request_of(run, 2) if form_paths(run, "ask", "ask-0001", 2)["request"].is_file() else {}
+        _expect(rc == 2 and out.get("reason") == "reading_shape" and out.get("tries_left") == 0 and out.get("next") == "paused"
+                and out.get("status") == "pending" and out.get("turn") == 2 and forms.started[-1] == ("ask", "ask-0001", 2)
+                and asked.get("kind") == "ask_back" and asked.get("asked_by") == "code" and asked.get("code_reason") == "reading_shape"
+                and asked.get("exchange") == [{"turn": 1, "text": "the second Go", "by": "code", "asked": True,
+                                               "line": CODE_LINES["reading_shape"]}]
+                and [row.get("try") for row in lines(run, "reading")] == [1, 2] and lines(run, "ask_answer") == [],
+                f"AC-FA1.4: the second refused reading opens a code-written ask-back that names the failed check, "
+                f"rc={rc} out={out!r} asked={asked!r}")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the second Go")), start=forms)
+        _expect(rc == 2 and out.get("reason") == "not_to_read" and len(lines(run, "reading")) == 2,
+                f"DR-FA1: a third reading for one answer text is refused, rc={rc} out={out!r}")
+        token2 = form_paths(run, "ask", "ask-0001", 2)["token"].read_text(encoding="utf-8")
+        _expect(token2 != form_paths(run, "ask", "ask-0001")["token"].read_text(encoding="utf-8")
+                and (run / PAUSE_STATE).is_file(),
+                "AC-FA5.5: the next form has its own one-time token, and the run stays paused")
+
+        # AC-FA4.4: four rounds on one ask. Round 2: the agent asks back, with proposals (AC-FA4.1).
+        _submit(run, "ask-0001", {"kind": "text", "text": "hm, the one below"}, turn=2)
+        proposals = [{"decision": 0, "row": go_b, "confidence": "low", "reason": "it sits below"},
+                     {"decision": 0, "row": go_b, "confidence": "high", "reason": "again"},
+                     {"decision": 0, "row": "zz", "confidence": "high", "reason": "not on the screen"}]
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(summary="You mean a Go, I am not sure which.",
+                          question="Which Go do you mean?", proposals=proposals), start=forms)
+        asked, record = request_of(run, 3), lines(run, "reading")[-1]
+        _expect(rc == 0 and out.get("outcome") == "ask_back" and out.get("status") == "pending" and out.get("turn") == 3
+                and forms.started[-1] == ("ask", "ask-0001", 3) and asked.get("kind") == "ask_back" and asked.get("asked_by") == "agent"
+                and asked.get("question") == "Which Go do you mean?"
+                and asked.get("proposals") == [{"decision": 0, "row": go_b, "confidence": "low", "reason": "it sits below"}]
+                and [item.get("dropped") for item in record.get("proposals_dropped") or []] == ["repeat", "row_unknown"]
+                and record.get("outcome") == "ask_back" and record.get("form", {}).get("turn") == 3
+                and asked["exchange"][-1] == {"turn": 2, "text": "hm, the one below", "by": "agent", "asked": True,
+                                              "line": "Which Go do you mean?"} and lines(run, "ask_answer") == [],
+                f"AC-FA4.2: an ask_back outcome starts the next form with the kept proposals and binds nothing, "
+                f"rc={rc} out={out!r} record={record!r}")
+        # Round 3: a pick the agent is not sure of needs a confirm.
+        _submit(run, "ask-0001", {"kind": "text", "text": "item 2 I think"}, turn=3)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(sure=False, answers=_picks(go_b, "item 2")), start=forms)
+        shown = request_of(run, 4)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and out.get("turn") == 4 and shown.get("kind") == "confirm"
+                and shown.get("answers") == [{"position": 0, "answer": "pick", "row": go_b}] and shown.get("named") == [True]
+                and shown.get("sure") is False and lines(run, "ask_answer") == [],
+                f"AC-FA3.1: sure false adds a confirm to a pick the person named, rc={rc} out={out!r} shown={shown!r}")
+        # Round 4: the person answers the confirm form in words; the reading binds at once.
+        _submit(run, "ask-0001", {"kind": "text", "text": "yes, number 2"}, turn=4)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2")), start=forms)
+        answer = (lines(run, "ask_answer") or [{}])[-1]
+        _expect(rc == 0 and out.get("outcome") == "bound" and out.get("status") == "answered" and out.get("bound_by") == "checked_tap"
+                and [(entry["turn"], entry["text"]) for entry in answer.get("exchange") or []]
+                == [(1, "the second Go"), (2, "hm, the one below"), (3, "item 2 I think"), (4, "yes, number 2")]
+                and [row.get("turn") for row in lines(run, "ask_text")] == [1, 2, 3, 4] and len(lines(run, "ask_answer")) == 1
+                and len(forms.started) == 4,
+                f"AC-FA4.4: four rounds on one ask work, and no constant caps them, rc={rc} out={out!r} answer={answer!r}")
+
+        # AC-FA3.3: every answer a checked tap, and sure: it binds at once, with read: true.
+        run, ask, forms = opened(root, "bound")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the second Go, number 2. Never tap Delete."})
+        kept = [{"kind": "run_rule", "text": "Never tap Delete in this run.", "quote": "Never tap Delete."}]
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2"), kept=kept), start=forms)
+        answer, record = (lines(run, "ask_answer") or [{}])[-1], lines(run, "reading")[-1]
+        lock = _walk_state(run, _lines(run / "author-steps.jsonl"))["locks"].get((1, "Go"))
+        _expect(rc == 0 and out.get("result") == "ok" and out.get("outcome") == "bound" and out.get("status") == "answered"
+                and out.get("summary") == "You mean the second Go."
+                and out.get("answers") == [{"position": 0, "phrase": "Go", "prose_ref": 1, "answer": "pick", "row": go_b, "read": True}]
+                and answer.get("answers") == [{"position": 0, "answer": "pick", "row": list(lock[1]) if lock else None, "read": True}]
+                and answer.get("bound_by") == "checked_tap" and "confirmed" not in answer and answer.get("kept") == kept
+                and answer.get("exchange") == [{"turn": 1, "text": "the second Go, number 2. Never tap Delete.", "by": "agent",
+                                                "asked": False, "line": "You mean the second Go."}]
+                and record.get("outcome") == "bound" and record.get("named") == [True] and record.get("kept") == kept
+                and lock is not None and lock[0] == "person" and lock[1][1] == "goB" and forms.started == [("ask", "ask-0001")]
+                and len(lines(run, "ask_answer")) == 1,
+                f"AC-FA3.3, AC-FA6.3: a bound outcome writes one ask_answer with read: true and the reading's sentence, "
+                f"rc={rc} out={out!r} answer={answer!r}")
+
+        # AC-FA3.2, AC-FA5.5: a pick the person did not name starts the confirm form and binds nothing.
+        run, ask, forms = opened(root, "confirm")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        failing = _FakeForms()
+        failing_start = lambda run_dir, form, ask_id=None, turn=1: (None, "form_start_failed")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=failing_start)
+        _expect(rc == 2 and out.get("reason") == "form_start_failed" and lines(run, "reading") == []
+                and not form_paths(run, "ask", "ask-0001", 2)["request"].exists()
+                and not form_paths(run, "ask", "ask-0001", 2)["token"].exists() and failing.started == [],
+                f"a form that cannot start leaves no request, no token and no reading record, rc={rc} out={out!r}")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=forms)
+        shown, record = request_of(run, 2), lines(run, "reading")[-1]
+        _expect(rc == 0 and out.get("outcome") == "confirm" and out.get("status") == "pending" and out.get("next") == "paused"
+                and forms.started == [("ask", "ask-0001"), ("ask", "ask-0001", 2)] and shown.get("kind") == "confirm"
+                and shown.get("answers") == [{"position": 0, "answer": "pick", "row": go_b}] and shown.get("named") == [False]
+                and shown.get("summary") == "You mean the second Go." and shown.get("items") == request_of(run, 1)["items"]
+                and record.get("outcome") == "confirm" and record.get("try") == 1 and record.get("named") == [False]
+                and isinstance(record.get("form", {}).get("token_sha256"), str) and lines(run, "ask_answer") == []
+                and (run / PAUSE_STATE).is_file(),
+                f"AC-FA3.4, AC-FA5.5: a confirm outcome starts turn 2's form and binds nothing, rc={rc} out={out!r} shown={shown!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        answer = (lines(run, "ask_answer") or [{}])[-1]
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("bound_by") == "confirm" and answer.get("confirmed") is True
+                and "read" not in answer["answers"][0] and answer["answers"][0]["row"][1] == "goB",
+                f"AC-FA3.4(a): Yes, do this binds the reading the form showed, out={out!r} answer={answer!r}")
+
+        # AC-FA3.5: a stop is never a checked tap, and a confirmed stop ends the run as AC-AS6.7 says.
+        run, ask, forms = opened(root, "stop")
+        _submit(run, "ask-0001", {"kind": "text", "text": "stop, this is the wrong screen"})
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(
+            summary="You want the run stopped.", answers=[{"decision": 0, "answer": "stop", "row": None, "quote": "stop"}]),
+            start=forms)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and not (run / "author-meta.json").exists(),
+                f"AC-FA3.2: a stop by reading needs a confirm, and ends nothing before it, rc={rc} out={out!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        after = _walk_state(run, _lines(run / "author-steps.jsonl"))
+        _expect(rc == 0 and out.get("status") == "stopped" and out.get("failure_reason") == "ask_stopped: 1"
+                and meta.get("failure_reason") == "ask_stopped: 1" and after["locks"] == {} and after.get("end") == "stopped",
+                f"AC-FA3.5: a confirmed stop writes ask_stopped:, out={out!r} meta={meta!r}")
+
+        # AC-FA5.3: the reading arrives on stdin, and argv holds no text.
+        run, ask, forms = opened(root, "stdin")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                main(["read-answer", "--run-dir", str(run), "--ask-id", "ask-0001", "--reading", _reading()])
+            parsed = True
+        except SystemExit:
+            parsed = False
+        _expect(not parsed and lines(run, "reading") == [], "AC-FA5.3: --reading takes - only, so argv holds no text")
+        stdin = sys.stdin
+        sys.stdin = io.StringIO(_reading(answers=_picks(go_b, "the third one")))
+        try:
+            rc, out = _out_of(main, ["read-answer", "--run-dir", str(run), "--ask-id", "ask-0001", "--reading", "-"])
+        finally:
+            sys.stdin = stdin
+        _expect(rc == 2 and out.get("reason") == "reading_quote" and len(lines(run, "reading")) == 1,
+                f"AC-FA5.3: read-answer reads the reading on stdin, rc={rc} out={out!r}")
+        rc, out = _out_of(read_answer, run, "ask-0001", "not json", start=forms)
+        _expect(rc == 2 and out.get("reason") == "reading_shape" and lines(run, "reading")[-1]["reading"] == {"unreadable": True}
+                and forms.started[-1] == ("ask", "ask-0001", 2),
+                f"a reading that is no JSON object is a reading_shape refusal, rc={rc} out={out!r}")
+
+        # AC-FA9.2: the signed form. A named pick is choice B; no answer and no question is choice D.
+        for name, text, reading, want in (
+            ("signed-b", "the LDATm Localhost Test Site button", {"answers": _picks("c1", "LDATm Localhost Test Site")},
+             {"choice": "B", "picked_row": "site-title-button", "read": True, "bound_by": "checked_tap"}),
+            ("signed-d", "look in the menu instead", {"summary": "You want me to look in the menu."},
+             {"choice": "D", "free_text": "look in the menu instead", "read": True}),
+        ):
+            run = root / name
+            run.mkdir()
+            _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+            forms = _FakeForms()
+            _out_of(ask_open, run, 1, _proposal(run, "proposal.json"), start=forms)
+            _submit(run, "ask-0001", {"kind": "text", "text": text})
+            rc, out = _out_of(read_answer, run, "ask-0001", _reading(**reading), start=forms)
+            answer = (lines(run, "ask_answer") or [{}])[-1]
+            _expect(rc == 0 and out.get("outcome") == "bound" and out.get("status") == "answered"
+                    and all(out.get(key) == value and answer.get(key) == value for key, value in want.items())
+                    and ("bound_by" in want or "bound_by" not in answer) and forms.started == [("ask", "ask-0001")],
+                    f"AC-FA9.2: on the signed form {name} gives {want!r}, rc={rc} out={out!r} answer={answer!r}")
+        run = root / "signed-a"
+        run.mkdir()
+        _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _proposal(run, "proposal.json"), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "yes that is right"})
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(
+            summary="You accept the proposal.", answers=[{"decision": 0, "answer": "accept", "row": None, "quote": "yes"}]), start=forms)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and forms.started[-1] == ("ask", "ask-0001", 2)
+                and lines(run, "ask_answer") == [],
+                f"AC-FA3.2: an accept by reading needs a confirm, rc={rc} out={out!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        rc, out = _out_of(ask_status, run, "ask-0001")
+        answer = (lines(run, "ask_answer") or [{}])[-1]
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("choice") == "A" and answer.get("choice") == "A"
+                and answer.get("confirmed") is True and answer.get("bound_by") == "confirm",
+                f"AC-FA9.2: a confirmed accept is choice A, out={out!r} answer={answer!r}")
+
+
+def _selftest_paused_refusal() -> None:
+    """FA35 (AC-FA5.1): while pause-state.json names an open ask, the device commands refuse `paused`."""
+    import contextlib
+    import io
+
+    f = _review_fixtures()
+    twins, cid, then = f["twins"], f["cid"], f["then"]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run, ask = _decision_run(root, "paused")
+        go_a = ask["decisions"][0]["rows"][0]
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        journal = run / "author-steps.jsonl"
+        before = journal.read_bytes()
+        device = _CountingDevice({"twins": twins}, "twins", {})
+
+        def act():
+            return _out_of(run_act, run, 1, candidate_id=go_a, authored_rung="id", gesture="tap", clock=_Clock(),
+                           transport=device, fetch=then(twins, twins), min_polls=1, prose_ref=1, expect="stay",
+                           confidence=0.9, reason="the first Go")
+
+        rc, out = act()
+        _expect(rc == 2 and out.get("result") == "refused" and out.get("reason") == "paused" and device.calls == 0,
+                f"FA35 red first: on a paused run act refuses paused and the device sees no call, rc={rc} out={out!r} "
+                f"calls={device.calls}")
+        rc, out = _out_of(run_observe, run, 1, transport=device, clock=_Clock())
+        _expect(rc == 2 and out.get("reason") == "paused" and device.calls == 0,
+                f"AC-FA5.1: observe refuses paused the same way, rc={rc} out={out!r}")
+        other = dict(ask, decisions=[dict(ask["decisions"][0], reasoning="another question")])
+        forms = _FakeForms()
+        rc, out = _out_of(ask_open, run, 1, _ask_file(run, other, "ask-2.json"), start=forms, transport=device)
+        _expect(rc == 2 and out.get("reason") == "paused" and forms.started == [] and device.calls == 0,
+                f"AC-FA5.1: a second ask cannot open while one is open, rc={rc} out={out!r}")
+        _expect(journal.read_bytes() == before, "AC-FA5.1: a paused refusal appends no line, so none reaches the walk")
+        for name, call in (("ask-status", lambda: _out_of(ask_status, run, "ask-0001")),
+                           ("ask-wait", lambda: _out_of(ask_wait, run, "ask-0001", 0.01, sleep=lambda _s: None)),
+                           ("read-answer", lambda: _out_of(read_answer, run, "ask-0001", _reading(), start=forms)),
+                           ("pause", lambda: (0, pause(run, open_kind="ask", open_id="ask-0001", clock=_Clock())))):
+            rc, out = call()
+            _expect(out.get("reason") != "paused", f"AC-FA5.1: {name} is not refused paused, rc={rc} out={out!r}")
+        _submit(run, "ask-0001", {"kind": "direct", "form": "decision", "answers": [{"position": 0, "answer": "pick", "row": go_a}]})
+        device.alive.clear()
+        rc, out = _out_of(resume, run, transport=device, clock=_Clock())
+        _expect(rc == 0 and out.get("status") == "resumed" and not (run / PAUSE_STATE).exists() and device.calls > 0,
+                f"resume is not refused, and it removes pause-state.json, rc={rc} out={out!r}")
+        rc, out = _out_of(run_observe, run, 1, xml_text=twins, clock=_Clock())
+        _expect(rc == 0, f"AC-FA5.1: after resume observe runs, rc={rc} out={out!r}")
+        rc, out = act()
+        _expect(rc == 0 and _lines(journal)[-1].get("phase") == "act",
+                f"AC-FA5.1: after resume act runs, rc={rc} out={out!r}")
+
+        # The check reads pause-state.json only: a review pause, and a folder without the file, behave as today.
+        run, ask = _decision_run(root, "review-pause")
+        pause(run, open_kind="review", clock=_Clock())
+        rc, out = _out_of(run_observe, run, 1, xml_text=twins, clock=_Clock())
+        _expect(rc == 0, f"a pause that names no open ask does not refuse observe, rc={rc} out={out!r}")
+
+
+_WALK_KEYS = ("locks", "due", "settled", "notes", "late", "low", "answer_failed", "arrival_pending", "failed", "off_path", "end")
+
+
+def _walk_view(run: Path) -> dict:
+    """What an answer changes in the walk: the locks, the due words, the settled words and the rest of its state."""
+    state = _walk_state(run, _lines(run / "author-steps.jsonl"))
+    return {key: state.get(key) for key in _WALK_KEYS}
+
+
+def _selftest_exchange_records() -> None:
+    """FA36 (AC-FA7.1, AC-FA7.2, AC-FA6.3): the lines of an exchange, and that they change the walk as a form
+    pick of the same row does."""
+    import contextlib
+    import io
+
+    def lines(run: Path, phase: str) -> list[dict]:
+        return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == phase]
+
+    kept = [{"kind": "run_rule", "text": "Never tap Delete in this run.", "quote": "never tap Delete"},
+            {"kind": "tool_feedback", "text": "The pictures are small.", "quote": "the pictures are <small>"}]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run, ask = _decision_run(root, "two-texts")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        first = "the lower one; the pictures are <small>"
+        _submit(run, "ask-0001", {"kind": "text", "text": first})
+        _out_of(read_answer, run, "ask-0001", _reading(sure=False, answers=_picks(go_b, "the lower one"), kept=kept[1:]), start=forms)
+        second = "yes, number 2 - and never tap Delete"
+        _submit(run, "ask-0001", {"kind": "text", "text": second}, turn=2)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2"), kept=kept[:1]), start=forms)
+        texts, readings, answers = lines(run, "ask_text"), lines(run, "reading"), lines(run, "ask_answer")
+        _expect(rc == 0 and len(texts) == 2 and len(answers) == 1,
+                f"FA36 red first: an ask with two text turns has two ask_text lines and one ask_answer line, "
+                f"got {len(texts)} and {len(answers)}, rc={rc} out={out!r}")
+        answer = answers[0]
+        _expect([(row["turn"], row["text"]) for row in texts] == [(1, first), (2, second)]
+                and [(row["turn"], row["try"], row["outcome"], row["named"]) for row in readings]
+                == [(1, 1, "confirm", [False]), (2, 1, "bound", [True])]
+                and all(row["checks"] == {"shape": True, "quote": True, "offered": True, "row": True} for row in readings)
+                and readings[1]["reading"]["answers"] == _picks(go_b, "number 2") and readings[1]["reason"] is None,
+                f"AC-FA7.1: each turn has its answer text verbatim and a reading line with the reading as sent, each "
+                f"check's result, each pick's named flag and the outcome, got {readings!r}")
+        _expect(answer.get("bound_by") == "checked_tap" and answer["answers"][0].get("read") is True
+                and answer.get("exchange") == [
+                    {"turn": 1, "text": first, "by": "agent", "asked": False, "line": "You mean the second Go."},
+                    {"turn": 2, "text": second, "by": "agent", "asked": False, "line": "You mean the second Go."}]
+                and out.get("summary") == "You mean the second Go.",
+                f"AC-FA7.1, AC-FA6.3: the one ask_answer line repeats the texts with their turns, and the reading's "
+                f"sentence is the exchange's last line, got {answer!r}")
+        _expect(answer.get("kept") == [kept[1], kept[0]] and readings[0].get("kept") == kept[1:] and readings[1].get("kept") == kept[:1],
+                f"AC-FA7.2: kept words are recorded verbatim with their kind, got {answer.get('kept')!r}")
+        _expect(set(answer) - {"bound_by", "exchange", "kept"} == {"phase", "ask_id", "answered_at", "token_sha256", "answers"}
+                and set(_answer_record(run, [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") != "ask_answer"],
+                                       "ask-0001", ())) == {"phase", "ask_id", "answers"},
+                f"_answer_record keeps today's fields, and the binding line adds only the exchange's, got {sorted(answer)!r}")
+
+        # The same row as a form pick: the walk ends in the same state, so no line of the exchange changed it.
+        plain, ask = _decision_run(root, "form-pick")
+        _out_of(ask_open, plain, 1, _ask_file(plain, ask), start=_FakeForms())
+        _bind_decision(plain, "ask-0001", [{"position": 0, "answer": "pick", "row": ask["decisions"][0]["rows"][1]}])
+        _out_of(ask_status, plain, "ask-0001")
+        _expect(_walk_view(run) == _walk_view(plain) and _walk_view(run)["locks"][(1, "Go")][0] == "person",
+                f"AC-FA7.2, AC-FA9.1: author_walk.fold gives the same state as for a form pick of the same row, "
+                f"got {_walk_view(run)!r} and {_walk_view(plain)!r}")
+        rows = _lines(run / "author-steps.jsonl")
+        bare = [dict({key: value for key, value in row.items() if key not in ("bound_by", "exchange", "kept")},
+                     **({"answers": [{key: value for key, value in item.items() if key != "read"} for item in row["answers"]]}
+                        if row.get("phase") == "ask_answer" else {}))
+                for row in rows if row.get("phase") not in ("ask_text", "reading")]
+        full, cut = _walk_state(run, rows), _walk_state(run, bare)
+        _expect({key: full.get(key) for key in _WALK_KEYS} == {key: cut.get(key) for key in _WALK_KEYS},
+                "AC-FA7.2: the fold skips ask_text and reading lines and reads none of the exchange's fields")
+
+
+def _selftest_review_exchange() -> None:
+    """FA37 (AC-FA7.3): the review of a lock that came from an exchange, and the run's kept words."""
+    import contextlib
+    import io
+
+    from author_forms import _page_text, render_review_html, review_screens
+
+    f = _review_fixtures()
+    twins, cid, then = f["twins"], f["cid"], f["then"]
+    kept = [{"kind": "run_rule", "text": "Never tap <Delete> in this run.", "quote": "never tap <Delete>"}]
+
+    def reviewed(run: Path) -> tuple[dict, str]:
+        request = _review_request(run, _lines(run / "author-steps.jsonl"), {"steps": []}, [])
+        return request, render_review_html(request, "token-value", review_screens(run, request))
+
+    def lock_of(page: str) -> str:
+        return page.split('<section class="lock"')[1].split("</section>")[0]
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+        run, ask = _decision_run(root, "confirmed")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        words = "the <b>lower</b> one, and never tap <Delete>"
+        _submit(run, "ask-0001", {"kind": "text", "text": words})
+        _out_of(read_answer, run, "ask-0001", _reading(summary="You mean the second <Go>.", answers=_picks(go_b, "lower"), kept=kept),
+                start=forms)
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        _out_of(ask_status, run, "ask-0001")
+        request, page = reviewed(run)
+        lock = request["locks"][0] if request.get("locks") else {}
+        shown = lock_of(page)
+        _expect("the &lt;b&gt;lower&lt;/b&gt; one, and never tap &lt;Delete&gt;" in shown and "confirmed" in shown,
+                f"FA37 red first: the review item of a lock bound by a confirm shows the answer text and confirmed, "
+                f"got {lock.get('answered')!r}")
+        _expect(lock.get("answered") == {"bound_by": "confirm", "pick": go_a, "reasoning": "the first Go sits under the title",
+                                         "confidence": 0.7, "texts": [{"turn": 1, "text": words}],
+                                         "summary": "You mean the second <Go>."}
+                and lock.get("rows") == [{"candidate_id": go_a, "state": "untried", "agent_pick": True},
+                                         {"candidate_id": go_b, "state": "chosen"}],
+                f"AC-FA7.3: the review request holds the agent's pick and reasoning, the answer texts, the reading's "
+                f"sentence and how the lock was bound, got {lock!r}")
+        _expect("the first Go sits under the title" in shown and "the agent's pick" in _page_text(shown)
+                and "You mean the second &lt;Go&gt;." in shown and "<b>lower</b>" not in shown and "<Delete>" not in page,
+                "AC-FA7.3: the lock shows the agent's pick and reasoning and the reading's sentence, all escaped")
+        _expect(request.get("kept_words") == kept and page.count("Never tap &lt;Delete&gt; in this run.") == 1
+                and "run_rule" in page.split('<section id="kept">')[1].split("</section>")[0],
+                f"AC-FA7.3: the review lists the run's kept words once, got {request.get('kept_words')!r}")
+
+        for name, text, quote, label in (("tapped", "number 2, and never tap <Delete>", "number 2", "a checked tap"), (None, None, None, "a direct answer")):
+            run, ask = _decision_run(root, name or "pressed")
+            go_a, go_b = ask["decisions"][0]["rows"]
+            forms = _FakeForms()
+            _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+            if name:
+                _submit(run, "ask-0001", {"kind": "text", "text": text})
+                _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, quote), kept=kept), start=forms)
+            else:
+                _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": go_a}])
+                _out_of(ask_status, run, "ask-0001")
+            request, page = reviewed(run)
+            shown = lock_of(page)
+            others = [word for word in ("confirmed", "a checked tap", "a direct answer") if word != label and word in shown]
+            _expect(label in shown and not others and request["locks"][0]["answered"]["bound_by"] == ("checked_tap" if name else "direct")
+                    and (page.count("Never tap &lt;Delete&gt; in this run.") == (1 if name else 0)),
+                    f"AC-FA7.3: a lock bound by {label} shows its own label, got {others!r}")
+
+        # A lock from a trial shows none of this.
+        run, ask = _decision_run(root, "trial")
+        clock = _Clock()
+        run_act(run, 1, candidate_id=cid(run, "goA"), authored_rung="id", gesture="tap", clock=clock,
+                fetch=then(twins, f["elsewhere"]), min_polls=1, prose_ref=1, expect="leave", confidence=0.9, reason="the first Go")
+        clock.sleep(1)
+        run_observe(run, 1, xml_text=f["elsewhere"], clock=clock)
+        request, page = reviewed(run)
+        lock = request["locks"][0] if request.get("locks") else {}
+        _expect(lock.get("source") == "trial" and "answered" not in lock and "How this lock was bound" not in page
+                and '<section id="kept">' not in page and request.get("kept_words") == [],
+                f"AC-FA7.3: a lock from a trial shows no exchange, and a run with no kept words lists none, got {lock!r}")
 
 
 def _selftest_decision_answered() -> None:
@@ -9594,32 +10556,49 @@ def _selftest_decision_answered() -> None:
                 and out.get("answers") == [{"position": 0, "phrase": "Go", "prose_ref": 1, "answer": "pick", "row": picked}]
                 and record.get("answers") == [{"position": 0, "answer": "pick", "row": list(lock[1]) if lock else None}]
                 and isinstance(record.get("answered_at"), str) and isinstance(record.get("token_sha256"), str)
-                and record.get("note") == "" and lock is not None and lock[0] == "person"
+                and "note" not in record and record.get("bound_by") == "direct" and lock is not None and lock[0] == "person"
                 and lock[1][2] == "Go" and "choice" not in record,
                 f"Table R5 pick: the answer is the person's lock, rc={rc} out={out!r} record={record!r} lock={lock!r}")
         _out_of(ask_status, run, "ask-0001")
         _expect(len(answered(run)) == 1, "a second read appends no second ask_answer record")
 
-        # AC-AS6.6(b): typed text the form matched to one row locks as a pick, with typed: true.
-        run, ask = _decision_run(root, "typed")
-        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
-        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": ask["decisions"][0]["rows"][0], "typed": True}])
-        rc, out = _out_of(ask_status, run, "ask-0001")
+        # AC-FA3.3, in place of AC-AS6.6(b) and the typed box: an item the person names in their own words locks
+        # as a pick, with read: true. No exact screen text is typed, and no answer carries typed.
+        run, ask = _decision_run(root, "named")
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "item 1 please"})
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(summary="You mean item 1, the first Go.",
+                          answers=_picks(ask["decisions"][0]["rows"][0], "item 1")), start=forms)
         record, lock = answered(run)[-1], state_of(run)["locks"].get(go)
-        _expect(rc == 0 and record["answers"][0].get("answer") == "pick" and record["answers"][0].get("typed") is True
-                and out["answers"][0].get("typed") is True and lock is not None and lock[0] == "person",
-                f"AC-AS6.6(b): a typed answer locks as a pick with typed: true, record={record!r} lock={lock!r}")
+        _expect(rc == 0 and record["answers"][0].get("answer") == "pick" and record["answers"][0].get("read") is True
+                and "typed" not in record["answers"][0] and out["answers"][0].get("read") is True and "typed" not in out["answers"][0]
+                and lock is not None and lock[0] == "person" and lock[1][1] == "goA",
+                f"AC-FA3.3: an item named in the person's words locks as a pick with read: true, record={record!r} lock={lock!r}")
 
-        # AC-AS6.6(c), Table R5 note: verbatim to the agent, binds nothing.
+        # AC-AS6.6(c) as amended, Table R5 note, in place of the note field: the whole answer text reaches the agent
+        # verbatim; the note answer is given by a reading, needs a confirm, and binds nothing.
         run, ask = _decision_run(root, "note")
-        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
         words = "  Try the <b>second</b> Go: it's under “Sign in”.\n"
-        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "note"}], note=words)
+        _submit(run, "ask-0001", {"kind": "text", "text": words})
+        rc, read = _out_of(ask_status, run, "ask-0001")
+        _expect(rc == 0 and read.get("status") == "to_read" and read.get("text") == words,
+                f"AC-AS6.6(c) as amended: the whole answer text is sent to the agent verbatim, out={read!r}")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(
+            summary="You want me to try again, with the second Go.",
+            answers=[{"decision": 0, "answer": "note", "row": None, "quote": "Try the <b>second</b> Go"}]), start=forms)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and answered(run) == [],
+                f"AC-FA3.2: a note by reading needs a confirm, out={out!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
         rc, out = _out_of(ask_status, run, "ask-0001")
         after = state_of(run)
-        _expect(rc == 0 and out.get("status") == "answered" and out.get("note") == words and answered(run)[-1].get("note") == words
+        _expect(rc == 0 and out.get("status") == "answered" and "note" not in out and out["exchange"][0]["text"] == words
+                and answered(run)[-1]["exchange"][0]["text"] == words and answered(run)[-1].get("confirmed") is True
+                and [item.get("answer") for item in answered(run)[-1]["answers"]] == ["note"]
                 and go not in after["locks"] and go in after["notes"] and after.get("end") is None,
-                f"AC-AS6.6(c): the note reaches the agent verbatim and binds nothing, out={out!r}")
+                f"AC-AS6.6(c) as amended: the note answer keeps its effect and binds nothing, out={out!r}")
 
         # AC-AS6.7: any stop binds nothing, ends with the lowest stopped step_index, and keeps every answer.
         run = root / "stop"
@@ -9646,7 +10625,7 @@ def _selftest_decision_answered() -> None:
 
         # AC-AS6.5(e): a late answer after uncertain_step only locks: no act follows it. go_on binds nothing.
         hello = screen(node("goA", "Go", 16), node("hello", "Hello", 120, "StaticText"))
-        for name, answers in (("late-lock", "typed"), ("late-go-on", "go_on")):
+        for name, answers in (("late-lock", "read"), ("late-go-on", "go_on")):
             run = root / name
             f["pin"](run, f["go_steps"])
             _write_intake(run)
@@ -9658,18 +10637,27 @@ def _selftest_decision_answered() -> None:
             named = {"observe_path": "sources/observe-0001.xml", "step_index": 1, "decisions": [{
                 "phrase": "Welcome", "prose_ref": "E", "step_index": 1, "rows": [], "pick": None, "confidence": None,
                 "reasoning": "no item shows Welcome"}]}
-            _out_of(ask_open, run, 1, _ask_file(run, named), start=_FakeForms())
-            bound = ({"position": 0, "answer": "pick", "row": cid(run, "hello"), "typed": True} if answers == "typed"
-                     else {"position": 0, "answer": "go_on"})
-            _bind_decision(run, "ask-0001", [bound])
-            rc, out = _out_of(ask_status, run, "ask-0001")
+            forms = _FakeForms()
+            _out_of(ask_open, run, 1, _ask_file(run, named), start=forms)
+            if answers == "read":
+                # AC-FA1.2, in place of the typed box: a pick of an item that is no candidate of the word is offered
+                # where Table R4 lists typed, and binds as a pick of that row.
+                _submit(run, "ask-0001", {"kind": "text", "text": "it is the Hello text"})
+                rc, out = _out_of(read_answer, run, "ask-0001", _reading(summary="You mean the Hello text.",
+                                  answers=_picks(cid(run, "hello"), "the Hello text")), start=forms)
+                wanted = ["ask", "pause", "ask_text", "reading", "ask_answer"]
+            else:
+                _bind_decision(run, "ask-0001", [{"position": 0, "answer": "go_on"}])
+                rc, out = _out_of(ask_status, run, "ask-0001")
+                wanted = ["ask", "pause", "ask_answer"]
             after = state_of(run)
             lock = after["locks"].get(("E", "Welcome"))
             phases = [row.get("phase") for row in _lines(run / "author-steps.jsonl")]
-            _expect(rc == 0 and out.get("status") == "answered" and phases[-3:] == ["ask", "pause", "ask_answer"]
+            _expect(rc == 0 and out.get("status") == "answered" and phases[-len(wanted):] == wanted
                     and after.get("late") == frozenset() and after.get("end") is None
-                    and ((lock is not None and lock[0] == "person" and lock[1][2] == "Hello") if answers == "typed" else lock is None),
-                    f"AC-AS6.5(e): a late {answers} answer {'locks' if answers == 'typed' else 'binds nothing'} with no act, "
+                    and ((lock is not None and lock[0] == "person" and lock[1][2] == "Hello"
+                          and answered(run)[-1]["answers"][0].get("read") is True) if answers == "read" else lock is None),
+                    f"AC-AS6.5(e): a late {answers} answer {'locks' if answers == 'read' else 'binds nothing'} with no act, "
                     f"out={out!r} lock={lock!r} phases={phases!r}")
 
         # AC-AS6.5(f), AC-AS6.6(a): a pick on an own word in an ask AC-AS6.4 served late is acted on after resume.
@@ -9704,6 +10692,90 @@ class _CountingDevice(_FakeDevice):
         if name in ("answers", "boot", "quit", "fetch_source", "screenshot", "perform"):
             object.__setattr__(self, "calls", super().__getattribute__("calls") + 1)
         return value
+
+
+def _selftest_free_text_run() -> None:
+    """FA38 (AC-FA5.4, AC-FA9.1): one fixture run, end to end and offline: ask-open, a text submit, to_read,
+    read-answer, a confirm, answered, resume on a fake device. A second pass with a named pick binds at once."""
+    import contextlib
+    import io
+
+    from author_forms import form_paths
+
+    f = _review_fixtures()
+    twins = f["twins"]
+
+    def lines(run: Path, phase: str) -> list[dict]:
+        return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == phase]
+
+    def paused_run(root: Path, name: str) -> tuple[Path, dict, _CountingDevice, _FakeForms, int]:
+        run, ask = _decision_run(root / "runs", name)
+        device = _CountingDevice({"twins": twins}, "twins", {})
+        device.alive.add("s")
+        (run / "author-session.json").write_text(json.dumps({"session_id": "s", "appium_url": "http://127.0.0.1:4723"}) + "\n",
+                                                 encoding="utf-8")
+        forms = _FakeForms()
+        rc, out = _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms, transport=device)
+        _expect(rc == 0 and out.get("status") == "pending" and (run / PAUSE_STATE).is_file(), f"the ask pauses the run, out={out!r}")
+        return run, ask, device, forms, device.calls
+
+    def resumed(run: Path, device: _CountingDevice, seen: int) -> dict:
+        _expect(device.calls == seen, f"AC-FA5.1: the fake device saw no call before resume, got {device.calls - seen}")
+        rc, out = _out_of(resume, run, transport=device, clock=_TickClock())
+        _expect(rc == 0 and out.get("status") == "resumed" and out.get("resume") == "matched" and device.calls > seen
+                and not (run / PAUSE_STATE).exists(),
+                f"AC-FA5.4: once the answers are bound the resume goes on as signed, rc={rc} out={out!r}")
+        return _walk_view(run)
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp) / "subjects"
+        (root / "toolchains" / "appium" / "wda-derived").mkdir(parents=True)
+
+        # Pass 1: an answer in the person's own words that names no item needs one confirm click.
+        run, ask, device, forms, seen = paused_run(root, "confirm")
+        go_b = ask["decisions"][0]["rows"][1]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        rc, out = _out_of(ask_status_input, run, json.dumps(ask))
+        _expect(rc == 0 and out.get("status") == "to_read" and out.get("text") == "the lower one", f"to_read, out={out!r}")
+        rc, held = _out_of(resume, run, transport=device, clock=_TickClock())
+        _expect(rc == PAUSED_EXIT and held.get("reason") == "answer_unread" and device.calls == seen,
+                f"AC-FA5.3: no resume before the answer is read, rc={rc} out={held!r}")
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=forms)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and forms.started == [("ask", "ask-0001"), ("ask", "ask-0001", 2)]
+                and lines(run, "ask_answer") == [], f"the reading needs a confirm, rc={rc} out={out!r}")
+        rc, held = _out_of(resume, run, transport=device, clock=_TickClock())
+        _expect(rc == PAUSED_EXIT and held.get("reason") == "answer_pending" and device.calls == seen,
+                f"AC-FA5.2: a resume with no submit on the latest form is refused as today, rc={rc} out={held!r}")
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
+        rc, out = _out_of(ask_status_input, run, json.dumps(ask))
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("bound_by") == "confirm"
+                and out.get("answers") == [{"position": 0, "phrase": "Go", "prose_ref": 1, "answer": "pick", "row": go_b}],
+                f"the confirm binds the pick, rc={rc} out={out!r}")
+        confirmed = resumed(run, device, seen)
+
+        # Pass 2: the person names the item by its marker number, so the checked reading binds with no click.
+        run2, ask2, device2, forms2, seen2 = paused_run(root, "named")
+        _submit(run2, "ask-0001", {"kind": "text", "text": "number 2"})
+        rc, out = _out_of(read_answer, run2, "ask-0001", _reading(answers=_picks(ask2["decisions"][0]["rows"][1], "number 2")),
+                          start=forms2)
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("outcome") == "bound"
+                and not form_paths(run2, "ask", "ask-0001", 2)["request"].exists() and forms2.started == [("ask", "ask-0001")],
+                f"FA38 red first: the second pass ends answered with no confirm form written, rc={rc} out={out!r}")
+        named = resumed(run2, device2, seen2)
+
+        # Today's form pick of the same row, for comparison.
+        run3, ask3, device3, _forms3, seen3 = paused_run(root, "form-pick")
+        _bind_decision(run3, "ask-0001", [{"position": 0, "answer": "pick", "row": ask3["decisions"][0]["rows"][1]}])
+        _out_of(ask_status, run3, "ask-0001")
+        plain = resumed(run3, device3, seen3)
+        lock = confirmed["locks"].get((1, "Go"))
+        _expect(confirmed == plain and named == plain,
+                f"AC-FA9.1: each pass gives the same locks, due words and settled words as a form pick of the same row, "
+                f"got {confirmed!r}, {named!r} and {plain!r}")
+        _expect(lock is not None and lock[0] == "person" and lock[1][1] == "goB" and plain["due"] == {}
+                and [row.get("phase") for row in _lines(run / "author-steps.jsonl")][-1] == "resume"
+                and _standing_locks(run, _lines(run / "author-steps.jsonl"))[0].get("source") == "person",
+                f"the walk's lock holds the picked row with source person, got {lock!r}")
 
 
 def _selftest_decision_resume() -> None:
@@ -9766,7 +10838,7 @@ def _selftest_decision_resume() -> None:
         run, ask = _decision_run(root / "runs", "rebuilt")
         device = on_device(run, "twins")
         _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms(), transport=device)
-        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "note"}], note="the second one")
+        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "note"}])
         device.at = "elsewhere"
         first_boot = device.boot
 
@@ -9859,8 +10931,11 @@ def _selftest_review_locks() -> None:
 
         # A person's pick that no act tapped; the ask is read from its decisions.
         run, ask = _decision_run(root, "person")
-        _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
-        _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": cid(run, "goB")}], note="the lower one")
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(cid(run, "goB"), "the lower one")), start=forms)
+        _submit(run, "ask-0001", {"kind": "confirm"}, turn=2)
         _out_of(ask_status, run, "ask-0001")
         rows = _lines(run / "author-steps.jsonl")
         locks = _standing_locks(run, rows)
@@ -9872,7 +10947,7 @@ def _selftest_review_locks() -> None:
         lock = request["locks"][0] if request.get("locks") else {}
         _expect(len(request["locks"]) == 1 and lock.get("source") == "person" and lock.get("ask_id") == "ask-0001"
                 and lock.get("acted_on") is False and lock.get("observe_path") == "sources/observe-0001.xml"
-                and lock.get("rows") == [{"candidate_id": cid(run, "goA"), "state": "untried"},
+                and lock.get("rows") == [{"candidate_id": cid(run, "goA"), "state": "untried", "agent_pick": True},
                                          {"candidate_id": cid(run, "goB"), "state": "chosen"}],
                 f"AC-AS8.3: a person-answered lock that no act tapped is not acted on, got {lock!r}")
         step = {"step_index": 1, "prose_ref": [1]}
@@ -9880,10 +10955,11 @@ def _selftest_review_locks() -> None:
         with_step = _review_request(run, rows, {"steps": [step]}, [])
         shown = with_step["steps"][0]["asks"]
         _expect(with_step["locks"][0].get("acted_on") is True and len(shown) == 1 and shown[0].get("form") == "decision"
-                and shown[0].get("note") == "the lower one"
+                and "note" not in shown[0] and shown[0].get("bound_by") == "confirm"
+                and [entry.get("text") for entry in shown[0].get("exchange") or []] == ["the lower one"]
                 and shown[0].get("decisions") == [{"phrase": "Go", "prose_ref": 1, "cause": "agent_choice",
                                                    "reasoning": "the first Go sits under the title", "pick": cid(run, "goA"),
-                                                   "confidence": 0.7, "answer": "pick", "typed": False}],
+                                                   "confidence": 0.7, "answer": "pick", "read": False}],
                 f"AC-AS10.1(r): _review_request reads a decision-form ask's decisions, got {shown!r}")
 
 
@@ -9893,8 +10969,8 @@ def _selftest_decision_seam() -> None:
     import contextlib
     import io
 
-    from author_forms import (decision_answer_reason, decision_screens, form_paths, render_decision_html,
-                              render_review_html, review_screens, write_answer)
+    from author_forms import (ACCEPT_PICK, HELP_LINE, decision_screens, form_paths, render_decision_html,
+                              render_review_html, review_screens, submit_reason, write_answer)
 
     f = _review_fixtures()
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
@@ -9906,30 +10982,41 @@ def _selftest_decision_seam() -> None:
         screens = decision_screens(run, request)
         page = render_decision_html(request, screens, token)
         first, second = ask["decisions"][0]["rows"]
-        _expect(page.count('<section class="decision"') == 1 and f'value="pick:{first}"' in page and f'value="pick:{second}"' in page
-                and "1st of 2" in page and "2nd of 2" in page and 'value="typed"' in page and "step 1 of 1" in page
+        _expect(page.count('<section class="decision"') == 1 and f'data-answer="pick" data-row="{first}">{html.escape(ACCEPT_PICK, quote=True)}<' in page
+                and f'data-row="{second}"' not in page and page.count("<textarea") == 1 and HELP_LINE in page
+                and "1st of 2" in page and "2nd of 2" in page and 'value="typed"' not in page and "step 1 of 1" in page
                 and "prose.txt" in page and "the first Go sits under the title" in page and "confidence 0.7" in page
                 and "No picture: this screen was read without a device" in page and '<section id="words">' in page,
-                "the request ask-open writes renders as the decision form")
-        reason, why, bound = decision_answer_reason(request, screens, {"answers": [{"position": 0, "answer": "typed", "text": "Go"}]})
-        _expect(reason == "typed_several" and bound is None and isinstance(why, str),
-                f"AC-AS6.6(b): typed text that two rows show is refused, got {reason!r}")
-        reason, why, bound = decision_answer_reason(request, screens, {"answers": [{"position": 0, "answer": "pick", "row": second}],
-                                                                        "note": "the lower one"})
-        _expect(reason is None and bound == {"answers": [{"position": 0, "answer": "pick", "row": second}], "note": "the lower one"},
-                f"a pick the form offers binds, got {reason!r} {bound!r}")
-        write_answer(paths, token, dict(bound, form="decision", ask_id="ask-0001"))
+                "the request ask-open writes renders as the decision form: one box, the agent's pick as a button, the items")
+        reason, why, bound = submit_reason(request, {"answers": [{"position": 0, "answer": "pick", "row": second}]})
+        _expect(reason == "answer" and bound is None and isinstance(why, str),
+                f"AC-FA2.3: a row that is not the agent's pick has no button; it is named in the box, got {reason!r}")
+        reason, why, bound = submit_reason(request, {"text": "the lower one"})
+        _expect(reason is None and bound == {"kind": "text", "text": "the lower one"},
+                f"an answer text the form takes is stored as it is, got {reason!r} {bound!r}")
+        write_answer(paths, token, dict(bound, ask_id="ask-0001", turn=1))
+        forms = _FakeForms()
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(second, "the lower one")), start=forms)
+        shown = json.loads(form_paths(run, "ask", "ask-0001", 2)["request"].read_text(encoding="utf-8"))
+        confirm = render_decision_html(shown, decision_screens(run, shown), "tok")
+        _expect(rc == 0 and out.get("outcome") == "confirm" and "Yes, do this" in confirm and "the lower one" in confirm
+                and "You mean the second Go." in confirm and "Use this item: “Go”, button, marker 2" in confirm,
+                f"the request read-answer writes renders as the confirm form, rc={rc} out={out!r}")
+        reason, _why, bound = submit_reason(shown, {"confirm": True})
+        _expect(reason is None and bound == {"kind": "confirm"}, f"the confirm form takes Yes, do this, got {reason!r}")
+        _submit(run, "ask-0001", bound, turn=2)
         rc, out = _out_of(ask_status, run, "ask-0001")
         rows = _lines(run / "author-steps.jsonl")
         lock = _walk_state(run, rows)["locks"].get((1, "Go"))
-        _expect(rc == 0 and out.get("status") == "answered" and out.get("note") == "the lower one"
+        _expect(rc == 0 and out.get("status") == "answered" and out.get("bound_by") == "confirm"
                 and lock is not None and lock[0] == "person" and lock[1][1] == "goB",
-                f"the form's bound answer is the person's lock, rc={rc} out={out!r} lock={lock!r}")
+                f"the confirmed reading is the person's lock, rc={rc} out={out!r} lock={lock!r}")
         review = _review_request(run, rows, {"steps": []}, [])
         shown = render_review_html(review, "token-value", review_screens(run, review))
         _expect(shown.count('<section class="lock"') == 1 and "not acted on: replay does not tap this row" in shown
-                and "2nd of 2, chosen" in shown and "1st of 2, not tried" in shown and '<section id="words">' in shown,
-                "the review request the helper builds renders its lock and the word table")
+                and "2nd of 2, chosen" in shown and "1st of 2, not tried, the agent&#x27;s pick" in shown
+                and "the lower one" in shown and "confirmed" in shown and '<section id="words">' in shown,
+                "the review request the helper builds renders its lock, its exchange and the word table")
 
 
 def _selftest_one_lock_list() -> None:
@@ -9957,6 +11044,7 @@ def _selftest_one_lock_list() -> None:
         _out_of(ask_open, run, 1, _ask_file(run, ask), start=_FakeForms())
         _bind_decision(run, "ask-0001", [{"position": 0, "answer": "pick", "row": cid(run, "goA")}])
         _out_of(ask_status, run, "ask-0001")
+        _unpause(run)
         answered = _lines(run / "author-steps.jsonl")
         _expect(keys(_standing_locks(run, answered)) == [(1, "Go", "person", "goA")]
                 and _standing_locks(run, answered)[0].get("ask_id") == "ask-0001"
@@ -9990,8 +11078,9 @@ def _selftest_one_lock_list() -> None:
             "phrase": "Go", "prose_ref": 1, "step_index": 1, "rows": [cid(run, "goA"), cid(run, "goB")],
             "pick": cid(run, "goB"), "reasoning": "the first Go did nothing", "confidence": 0.7}]}
         _out_of(ask_open, run, 1, _ask_file(run, again, "ask-2.json"), start=_FakeForms())
-        _bind_decision(run, "ask-0002", [{"position": 0, "answer": "note"}], note="try the other one")
+        _bind_decision(run, "ask-0002", [{"position": 0, "answer": "note"}])
         _out_of(ask_status, run, "ask-0002")
+        _unpause(run)  # the second ask pauses again, so it adds a pause line of its own
         clock.sleep(1)
         run_observe(run, 1, xml_text=twins, clock=clock)
         run_act(run, 1, candidate_id=cid(run, "goB"), authored_rung="id", gesture="tap", clock=clock,
@@ -10001,24 +11090,24 @@ def _selftest_one_lock_list() -> None:
         rows = _lines(run / "author-steps.jsonl")
         _expect(_walk_state(run, rows)["locks"].get(go, (None,))[0] == "trial", "the second Go locks by its trial")
         standing = _standing_locks(run, rows)
-        _expect(keys(standing) == [(1, "Go", "trial", "goB")] and standing[0].get("line") == 12
-                and standing[0].get("act_line") == 11,
+        _expect(keys(standing) == [(1, "Go", "trial", "goB")] and standing[0].get("line") == 13
+                and standing[0].get("act_line") == 12,
                 f"review: a word whose lock was withdrawn and that then locked again shows its standing lock, got {standing!r}")
         _locks, opened, _screens = _review_locks(run, rows)
         _expect([lock.get("word") for lock in _locks] == ["Go"] and opened == [],
                 f"review: that word is not listed as a word with no lock, locks={_locks!r} opened={opened!r}")
         ir = _ir_locks(run, rows)
-        _expect(keys(ir) == [(1, "Go", "trial", "goB")] and ir[0].get("evidence") == {"act_line": 11, "observe_line": 12},
+        _expect(keys(ir) == [(1, "Go", "trial", "goB")] and ir[0].get("evidence") == {"act_line": 12, "observe_line": 13},
                 f"stamp: the IR names only the later row, got {ir!r}")
         _expect((1, "go", "trial") in _person_locks(run, rows), f"route: the later lock covers C2, got {_person_locks(run, rows)!r}")
         # A wrong_tap answer withdraws a trial lock. The answer line is in the shape _answer_record writes.
         wrong = rows + [
-            {"phase": "ask", "form": "decision", "ask_id": "ask-0003", "observe_path": "sources/observe-0012.xml", "step_index": 2,
+            {"phase": "ask", "form": "decision", "ask_id": "ask-0003", "observe_path": "sources/observe-0013.xml", "step_index": 2,
              "late": False, "decisions": [{"phrase": "Welcome", "word": "Welcome", "prose_ref": "E", "step_index": 2, "rows": [],
-                                           "pick": None, "cited_observe_path": "sources/observe-0012.xml"}]},
+                                           "pick": None, "cited_observe_path": "sources/observe-0013.xml"}]},
             {"phase": "ask_answer", "ask_id": "ask-0003", "answered_at": "2026-12-03T12:01:00Z", "token_sha256": "0" * 64,
-             "note": "", "answers": [{"position": 0, "answer": "wrong_tap", "row": None}], "act_line": 11,
-             "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 11}]},
+             "answers": [{"position": 0, "answer": "wrong_tap", "row": None}], "act_line": 12,
+             "lock_withdrawn": [{"prose_ref": 1, "word": "Go", "act_line": 12}]},
         ]
         _expect(go not in _walk_state(run, wrong)["locks"], "the fold withdraws the trial lock on a wrong_tap answer")
         _expect(not any(ref == 1 and word == "go" for ref, word, _source in _person_locks(run, wrong)),
@@ -10306,7 +11395,7 @@ def _selftest_device_ask() -> None:
                 f"AC-AS6.13(b), AC-AS7.4: the steps to reproduce hold the detour's own probe, got {request.get('reproduce')!r}")
         page = render_decision_html(request, decision_screens(run, request), "tok")
         start_png = base64.b64encode((run / "sources" / "observe-0005.png").read_bytes()).decode("ascii")
-        _expect(page.count("<img") == 1 and start_png in page and 'value="back"' in page and 'value="pick:' not in page,
+        _expect(page.count("<img") == 1 and start_png in page and 'data-answer="back"' in page and "data-row" not in page,
                 "AC-AS6.13(b): the form the helper's request renders shows the detour's start screenshot")
 
         _bind_decision(run, "ask-0001", [{"position": 0, "answer": "back"}])
@@ -10941,6 +12030,7 @@ def _selftest_memory_walk() -> None:
         _out_of(ask_open, w["run"], 1, _ask_file(w["run"], ask), start=_FakeForms())
         _bind_decision(w["run"], "ask-0001", [{"position": 0, "answer": "pick", "row": w["cid"]("goA")}])
         _out_of(ask_status, w["run"], "ask-0001")
+        _unpause(w["run"])
         w["see"](1)
         rc, line = w["tap"]("goA")
         w["clock"].sleep(1)
@@ -11312,6 +12402,12 @@ def selftest() -> int:
     _selftest_device_lost()
     _selftest_decision_ask()
     _selftest_decision_answered()
+    _selftest_to_read()
+    _selftest_read_answer()
+    _selftest_paused_refusal()
+    _selftest_exchange_records()
+    _selftest_review_exchange()
+    _selftest_free_text_run()
     _selftest_decision_resume()
     _selftest_review_locks()
     _selftest_decision_seam()

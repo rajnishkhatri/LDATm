@@ -20,6 +20,7 @@ HELPERS = (
     "author_stamp.py",
     "author_carry.py",
     "author_forms.py",
+    "author_reading.py",
     "author_walk.py",
     "author_views.py",
     "author_memory.py",
