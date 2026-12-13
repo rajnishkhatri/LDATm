@@ -321,6 +321,35 @@ test("FA45: the read prompt holds each of the six required sentences of AC-FA8.3
   }
 });
 
+test("FA76: the read prompt and the skill text hold the same reading rules beyond the six of AC-FA8.3", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const flat = (text: string): string => text.replace(/`/g, "").replace(/\s+/g, " ");
+  const prompt = flat(fs.readFileSync(path.join(PROMPTS, "resume-read.md"), "utf8"));
+  const skill = flat(fs.readFileSync(path.resolve(here, "../../../ldatm-skills-bundle/ldatm-author/SKILL.md"), "utf8"));
+  for (const [rule, sentence] of [
+    ["a yes answers the agent's own question", 'A "yes" answers what you asked.'],
+    ["a bind with no click needs the number or the screen text inside the quote, from the latest text",
+      "Code binds a pick with no click only when its quote, copied from the latest answer text, holds the item's marker number or its whole screen text."],
+    ["which words name an item for code, and which do not",
+      '"Number 2" and "the Save button" name an item for code. "The second one", "the bottom one" and "yes" do not: send that pick all the same, and the person confirms it with one press.'],
+    ["a yes in words on a confirm form (FA80, AC-FA3.6)",
+      'When the person answers a confirm form in words that agree, such as "yes" or "sounds good", send the same answers again. Code binds them with no press where it reads the words as agreement.'],
+    ["a yes on the decision form is a pick; accept is the signed form's",
+      'On the decision form, a "yes" to your own pick is a pick of that row. accept is an answer of the signed form only.'],
+    ["what wrong_tap and back mean",
+      "wrong_tap means the person says the last tap was wrong: that step is undone, and you try another item. back means the person says the device is back on the screen the form showed."],
+    ["which row id a pick sends, where a label is part of a button",
+      "A pick's row is one of the rows you gave that decision in the ask, where the person means one of them. That holds also when they name the button around it: an item's parts are the labels and images inside it. For any other item, the row is the item's candidate_id."],
+  ] as const) {
+    assert.ok(prompt.includes(sentence), `prompts/resume-read.md: ${rule}`);
+    assert.ok(skill.includes(sentence), `SKILL.md: ${rule}`);
+  }
+  // "The second one" names nothing for code (DR-FA3), so neither text gives it as a way to name an item.
+  for (const [name, text] of [["prompts/resume-read.md", prompt], ["SKILL.md", skill]] as const) {
+    assert.equal(text.includes('"the second one" names an item by its marker number'), false, name);
+  }
+});
+
 test("FA45: no prompt holds an answer text, and the system prompt and the ask description name no typed text and no note choice", () => {
   // The read prompt's only variable part is the paused call's id: every other byte is the fixed file's.
   const template = fs.readFileSync(path.join(PROMPTS, "resume-read.md"), "utf8");

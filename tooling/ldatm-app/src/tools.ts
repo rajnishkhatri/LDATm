@@ -198,7 +198,10 @@ export async function readAskState(input: Record<string, unknown>, ctx: ToolCont
   }
   if (!isRecord(parsed)) throw new Error(`ask-status printed no JSON object (exit ${ran.code})`);
   if (ran.code === 0 && ASK_STATUSES.includes(parsed.status as (typeof ASK_STATUSES)[number])) {
-    return { status: parsed.status as (typeof ASK_STATUSES)[number], stdout: capStdout(ran.stdout) };
+    // AC-FA5.3(a): an unread answer is carried whole. The form sets no limit on the person's text, and a state
+    // cut at 64 KiB is no JSON: `ask` would fail, and every --resume would pay for a read segment that cannot read.
+    const whole = parsed.status === "to_read";
+    return { status: parsed.status as (typeof ASK_STATUSES)[number], stdout: whole ? ran.stdout : capStdout(ran.stdout) };
   }
   if (ran.code === 2 && parsed.result === "refused" && typeof parsed.reason === "string") {
     // Only what the helper printed is carried: a decision-form shape refusal has `decision` (null for a
@@ -312,7 +315,8 @@ async function readAnswer(input: Record<string, unknown>, ctx: ToolContext): Pro
  * The `ask` result for an unread answer text: the helper's `to_read` state under the fixed heading, so the
  * text reaches the model as a tool result, never as a prompt (plan section 1, choice 5). The state is the
  * helper's one JSON object, written once: `text` is the person's latest answer text, `exchange` the texts so
- * far, `items` the listed items of the cited screen. Nothing is cut: a state that did not arrive whole is refused.
+ * far, `items` the listed items of the cited screen. Nothing is cut (`readAskState` carries this state whole):
+ * a state that is not the helper's JSON is refused.
  */
 function unreadAnswer(stdout: string): ToolResult {
   let parsed: unknown;
@@ -322,7 +326,7 @@ function unreadAnswer(stdout: string): ToolResult {
     parsed = undefined;
   }
   if (!isRecord(parsed) || typeof parsed.text !== "string" || typeof parsed.ask_id !== "string") {
-    return refused("ask: the person's answer text did not arrive whole (it is over 64 KiB, or it is not the helper's JSON), and it was not cut. End your turn; the run stays paused");
+    return refused("ask: the person's answer text did not arrive whole (it is not the helper's JSON), and it was not cut. End your turn; the run stays paused");
   }
   return { exit_code: 0, stdout, text: `${PERSON_WORDS_HEADING}\n${JSON.stringify(parsed)}` };
 }

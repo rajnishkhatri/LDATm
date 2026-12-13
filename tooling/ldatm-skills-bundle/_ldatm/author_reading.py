@@ -71,41 +71,38 @@ def _whole_at(haystack: str, start: int, needle: str) -> bool:
     return not before and not after
 
 
-def _whole_words(haystack: str, needle: str) -> bool:
-    start = haystack.find(needle) if needle else -1
-    while start != -1:
+def _places(haystack: str, needle: str, lo: int = 0, hi: int | None = None) -> list[int]:
+    """Where `needle` stands as whole words in `haystack`, inside [lo, hi)."""
+    hi = len(haystack) if hi is None else hi
+    found = []
+    start = haystack.find(needle, lo) if needle else -1
+    while start != -1 and start + len(needle) <= hi:
         if _whole_at(haystack, start, needle):
-            return True
+            found.append(start)
         start = haystack.find(needle, start + 1)
-    return False
-
-
-def quote_stands(quote, texts) -> bool:
-    """Is the quote in one answer text as whole words? A quote cut out of the middle of a word is still the
-    person's (AC-FA1.1), but it names nothing: the person did not write that word."""
-    wanted = fold_text(quote)
-    return wanted != "" and any(_whole_words(fold_text(text), wanted) for text in texts or ())
+    return found
 
 
 _NUMBER_JOINERS = ".,-/:"
 
 
-def _number_alone(folded: str, number) -> bool:
+def _number_at(haystack: str, number, lo: int, hi: int) -> bool:
     """A marker number names an item only where it stands alone as a number: not inside a longer number or
-    a word ("12", "2nd", "v2"), and not joined to another number ("2.5", "1-2")."""
+    a word ("12", "2nd", "v2"), and not joined to another number ("2.5", "1-2"). The number is looked for
+    inside [lo, hi), and what stands next to it is read from the whole of `haystack`."""
     if type(number) is not int or number < 1:
         return False
     digits = str(number)
-    start = folded.find(digits)
-    while start != -1:
+    start = haystack.find(digits, lo)
+    while start != -1 and start + len(digits) <= hi:
         end = start + len(digits)
-        before = folded[start - 1] if start > 0 else ""
-        after = folded[end] if end < len(folded) else ""
-        joined_before = before in _NUMBER_JOINERS and before != "" and start > 1 and folded[start - 2].isdigit()
-        joined_after = after in _NUMBER_JOINERS and after != "" and end + 1 < len(folded) and folded[end + 1].isdigit()
+        before = haystack[start - 1] if start > 0 else ""
+        after = haystack[end] if end < len(haystack) else ""
+        joined_before = before in _NUMBER_JOINERS and before != "" and start > 1 and haystack[start - 2].isdigit()
+        joined_after = after in _NUMBER_JOINERS and after != "" and end + 1 < len(haystack) and haystack[end + 1].isdigit()
         if not (before and _word_char(before)) and not (after and _word_char(after)) and not joined_before and not joined_after:
             return True
-        start = folded.find(digits, start + 1)
+        start = haystack.find(digits, start + 1)
     return False
 
 
@@ -125,23 +122,95 @@ def _can_name(folded: str) -> bool:
     return len(core) >= NAME_TEXT_MIN and not all(char.isdigit() for char in core)
 
 
-def named(quote, item, items) -> bool:
-    """DR-FA3 as tightened, "named by the person": the quote holds the item's marker number standing alone
-    as a number, or its whole screen text standing as whole words. A text that two listed items share names
-    neither. This is the one tie between the person's words and a row that code can see."""
-    folded = fold_text(quote)
-    if folded == "" or not isinstance(item, dict):
-        return False
-    if _number_alone(folded, item.get("number")):
-        return True
-    for text in item_texts(item):
-        if not _can_name(text):
+def _inside_longer(haystack: str, start: int, text: str, item, items) -> bool:
+    """Does this place of `text` lie inside a place where another listed item's longer screen text stands?
+    "Blog Posts" names the item "Blog Posts", not the item "Posts"."""
+    end = start + len(text)
+    for other in items or ():
+        if other is item:
             continue
-        if any(other is not item and text in item_texts(other) for other in items or ()):
-            continue
-        if _whole_words(folded, text):
-            return True
+        for longer in item_texts(other):
+            if len(longer) > len(text) and text in longer and \
+                    any(at <= start and end <= at + len(longer) for at in _places(haystack, longer)):
+                return True
     return False
+
+
+def named_in(quote, text, item, items) -> bool:
+    """DR-FA3, "named by the person": where the quote stands as whole words in the answer text `text`, it
+    holds the item's marker number standing alone as a number, or its whole screen text standing as whole
+    words. What stands next to the number or the text is read from the answer text, not from the quote, so a
+    quote cut out of "2.5", or out of a longer item's text, names nothing. A text that two listed items share
+    names neither, and a text found only inside another listed item's longer text does not name its own item.
+    This is the one tie between the person's words and a row that code can see."""
+    wanted, said = fold_text(quote), fold_text(text)
+    if wanted == "" or not isinstance(item, dict):
+        return False
+    for start in _places(said, wanted):
+        end = start + len(wanted)
+        if _number_at(said, item.get("number"), start, end):
+            return True
+        for shown in item_texts(item):
+            if not _can_name(shown) or any(other is not item and shown in item_texts(other) for other in items or ()):
+                continue
+            if any(not _inside_longer(said, at, shown, item, items) for at in _places(said, shown, start, end)):
+                return True
+    return False
+
+
+def named(quote, item, items) -> bool:
+    """`named_in` where the quote is the whole of what the person wrote."""
+    return named_in(quote, quote, item, items)
+
+
+# DR-FA6: how code reads an answer text on a confirm form as agreement. A text the lists miss gets one more
+# confirm form, which is the safe side; no form ever asks for these words.
+AGREE_WORDS = ("yes", "y", "ya", "yea", "yeah", "yep", "yup", "ok", "okay", "k", "sure", "correct", "alright", "fine", "good",
+               "great", "perfect", "confirm", "confirmed", "agreed", "exactly")
+AGREE_OPENERS = ("sounds good", "looks good", "looks alright", "looks right", "looks fine", "looks ok", "looks okay",
+                 "thats right", "that is right", "thats correct", "that is correct", "thats it", "go ahead", "do it",
+                 "do this", "do that")
+REFUSE_WORDS = ("no", "n", "na", "nah", "nope", "not", "never", "wrong", "but", "other", "another", "instead", "neither",
+                "none", "except", "cannot", "dont", "doesnt", "isnt", "wont", "cant")
+_APOSTROPHES = "'\u2019"
+
+
+def _plain_words(text) -> list[str]:
+    """DR-FA6: the words of a text, with case ignored, punctuation dropped and an apostrophe closed up."""
+    folded = fold_text(text)
+    for mark in _APOSTROPHES:
+        folded = folded.replace(mark, "")
+    return "".join(char if _word_char(char) else " " for char in folded).split()
+
+
+def agrees(text, decisions, shown) -> bool:
+    """DR-FA6, "agreed in words": does this answer text, sent on a confirm form, agree with what the form showed?
+    `shown` is that form's answers. Code decides this from the person's words alone (AC-IB2.3)."""
+    if not isinstance(text, str) or "?" in text:
+        return False
+    folded = fold_text(text)
+    if any(f"n{mark}t" in folded for mark in _APOSTROPHES):
+        return False
+    words = _plain_words(text)
+    if not words or any(word in REFUSE_WORDS for word in words):
+        return False
+    if words[0] not in AGREE_WORDS and not any(words[:len(opener.split())] == opener.split() for opener in AGREE_OPENERS):
+        return False
+    rows = {item.get("row") for item in shown or () if isinstance(item, dict) and item.get("answer") == "pick"}
+    for decision in decisions or ():
+        items = decision.get("items") if isinstance(decision, dict) else None
+        for item in items or ():
+            if isinstance(item, dict) and item.get("candidate_id") not in rows and named_in(text, text, item, items):
+                return False  # (4): the text names an item the form did not show as a pick
+    return True
+
+
+def _same_answers(answers, shown) -> bool:
+    """AC-FA3.6: does the reading give every decision the same answer and the same row as the confirm form showed?"""
+    def flat(entries):
+        return sorted((item.get("position"), item.get("answer"), item.get("row")) for item in entries if isinstance(item, dict))
+    return isinstance(shown, (list, tuple)) and len(shown) > 0 and all(isinstance(item, dict) for item in shown) \
+        and flat(answers) == flat(shown)
 
 
 def item_of(items, candidate_id):
@@ -340,22 +409,26 @@ def _offered(decision: dict, item: dict, signed: bool) -> bool:
     return ("typed", None) in offers
 
 
-def check_reading(decisions, texts, reading, *, signed=False) -> dict:
+def check_reading(decisions, texts, reading, *, signed=False, refused=(), shown=None) -> dict:
     """Check one reading of the latest answer text and say what it does (AC-FA1, AC-FA3, AC-FA9.2).
 
     `decisions` is the ask's decisions in order. Each holds what the walk offers it (`offered`, as
     author_walk.form_answers gives it, with rows as candidate ids), whether its word is the step's own
     (`own`), its `candidates`, the flags of every row on its cited observe (`rows`: avoided, tappable,
-    failed) and the listed `items` of that screen. `texts` are the exchange's answer texts. `signed` is
-    the signed form: one decision, and the answers accept, pick and stop.
+    failed) and the listed `items` of that screen. `texts` are the exchange's answer texts in order, the
+    latest one last. `signed` is the signed form: one decision, and the answers accept, pick and stop.
+    `refused` holds the (decision, row) pairs the person refused in this exchange. `shown` is given only
+    when the latest answer text was sent on a confirm form: that form's answers.
 
     The refusals come in this order: reading_shape, reading_quote, reading_not_offered, reading_row. A
     reading that passes is `ask_back` when it holds a question or leaves a decision open, `bound` when
-    it is sure and every answer is a checked tap, and `confirm` otherwise."""
+    it is sure and every answer is a checked tap, `bound` and `agreed` when it is sure, is the reading the
+    confirm form showed, and the person agreed in words (AC-FA3.6), and `confirm` otherwise."""
     decisions = [item if isinstance(item, dict) else {} for item in decisions or ()]
     result = {"outcome": "refused", "reason": None, "detail": None,
               "checks": {"shape": None, "quote": None, "offered": None, "row": None},
-              "named": [], "answers": [], "kept": [], "open": [], "choice": None, "question": "", "summary": ""}
+              "named": [], "answers": [], "kept": [], "open": [], "choice": None, "question": "", "summary": "",
+              "agreed": False}
 
     def refuse(check: str, reason: str, detail: str) -> dict:
         result["checks"][check] = False
@@ -384,11 +457,14 @@ def check_reading(decisions, texts, reading, *, signed=False) -> dict:
     result["reason"] = None
     result["kept"] = [dict(item) for item in kept]
     ordered = sorted(answers, key=lambda item: item["decision"])
-    # AC-FA3.2, "checked tap": a pick whose row the person named. The quote must be whole words of theirs.
+    # AC-FA3.2, "checked tap": a pick whose row the person named in the latest answer text, and did not refuse
+    # in this exchange. A quote from an older text passed the quote check above, and names nothing.
+    latest = texts[-1] if texts else ""
+    barred = {(pair[0], pair[1]) for pair in refused or () if isinstance(pair, (list, tuple)) and len(pair) == 2}
     result["named"] = [
-        (quote_stands(item["quote"], texts)
-         and named(item["quote"], item_of(decisions[item["decision"]].get("items"), item["row"]),
-                   decisions[item["decision"]].get("items"))) if item["answer"] == "pick" else None
+        ((item["decision"], item["row"]) not in barred
+         and named_in(item["quote"], latest, item_of(decisions[item["decision"]].get("items"), item["row"]),
+                      decisions[item["decision"]].get("items"))) if item["answer"] == "pick" else None
         for item in ordered]
     result["open"] = [at for at in range(len(decisions)) if at not in {item["decision"] for item in answers}]
     if result["question"]:
@@ -407,11 +483,15 @@ def check_reading(decisions, texts, reading, *, signed=False) -> dict:
     result["answers"] = [{"position": item["decision"], "answer": item["answer"], "row": item["row"]} for item in ordered]
     # AC-FA3.1 to AC-FA3.3: the agent's sure can only add a confirm; code decides whether one is needed.
     checked = all(flag is True for flag in result["named"])
-    result["outcome"] = "bound" if reading["sure"] is True and checked else "confirm"
+    # AC-FA3.6: a text on a confirm form that code reads as agreement confirms the reading that form showed.
+    # The agent's part is to send that reading again; code decides that the words agree (AC-IB2.3).
+    result["agreed"] = (reading["sure"] is True and not checked and _same_answers(result["answers"], shown)
+                        and agrees(latest, decisions, shown))
+    result["outcome"] = "bound" if reading["sure"] is True and (checked or result["agreed"]) else "confirm"
     return result
 
 
-def kept_proposals(proposals, decisions, refused=()) -> tuple[list[dict], list[dict]]:
+def kept_proposals(proposals, decisions, refused=(), *, signed=False) -> tuple[list[dict], list[dict]]:
     """AC-FA4.1, DR-FA2: the proposals an ask-back shows, and the dropped ones with the reason for each.
 
     A proposal is `{decision, row, confidence, reason}`. Dropped: one that is no object (`shape`), names no
@@ -419,7 +499,8 @@ def kept_proposals(proposals, decisions, refused=()) -> tuple[list[dict], list[d
     not high, medium or low (`confidence`), a row AC-FA1.3 would refuse (`row_unknown`, `row_avoided`,
     `row_untappable`, `row_failed`), the row the person refused in this exchange (`refused`), a row an
     earlier kept proposal names (`repeat`), and every proposal after the first PROPOSALS_MAX (`over_max`).
-    `refused` holds (decision, row) pairs. The kept ones stay in the agent's order."""
+    `refused` holds (decision, row) pairs. The kept ones stay in the agent's order. On the signed form
+    (`signed`) a row can be picked when it is on the rendered list (AC-FA9.2), as for a pick."""
     if not isinstance(proposals, list):
         return [], []
     decisions = [item if isinstance(item, dict) else {} for item in decisions or ()]
@@ -442,7 +523,7 @@ def kept_proposals(proposals, decisions, refused=()) -> tuple[list[dict], list[d
             elif proposal.get("confidence") not in CONFIDENCE_WORDS:
                 why = "confidence"
             else:
-                why = _row_reason(decisions[at], row, False)
+                why = _row_reason(decisions[at], row, bool(signed))
                 if why is None and (at, row) in barred:
                     why = "refused"
                 if why is None and any((item["decision"], item["row"]) == (at, row) for item in kept):
@@ -474,9 +555,11 @@ def _expect(condition: bool, msg: str) -> None:
         raise AssertionError(msg)
 
 
-def uncovered(reasons, outcomes, cases) -> list[str]:
-    """The meta-check (AC-FA1.7): every refusal reason and every outcome has a named case."""
-    covered = {tag for _name, covers, _fn in cases for tag in covers}
+def uncovered(reasons, outcomes, cases, produced) -> list[str]:
+    """The meta-check (AC-FA1.7): every refusal reason and every outcome has a named case, and a run of that
+    case got it from `check_reading`. `produced` holds, for each case's name, the tags its run produced, so
+    a tag on a case whose body never reaches the reason or the outcome covers nothing."""
+    covered = {tag for name, covers, _fn in cases for tag in covers if tag in produced.get(name, ())}
     return [f"reason:{reason}" for reason in reasons if f"reason:{reason}" not in covered] + \
            [f"outcome:{outcome}" for outcome in outcomes if f"outcome:{outcome}" not in covered]
 
@@ -510,10 +593,15 @@ def _selftest_frame() -> None:
     from pathlib import Path
 
     _expect(READ_TRIES == 2 and PROPOSALS_MAX == 5, "DR-FA1, DR-FA2: READ_TRIES is 2 and PROPOSALS_MAX is 5")
-    _expect(uncovered(REASONS + ("reading_new",), OUTCOMES, _CASES) == ["reason:reading_new"],
+    tagged = {name: set(covers) for name, covers, _fn in _CASES}
+    _expect(uncovered(REASONS, OUTCOMES, _CASES, tagged) == [], "the meta-check passes when every tagged case produced its tags")
+    _expect(uncovered(REASONS + ("reading_new",), OUTCOMES, _CASES, tagged) == ["reason:reading_new"],
             "AC-FA1.7: a reason listed with no case makes the meta-check fail")
-    _expect(uncovered(REASONS, OUTCOMES + ("held",), _CASES) == ["outcome:held"],
+    _expect(uncovered(REASONS, OUTCOMES + ("held",), _CASES, tagged) == ["outcome:held"],
             "AC-FA1.7: an outcome listed with no case makes the meta-check fail")
+    _expect(uncovered(REASONS, OUTCOMES, _CASES, dict(tagged, **{"FA23 reading_row": set()})) == ["reason:reading_row"]
+            and uncovered(REASONS, OUTCOMES, _CASES, {}) == [f"reason:{reason}" for reason in REASONS] + [f"outcome:{outcome}" for outcome in OUTCOMES],
+            "FA69, AC-FA1.7: a tag alone covers nothing: the case's run must have produced the reason or the outcome")
     here = Path(__file__).resolve()
     siblings = {path.stem for path in here.parent.glob("*.py")} - {here.stem}
     imported = set()
@@ -760,6 +848,120 @@ def _selftest_outcome() -> None:
             f"AC-FA7.2: kept words change no outcome and are returned verbatim, got {with_kept!r}")
 
 
+def _outcome(texts, row, quote, *, decision=None, **kw) -> tuple:
+    got = check_reading([decision or _decision()], texts, _reading(_answer(0, "pick", quote, row)), **kw)
+    return got["outcome"], got["named"], got["reason"]
+
+
+@_case("FA63 a number stands alone in the person's text")
+def _selftest_number_in_text() -> None:
+    """DR-FA3: the marker number must stand alone where the person wrote it, not only inside the agent's quote."""
+    cut = _outcome(["wait 2.5 seconds, then pick whatever is right"], "c11", "2")
+    _expect(cut == ("confirm", [False], None), f'DR-FA3: "2" cut from "2.5" names nothing and gives confirm, got {cut!r}')
+    for text, row, quote in (("items 1-2 look fine", "c2", "1"), ("at 1:30 it changed", "c2", "1"), ("about 2/3 of the way", "c11", "2"),
+                             ("version 2,5 of it", "c11", "2")):
+        got = _outcome([text], row, quote)
+        _expect(got == ("confirm", [False], None), f"DR-FA3: {quote!r} cut from {text!r} names nothing, got {got!r}")
+    for text, row, quote in (("number 2 please", "c11", "number 2"), ("pick number 2.", "c11", "2"), ("2", "c11", "2"),
+                             ("2.5 seconds is long, but yes, number 2", "c11", "2"), ("the one marked 1, thanks", "c2", "1,")):
+        got = _outcome([text], row, quote)
+        _expect(got == ("bound", [True], None), f"DR-FA3: {quote!r} in {text!r} names its item, got {got!r}")
+
+
+@_case("FA78 the latest answer text, and never a refused row")
+def _selftest_latest_text() -> None:
+    """Spec section 2, "Named by the person", "Refused row", "Checked tap": a row is named only by a quote from the
+    latest answer text, and a row the person refused in this exchange is never a checked tap."""
+    old = _outcome(["maybe number 1", "no, not that one"], "c2", "number 1")
+    _expect(old == ("confirm", [False], None),
+            f"a quote from an older answer text passes the quote check and names nothing, got {old!r}")
+    kept = [{"kind": "run_rule", "text": "Never tap Delete.", "quote": "never tap Delete"}]
+    older = check_reading([_decision()], ["never tap Delete", "the Posts button"],
+                          _reading(_answer(0, "pick", "the Posts button", "c2"), kept=kept))
+    _expect(older["outcome"] == "bound" and older["kept"] == kept,
+            f"AC-FA1.1: a kept word may still quote an older answer text, got {older!r}")
+    signed = [{"offered": [["accept", None], ["pick", None], ["stop", None]], "own": False, "candidates": [], "pick": None,
+               "rows": {}, "items": _ITEMS}]
+    form = check_reading(signed, ["maybe the Posts button", "no"], _reading(_answer(0, "pick", "the Posts button", "c2")), signed=True)
+    _expect(form["outcome"] == "confirm" and form["choice"] == "B" and form["named"] == [False],
+            f"AC-FA9.2: the signed form follows the same rule, got {form!r}")
+    refused = _outcome(["maybe number 1", "not number 1"], "c2", "number 1", refused=[(0, "c2")])
+    _expect(refused == ("confirm", [False], None), f"a pick of a refused row is never a checked tap, got {refused!r}")
+    other = _outcome(["maybe number 1", "number 2 then"], "c11", "number 2", refused=[(0, "c2")])
+    _expect(other == ("bound", [True], None), f"another item that the latest text names binds at once, got {other!r}")
+    elsewhere = _outcome(["maybe number 1", "number 1 it is"], "c2", "number 1", refused=[(1, "c2")])
+    _expect(elsewhere == ("bound", [True], None), f"a row refused for another decision is not refused here, got {elsewhere!r}")
+
+
+@_case("FA80 agreement in words on a confirm form")
+def _selftest_agreed() -> None:
+    """Spec section 2, "Agreed in words"; AC-FA3.6; DR-FA6: an answer text on a confirm form that code reads as
+    agreement confirms the reading that form showed, and no other text does."""
+    decisions = [_decision()]
+    shown = [{"position": 0, "answer": "pick", "row": "c2"}]
+    for said in ("yes", "Yes.", "y", "yup", "ok", "Okay, do this", "sounds good to me", "looks alright", "that's right",
+                 "yes, number 1", "yes please, the Posts button", "sure - go ahead"):
+        _expect(agrees(said, decisions, shown) is True, f"DR-FA6: {said!r} agrees with a form that showed item 1")
+    for said in ("no", "nah", "n", "not that one", "yes but the other one", "ok, number 2", "okay then, Media", "yes?",
+                 "that isn't it", "yes, dont", "the lower one", "", "yesterday", "hm, yes", None):
+        _expect(agrees(said, decisions, shown) is False, f"DR-FA6: {said!r} does not agree with a form that showed item 1")
+
+    def got(said, row="c2", *, quote=None, form=shown, **over) -> tuple:
+        refused = over.pop("refused", ())
+        result = check_reading(decisions, ["the upper one", said], _reading(_answer(0, "pick", quote or said, row), **over),
+                               refused=refused, shown=form)
+        return result["outcome"], result["named"], result["agreed"]
+
+    _expect(got("yes") == ("bound", [False], True),
+            f'AC-FA3.6: "yes" on a confirm form binds the reading the form showed, got {got("yes")!r}')
+    _expect(got("sounds good to me", refused=[(0, "c2")]) == ("bound", [False], True),
+            "AC-FA3.6: agreement with the latest form binds, though an earlier form's pick of that row was refused")
+    _expect(got("yes", sure=False) == ("confirm", [False], False), "AC-FA3.1: the agent's sure false still adds a confirm")
+    _expect(got("yes", "c11") == ("confirm", [False], False),
+            "AC-FA3.6: a reading that is not the one the form showed is not confirmed by a yes")
+    _expect(got("yes", form=None) == ("confirm", [False], False),
+            'AC-FA3.2: a "yes" on a form that is not a confirm form still waits for a confirm')
+    _expect(got("no, not that one", quote="that one") == ("confirm", [False], False),
+            "AC-FA3.6: a text that does not agree confirms nothing")
+    _expect(got("ok, number 2", quote="ok") == ("confirm", [False], False),
+            "DR-FA6 (4): a text that names another item confirms nothing")
+    _expect(got("yes, number 1", quote="number 1") == ("bound", [True], False),
+            "AC-FA3.3: a row the person names in a text that agrees is a checked tap, as before")
+    signed = [{"offered": [["accept", None], ["pick", None], ["stop", None]], "own": False, "candidates": [], "pick": None,
+               "rows": {}, "items": _ITEMS}]
+    form = check_reading(signed, ["fine by me, I think", "yes"], _reading(_answer(0, "accept", "yes")), signed=True,
+                         shown=[{"position": 0, "answer": "accept", "row": None}])
+    _expect(form["outcome"] == "bound" and form["choice"] == "A" and form["agreed"] is True,
+            f"AC-FA9.2: the signed form follows the same rule, got {form!r}")
+
+
+@_case("FA79 a text inside a longer item's text")
+def _selftest_longer_text() -> None:
+    """DR-FA3: a screen text found only inside another listed item's longer screen text does not name its own item."""
+    pair = [_item(1, "Posts"), _item(2, "Blog Posts"), _item(3, "Save"), _item(4, "Save draft", also=["Draft"])]
+    flags = {f"c{n}": {"avoided": False, "tappable": True, "failed": False} for n in range(1, 5)}
+    decision = _decision(items=pair, rows=flags, candidates=["c1", "c2", "c3", "c4"], pick="c1",
+                         offered=[["pick", "c1"], ["pick", "c2"], ["pick", "c3"], ["pick", "c4"], ["stop", None]])
+    short = _outcome(["tap Blog Posts"], "c1", "Blog Posts", decision=decision)
+    _expect(short == ("confirm", [False], None), f'DR-FA3: "Blog Posts" does not name the item "Posts", got {short!r}')
+    cut = _outcome(["tap Blog Posts"], "c1", "Posts", decision=decision)
+    _expect(cut == ("confirm", [False], None), f'DR-FA3: "Posts" cut from "Blog Posts" does not name it either, got {cut!r}')
+    for text, row, quote in (("tap Blog Posts", "c2", "Blog Posts"), ("tap Posts", "c1", "tap Posts"),
+                             ("Posts, and then Blog Posts", "c1", "Posts, and then Blog Posts"),
+                             ("Posts, and then Blog Posts", "c2", "Posts, and then Blog Posts"),
+                             ("press Save", "c3", "Save"), ("press Save draft", "c4", "Save draft"), ("item 1", "c1", "item 1")):
+        got = _outcome([text], row, quote, decision=decision)
+        _expect(got == ("bound", [True], None), f"DR-FA3: {quote!r} in {text!r} names its item, got {got!r}")
+    for text, row, quote in (("press Save draft", "c3", "Save draft"), ("press Save draft", "c3", "Save")):
+        got = _outcome([text], row, quote, decision=decision)
+        _expect(got == ("confirm", [False], None), f'DR-FA3: {quote!r} does not name "Save" inside "Save draft", got {got!r}')
+    _expect(named("Blog Posts", pair[0], pair) is False and named("Blog Posts", pair[1], pair) is True
+            and named("tap Posts", pair[0], pair) is True, "the same rule holds where the quote is read on its own")
+    twins = [_item(1, "Posts"), _item(2, "Posts"), _item(3, "Blog Posts")]
+    _expect(not named("tap Posts", twins[0], twins) and not named("tap Posts", twins[1], twins),
+            "DR-FA3: a text that two listed items share still names neither")
+
+
 @_case("FA25 kept proposals")
 def _selftest_proposals() -> None:
     def proposal(row, decision=0, confidence="medium") -> dict:
@@ -783,6 +985,11 @@ def _selftest_proposals() -> None:
     _expect([item["row"] for item in kept] == ["c30", "c31", "c32", "c33", "c34"]
             and [item["dropped"] for item in dropped] == ["over_max", "over_max"],
             f"DR-FA2: seven good proposals give the first five, in the agent's order, got {kept!r}")
+    form = [{"offered": [["accept", None], ["pick", None], ["stop", None]], "own": False, "candidates": [], "pick": None,
+             "rows": {}, "items": _ITEMS}]
+    kept, dropped = kept_proposals([proposal("c2"), proposal("c20"), proposal("c77")], form, signed=True)
+    _expect([item["row"] for item in kept] == ["c2", "c20"] and [item["dropped"] for item in dropped] == ["row_unknown"],
+            f"FA64, AC-FA9.2: on the signed form a proposal is kept when its row is on the rendered list, got {kept!r} {dropped!r}")
     _expect(kept_proposals("c2", [_decision()]) == ([], []) and kept_proposals([proposal("c2"), "c11"], [_decision()])[1][0]["dropped"] == "shape",
             "proposals that are no list give none, and an entry that is no object is dropped")
 
@@ -844,16 +1051,32 @@ def _selftest_signed() -> None:
 
 def selftest() -> list[str]:
     failures = []
-    for name, _covers, fn in _CASES:
-        try:
-            fn()
-        except NotImplementedError:
-            failures.append(f"{name}: not implemented")
-        except AssertionError as exc:
-            failures.append(f"{name}: {exc}")
-    missing = uncovered(REASONS, OUTCOMES, _CASES)
+    produced: dict[str, set] = {}
+    checked = check_reading
+
+    def recording(*args, **kwargs) -> dict:
+        result = checked(*args, **kwargs)
+        seen.add(f"outcome:{result['outcome']}")
+        if result["reason"] is not None:
+            seen.add(f"reason:{result['reason']}")
+        return result
+
+    # Each case's calls of check_reading are recorded, so the meta-check counts what a case produced.
+    globals()["check_reading"] = recording
+    try:
+        for name, _covers, fn in _CASES:
+            seen = produced.setdefault(name, set())
+            try:
+                fn()
+            except NotImplementedError:
+                failures.append(f"{name}: not implemented")
+            except AssertionError as exc:
+                failures.append(f"{name}: {exc}")
+    finally:
+        globals()["check_reading"] = checked
+    missing = uncovered(REASONS, OUTCOMES, _CASES, produced)
     if missing:
-        failures.append(f"meta-check: no named case for {', '.join(missing)}")
+        failures.append(f"meta-check: no named case produced {', '.join(missing)}")
     return failures
 
 

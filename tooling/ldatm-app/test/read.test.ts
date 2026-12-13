@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { authorSchemas, buildAuthorTools, toolShapes } from "../src/tools-sdk.js";
+import { authorSchemas, buildAuthorTools, createAuthorServer, toolShapes } from "../src/tools-sdk.js";
 import { READ_TOOL, REGISTERED_TOOL_NAMES, TOOL_DESCRIPTIONS, TOOL_NAMES, callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
 
 // FA41 (free-text spec AC-FA8.2, AC-FA8.4): the tool `read_answer`. A fake helper answers; no model is called.
@@ -89,7 +89,79 @@ test("FA41: read_answer is the eighth registered tool, beside the seven of the d
   }
 });
 
-test("FA41: the reading schema is AC-FA8.2's, and refuses an unknown field or a wrong type", () => {
+/**
+ * Calls a tool of the registered server as the SDK's own MCP server takes a call: a `tools/call` message on
+ * a transport written here. No model, no key, no network: this is the path a model's call takes after the
+ * permission flow, so it shows what the SDK does with the input before the handler runs.
+ */
+async function callRegistered(ctx: ToolContext, name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; top: unknown }> {
+  type Message = { id?: number; result?: { isError?: boolean; content?: Array<{ text?: string }>; tools?: Array<{ name: string; inputSchema: Record<string, unknown> }> } };
+  const out: Message[] = [];
+  const transport: { start: () => Promise<void>; close: () => Promise<void>; send: (message: unknown) => Promise<void>; onmessage?: (message: unknown) => void } = {
+    start: async () => {},
+    close: async () => {},
+    send: async (message) => {
+      out.push(message as Message);
+    },
+  };
+  const server = createAuthorServer({ ctx });
+  await server.instance.connect(transport);
+  const rpc = async (id: number, method: string, params: Record<string, unknown>): Promise<Message> => {
+    transport.onmessage?.({ jsonrpc: "2.0", id, method, params });
+    for (let tries = 0; tries < 400; tries += 1) {
+      const hit = out.find((message) => message.id === id);
+      if (hit) return hit;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`the server did not answer ${method}`);
+  };
+  await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "read.test", version: "0" } });
+  transport.onmessage?.({ jsonrpc: "2.0", method: "notifications/initialized" });
+  const listed = await rpc(2, "tools/list", {});
+  const called = await rpc(3, "tools/call", { name, arguments: args });
+  await server.instance.close();
+  return {
+    isError: called.result?.isError === true,
+    text: (called.result?.content ?? []).map((part) => part.text ?? "").join("\n"),
+    top: listed.result?.tools?.find((item) => item.name === name)?.inputSchema.additionalProperties,
+  };
+}
+
+test("FA74: what the registered read_answer tool does with a field outside its shape (FA41, AC-FA8.2)", async () => {
+  // Found with this test, on the installed SDK: the server validates with the registered shape, which is not
+  // strict at the top level. An unknown top-level field is dropped before the handler runs, and the call goes
+  // on without it. An unknown field inside an answer, a kept word or a proposal is refused, with no spawn.
+  const reply: ExecFileFn = async () => ({ code: 0, stdout: JSON.stringify(BOUND), stderr: "" });
+  const first = READING.answers[0];
+
+  const plain = harness("/tmp/run-1", reply);
+  const known = await callRegistered(plain.ctx, "read_answer", READING);
+  assert.equal(known.isError, false, known.text);
+  assert.deepEqual(JSON.parse(String(plain.spawns[0]?.input)), READING);
+  assert.equal(known.top, undefined, "the advertised schema does not close the top level");
+
+  const top = harness("/tmp/run-1", reply);
+  const dropped = await callRegistered(top.ctx, "read_answer", { ...READING, certain: true });
+  assert.equal(dropped.isError, false, "an unknown top-level field is not refused");
+  assert.equal(top.spawns.length, 1);
+  assert.deepEqual(JSON.parse(String(top.spawns[0]?.input)), READING, "it is dropped: the helper gets the reading without it, so it can bind nothing");
+
+  for (const [label, input] of [
+    ["an unknown field in an answer", { ...READING, answers: [{ ...first, typed: true }] }],
+    ["an unknown field in a kept word", { ...READING, kept: [{ kind: "other", text: "t", quote: "q", binds: true }] }],
+    ["an unknown field in a proposal", { ...READING, sure: false, question: "Which one?", answers: [], proposals: [{ decision: 0, row: "c1", confidence: "low", reason: "r", button: true }] }],
+    ["sure as a string", { ...READING, sure: "true" }],
+    ["an answer outside Table R5 and the signed form", { ...READING, answers: [{ ...first, answer: "typed" }] }],
+  ] as const) {
+    const box = harness("/tmp/run-1", reply);
+    const refused = await callRegistered(box.ctx, "read_answer", input);
+    assert.equal(refused.isError, true, label);
+    assert.match(refused.text, /Input validation error/, label);
+    assert.equal(box.spawns.length, 0, `${label}: no helper is spawned`);
+  }
+});
+
+test("FA41: the strict reading schema is AC-FA8.2's (the registered tool is checked in the FA74 test above; the SDK validates with the shape, not with this schema)", () => {
   const schema = authorSchemas.read_answer;
   assert.deepEqual(Object.keys(toolShapes.read_answer), ["ask_id", "summary", "sure", "question", "answers", "kept", "proposals"]);
   assert.equal(schema.safeParse(READING).success, true, "a full reading");

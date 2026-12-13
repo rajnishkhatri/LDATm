@@ -771,15 +771,19 @@ def _device_lost(run_dir: Path) -> int:
     return 3
 
 
-def _paused_on_ask(run_dir: Path) -> bool:
-    """AC-FA5.1: is the run paused on an open ask? This reads pause-state.json only, so a run folder
-    without one behaves as it always did."""
+def _paused_on_ask(run_dir: Path) -> dict | None:
+    """AC-FA5.1: is the run paused on an open ask? Returns the fields of the `paused` refusal, or None. This
+    reads pause-state.json only, so a run folder without one behaves as it always did. A file that is there
+    and cannot be read is a pause as well: it is written when a run pauses, and code that cannot tell what
+    is open reaches no device. `resume` cannot read it either, so that refusal names no next move."""
     path = run_dir / "pause-state.json"
     if not path.is_file():
-        return False
+        return None
     state, unreadable = _load_meta(path)
-    opened = state.get("open") if isinstance(state, dict) and not unreadable else None
-    return isinstance(opened, dict) and opened.get("kind") == "ask"
+    if unreadable:
+        return {"detail": "pause_state_unreadable"}
+    opened = state.get("open")
+    return {"next": "resume"} if isinstance(opened, dict) and opened.get("kind") == "ask" else None
 
 
 def run_observe(
@@ -802,9 +806,10 @@ def run_observe(
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
-    if _paused_on_ask(run_dir):
+    paused = _paused_on_ask(run_dir)
+    if paused is not None:
         # AC-FA5.1: about the pause only. It is no row of Table R1, and no line is appended.
-        return _refused("paused", next="resume")
+        return _refused("paused", **paused)
     pinned = write_start_record(run_dir, clock)
     if pinned != 0:
         return pinned
@@ -1531,9 +1536,10 @@ def run_act(
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
-    if _paused_on_ask(run_dir):
+    paused = _paused_on_ask(run_dir)
+    if paused is not None:
         # AC-FA5.1: no act reaches the walk while an ask's exchange is open.
-        return _refused("paused", next="resume")
+        return _refused("paused", **paused)
     stopped = enforce_breaker(run_dir, step_index, clock.now())
     if stopped:
         return stopped
@@ -3057,9 +3063,10 @@ def ask_open(run_dir, step_index: int, proposal_path, *, start=None, clock=None,
 
     run_dir = Path(run_dir)
     start = start or start_form
-    if _paused_on_ask(run_dir):
+    paused = _paused_on_ask(run_dir)
+    if paused is not None:
         # AC-FA5.1: a late ask reads the live screen, and one ask is open at a time.
-        return _refused("paused", next="resume")
+        return _refused("paused", **paused)
     rows = _read_jsonl(run_dir / "author-steps.jsonl")
     source = Path(proposal_path)
     source = source if source.is_absolute() else run_dir / source
@@ -3212,8 +3219,9 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
             return result, 0
         # AC-FA6.3: the reading's sentence is the last line of the exchange.
         exchange[-1].update(by="agent", asked=False, line=(done.get("reading") or {}).get("summary"))
-        bound.update(bound_by="checked_tap", answers=done.get("answers") or [], choice=done.get("choice"),
-                     summary=(done.get("reading") or {}).get("summary"))
+        # AC-FA3.6: a reading that bound because the person agreed in words on a confirm form is a confirm.
+        bound.update(bound_by="agreed" if done.get("agreed") is True else "checked_tap", answers=done.get("answers") or [],
+                     choice=done.get("choice"), summary=(done.get("reading") or {}).get("summary"))
     elif kind == "confirm":
         bound.update(bound_by="confirm", answers=later.get("answers") or [], choice=later.get("choice"),
                      summary=later.get("summary"))
@@ -3240,8 +3248,8 @@ def _exchange_fields(bound: dict) -> dict:
     """AC-FA7.1: what the one binding ask_answer line says about its exchange: how it was bound, each
     answer text with its turn, and the kept words."""
     fields = {"bound_by": bound["bound_by"]} if bound.get("bound_by") else {}
-    if bound.get("bound_by") == "confirm":
-        fields["confirmed"] = True
+    if bound.get("bound_by") in ("confirm", "agreed"):
+        fields["confirmed"] = True  # by "Yes, do this", or by an answer text that agrees (AC-FA3.6)
     if bound.get("exchange"):
         fields["exchange"] = bound["exchange"]
     if bound.get("kept"):
@@ -3254,7 +3262,7 @@ def _signed_answered(run_dir: Path, rows: list[dict], ask: dict, bound: dict) ->
     reading; B is a reading's pick; D is an answer text whose reading binds none of them, and binds nothing."""
     ask_id = ask["ask_id"]
     choice = bound.get("choice")
-    read = bound.get("bound_by") in ("checked_tap", "confirm")
+    read = bound.get("bound_by") in ("checked_tap", "confirm", "agreed")
     extra = {key: bound[key] for key in ("picked_row", "free_text") if key in bound}
     if read and choice == "B":
         row = next((item.get("row") for item in bound.get("answers") or [] if item.get("answer") == "pick"), None)
@@ -3362,19 +3370,26 @@ def _reading_decisions(ask: dict, first: dict) -> tuple[list[dict], bool]:
     return decisions, False
 
 
-def _refused_rows(run_dir: Path, ask_id: str, turn: int) -> list[tuple]:
-    """AC-FA4.1: the rows the person refused in this exchange: each pick a confirm form showed, where the
-    person answered that form with a new answer text and not with "Yes, do this"."""
+def _refused_rows(run_dir: Path, ask_id: str, turn: int, decisions: list[dict]) -> tuple[list[tuple], list | None]:
+    """Spec section 2, "Refused row" and "Agreed in words": the rows the person refused in this exchange, and
+    what the form of the latest answer text showed where that form is a confirm form (else None). A row is
+    refused when a confirm form showed it as a pick and the person answered that form with a new answer text
+    that code does not read as agreement (DR-FA6), and not with "Yes, do this"."""
     from author_forms import bound_answer, form_paths
+    from author_reading import agrees
 
-    refused = []
+    refused, shown = [], None
     for at in range(2, turn + 1):
         paths = form_paths(run_dir, "ask", ask_id, at)
         request, (answer, _reason) = _form_request(paths) or {}, bound_answer(paths)
-        if request.get("kind") == "confirm" and isinstance(answer, dict) and answer.get("kind") == "text":
-            refused += [(item.get("position"), item.get("row")) for item in request.get("answers") or []
-                        if isinstance(item, dict) and item.get("answer") == "pick"]
-    return refused
+        if request.get("kind") != "confirm" or not isinstance(answer, dict) or answer.get("kind") != "text":
+            continue
+        answers = [item for item in request.get("answers") or [] if isinstance(item, dict)]
+        if at == turn:
+            shown = answers
+        if not agrees(answer.get("text"), decisions, answers):
+            refused += [(item.get("position"), item.get("row")) for item in answers if item.get("answer") == "pick"]
+    return refused, shown
 
 
 def _next_form(run_dir: Path, ask_id: str, turn: int, first: dict, fields: dict, start) -> tuple[dict | None, str | None]:
@@ -3426,6 +3441,7 @@ def read_answer(run_dir, ask_id: str, raw, *, start=None, clock=None) -> int:
         return _refused("ask_request_unreadable")
     turn, exchange = state["turn"], state["exchange"]
     decisions, signed = _reading_decisions(ask, first)
+    refused, shown = _refused_rows(run_dir, ask_id, turn, decisions)
     tried = _readings(rows, ask_id, turn)
 
     def code_ask_back(reason: str) -> tuple[dict | None, str | None]:
@@ -3448,16 +3464,21 @@ def read_answer(run_dir, ask_id: str, raw, *, start=None, clock=None) -> int:
         result = check_reading(decisions, [], None, signed=signed)
         result["detail"] = "ask_id names another ask"
     else:
-        result = check_reading(decisions, [entry.get("text") for entry in exchange], reading, signed=signed)
+        # The exchange's texts in order, the unread one last: a row is named by the latest text only, and a row
+        # the person refused on a confirm form of this exchange is never a checked tap (spec section 2).
+        result = check_reading(decisions, [entry.get("text") for entry in exchange], reading, signed=signed, refused=refused,
+                               shown=shown)
     outcome = result["outcome"]
     kept, dropped = ([], [])
     if outcome != "refused":
-        kept, dropped = kept_proposals(reading.get("proposals", []), decisions, _refused_rows(run_dir, ask_id, turn))
+        kept, dropped = kept_proposals(reading.get("proposals", []), decisions, refused, signed=signed)
     record = {"phase": "reading", "ask_id": ask_id, "turn": turn, "try": len(tried) + 1, "read_at": _stamp(clock.now()),
               "reading": reading if reading is not None else {"unreadable": True}, "checks": result["checks"],
               "named": result["named"], "outcome": outcome, "reason": result["reason"], "proposals_dropped": dropped}
     if outcome != "refused":
         record["kept"] = result["kept"]  # AC-FA7.2: verbatim, with their kind
+    if result["agreed"]:
+        record["agreed"] = True  # AC-FA3.6: bound by the person's agreement in words, not by a named row
     if outcome in ("bound", "confirm"):
         record["answers"] = result["answers"]
         if signed:
@@ -3617,7 +3638,8 @@ def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, s
 
     A run already paused keeps its first ``paused_at`` and gets no second ``pause`` record. A later pause on
     the same open ask that passes no deferred call keeps the one first written: arm C's runner pauses again
-    after a read segment, or when the resumed session lost the tool, and ``--resume`` still needs the call's id.
+    after a read segment, and ``--resume`` still needs the call's id. When the resumed session lost the tool,
+    ``resume`` has already removed the state, so that pause passes the call again (``_deferred_call``).
     """
     run_dir = Path(run_dir)
     clock = clock or _SystemClock()
@@ -3646,6 +3668,23 @@ def pause(run_dir, *, open_kind: str, open_id=None, arm=None, session_id=None, s
                       {"phase": "pause", "paused_at": now, "open": state["open"], "arm": arm})
     _end_session(run_dir, transport)
     return state
+
+
+def _deferred_call(run_dir: Path, tool_use_id, tool_name, proposal_path) -> dict | None:
+    """The deferred call as `ask-open` records it: its id, its name and its input, read from a file inside the
+    run folder. None when a part is missing or the file cannot be read as a JSON object: a call that
+    `--resume` could not recall is not written."""
+    if not all(isinstance(part, str) and part.strip() for part in (tool_use_id, tool_name, proposal_path)):
+        return None
+    source = Path(proposal_path)
+    source = source if source.is_absolute() else run_dir / source
+    try:
+        if run_dir.resolve() not in source.resolve().parents:
+            return None
+        proposal = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return {"id": tool_use_id, "name": tool_name, "input": proposal} if isinstance(proposal, dict) else None
 
 
 def _plan_steps_by_index(run_dir: Path) -> dict:
@@ -4272,16 +4311,19 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
 
 def _lock_exchange(rows: list[dict], lock: dict) -> dict | None:
     """AC-FA7.3: for a lock a person's answer set, what the review also shows: the agent's pick and reasoning
-    from the ask, the answer texts of the exchange, the reading's sentence, and how the lock was bound.
-    None for every other lock."""
+    from the ask, the answer texts of the exchange, the sentence of the reading that bound it, and how the lock
+    was bound. None for every other lock."""
     line = lock.get("line")
     answer = rows[line - 1] if type(line) is int and 1 <= line <= len(rows) else {}
     if answer.get("phase") != "ask_answer":
         return None
     _ask, decision = _pick_decision(rows, answer, lock)
     exchange = [entry for entry in answer.get("exchange") or [] if isinstance(entry, dict)]
+    # The reading's sentence is shown only where that reading bound the lock: a checked tap, or a confirm of
+    # it. A button drops the reading, and its sentence is then not what the lock was bound on.
     said = [entry["line"] for entry in exchange
-            if entry.get("by") == "agent" and entry.get("asked") is False and isinstance(entry.get("line"), str)]
+            if entry.get("by") == "agent" and entry.get("asked") is False and isinstance(entry.get("line"), str)
+            ] if answer.get("bound_by") in ("checked_tap", "confirm", "agreed") else []
     return {"bound_by": answer.get("bound_by"), "pick": decision.get("pick"), "reasoning": decision.get("reasoning"),
             "confidence": decision.get("confidence"),
             "texts": [{"turn": entry.get("turn"), "text": entry["text"]} for entry in exchange if isinstance(entry.get("text"), str)],
@@ -5012,6 +5054,9 @@ def main(argv: list[str] | None = None) -> int:
     paused.add_argument("--session-id", default=None)
     paused.add_argument("--spend-usd", type=float, default=None)
     paused.add_argument("--turns", type=int, default=None)
+    paused.add_argument("--tool-use-id", default=None, help="arm C: the paused call's deferred_tool_use.id, to write it again")
+    paused.add_argument("--tool-name", default=None, help="arm C: deferred_tool_use.name")
+    paused.add_argument("--proposal", default=None, help="arm C: the file in the run folder that holds deferred_tool_use.input")
     resumed = sub.add_parser("resume")
     resumed.add_argument("--run-dir", required=True)
     waited = sub.add_parser("ask-wait")
@@ -5049,9 +5094,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "review-status":
         return review_status(args.run_dir, ledger=args.ledger)
     if args.cmd == "pause":
+        deferred = None
+        if args.tool_use_id is not None:
+            # FA71: `resume` removes pause-state.json, so a pause that follows it is told the paused call again.
+            deferred = _deferred_call(Path(args.run_dir), args.tool_use_id, args.tool_name, args.proposal)
+            if deferred is None:
+                return _refused("deferred_call_unreadable")
         state = pause(args.run_dir, open_kind=args.open_kind, open_id=args.open_id, arm=args.arm,
                       session_id=args.session_id, spend_usd=args.spend_usd, turns=args.turns,
-                      transport=AppiumTransport(args.run_dir))
+                      transport=AppiumTransport(args.run_dir), deferred=deferred)
         print(json.dumps(state))
         return 0
     if args.cmd == "resume":
@@ -6697,6 +6748,14 @@ class _FakeForms:
         return {"url": "http://127.0.0.1:9/", "port": 9, "pid": 0}, None
 
 
+class _FailingForms(_FakeForms):
+    """A form starter that records each try and starts nothing."""
+
+    def __call__(self, run_dir, form, ask_id=None, turn=1):
+        super().__call__(run_dir, form, ask_id, turn)
+        return None, "form_start_failed"
+
+
 class _SliceClock:
     def __init__(self) -> None:
         self.now = 0.0
@@ -6917,6 +6976,23 @@ def _selftest_ask_input() -> None:
         (Path(tmp) / "pause-state.json").write_text(json.dumps(again) + "\n", encoding="utf-8")
         moved = pause(Path(tmp), open_kind="ask", open_id="ask-0002", arm="C", session_id="sess-1")
         _expect("deferred_tool_use" not in moved, f"a pause on another ask does not carry the first ask's deferred call, moved={moved!r}")
+        # FA71: `resume` removes pause-state.json. A pause that follows it is told the call again, from the file
+        # the runner wrote when the ask was deferred, and writes it as `ask-open` did.
+        call = _deferred_call(run, "toolu_01", "mcp__ldatm__ask", source.name)
+        (run / "pause-state.json").unlink()
+        back = pause(run, open_kind="ask", open_id="ask-0001", arm="C", session_id="sess-2", spend_usd=2.0, turns=7, deferred=call)
+        _expect(call == state["deferred_tool_use"] and back.get("deferred_tool_use") == state["deferred_tool_use"]
+                and back.get("session_id") == "sess-2",
+                f"FA71: a pause after resume that passes the call writes it as first written, back={back!r}")
+        outside = Path(tmp) / "elsewhere.json"
+        outside.write_text(json.dumps(tool_input), encoding="utf-8")
+        (run / "no-object.json").write_text("[1]", encoding="utf-8")
+        _expect(all(_deferred_call(run, *parts) is None for parts in (
+            ("toolu_01", "mcp__ldatm__ask", "missing.json"), ("toolu_01", "mcp__ldatm__ask", str(outside)),
+            ("toolu_01", "mcp__ldatm__ask", "no-object.json"), ("", "mcp__ldatm__ask", source.name),
+            ("toolu_01", None, source.name), ("toolu_01", "mcp__ldatm__ask", None))),
+            "FA71: a call with a part missing, or an input that is not a JSON object inside the run folder, is not written")
+        (run / "pause-state.json").write_text(json.dumps(again) + "\n", encoding="utf-8")
         rc, out = _out_of(ask_status_input, run, reordered)
         _expect(rc == 0 and out.get("status") == "pending" and out.get("ask_id") == "ask-0001",
                 f"the same input in another key order finds the ask, pending, rc={rc} out={out!r}")
@@ -10245,16 +10321,32 @@ def _selftest_read_answer() -> None:
                 and shown.get("answers") == [{"position": 0, "answer": "pick", "row": go_b}] and shown.get("named") == [True]
                 and shown.get("sure") is False and lines(run, "ask_answer") == [],
                 f"AC-FA3.1: sure false adds a confirm to a pick the person named, rc={rc} out={out!r} shown={shown!r}")
-        # Round 4: the person answers the confirm form in words; the reading binds at once.
-        _submit(run, "ask-0001", {"kind": "text", "text": "yes, number 2"}, turn=4)
+        # Round 4 (FA78): the person answers the confirm form in words that do not agree. That form showed item 2
+        # as its pick, so item 2 is a refused row, and the same pick waits for a confirm again, though the latest
+        # text names the item.
+        _submit(run, "ask-0001", {"kind": "text", "text": "hm, not number 2"}, turn=4)
         rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2")), start=forms)
-        answer = (lines(run, "ask_answer") or [{}])[-1]
-        _expect(rc == 0 and out.get("outcome") == "bound" and out.get("status") == "answered" and out.get("bound_by") == "checked_tap"
+        again = request_of(run, 5) if form_paths(run, "ask", "ask-0001", 5)["request"].is_file() else {}
+        _expect(rc == 0 and out.get("outcome") == "confirm" and out.get("turn") == 5 and again.get("kind") == "confirm"
+                and again.get("named") == [False] and again.get("answers") == [{"position": 0, "answer": "pick", "row": go_b}]
+                and lines(run, "ask_answer") == [],
+                f"FA78: a pick of the row the person refused on a confirm form is never a checked tap, rc={rc} out={out!r} "
+                f"again={again!r}")
+        # Round 5 (FA80, AC-FA3.6): the person answers that confirm form with "yes" in the box. Code reads the
+        # text as agreement, the reading is the one the form showed, and it binds with no press.
+        _submit(run, "ask-0001", {"kind": "text", "text": "yes"}, turn=5)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "yes")), start=forms)
+        answer, record = (lines(run, "ask_answer") or [{}])[-1], lines(run, "reading")[-1]
+        _expect(rc == 0 and out.get("outcome") == "bound" and out.get("status") == "answered" and out.get("bound_by") == "agreed"
+                and out.get("summary") == "You mean the second Go." and record.get("agreed") is True
+                and record.get("named") == [False] and answer.get("bound_by") == "agreed" and answer.get("confirmed") is True
+                and "read" not in answer["answers"][0] and answer["answers"][0]["row"][1] == "goB"
                 and [(entry["turn"], entry["text"]) for entry in answer.get("exchange") or []]
-                == [(1, "the second Go"), (2, "hm, the one below"), (3, "item 2 I think"), (4, "yes, number 2")]
-                and [row.get("turn") for row in lines(run, "ask_text")] == [1, 2, 3, 4] and len(lines(run, "ask_answer")) == 1
-                and len(forms.started) == 4,
-                f"AC-FA4.4: four rounds on one ask work, and no constant caps them, rc={rc} out={out!r} answer={answer!r}")
+                == [(1, "the second Go"), (2, "hm, the one below"), (3, "item 2 I think"), (4, "hm, not number 2"), (5, "yes")]
+                and [row.get("turn") for row in lines(run, "ask_text")] == [1, 2, 3, 4, 5] and len(lines(run, "ask_answer")) == 1
+                and len(forms.started) == 5,
+                f"FA80, AC-FA3.6, AC-FA4.4: a yes in words confirms the reading the form showed; five rounds on one ask "
+                f"work, and no constant caps them, rc={rc} out={out!r} answer={answer!r} record={record!r}")
 
         # AC-FA3.3: every answer a checked tap, and sure: it binds at once, with read: true.
         run, ask, forms = opened(root, "bound")
@@ -10281,13 +10373,14 @@ def _selftest_read_answer() -> None:
         run, ask, forms = opened(root, "confirm")
         go_a, go_b = ask["decisions"][0]["rows"]
         _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
-        failing = _FakeForms()
-        failing_start = lambda run_dir, form, ask_id=None, turn=1: (None, "form_start_failed")
-        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=failing_start)
+        failing = _FailingForms()
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=failing)
         _expect(rc == 2 and out.get("reason") == "form_start_failed" and lines(run, "reading") == []
                 and not form_paths(run, "ask", "ask-0001", 2)["request"].exists()
-                and not form_paths(run, "ask", "ask-0001", 2)["token"].exists() and failing.started == [],
-                f"a form that cannot start leaves no request, no token and no reading record, rc={rc} out={out!r}")
+                and not form_paths(run, "ask", "ask-0001", 2)["token"].exists()
+                and failing.started == [("ask", "ask-0001", 2)] and forms.started == [("ask", "ask-0001")],
+                f"FA69: a form that cannot start is tried once, and it leaves no request, no token, no reading record "
+                f"and no started form, rc={rc} out={out!r} tried={failing.started!r} started={forms.started!r}")
         rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=forms)
         shown, record = request_of(run, 2), lines(run, "reading")[-1]
         _expect(rc == 0 and out.get("outcome") == "confirm" and out.get("status") == "pending" and out.get("next") == "paused"
@@ -10304,6 +10397,28 @@ def _selftest_read_answer() -> None:
         _expect(rc == 0 and out.get("status") == "answered" and out.get("bound_by") == "confirm" and answer.get("confirmed") is True
                 and "read" not in answer["answers"][0] and answer["answers"][0]["row"][1] == "goB",
                 f"AC-FA3.4(a): Yes, do this binds the reading the form showed, out={out!r} answer={answer!r}")
+
+        # FA80, spec section 2 "Refused row": a text that agrees refuses nothing, so a row it names is a checked tap.
+        run, ask, forms = opened(root, "agree")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "yes, number 2"}, turn=2)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2")), start=forms)
+        answer = (lines(run, "ask_answer") or [{}])[-1]
+        _expect(rc == 0 and out.get("outcome") == "bound" and out.get("bound_by") == "checked_tap"
+                and lines(run, "reading")[-1].get("named") == [True] and "agreed" not in lines(run, "reading")[-1]
+                and answer["answers"][0].get("read") is True and len(forms.started) == 2,
+                f"FA80: a yes that names the item the form showed binds as a checked tap, rc={rc} out={out!r} answer={answer!r}")
+        # A text that names another item agrees with nothing, whatever the agent reads.
+        run, ask, forms = opened(root, "agree-other")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "the lower one")), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "ok, number 1"}, turn=2)
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "ok")), start=forms)
+        _expect(rc == 0 and out.get("outcome") == "confirm" and out.get("turn") == 3 and lines(run, "ask_answer") == [],
+                f"FA80, DR-FA6 (4): a text that names another item confirms nothing, rc={rc} out={out!r}")
 
         # AC-FA3.5: a stop is never a checked tap, and a confirmed stop ends the run as AC-AS6.7 says.
         run, ask, forms = opened(root, "stop")
@@ -10382,6 +10497,23 @@ def _selftest_read_answer() -> None:
                 and answer.get("confirmed") is True and answer.get("bound_by") == "confirm",
                 f"AC-FA9.2: a confirmed accept is choice A, out={out!r} answer={answer!r}")
 
+        # FA64 (AC-FA4.1 with AC-FA9.2): on the signed form a proposal is kept when its row is on the rendered list.
+        run = root / "signed-proposals"
+        run.mkdir()
+        _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _proposal(run, "proposal.json"), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "no, not that one"})
+        offered = [{"decision": 0, "row": "c1", "confidence": "medium", "reason": "it shows the site's name"},
+                   {"decision": 0, "row": "zz", "confidence": "high", "reason": "not on the list"}]
+        rc, out = _out_of(read_answer, run, "ask-0001", _reading(
+            summary="You do not mean the proposed item.", question="Which item do you mean?", answers=[], proposals=offered), start=forms)
+        asked, record = request_of(run, 2), lines(run, "reading")[-1]
+        _expect(rc == 0 and out.get("outcome") == "ask_back" and asked.get("proposals") == [offered[0]]
+                and [(item.get("row"), item.get("dropped")) for item in record.get("proposals_dropped") or []] == [("zz", "row_unknown")],
+                f"FA64: on the signed form a proposal for a listed item is kept, and one for a row not on the rendered "
+                f"list is dropped, rc={rc} out={out!r} asked={asked.get('proposals')!r} record={record.get('proposals_dropped')!r}")
+
 
 def _selftest_paused_refusal() -> None:
     """FA35 (AC-FA5.1): while pause-state.json names an open ask, the device commands refuse `paused`."""
@@ -10434,6 +10566,24 @@ def _selftest_paused_refusal() -> None:
         _expect(rc == 0 and _lines(journal)[-1].get("phase") == "act",
                 f"AC-FA5.1: after resume act runs, rc={rc} out={out!r}")
 
+        # FA68: a pause-state.json that is there and cannot be read is a pause too. The file is written when a run
+        # pauses, so code that cannot tell what is open reaches no device.
+        for name, body in (("empty", ""), ("no-json", "{"), ("no-object", "[1]")):
+            run, ask = _decision_run(root, f"unreadable-{name}")
+            go_a = ask["decisions"][0]["rows"][0]
+            (run / PAUSE_STATE).write_text(body, encoding="utf-8")
+            journal = run / "author-steps.jsonl"
+            before = journal.read_bytes()
+            device = _CountingDevice({"twins": twins}, "twins", {})
+            forms = _FakeForms()
+            for label, call in (("observe", lambda: _out_of(run_observe, run, 1, transport=device, clock=_Clock())), ("act", act),
+                                ("ask-open", lambda: _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms, transport=device))):
+                rc, out = call()
+                _expect(rc == 2 and out.get("reason") == "paused" and out.get("detail") == "pause_state_unreadable"
+                        and "next" not in out and device.calls == 0 and forms.started == [] and journal.read_bytes() == before,
+                        f"FA68 red first: with a pause-state.json that is {name}, {label} refuses paused and appends no "
+                        f"line, rc={rc} out={out!r} calls={device.calls}")
+
         # The check reads pause-state.json only: a review pause, and a folder without the file, behave as today.
         run, ask = _decision_run(root, "review-pause")
         pause(run, open_kind="review", clock=_Clock())
@@ -10467,10 +10617,12 @@ def _selftest_exchange_records() -> None:
         go_a, go_b = ask["decisions"][0]["rows"]
         forms = _FakeForms()
         _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
-        first = "the lower one; the pictures are <small>"
+        # The confirm form shows the first Go. The person answers it in words and names the second, which that form
+        # did not show, so the second reading binds at once (FA78: a row shown and not confirmed would wait again).
+        first = "the upper one; the pictures are <small>"
         _submit(run, "ask-0001", {"kind": "text", "text": first})
-        _out_of(read_answer, run, "ask-0001", _reading(sure=False, answers=_picks(go_b, "the lower one"), kept=kept[1:]), start=forms)
-        second = "yes, number 2 - and never tap Delete"
+        _out_of(read_answer, run, "ask-0001", _reading(sure=False, answers=_picks(go_a, "the upper one"), kept=kept[1:]), start=forms)
+        second = "no, number 2 - and never tap Delete"
         _submit(run, "ask-0001", {"kind": "text", "text": second}, turn=2)
         rc, out = _out_of(read_answer, run, "ask-0001", _reading(answers=_picks(go_b, "number 2"), kept=kept[:1]), start=forms)
         texts, readings, answers = lines(run, "ask_text"), lines(run, "reading"), lines(run, "ask_answer")
@@ -10566,6 +10718,46 @@ def _selftest_review_exchange() -> None:
         _expect(request.get("kept_words") == kept and page.count("Never tap &lt;Delete&gt; in this run.") == 1
                 and "run_rule" in page.split('<section id="kept">')[1].split("</section>")[0],
                 f"AC-FA7.3: the review lists the run's kept words once, got {request.get('kept_words')!r}")
+
+        # FA67: the person answers the confirm form with a button. That drops the reading, so its sentence is not
+        # what the lock was bound on, and the review does not show it as what the agent understood.
+        run, ask = _decision_run(root, "dropped")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        _out_of(read_answer, run, "ask-0001", _reading(summary="You mean the second <Go>.", answers=_picks(go_b, "lower")), start=forms)
+        _submit(run, "ask-0001", {"kind": "direct", "form": "decision", "answers": [{"position": 0, "answer": "pick", "row": go_a}]}, turn=2)
+        _out_of(ask_status, run, "ask-0001")
+        request, page = reviewed(run)
+        answered = (request["locks"][0] if request.get("locks") else {}).get("answered") or {}
+        shown = lock_of(page)
+        _expect(answered.get("bound_by") == "direct" and answered.get("summary") is None
+                and answered.get("texts") == [{"turn": 1, "text": "the lower one"}] and "a direct answer" in shown
+                and "the lower one" in shown and "You mean the second" not in shown,
+                f"FA67 red first (AC-FA7.3): a lock bound by a button shows the answer texts and no dropped reading's "
+                f"sentence, got {answered!r}")
+
+        # FA80 (AC-FA3.6): the person answers the confirm form in the box, in words that agree. The reading the form
+        # showed is what the lock was bound on, and the review says it was confirmed in words.
+        run, ask = _decision_run(root, "agreed")
+        go_a, go_b = ask["decisions"][0]["rows"]
+        forms = _FakeForms()
+        _out_of(ask_open, run, 1, _ask_file(run, ask), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "the lower one"})
+        _out_of(read_answer, run, "ask-0001", _reading(summary="You mean the second <Go>.", answers=_picks(go_b, "lower")), start=forms)
+        _submit(run, "ask-0001", {"kind": "text", "text": "sounds good to me"}, turn=2)
+        _out_of(read_answer, run, "ask-0001", _reading(summary="You mean the second <Go>.", answers=_picks(go_b, "sounds good")),
+                start=forms)
+        request, page = reviewed(run)
+        answered = (request["locks"][0] if request.get("locks") else {}).get("answered") or {}
+        shown = lock_of(page)
+        _expect(answered.get("bound_by") == "agreed" and answered.get("summary") == "You mean the second <Go>."
+                and answered.get("texts") == [{"turn": 1, "text": "the lower one"}, {"turn": 2, "text": "sounds good to me"}]
+                and "confirmed in words" in shown and "sounds good to me" in shown and "You mean the second &lt;Go&gt;." in shown
+                and "Yes, do this" not in shown and "a checked tap" not in shown and len(forms.started) == 2,
+                f"FA80 (AC-FA7.3): a lock bound by agreement in words shows both answer texts, the reading's sentence and "
+                f"its own label, got {answered!r}")
 
         for name, text, quote, label in (("tapped", "number 2, and never tap <Delete>", "number 2", "a checked tap"), (None, None, None, "a direct answer")):
             run, ask = _decision_run(root, name or "pressed")

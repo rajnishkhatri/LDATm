@@ -528,6 +528,19 @@ test("FA42: on to_read the ask handler returns the exchange, the answer text ver
     assert.equal((JSON.parse((JSON.parse(first.text) as { stdout: string }).stdout) as { status: string }).status, status);
   }
 
+  // FA73 (AC-FA5.3(a)): an answer the form accepted can always be read. A state of 200 KiB comes back whole.
+  const long = { ...state, text: `${"the lower one, and then some more words. ".repeat(5000)}${words}` };
+  long.exchange = [state.exchange[0] as (typeof state.exchange)[number], { turn: 2, text: long.text }];
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) > 200 * 1024);
+  const big = harness("/tmp/run-1", async () => ({ code: 0, stdout: `${JSON.stringify(long)}\n`, stderr: "" }));
+  const wide = buildAuthorTools({ ctx: big.ctx }).find((item) => item.name === "ask");
+  assert.ok(wide);
+  const whole = await wide.handler(DECISION_INPUT, {});
+  assert.notEqual(whole.isError, true, "a to_read state over 64 KiB is not refused");
+  const wholeText = whole.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  assert.equal(wholeText.slice(0, wholeText.indexOf("\n")), PERSON_WORDS_HEADING);
+  assert.deepEqual(JSON.parse(wholeText.slice(wholeText.indexOf("\n") + 1)), long, "and it is not cut");
+
   // A to_read state that did not arrive whole is refused, never cut and never guessed.
   const cut = harness("/tmp/run-1", async () => ({ code: 0, stdout: `${JSON.stringify({ status: "to_read" })}`, stderr: "" }));
   const held = buildAuthorTools({ ctx: cut.ctx }).find((item) => item.name === "ask");

@@ -1324,11 +1324,93 @@ test("FA44: any read segment result other than success leaves the run paused, ne
       assert.equal(fake.spawned.some((item) => item.sub === "resume"), false, ending.name);
       const paused = fake.spawned.find((item) => item.sub === "pause");
       assert.ok(paused, `${ending.name}: what the segment used is recorded`);
-      const turns = ending.event && ending.event.type === "result" ? 4 + ending.event.num_turns : 4;
+      // FA70: a segment that gave no result event still called the model, so it counts as one turn.
+      const turns = ending.event && ending.event.type === "result" ? 4 + ending.event.num_turns : 4 + 1;
       assert.equal(flag(paused.args, "--turns"), String(turns), ending.name);
       assert.equal(meta(box.run).status, undefined, `${ending.name}: paused, not failed`);
     });
   }
+});
+
+test("FA72: a reading that bound in a segment that did not end in success is printed once, across that run and the next --resume (AC-FA6.3)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("answered");
+    const logs: string[] = [];
+    const said: Said[] = [];
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      if (seen.length === 1) {
+        await readTurn(call, said);
+        yield result("error_max_turns", { num_turns: 6, total_cost_usd: 2.2 });
+        return;
+      }
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.5 });
+    });
+    const ports = { execFile: fake.execFile, query, log: (line: string) => logs.push(line) };
+    const first = await run(box, ports, undefined, true);
+    assert.equal(first, PAUSED);
+    assertRead(said);
+    assert.equal(fake.spawned.some((item) => item.sub === "resume"), false, "no device resume in the run that did not end in success");
+    const printed = (): string[] => logs.filter((line) => line.includes(READING.summary));
+    assert.equal(printed().length, 1, `the reading's sentence is printed in the run that bound it: ${logs.join(" | ")}`);
+    assert.match(String(printed()[0]), /--resume/, "the line says that resuming again goes on");
+    const second = await run(box, ports, undefined, true);
+    assert.equal(second, 0);
+    assert.equal(seen.length, 2, "the next --resume goes on to the device segment");
+    assert.equal(printed().length, 1, "and the sentence is not printed a second time");
+  });
+});
+
+test("FA72: a reading that bound in a segment that ended in success is printed once", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    const fake = readingHelper("answered");
+    const logs: string[] = [];
+    const said: Said[] = [];
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      if (seen.length === 1) {
+        await readTurn(call, said);
+        yield result("success", { num_turns: 3, total_cost_usd: 2.0 });
+        return;
+      }
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.5 });
+    });
+    const code = await run(box, { execFile: fake.execFile, query, log: (line) => logs.push(line) }, undefined, true);
+    assert.equal(code, 0);
+    assertRead(said);
+    assert.equal(logs.filter((line) => line.includes(READING.summary)).length, 1, logs.join(" | "));
+  });
+});
+
+test("FA70: read segments that keep ending with no result reach the turn cap, and then no model is called (AC-FA5.6)", async () => {
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    fs.writeFileSync(path.join(box.run, "pause-state.json"), `${JSON.stringify({ ...pauseFile(box), turns: 149 })}\n`);
+    const fake = readingHelper("to_read");
+    const logs: string[] = [];
+    const { query, seen } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      throw new Error("the transport closed");
+    });
+    const first = await run(box, { execFile: fake.execFile, query, log: (line) => logs.push(line) }, undefined, true);
+    assert.equal(first, PAUSED);
+    assert.equal(seen.length, 1);
+    const paused = fake.spawned.find((item) => item.sub === "pause");
+    assert.ok(paused);
+    assert.equal(flag(paused.args, "--turns"), "150", "the segment with no result is counted as one turn");
+    assert.ok(logs.some((line) => /no result/.test(line) && /one turn/.test(line)), `the log says what was counted: ${logs.join(" | ")}`);
+    assert.equal(session(box.run).turn_count, 150);
+    // The fake helper writes no file, so the test records what the pause call carried, as the real helper does.
+    fs.writeFileSync(path.join(box.run, "pause-state.json"), `${JSON.stringify({ ...pauseFile(box), turns: 150 })}\n`);
+    const second = await run(box, { execFile: fake.execFile, query }, undefined, true);
+    assert.equal(second, 3);
+    assert.equal(seen.length, 1, "the second resume calls no model");
+    assert.equal(meta(box.run).failure_reason, "max_turns: 150");
+  });
 });
 
 test("FA44: the wall clock firing in a read segment ends that segment only; the run stays paused", async () => {
@@ -1393,10 +1475,26 @@ test("FA44: the read segment's turns and spend count toward the caps: a read tha
   });
 });
 
+/** A fake helper whose `pause` is the real helper's, run on the test's own folder: no device, no network, no model. */
+function withRealPause(fake: { execFile: ExecFileFn }): { execFile: ExecFileFn; pauses: Array<{ status: number | null; stdout: string }> } {
+  const helper = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../ldatm-skills-bundle/_ldatm/author_observe_act.py");
+  const pauses: Array<{ status: number | null; stdout: string }> = [];
+  const execFile: ExecFileFn = async (file, args, options) => {
+    const at = args.findIndex((arg) => arg.endsWith(".py"));
+    if (args[at + 1] !== "pause") return fake.execFile(file, args, options);
+    const ran = spawnSync("python3", ["-B", helper, ...args.slice(at + 1)], { encoding: "utf8" });
+    pauses.push({ status: ran.status, stdout: ran.stdout });
+    return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
+  };
+  return { execFile, pauses };
+}
+
 test("FA44: a deferred ask inside a read segment opens no form; the open ask decides, and the run stays paused", async () => {
   await inWorld(async (box) => {
     pausedOnDecision(box);
-    const fake = readingHelper("to_read");
+    // FA74: the real helper writes pause-state.json here, so the check below reads what the runner's pause
+    // call left, not the fixture: a call that named another ask, or the new deferred call, would fail it.
+    const fake = withRealPause(readingHelper("to_read"));
     const logs: string[] = [];
     const { query, seen } = scripted(async function* () {
       yield { type: "session", session_id: "sess-1" };
@@ -1410,8 +1508,12 @@ test("FA44: a deferred ask inside a read segment opens no form; the open ask dec
     const code = await run(box, { execFile: fake.execFile, query, log: (line) => logs.push(line) }, undefined, true);
     assert.equal(code, PAUSED);
     assert.equal(seen.length, 1);
-    assert.equal(fake.spawned.some((item) => item.sub === "ask-open"), false, "ask-open is not called");
-    assert.deepEqual(pauseFile(box).deferred_tool_use, PAUSED_ASK, "the first paused call is still the one to recall");
+    assert.equal(fake.pauses.length, 1, "the segment's use is recorded once");
+    assert.equal(fake.pauses[0]?.status, 0, fake.pauses[0]?.stdout);
+    const state = pauseFile(box);
+    assert.equal(state.turns, 5, "the file is the one the helper wrote after the segment");
+    assert.deepEqual(state.deferred_tool_use, PAUSED_ASK, "the first paused call is still the one to recall");
+    assert.equal(fs.existsSync(path.join(box.run, "deferred-tool-use.json")), false, "no proposal is written, so ask-open was not called");
   });
 });
 
@@ -1437,6 +1539,51 @@ test("FA44: a failed pause after a read segment is a runner error, never a devic
     assert.equal(seen.length, 1);
     assert.equal(meta(box.run).failure_reason, "no_progress: runner_error pause");
     assert.equal(fake.spawned.some((item) => item.sub === "resume"), false);
+  });
+});
+
+test("FA71: after the helper's resume, a session that lost the deferred tool pauses again with the paused call, and the next --resume is not refused", async () => {
+  const helper = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../ldatm-skills-bundle/_ldatm/author_observe_act.py");
+  await inWorld(async (box) => {
+    pausedOnDecision(box);
+    // What the runner wrote when the ask was deferred: the call's input, byte for byte.
+    fs.writeFileSync(path.join(box.run, "deferred-tool-use.json"), JSON.stringify(DECISION_ASK));
+    const fake = helpers({
+      "ask-status": { code: 0, stdout: JSON.stringify(BOUND_ANSWER) },
+      // As the real helper's resume does: pause-state.json is gone before the device segment starts.
+      resume: async () => {
+        fs.rmSync(path.join(box.run, "pause-state.json"));
+        return { code: 0, stdout: JSON.stringify({ result: "matched", session_id: "sess-1" }) };
+      },
+    });
+    const pauses: Array<{ status: number | null; stdout: string }> = [];
+    const execFile: ExecFileFn = async (file, args, options) => {
+      const at = args.findIndex((arg) => arg.endsWith(".py"));
+      if (args[at + 1] !== "pause") return fake.execFile(file, args, options);
+      // The real helper, on the test's own folder: no device, no network, no model.
+      const ran = spawnSync("python3", ["-B", helper, ...args.slice(at + 1)], { encoding: "utf8" });
+      pauses.push({ status: ran.status, stdout: ran.stdout });
+      return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
+    };
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      if (seen.length === 1) {
+        yield result("success", { stop_reason: "tool_deferred_unavailable", num_turns: 1, total_cost_usd: 1.6 });
+        return;
+      }
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.0 });
+    });
+    const first = await run(box, { execFile, query }, undefined, true);
+    assert.equal(first, PAUSED);
+    assert.equal(pauses.length, 1);
+    assert.equal(pauses[0]?.status, 0, pauses[0]?.stdout);
+    const state = pauseFile(box);
+    assert.deepEqual(state.deferred_tool_use, PAUSED_ASK, "the paused call is written again, so --resume can recall it");
+    assert.deepEqual(state.open, { kind: "ask", id: "ask-0001" });
+    const second = await run(box, { execFile, query }, undefined, true);
+    assert.equal(seen.length, 2, "the next --resume is not refused: it reaches the device segment");
+    assert.equal(second, 0);
   });
 });
 

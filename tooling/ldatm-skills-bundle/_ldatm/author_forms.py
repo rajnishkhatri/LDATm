@@ -605,17 +605,27 @@ async function send(body) {
   const r = await fetch('/submit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   let got = {};
   try { got = await r.json(); } catch (e) { got = {}; }
-  if (r.ok && got.page) { document.getElementById('answer').innerHTML = got.page; return; }
+  if (r.ok && got.page) { document.getElementById('answer').innerHTML = got.page; return true; }
   document.getElementById('out').textContent = got.why || got.error || String(r.status);
+  return false;
 }
+const pressed = {};
+function press(d, b) {
+  pressed[d] = b;
+  f.querySelectorAll('button[data-d="' + d + '"]').forEach((o) => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+}
+function clear(d) { delete marked[d]; press(d, null); after(); }
 f.querySelectorAll('button[data-answer]').forEach((b) => b.addEventListener('click', () => {
   const d = Number(b.dataset.d);
+  // A second press on the pressed button takes it back, so the box can be sent alone (AC-FA2.3(b)).
+  if (pressed[d] === b) { clear(d); return; }
   const a = {position: d, answer: b.dataset.answer};
   if (b.dataset.row) { a.row = b.dataset.row; }
   marked[d] = a;
-  f.querySelectorAll('button[data-d="' + d + '"]').forEach((o) => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+  press(d, b);
   after();
-  if (n === 1) { send({text: box.value, answers: chosen()}); }
+  // With one decision a press is a send. A refused send leaves no button pressed.
+  if (n === 1) { send({text: box.value, answers: chosen()}).then((ok) => { if (!ok) { clear(d); } }, () => clear(d)); }
 }));
 const yes = document.getElementById('yes');
 if (yes) { yes.addEventListener('click', () => send({text: box.value, answers: chosen(), confirm: true})); }
@@ -924,8 +934,12 @@ def _account_html(request: dict, screens: dict, items: dict) -> str:
                  f"<p>To take one, name its item in your reply.</p></div>") if lines else ""
     understood = (f'<p class="agent">The agent understood (the agent\'s words): {_esc(request.get("summary"))}</p>'
                   if _nonempty(request.get("summary")) else "")
-    return (f'<section id="asks">{asked}{proposals}'
-            f'<details><summary>Details</summary>{understood}{_checks_line(request)}</details></section>')
+    # A reading that code refused failed a check, and the line above names which. The fold then says nothing
+    # of checks: "every check passed" would be false (AC-FA1.4). A reading that left a decision open passed them.
+    refused = request.get("asked_by") == "code" and request.get("code_reason") != "open"
+    folded = understood + ("" if refused else _checks_line(request))
+    fold = f"<details><summary>Details</summary>{folded}</details>" if folded else ""
+    return f'<section id="asks">{asked}{proposals}{fold}</section>'
 
 
 def _ask_page(request: dict, screens: dict, token: str) -> str:
@@ -1145,6 +1159,8 @@ def _item_select(item: dict, form: str = "") -> str:
 # AC-FA7.3: how a person's answer was bound, in the review's words.
 _BOUND_BY = {"checked_tap": "a checked tap: the person named the item in their own words, and code checked the reading",
              "confirm": "confirmed: the person pressed “Yes, do this” on what the agent understood",
+             "agreed": "confirmed in words: the person answered what the agent understood in the box, and code read "
+                       "the words as agreement",
              "direct": "a direct answer: the person pressed a button on the form"}
 
 
@@ -2578,6 +2594,13 @@ def _selftest_ask_back_form() -> None:
                     and '<ul class="proposals">' not in shown and shown.count("<textarea") == 1
                     and _headings(shown) <= set(HEADINGS),
                     f"AC-FA1.4: the code-written ask-back shows the fixed line for {reason}")
+            # FA66: the reading that code refused passed no check, so the page must not say that every check passed.
+            passed = "Checked by code: every quote is in your own words" in _page_text(shown)
+            _expect(passed == (reason == "open") and ("<details>" in shown) == (reason == "open"),
+                    f"FA66 (AC-FA1.4, AC-FA6.4): the ask-back that code wrote for {reason} says that every check passed "
+                    f"only where the reading left a decision open, got {passed!r}")
+        _expect("Checked by code: every quote is in your own words" in _page_text(page),
+                "AC-FA6.4: the agent's own ask-back still shows the fixed check line")
 
 
 def _signed_fixture(run: Path) -> dict:
@@ -2637,7 +2660,111 @@ def _selftest_signed_form() -> None:
                 "AC-FA9.2: the signed form's confirm form is drawn with the same parts")
 
 
-def _selftest() -> None:
+# A small DOM for the ask form's script: N decisions with one direct button each, the box, "Send" and,
+# when asked for, "Yes, do this". Its server takes a submit as `submit_reason` does a mix or an empty one;
+# `_selftest_form_script` then holds every verdict against `submit_reason` itself.
+_FORM_SCRIPT_DRIVER = r"""
+const fs = require('fs');
+const spec = JSON.parse(process.argv[2]);
+const sent = [];
+function el(props) {
+  const heard = {};
+  return Object.assign({ dataset: {}, attrs: {}, addEventListener(type, fn) { heard[type] = fn; },
+    fire(type) { return heard[type] && heard[type]({ preventDefault() {} }); },
+    setAttribute(key, value) { this.attrs[key] = value; }, getAttribute(key) { return this.attrs[key]; },
+    classList: { add() {}, remove() {} } }, props);
+}
+const box = el({ value: '' }), token = el({ value: 'tok' });
+const buttons = [];
+for (let d = 0; d < spec.n; d++) { buttons.push(el({ dataset: { d: String(d), answer: 'stop' } })); }
+const form = el({ dataset: { n: String(spec.n) },
+  querySelector(sel) { return sel.includes('text') ? box : token; },
+  querySelectorAll(sel) { const m = sel.match(/data-d="(\d+)"/); return m ? buttons.filter((b) => b.dataset.d === m[1]) : buttons; } });
+const parts = { f: form, out: el({ textContent: '' }), after: el({ textContent: '' }), answer: el({ innerHTML: '' }),
+  yes: spec.yes ? el({}) : null };
+global.document = { getElementById(id) { return parts[id]; }, querySelectorAll() { return []; } };
+global.fetch = async (url, opt) => {
+  const body = JSON.parse(opt.body);
+  const kinds = [body.text.trim() !== '', body.answers.length > 0, body.confirm === true].filter(Boolean).length;
+  const ok = kinds === 1;
+  sent.push({ body, ok });
+  return { ok, status: ok ? 200 : 400, json: async () => (ok ? { page: 'saved' } : { error: 'refused', why: 'refused' }) };
+};
+eval(fs.readFileSync(process.argv[3], 'utf8'));
+const tick = () => new Promise((done) => setTimeout(done, 5));
+(async () => {
+  const seen = [];
+  for (const [what, arg] of spec.steps) {
+    if (what === 'type') { box.value = arg; }
+    if (what === 'press') { await buttons[arg].fire('click'); }
+    if (what === 'send') { await form.fire('submit'); }
+    if (what === 'yes') { await parts.yes.fire('click'); }
+    await tick();
+    seen.push({ pressed: buttons.map((b) => b.attrs['aria-pressed'] === 'true'), sent: sent.length,
+      saved: parts.answer.innerHTML === 'saved' });
+  }
+  console.log(JSON.stringify({ sent, seen }));
+})();
+"""
+
+
+def _run_form_script(node: str, folder: Path, n: int, steps: list, yes: bool = False) -> dict:
+    done = subprocess.run([node, str(folder / "driver.js"), json.dumps({"n": n, "yes": yes, "steps": steps}), str(folder / "ask.js")],
+                          capture_output=True, text=True, timeout=60)
+    _expect(done.returncode == 0, f"the form's script runs under node, got {done.returncode}: {done.stderr[-600:]}")
+    got = json.loads(done.stdout)
+    for entry in got["sent"]:
+        reason = submit_reason({}, entry["body"])[0]
+        _expect(entry["ok"] == (reason not in ("mixed", "empty")),
+                f"the stub's server and submit_reason agree on a mix and on an empty submit, got {entry!r} and {reason!r}")
+    return got
+
+
+def _selftest_form_script() -> bool:
+    """FA65 (AC-FA2.2, AC-FA2.3(b)): the ask form's own script, run under Node where Node is installed. A
+    pressed button can be un-pressed, and after a refused mix the box can be sent alone. Returns False, and
+    checks nothing, where no `node` is on PATH: the helper needs no Node, so it is no dependency."""
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "driver.js").write_text(_FORM_SCRIPT_DRIVER, encoding="utf-8")
+        (folder / "ask.js").write_text(_ASK_JS.replace("<script>", "").replace("</script>", ""), encoding="utf-8")
+
+        def run(n: int, steps: list, yes: bool = False) -> dict:
+            return _run_form_script(node, folder, n, steps, yes)
+
+        one = run(1, [["type", "the lower one"], ["press", 0], ["send"]])
+        _expect([entry["ok"] for entry in one["sent"]] == [False, True] and one["sent"][1]["body"]["answers"] == []
+                and one["sent"][1]["body"]["text"] == "the lower one" and one["seen"][1]["pressed"] == [False] and one["seen"][2]["saved"],
+                f"FA65 red first: after a text and a button are refused as a mix, Send sends the text alone, got {one!r}")
+        plain = run(1, [["press", 0]])
+        _expect([entry["ok"] for entry in plain["sent"]] == [True] and plain["sent"][0]["body"]["answers"] == [{"position": 0, "answer": "stop"}],
+                f"AC-FA2.3: with one decision a button alone is sent at once, got {plain!r}")
+        two = run(2, [["press", 0], ["type", "for the second one, the lower item"], ["send"], ["press", 0], ["send"]])
+        _expect([entry["ok"] for entry in two["sent"]] == [False, True] and len(two["sent"][0]["body"]["answers"]) == 1
+                and two["sent"][1]["body"]["answers"] == [] and [seen["pressed"] for seen in two["seen"]][2:4] == [[True, False], [False, False]],
+                f"AC-FA2.3(b): a button for one decision and words for the rest is still a mix, and un-pressing the "
+                f"button lets the text go, got {two!r}")
+        both = run(2, [["press", 0], ["press", 0], ["press", 0], ["press", 1], ["send"]])
+        _expect([seen["pressed"] for seen in both["seen"]][:4] == [[True, False], [False, False], [True, False], [True, True]]
+                and [entry["ok"] for entry in both["sent"]] == [True] and len(both["sent"][0]["body"]["answers"]) == 2,
+                f"AC-FA2.3: a button pressed, un-pressed and pressed again still gives a direct answer for every decision, got {both!r}")
+        yes = run(1, [["type", "no, the other one"], ["yes"], ["send"]], yes=True)
+        _expect([entry["ok"] for entry in yes["sent"]] == [False, True] and yes["sent"][1]["body"] == {"text": "no, the other one",
+                                                                                                    "answers": [], "token": "tok"},
+                f'AC-FA3.4: after "Yes, do this" with text in the box is refused, Send sends the text alone, got {yes!r}')
+        held = run(2, [["press", 0], ["yes"], ["press", 0], ["yes"]], yes=True)
+        _expect([entry["ok"] for entry in held["sent"]] == [False, True] and held["sent"][1]["body"].get("confirm") is True
+                and held["sent"][1]["body"]["answers"] == [],
+                f'AC-FA3.4: "Yes, do this" with a pressed button is a mix, and un-pressing lets the yes go, got {held!r}')
+    return True
+
+
+def _selftest() -> bool:
     from author_stamp import AA60_SITE_XML
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2660,6 +2787,7 @@ def _selftest() -> None:
     _selftest_confirm_form()
     _selftest_ask_back_form()
     _selftest_signed_form()
+    return _selftest_form_script()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2676,9 +2804,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     if args.cmd == "selftest":
-        _selftest()
+        script = "form script under node" if _selftest() else "form script NOT RUN: no node on PATH"
         print("selftest: PASS (author_forms token, exclusive answer, escape, whole text, review view, approved assist, "
-              "detached serve, turns, free-text box, direct answers, confirm form, ask-back form, signed form)")
+              f"detached serve, turns, free-text box, direct answers, confirm form, ask-back form, signed form, {script})")
         return 0
     if args.cmd == "serve":
         return cmd_serve(args)

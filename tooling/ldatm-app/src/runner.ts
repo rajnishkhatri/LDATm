@@ -293,7 +293,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   if (ending.kind === "deferred") {
     ending = await openAsk(ending.deferred, ctx, { sessionId, spend: captured.spend, turns: captured.turns }, log);
   } else if (ending.kind === "paused_unavailable" && prior) {
-    ending = await repause(prior.openId, ctx, { sessionId, spend: captured.spend, turns: captured.turns }, log);
+    ending = await repause(prior, ctx, { sessionId, spend: captured.spend, turns: captured.turns }, log);
   }
 
   let code = exitCode(ending);
@@ -454,21 +454,33 @@ async function openAsk(deferred: DeferredToolUse, ctx: ToolContext, usage: Usage
 }
 
 /**
- * Pause again on the same open ask, to record what a segment used: its session id, spend and turns. The helper
- * keeps the first `paused_at` and the `deferred_tool_use` first written, so `--resume` still finds the call.
+ * Pause again on the same open ask, to record what a segment used: its session id, spend and turns. While
+ * pause-state.json is there, the helper keeps the first `paused_at` and the `deferred_tool_use` first written,
+ * so `--resume` still finds the call. `call` passes the paused call again where that file is gone (`repause`).
  */
-async function pauseAgain(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<boolean> {
+async function pauseAgain(
+  openId: string,
+  ctx: ToolContext,
+  usage: Usage,
+  log: (line: string) => void,
+  call: readonly string[] = [],
+): Promise<boolean> {
   const ran = await spawnHelper("author_observe_act.py", "appium", [
     "pause", "--run-dir", ctx.runDir, "--open-kind", "ask", "--open-id", openId, "--arm", "C",
-    "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns),
+    "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns), ...call,
   ], ctx);
   if (ran.code !== 0) log(`pause exited ${ran.code}: ${ran.stdout.trim()}`);
   return ran.code === 0;
 }
 
-/** The resumed session lost the deferred tool: pause again on the same ask, so `--resume` still finds it. */
-async function repause(openId: string, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
-  if (!(await pauseAgain(openId, ctx, usage, log))) return { kind: "runner_error", className: "pause" };
+/**
+ * The resumed session lost the deferred tool: pause again on the same ask, so `--resume` still finds it. The
+ * helper's `resume` removed pause-state.json before this segment, so no earlier call is there to keep: the
+ * paused call is passed again, with its input from the file `openAsk` wrote when the ask was deferred.
+ */
+async function repause(prior: Prior, ctx: ToolContext, usage: Usage, log: (line: string) => void): Promise<Ending> {
+  const call = ["--tool-use-id", prior.deferredId, "--tool-name", ASK_MATCHER, "--proposal", DEFERRED_INPUT_FILE];
+  if (!(await pauseAgain(prior.openId, ctx, usage, log, call))) return { kind: "runner_error", className: "pause" };
   log("the deferred tool was not in the resumed session; the run stays paused");
   return { kind: "paused_unavailable" };
 }
@@ -568,6 +580,7 @@ async function readSegment(
   }, limitMs - paused.activeMs);
   const used = { sessionId: paused.sessionId, spend: paused.spentUsd, turns: paused.turns };
   let ended: ReadEnding | undefined;
+  let sawResult = false;
   try {
     // The prompt's one slot is the paused call's id. The answer text reaches the agent as the ask tool's result.
     const events = (deps.ports.query ?? liveQuery)({ prompt: readPrompt(paused.deferredId), options, tools });
@@ -575,6 +588,7 @@ async function readSegment(
       if (event.session_id !== "") used.sessionId = event.session_id;
       if (event.type === "session") continue;
       // AC-FA5.6: read turns count toward the run's caps, whatever ended the segment.
+      sawResult = true;
       used.turns = paused.turns + event.num_turns;
       used.spend = Math.max(event.total_cost_usd, paused.spentUsd);
       ended ??= classifyRead(event);
@@ -587,6 +601,13 @@ async function readSegment(
   }
   if (state.stopped !== undefined) ended = { ok: false, why: state.stopped };
   ended ??= { ok: false, why: "the query ended with no result" };
+  if (!sawResult) {
+    // AC-FA5.6: a segment that ended with no result event (a throw, the wall clock, a tool fault) reports no
+    // turns and no cost, yet it started a query. It counts as one turn, so resumes on a lasting fault reach the
+    // turn cap and stop. Its cost is unknown and stays out of the spend.
+    used.turns = paused.turns + 1;
+    log("the read segment gave no result event: it is counted as one turn, and its cost is unknown");
+  }
 
   const after: Prior = {
     ...paused,
@@ -680,6 +701,12 @@ async function prepareResume(
     if (!segment.ended.ok) {
       // Any result other than success leaves the run paused, never success (permission policy row).
       log(`the read segment ended without success (${segment.ended.why}); the run stays paused`);
+      // AC-FA6.3: the reading may have bound before the segment ended. The next --resume finds `answered` and
+      // reads nothing, so the reading's sentence is printed here, in the run that bound it, or never.
+      const left = await askStatus();
+      if (left.code === 0 && helperResult(left.stdout) === "answered") {
+        log(`${boundLine(openId, left.stdout)} No form is open: run --resume again to go on.`);
+      }
       return { exit: PAUSED_EXIT };
     }
     if (segment.ended.deferred) log("an ask deferred in the read segment opens no form; the open ask decides what follows");
@@ -716,8 +743,7 @@ async function prepareResume(
   if (read) {
     // AC-FA6.3: a checked reading bound with no confirm. The reading's sentence is printed, so the person
     // who is not asked again can see what was understood.
-    const summary = parseObject(asked.stdout)?.summary;
-    log(`${open.id}: the agent's reading bound with no confirm. It read the answer as: ${typeof summary === "string" ? summary : "(no sentence was recorded)"}`);
+    log(boundLine(openId, asked.stdout));
   }
   // Caps across a resume: one run's stop-loss holds, so a segment with nothing left never calls the model.
   const spent = capsSpent(prior, cap, limitMs);
@@ -732,6 +758,12 @@ async function prepareResume(
     return { exit: 2 };
   }
   return { prior };
+}
+
+/** AC-FA6.3: what the terminal says when a checked reading bound with no confirm: the reading's own sentence. */
+function boundLine(openId: string, askStatusStdout: string): string {
+  const summary = parseObject(askStatusStdout)?.summary;
+  return `${openId}: the agent's reading bound with no confirm. It read the answer as: ${typeof summary === "string" ? summary : "(no sentence was recorded)"}`;
 }
 
 /** The stop-loss a paused run has already used up, as its failure reason, or null while every cap has room. */

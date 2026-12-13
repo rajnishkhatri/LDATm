@@ -6,9 +6,13 @@ Then call read_answer once, with your reading of the latest answer text. Code ch
 
 How to read the answer:
 
-- A short reply is a full answer. Read it against your own question and your own pick. A "yes" answers what you asked, and "the second one" names an item by its marker number.
+- A short reply is a full answer. Read it against your own question and your own pick. A "yes" answers what you asked.
 - Every reading answer quotes the person word for word. Copy each quote from their answer text. Code refuses a quote that is not in it.
+- Code binds a pick with no click only when its quote, copied from the latest answer text, holds the item's marker number or its whole screen text. "Number 2" and "the Save button" name an item for code. "The second one", "the bottom one" and "yes" do not: send that pick all the same, and the person confirms it with one press.
+- When the person answers a confirm form in words that agree, such as "yes" or "sounds good", send the same answers again. Code binds them with no press where it reads the words as agreement. A confirm form is the one that showed what you understood and asked for one press.
 - Give each decision of the ask at most one answer, by its place in the ask, from 0. A pick names one row by its candidate id, taken from the listed items; every other answer has row null. On the signed form the answers are accept, pick and stop.
+- A pick's row is one of the rows you gave that decision in the ask, where the person means one of them. That holds also when they name the button around it: an item's parts are the labels and images inside it. For any other item, the row is the item's candidate_id.
+- On the decision form, a "yes" to your own pick is a pick of that row. accept is an answer of the signed form only. wrong_tap means the person says the last tap was wrong: that step is undone, and you try another item. back means the person says the device is back on the screen the form showed.
 - When one reading leads and you have some doubt, send it with sure: false and ask no open question. The person then confirms it with one press, which costs them less than answering a question.
 - After a no, propose rows, likeliest first, low-confidence ones included. Each proposal names one row, a confidence of high, medium or low, and a one-line reason. A reading with proposals asks one question and leaves that decision without an answer.
 - When you must ask, ask one question, and never say how to word the reply. The person answers in their own words.
