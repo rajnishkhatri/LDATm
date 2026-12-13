@@ -1168,7 +1168,8 @@ class _Target:
     """The observed row an act names, found again on a later read.
 
     Type plus id, or bounds and text, names most rows. Rows that share an id or a label need their place too:
-    the structural place on rung structural, the bounds on rung offset+under-tap."""
+    the structural place on rung structural, the bounds on rung offset+under-tap. The place decides only which row
+    the gesture goes to. After it, the app may rebuild the row elsewhere, so the settle goes by the name alone."""
 
     def __init__(self, row: dict, rung: str, observed_xml: str | None) -> None:
         self.row = row
@@ -1179,8 +1180,17 @@ class _Target:
         self.by_bounds = repeated and rung == "offset+under-tap"
         self.place = _places(observed_xml).get(row.get("candidate_id")) if self.by_place and observed_xml else None
 
+    def named(self, xml: str) -> list[dict]:
+        return [row for row in candidate_table(xml)["candidates"] if _same_node(row, self.row)]
+
+    def settled_on(self, rows: list[dict]) -> dict | None:
+        """A row that shows the tapped one is still there: the one match, or any match of a repeated name."""
+        matches = [row for row in rows if row.get("rungs", {}).get(self.rung) == "unique"]
+        return matches[0] if len(matches) == 1 or (matches and (self.by_place or self.by_bounds)) else None
+
     def rows(self, xml: str) -> list[dict]:
-        found = [row for row in candidate_table(xml)["candidates"] if _same_node(row, self.row)]
+        """The rows that can take the gesture."""
+        found = self.named(xml)
         if self.by_place:
             places = _places(xml)
             return [row for row in found if self.place is not None and places.get(row["candidate_id"]) == self.place]
@@ -1806,8 +1816,8 @@ def run_act(
             last_rows = now_rows
             match_count = pre_tap_count
         else:
-            there = target.rows(xml)
-            hit = target.unique(there)
+            there = target.named(xml)
+            hit = target.settled_on(there)
             if hit is not None:
                 unique_polls += 1
                 absent_run = 0
@@ -7646,10 +7656,17 @@ def _selftest_repeated_label() -> None:
                 and [item["bounds"]["x"] for item in sink.gestures] == [262],
                 f"L19: the second of three photos with one label is tapped once, rc={rc} act={act!r} gestures={sink.gestures!r}")
 
-        gone = _grid_xml(("Photo A", "Photo B"))
-        rc, act, sink, _said = _act_on(root, "left", grid, [grid, gone, gone], pick=second, rung="structural")
+        # The tap made the app rebuild the row: its name is still shown, at another place. That is not a row that left
+        # (seed 1's fifth run, where a right tap on the empty paragraph was taken back).
+        for name, after in (("one", _grid_xml(("Photo B", "Photo A"))), ("two", _grid_xml(("Photo B", "Photo B", "Photo A")))):
+            rc, act, sink, _said = _act_on(root, f"rebuilt-{name}", grid, [grid, after, after], pick=second, rung="structural")
+            _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "present" and act["match_count"] == 1,
+                    f"L25: a repeated name still shown at another place settles present, rc={rc} act={act!r}")
+        rc, act, sink, _said = _act_on(root, "left", grid, [grid] + [_grid_xml(("Photo A",))] * 2, pick=second, rung="structural")
         _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "departed",
-                f"L19: the tapped photo left and its namesake stayed, so the act settles departed, rc={rc} act={act!r}")
+                f"L19: no row shows the name any more, so the act settles departed, rc={rc} act={act!r}")
+
+        gone = _grid_xml(("Photo A", "Photo B"))
 
         rc, act, sink, said = _act_on(root, "stale", grid, [gone], pick=second, rung="structural")
         _expect(rc == 2 and act["committed"] is False and sink.gestures == []

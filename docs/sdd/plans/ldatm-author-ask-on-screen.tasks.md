@@ -488,6 +488,16 @@ The first live run of `S1` and `S2`, under eval version `f4351112d4a5`. Its reco
 - **Test pin.** `_PLAIN_SCRIPT_SHA` changed with the script text; the IR bytes did not.
 - **Agent text.** The act tool's description and `SKILL.md` say what a scroll is, so the next live run needs a new eval version.
 
+### From AA61 seed 1, fifth run (2026-12-13)
+
+Run under eval version `8dd92436936c`. Its record is on the [Author board](ldatm-author-agent.tasks.md).
+
+| Id | Finding | Evidence |
+|----|---------|----------|
+| L25 | **The fix of `L19` took back a right tap. Fixed the same day.** The agent tapped the empty paragraph. The app rebuilt that row: its name was still on the screen, at another place in the tree. The new settle looked only at the old place, so it recorded `departed`, the act was judged `failed`, and the rebuild could not start (`L20`). | Lines 12 to 14. The rule before `L19`'s fix finds the row on observe 13. |
+
+**`L25`, the fix.** A repeated label's place now decides only which row the gesture goes to. After the gesture, the act is `present` while any row with that name is shown, and `departed` when none is. One limit: a tap that removes one of several rows with the same name settles `present`. The selftest failed first. The corrected rule was also run offline over the 121 recorded taps that have a saved screen before and after: 119 agree with the record, one is this tap, and one is AA60 attempt 5, line 7, whose label does not repeat, so this rule does not touch it.
+
 ## Replan proposal, 2026-12-12 — NOT approved
 
 **Trigger.** A blocked task and live findings: AA61 seed 1 ran three times and produced no script, and AA60's two attempts showed how the forms feel in use (`L1`–`L16` above). The owner asked for the replan ("Yes, replan"). Nothing below is started. No signed spec text, model file or approved policy row is changed by this proposal; each change to one needs the owner's approval at its own step.

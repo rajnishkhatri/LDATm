@@ -319,6 +319,13 @@ One session id, `d70610db…`, held across every segment. Spend is an estimate f
 - **Secrets.** `check_secret_absent.py` exits `0`, `absent` for every file and the transcript.
 - **Where seed 1 stands after four runs:** no script. `L18` and `L19` block it: with the half-covered photo (`L12`), they leave the agent only two photos it can select, and the test needs three.
 
+**AA61 seed 1, fifth run, 2026-12-13: paused at its second ask; no script.** The run is `~/Documents/LDATm-subjects/runs/run-20261213-185534-aa61-seed1-gallery-block-run5/`, on the owner's word ("Yes, all three"), at `3766302` with a clean skill tree, under eval version `8dd92436936c` ("v16 real scroll, same-name photos"), using `claude-opus-5-5`, with a limit of $25 or 60 minutes.
+
+- **Cost.** Two segments, 13 turns, about $0.88 (estimate), 148 s active.
+- **Where it stopped.** Prose step 5, the empty paragraph. The tap was right, and the helper took it back by a fault in the fix of `L19` (`L25` on the [ask-on-screen task list](ldatm-author-ask-on-screen.tasks.md)). The helper changed after the run began, so the run is not resumed.
+- **Not reached.** The photos, so neither the real scroll nor the same-name tap was seen in a live run.
+- **Secrets.** `check_secret_absent.py` exits `0`: `absent` for every file and the transcript.
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.
