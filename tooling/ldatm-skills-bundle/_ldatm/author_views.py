@@ -113,8 +113,9 @@ def setup_arrival_view(ir, intake, meta, arrival_observe) -> dict:
     """AC-AS13.6: the launch, the setup rows, one row per helper step, then the arrival.
 
     A helper row is `may appear` when the IR keeps its step as an assist, `required` when an approved review
-    kept it as an ordinary step, and `pending` until then. `arrival_observe` is the file name of the observe
-    the first main step's act was taken on.
+    kept it as an ordinary step, and `pending` until then. A step that names no prose step is a helper step,
+    with a `helper_kind` or without one; an IR from before `prose_ref` names none anywhere and gets no such
+    row. `arrival_observe` is the file name of the observe the first main step's act was taken on.
     """
     def row(kind, state, walked, step, detail) -> dict:
         return {"row": kind, "state": state, "walked": walked, "gesture": step.get("gesture"), "selector": step.get("selector"),
@@ -126,17 +127,21 @@ def setup_arrival_view(ir, intake, meta, arrival_observe) -> dict:
     for step in setup:
         if isinstance(step, dict):
             rows.append(row("setup", "required", False, step, step.get("prose")))
+    named = bool(main_steps(ir))
     for step in _ir_steps(ir):
         if step.get("kind") == "assist":
             rows.append(row("helper", "may appear", True, step, step.get("prose")))
-        elif step.get("helper_kind"):
+        elif step.get("helper_kind") or (named and not step.get("prose_ref")):
             rows.append(row("helper", "required" if reviewed else "pending", True, step, step.get("prose")))
     rows.append(row("arrival", None, True, {}, arrival_observe))
     return {"rows": rows}
 
 
 def _effect(lines: list, act_line) -> str | None:
-    """`leave` or `stay`: the effect a trial's act declared, its own or the one its prose step's acts declared."""
+    """`leave` or `stay`: the effect a trial's act declared, its own or the one its prose step's acts declared,
+    read as the walk reads it."""
+    from author_walk import effect_of
+
     if type(act_line) is not int or not 1 <= act_line <= len(lines):
         return None
     act = lines[act_line - 1]
@@ -144,7 +149,7 @@ def _effect(lines: list, act_line) -> str | None:
     for row in lines[:act_line]:
         if row.get("phase") == "act" and row.get("prose_ref") == act.get("prose_ref") and row.get("expect") in ("leave", "stay"):
             declared = row["expect"]
-    return declared
+    return effect_of(act.get("expect"), declared)
 
 
 def locator_map_view(ir, lines, table, page) -> dict:
@@ -449,6 +454,12 @@ def _run(folder: Path, ir: dict, *, platform: str | None = "ios") -> Path:
     return run
 
 
+# AC-AS13.5(b) and AC-AS13.7(b), written out from the spec and not from MAIN_FIELDS, which the builder uses.
+_SPEC_IN = ("gesture", "selector", "text", "text_env", "precondition_query", "arrival_query", "completion_claim", "finished_query",
+            "in_progress_query", "expected_count", "end_state_block_query", "write_claim", "server_check")
+_SPEC_ROW = ("prose_ref", "prose", *_SPEC_IN)
+
+
 def _selftest_main_flow_rows() -> None:
     """AC-AS13.5: the main steps in order, each key in its listed order, null for a field not carried."""
     helper = _step(2, [], helper_kind="dismiss", prose="dismiss the notice")
@@ -462,7 +473,7 @@ def _selftest_main_flow_rows() -> None:
     _expect([row.get("prose_ref") for row in rows] == [[1], [2, 3]],
             f"AC-AS13.5(a): only the main steps, in order, got {[row.get('prose_ref') for row in rows]}")
     for row in rows:
-        _expect(tuple(row) == MAIN_KEYS, f"AC-AS13.5(b): each row holds the keys in the listed order, got {list(row)}")
+        _expect(tuple(row) == _SPEC_ROW, f"AC-AS13.5(b): each row holds the keys in the spec's order, got {list(row)}")
     first = rows[0]
     _expect(first["prose"] == "tap item 1" and first["gesture"] == "tap" and first["selector"] == {"kind": "id", "node_id": "item1"}
             and first["arrival_query"] == "secondTitle", f"AC-AS13.5(b): a carried field holds the IR step's value, got {first}")
@@ -544,6 +555,17 @@ def _selftest_fingerprint() -> None:
     for label, change in differs.items():
         got = moved(change)
         _expect(isinstance(got, str) and got != sha, f"AC-AS13.7: the fingerprint changes with {label}")
+    # Every field the spec's table marks as in moves the fingerprint, each on its own.
+    values = {"gesture": ("scroll", "long_press"), "selector": ({"kind": "id", "node_id": "a"}, {"kind": "id", "node_id": "b"}),
+              "completion_claim": (True, False), "write_claim": (True, False), "expected_count": (2, 3)}
+    _expect(set(values) <= set(_SPEC_IN), "the sample values name fields of the spec's table")
+    for field in _SPEC_IN:
+        one, two = values.get(field, (f"{field} one", f"{field} two"))
+        first_hash = moved(lambda document: document["steps"][0].update({field: one}))
+        second_hash = moved(lambda document: document["steps"][0].update({field: two}))
+        absent = moved(lambda document: document["steps"][0].pop(field, None))
+        _expect(all(isinstance(item, str) for item in (first_hash, second_hash, absent)) and len({first_hash, second_hash, absent}) == 3,
+                f"AC-AS13.7(b): {field} is in: each value of it, and its absence, gives another fingerprint")
     other = fingerprint("android", base)[0]
     _expect(isinstance(other, str) and other != sha, "AC-AS13.7: the fingerprint is for one platform")
 
@@ -556,7 +578,7 @@ def _selftest_main_flow_file() -> None:
         path = run / MAIN_FLOW
         _expect(path.is_file(), f"AC-AS13.5: write_views writes {MAIN_FLOW}, got {result}")
         view = json.loads(path.read_text(encoding="utf-8"))
-        _expect(shape_reason(MAIN_FLOW, view) is None and [tuple(row) for row in view["rows"]] == [MAIN_KEYS, MAIN_KEYS],
+        _expect(shape_reason(MAIN_FLOW, view) is None and [tuple(row) for row in view["rows"]] == [_SPEC_ROW, _SPEC_ROW],
                 "AC-AS13.5: the file's rows keep the listed key order")
         meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
         sha = fingerprint("ios", _plain_ir())[0]
@@ -628,6 +650,17 @@ def _selftest_setup_arrival_rows() -> None:
             f"AC-AS13.6: after the review a helper row is `may appear` (an approved assist) or `required`, got {[row.get('state') for row in after]}")
     bare = setup_arrival_view(_ir(_step(1, [1])), _INTAKE, {}, "observe-0001.xml").get("rows") or []
     _expect([row.get("row") for row in bare] == ["launch", "arrival"], f"AC-AS13.6: no login profile and no helper step: the launch and the arrival, got {bare}")
+    # F32: a step no prose step names is a helper step (AC-IB2's definition), also with no helper_kind.
+    unnamed = {key: value for key, value in _step(3, []).items() if key != "prose_ref"}
+    for meta, state in ((waiting, "pending"), (reviewed, "required")):
+        rows = setup_arrival_view(_ir(_step(1, [1]), _step(2, []), unnamed), _INTAKE, meta, "observe-0001.xml").get("rows") or []
+        _expect([(row.get("row"), row.get("state"), row.get("detail")) for row in rows[1:-1]]
+                == [("helper", state, "tap item 2"), ("helper", state, "tap item 3")],
+                f"AC-AS13.6: an added step has one helper row, {state} here, got {rows[1:-1]}")
+    legacy = {key: value for key, value in _step(1, [1]).items() if key != "prose_ref"}
+    rows = setup_arrival_view(_ir(legacy), _INTAKE, {}, "observe-0001.xml").get("rows") or []
+    _expect([row.get("row") for row in rows] == ["launch", "arrival"],
+            f"an IR from before prose_ref names no prose step at all, and gets no helper row, got {rows}")
 
 
 _MAP_PROSE = """1. Tap "Go".
@@ -740,6 +773,46 @@ def _selftest_locator_map() -> None:
     seen = {row["asserted_by"] for rows in names.values() for row in rows}
     _expect(seen == {"leave", "stay", "probe", "shown", "answer", "arrival_query", "none"}, f"AC-AS13.8: each asserted_by string, got {sorted(seen)}")
     _expect(shape_reason(LOCATOR_MAP, view) is None, f"AC-AS13.8: the view passes its shape check, got {shape_reason(LOCATOR_MAP, view)!r}")
+
+
+def _selftest_locator_map_limits() -> None:
+    """F40, AC-AS13.8: no name for a typed word even when a row shows it, a match only where the step acts on the
+    matched row, and the effect of a `memory` lock and of an act that declared none itself."""
+    import copy
+
+    with tempfile.TemporaryDirectory() as tmp:
+        _run_dir, parts = _map_run(Path(tmp))
+    prefilled = parts["xml"].replace('name="nameField" label="Name"', 'name="nameField" label="Name" value="hello"')
+    _expect(prefilled != parts["xml"], "the fixture's field is prefilled with the word the step types")
+    names = locator_map_view(parts["ir"], parts["lines"], parts["table"], lambda observe: prefilled)["names"]
+    _expect("hello" not in names and len(names.get("name") or []) == 1,
+            f"AC-AS13.8(c): a typed word has no name, though its own field shows it, got {names.get('hello')}")
+    # Step 2 acts on another row than the one its word matched: the word names no locator of that step.
+    lines = copy.deepcopy(parts["lines"])
+    act = next(line for line in lines if line.get("phase") == "act" and line.get("prose_ref") == 2)
+    act["candidate_id"] = next(line for line in lines if line.get("phase") == "act" and line.get("prose_ref") == 3)["candidate_id"]
+    names = locator_map_view(parts["ir"], lines, parts["table"], lambda observe: parts["xml"])["names"]
+    _expect("save" not in names and "more" in names,
+            f"AC-AS13.8(b): a match is the row the step acts on, got {names.get('save')}")
+    # A lock a memory hit ranked is asserted by its trial's effect, as a trial's lock is.
+    ir = copy.deepcopy(parts["ir"])
+    ir["locks"][0]["source"] = "memory"
+    row = locator_map_view(ir, parts["lines"], parts["table"], lambda observe: parts["xml"])["names"]["go"][0]
+    _expect((row["source"], row["asserted_by"], row["replayed"]) == ("memory", "leave", True),
+            f"AC-AS13.8: a memory lock is asserted by the effect its trial declared, got {row}")
+    # The latest effect the prose step declared stands for an act that declares none (AC-AS1.1).
+    lines = copy.deepcopy(parts["lines"])
+    toggle = next(at for at, line in enumerate(lines) if line.get("phase") == "act" and line.get("prose_ref") == 4)
+    earlier = dict(lines[toggle], committed=False)
+    del lines[toggle]["expect"]
+    lines.insert(toggle - 1, earlier)
+    ir = copy.deepcopy(parts["ir"])
+    for lock in ir["locks"]:
+        for key in ("act_line", "observe_line"):
+            if isinstance(lock["evidence"].get(key), int) and lock["evidence"][key] >= toggle:
+                lock["evidence"][key] += 1
+    row = locator_map_view(ir, lines, parts["table"], lambda observe: parts["xml"])["names"]["toggle"][0]
+    _expect(row["asserted_by"] == "stay", f"AC-AS13.8: the effect the prose step's earlier act declared stands, got {row}")
 
 
 def _selftest_fragile_row() -> None:
@@ -869,6 +942,11 @@ def _selftest_unavailable() -> None:
         meta = _meta(run)
         _expect(not (run / LOCATOR_MAP).exists() and not [item.name for item in run.iterdir() if item.name.endswith(".tmp")],
                 "AC-AS13.1(a): a view that cannot be written leaves no file and no temporary file")
+        other = {"name": "replay-log.jsonl", "reason": "kept from another record"}
+        _expect(meta["unavailable"] == [other, {"name": LOCATOR_MAP, "reason": "error: OSError"}],
+                f"F40, AC-AS13.1(b): the list holds this writing's entries only: {MAIN_FLOW} was written, so its old entry is gone, got {meta}")
+        _expect(write_views(run)["unavailable"] == [] and _meta(run)["unavailable"] == [other],
+                f"F40: once every view is written, no view is listed unavailable, got {_meta(run)['unavailable']}")
         _expect({"name": LOCATOR_MAP, "reason": "error: OSError"} in meta["unavailable"] and meta["views"] == [MAIN_FLOW, SETUP_ARRIVAL]
                 and meta.get("status") == "awaiting_review", f"AC-AS13.1(b)(c): it is listed unavailable and the status stands, got {meta}")
         # Records the views need and the folder lacks: each view names what is missing.
@@ -892,6 +970,7 @@ CASES = (
     _selftest_main_flow_file,
     _selftest_setup_arrival_rows,
     _selftest_locator_map,
+    _selftest_locator_map_limits,
     _selftest_fragile_row,
     _selftest_shape,
     _selftest_unavailable,

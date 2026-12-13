@@ -35,6 +35,8 @@ LINE_KEYS = (
     "run_id", "seal_manifest_sha256", "status", "locked_at",
 )
 _APP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# A file name holds 255 bytes, and the longest name made from an app id is its lock file's.
+_APP_ID_MAX = 255 - len(".jsonl.lock")
 
 
 def _norm(text) -> str:
@@ -111,7 +113,7 @@ def identity_of(value) -> tuple | None:
 
 def store_path(subjects_root, app_id) -> Path | None:
     """The app's memory file, or None when the app id cannot name a file."""
-    if not isinstance(app_id, str) or not _APP_ID.fullmatch(app_id) or ".." in app_id:
+    if not isinstance(app_id, str) or not _APP_ID.fullmatch(app_id) or ".." in app_id or len(app_id) > _APP_ID_MAX:
         return None
     return Path(subjects_root) / STORE / f"{app_id}.jsonl"
 
@@ -120,11 +122,12 @@ def read_records(subjects_root, app_id) -> list[dict] | None:
     """Every line of the app's file that parses, in file order. None when the store is missing or
     unreadable (AC-AS9.1(a)). A store with no file for this app has no record."""
     path = store_path(subjects_root, app_id)
-    if path is None or not path.parent.is_dir():
+    if path is None:
         return None
-    if not path.exists():
-        return []
     try:
+        # A folder that cannot be read raises here. is_dir and exists may call its files missing instead.
+        if path.name not in os.listdir(path.parent):
+            return []
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
@@ -313,6 +316,21 @@ def _selftest_unavailable() -> None:
         for bad in ("", "../escape", "a/b", None, ".hidden"):
             _expect(store_path(root, bad) is None and read_hits(root, bad, "ios", "Pay", both)["unavailable"] is True,
                     f"an app id that cannot name a file ({bad!r}) reads as unavailable")
+        # F37: a name no file system takes, and a store folder or a root this process may not read.
+        for long in ("a" * 300, "a" * 250):
+            _expect(read_hits(root, long, "ios", "Pay", both)["unavailable"] is True and append(root, _line(app_id=long)) == "shape: app_id",
+                    f"AC-AS9.1: an app id of {len(long)} characters reads as unavailable and writes no line")
+        longest = "a" * 244
+        _expect(append(root, _line(app_id=longest)) is None and read_hits(root, longest, "ios", "Pay", both)["hit"] is not None,
+                "the longest app id whose file and lock file can be named is written and read")
+        if os.geteuid() != 0:
+            for shut in (root / STORE, root):
+                shut.chmod(0)
+                try:
+                    got = read_hits(root, "example.other.app", "ios", "Pay", both)
+                finally:
+                    shut.chmod(0o755)
+                _expect(got["unavailable"] is True, f"AC-AS9.1(a): {shut.name} may not be read: unavailable, not empty, got {got}")
 
 
 def _selftest_matching() -> None:
@@ -508,11 +526,45 @@ def _selftest_refused_lines() -> None:
                 f"a subjects root that does not exist is not created, got {reason!r}")
 
 
+def _selftest_exclusive() -> None:
+    """F40, AC-AS9.3(b): a line is written only while its writer alone holds the store's lock file. Two writers
+    that never overlap, or a file opened for appending, would not show it, so the lock is held here."""
+    import threading
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _expect(append(root, _line()) is None, "the store and its lock file exist")
+        path = root / STORE / f"{_APP}.jsonl"
+        before = path.read_bytes()
+        held = os.open(str(path) + ".lock", os.O_RDWR)
+        result: list = []
+        writer = threading.Thread(target=lambda: result.append(append(root, _line(run_id="run-0002"))), daemon=True)
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            writer.start()
+            writer.join(0.5)
+            waited = writer.is_alive() and path.read_bytes() == before
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
+            os.close(held)
+        writer.join(30)
+        _expect(waited and result == [None] and [rec["run_id"] for rec in read_records(root, _APP)] == ["run-0001", "run-0002"],
+                f"AC-AS9.3(b): a writer waits while another holds the lock, and writes once it is free, waited={waited} got {result}")
+
+
 def _selftest_scope() -> None:
     """AC-AS9.5(g): no question about the memory is put to a person. AS84: the merge gate runs this helper."""
     import author_walk
     import run_selftests
 
+    # F40: the causes and the answers are the spec's own (Tables R4 and R5), written out here, so a new one
+    # under any name is seen, not only one whose name holds the word "memory".
+    causes = ("device_off_path", "conflicting", "answer_failed", "trial_cap", "all_failed", "untappable", "probe_failed",
+              "low_confidence", "no_candidate", "untried", "agent_choice")
+    answers = ("pick", "typed", "note", "wrong_tap", "go_on", "back", "stop")
+    _expect(tuple(row[0] for row in author_walk.CAUSES) == causes and tuple(row[0] for row in author_walk.ANSWERS) == answers,
+            f"AC-AS9.5(g): the ask has the spec's causes and answers and no other, got "
+            f"{[row[0] for row in author_walk.CAUSES]} {[row[0] for row in author_walk.ANSWERS]}")
     asked = [row[0] for row in (*author_walk.CAUSES, *author_walk.ANSWERS) if "memory" in str(row[0])]
     _expect(asked == [], f"AC-AS9.5(g): no ask cause and no answer names the memory, got {asked}")
     _expect("author_memory.py" in run_selftests.HELPERS, "AS84: run_selftests.py names author_memory.py")
@@ -524,6 +576,7 @@ CASES = (
     _selftest_rejected_and_fragile,
     _selftest_append,
     _selftest_refused_lines,
+    _selftest_exclusive,
     _selftest_scope,
 )
 

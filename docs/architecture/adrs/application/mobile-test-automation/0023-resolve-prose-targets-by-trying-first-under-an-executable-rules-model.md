@@ -11,6 +11,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, hu
 
 **Accepted — 2026-12-10, by the owner.** Asked to give TASKS-OK and accept ADR 0023 with the three recommendations, the owner answered "Approve both". Agent-drafted and filed Proposed the same day with the task list (plan §14, answer 4), and accepted before any Wave 1 code (task `AS11`). Acceptance also approves the locator-memory store outside the run folder and outside Git, which lands in Wave 6.
 
+**Amendment note — 2026-12-12.** Amended by [ADR 0024](0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (Accepted 2026-12-12) on one point: a person may answer an ask in free text, the run's agent reads it, and the reading binds only after code checks it against the person's words, with one confirm click unless the person named the item. So the agent may write the answer store, through that check only. Everything else here stands.
+
 - Raised by the spec [`ldatm-author-ask-on-screen.spec.md`](../../../../sdd/specs/ldatm-author-ask-on-screen.spec.md) (SPEC-OK 2026-12-10) and its plan [`ldatm-author-ask-on-screen.plan.md`](../../../../sdd/plans/ldatm-author-ask-on-screen.plan.md) (PLAN-OK 2026-12-10), which proposes this ADR in its §12. Tasks: [`ldatm-author-ask-on-screen.tasks.md`](../../../../sdd/plans/ldatm-author-ask-on-screen.tasks.md).
 - It amends [ADR 0022](0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted). It supersedes nothing. At acceptance, ADR 0022 gains a dated note that links here.
 - LDATm MVP tooling on open-source subjects. Its numbers are indicative, never ADR 0018 gate-2 evidence.

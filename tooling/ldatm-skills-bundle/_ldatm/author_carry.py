@@ -18,6 +18,8 @@ import json
 import tempfile
 from pathlib import Path
 
+from author_stamp import VIEW_META
+
 
 SELECTOR = "SELECTOR_TOKEN_c2"
 SECRET = "password=hunter2"
@@ -208,7 +210,8 @@ def _write_hit(source: Path, target: Path, source_intake: dict, target_intake: d
     if meta_state == "missing":
         base: dict = {}
     elif isinstance(meta, dict):
-        base = dict(meta)
+        # The views and the missing records are the source folder's own, and stay there (AC-AS13.3).
+        base = {key: value for key, value in meta.items() if key not in (*VIEW_META, "unavailable")}
     else:
         return _refuse("pin_miss")
     (target / script.name).write_bytes(script.read_bytes())
@@ -508,7 +511,10 @@ def _selftest_hit() -> None:
         target = root / "hit-dst"
         _plant(source, "hit-src", prose)
         _plant(target, "hit-dst", prose, scripts=0, runtime=False, verdict=None, portable=None)
-        _write(source / "author-meta.json", {"agent": "cursor", "status": "authored"})
+        # F33 (AC-AS13.3): the source's views stay in the source, so the target's meta names none of them.
+        _write(source / "author-meta.json", {"agent": "cursor", "status": "authored", "views": ["author-main-flow.json"],
+                                             "unavailable": [{"name": "author-plan.json", "reason": "missing"}],
+                                             "main_flow_sha256": "e" * 64, "main_flow_reason": None})
         (source / "page.xml").write_text("<page/>", encoding="utf-8")
         (source / "replay-log.jsonl").write_text("{}\n", encoding="utf-8")
         (source / ".env").write_text(SECRET + "\n", encoding="utf-8")
@@ -544,7 +550,7 @@ def _selftest_hit() -> None:
                 },
                 "carry_build_tree_sha256": "c" * 64,
             },
-            f"target author-meta must be the source object plus the two carry keys, got {meta!r}",
+            f"target author-meta must be the source object, without what it says of the source's views, plus the two carry keys, got {meta!r}",
         )
         _expect("ir_sha256" not in json.loads((source / "author-meta.json").read_text(encoding="utf-8")), "the hit fixture has no ir_sha256")
         _expect("script_sha256" not in json.loads((source / "author-meta.json").read_text(encoding="utf-8")), "the hit fixture has no script_sha256")

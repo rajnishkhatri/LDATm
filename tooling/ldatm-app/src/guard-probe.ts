@@ -4,6 +4,8 @@ import {
   authorOptions,
   closedSetGuard,
   invokePreToolUseHook,
+  readOptions,
+  readSetGuard,
   registeredPreToolUseHooks,
 } from "./options.js";
 import { askDeferGate } from "./tools-sdk.js";
@@ -214,6 +216,91 @@ if (gate === undefined) {
     ok = check(label, stopped, stopped ? "threw, so onFailure block blocks" : "returned") && ok;
   }
   store.refusal = null;
+}
+
+// The read segment (owner-approved policy rows of 2026-12-12, task FA12; free-text spec AC-FA5.1, AC-FA5.3(c),
+// AC-FA5.6, AC-FA5.7): the options a `--resume` runs with while a person's answer text is unread.
+const read = readOptions({
+  model: "model-m",
+  cwd: "/tmp/probe",
+  stopLossUsd: 25,
+  systemPrompt: "Author contract",
+  askGate,
+  resume: { sessionId: "probe-session", spentUsd: 1.5, turns: 4 },
+});
+const readAllows = read.allowedTools ?? [];
+const readMatchers = read.hooks?.PreToolUse ?? [];
+const readHooks = registeredPreToolUseHooks(read);
+ok = check("read-dontAsk", read.permissionMode === "dontAsk", String(read.permissionMode)) && ok;
+ok = check("read-allow-one", JSON.stringify(readAllows) === JSON.stringify(["mcp__ldatm__read_answer"]), readAllows.join(",")) && ok;
+ok = check("read-tools-empty", Array.isArray(read.tools) && read.tools.length === 0, JSON.stringify(read.tools)) && ok;
+ok = check("read-builtins-removed", REMOVED_BUILTINS.every((name) => (read.disallowedTools ?? []).includes(name)), (read.disallowedTools ?? []).join(",")) && ok;
+ok =
+  check(
+    "read-hooks-registered",
+    readMatchers.length === 2 &&
+      readMatchers[0]?.onFailure === "block" &&
+      readMatchers[0]?.matcher === undefined &&
+      readMatchers[1]?.onFailure === "block" &&
+      readMatchers[1]?.matcher === ASK_MATCHER &&
+      readHooks[0] === readSetGuard &&
+      readHooks[1] === askGate,
+    JSON.stringify(readMatchers.map((m) => ({ matcher: m.matcher, onFailure: m.onFailure, hooks: m.hooks.length }))),
+  ) && ok;
+ok = check("read-model-is-the-runs", read.model === options.model && read.model === "model-m", String(read.model)) && ok;
+ok = check("read-turn-cap", read.maxTurns === 6, `maxTurns ${String(read.maxTurns)}, the smaller of READ_TURN_CAP and the 146 turns the run has left`) && ok;
+ok = check("read-remaining-spend", read.maxBudgetUsd === 24 - 1.5, `maxBudgetUsd ${String(read.maxBudgetUsd)}`) && ok;
+ok = check("read-resumes-session", read.resume === "probe-session", String(read.resume)) && ok;
+
+const readGuard = readHooks[0];
+const readGate = readHooks[1];
+if (readGuard === undefined || readGate === undefined) {
+  ok = check("read-decisions", false, "the read segment registers no guard or no ask gate") && ok;
+} else {
+  for (const name of SIX) {
+    const out = await invokePreToolUseHook(readGuard, pre(name, {}), signal);
+    ok = check(`read-denied ${name}`, decision(out) === "deny", JSON.stringify(out)) && ok;
+  }
+  const readAllowed = await invokePreToolUseHook(readGuard, pre("mcp__ldatm__read_answer", { ask_id: "ask-0001" }), signal);
+  ok = check("read-allowed mcp__ldatm__read_answer", Object.keys(readAllowed).length === 0 && readAllows.includes("mcp__ldatm__read_answer"), JSON.stringify(readAllowed)) && ok;
+  const readAsk = await invokePreToolUseHook(readGuard, pre("mcp__ldatm__ask", DECISION_INPUT), signal);
+  ok = check("read-closed-set-ask", Object.keys(readAsk).length === 0, JSON.stringify(readAsk)) && ok;
+  const readAltered = await invokePreToolUseHook(readGuard, pre("mcp__ldatm__read_answer_extra", {}), signal);
+  ok = check("read-denied-altered", decision(readAltered) === "deny", JSON.stringify(readAltered)) && ok;
+  const readBash = await invokePreToolUseHook(readGuard, pre("Bash", { command: "ls" }), signal);
+  ok = check("read-denied-bash", decision(readBash) === "deny", JSON.stringify(readBash)) && ok;
+  let readThrew = false;
+  try {
+    await invokePreToolUseHook(readGuard, pre("mcp__ldatm__read_answer", undefined), signal);
+  } catch (err) {
+    readThrew = err instanceof Error && /tool_input/.test(err.message);
+  }
+  ok = check("read-throw-missing-input", readThrew, readThrew ? "threw, so onFailure block blocks" : "returned") && ok;
+
+  // The gate in a read segment: an unread answer text allows, a form with no submit defers, a store that throws blocks.
+  store.refusal = { status: "to_read" };
+  const toRead = await invokePreToolUseHook(readGate, pre("mcp__ldatm__ask", DECISION_INPUT), signal);
+  const rewroteRead = toRead.hookSpecificOutput?.hookEventName === "PreToolUse" && "updatedInput" in toRead.hookSpecificOutput;
+  ok = check("read-ask-to-read-allows", decision(toRead) === "allow" && !rewroteRead, JSON.stringify(toRead)) && ok;
+  store.refusal = { status: "pending" };
+  const waiting = await invokePreToolUseHook(readGate, pre("mcp__ldatm__ask", DECISION_INPUT), signal);
+  ok = check("read-ask-pending-defers", decision(waiting) === "defer", JSON.stringify(waiting)) && ok;
+  store.refusal = null;
+  store.throwing = true;
+  let readBlocked = false;
+  try {
+    await invokePreToolUseHook(readGate, pre("mcp__ldatm__ask", DECISION_INPUT), signal);
+  } catch (err) {
+    readBlocked = err instanceof Error && /store read failed/.test(err.message);
+  }
+  ok = check("read-ask-store-throw-blocks", readBlocked, readBlocked ? "threw, so onFailure block blocks" : "returned") && ok;
+  store.throwing = false;
+}
+
+// The device segment: read_answer has no allow rule, and the closed-set guard denies the name.
+if (guard !== undefined) {
+  const deviceRead = await invokePreToolUseHook(guard, pre("mcp__ldatm__read_answer", { ask_id: "ask-0001" }), signal);
+  ok = check("device-denied mcp__ldatm__read_answer", decision(deviceRead) === "deny" && !allows.includes("mcp__ldatm__read_answer"), JSON.stringify(deviceRead)) && ok;
 }
 
 if (!ok) process.exitCode = 1;
