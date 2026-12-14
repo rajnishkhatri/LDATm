@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 import ast
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import re
@@ -1126,6 +1127,42 @@ def _script_name(meta: dict) -> str | None:
     return name
 
 
+# Scroll: one geometry for authoring, rebuild and replay (AC-OA5.6). The stamped script carries the source of
+# these two functions, so the pinned replay_runtime.py, whose hash a login profile holds, stays as it is.
+SCROLL_SCRIPT = "mobile: dragFromToWithVelocity"
+
+
+def scroll_area(bounds, screen):
+    """The part of a row the screen shows, or None when it is under a third of the screen high.
+
+    A drag in a short strip moves the list by next to nothing, so it is refused and not made."""
+    try:
+        left = max(float(bounds["x"]), float(screen["x"]))
+        top = max(float(bounds["y"]), float(screen["y"]))
+        right = min(float(bounds["x"]) + float(bounds["width"]), float(screen["x"]) + float(screen["width"]))
+        bottom = min(float(bounds["y"]) + float(bounds["height"]), float(screen["y"]) + float(screen["height"]))
+        height = float(screen["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if right <= left or bottom - top < height / 3:
+        return None
+    return {"x": left, "y": top, "width": right - left, "height": bottom - top}
+
+
+def scroll_drag(area) -> dict:
+    """The arguments of one upward drag over half the area. It ends held still, so the list does not coast."""
+    x = int(area["x"] + area["width"] / 2)
+    return {
+        "pressDuration": 0.05,
+        "holdDuration": 0.3,
+        "velocity": 400,
+        "fromX": x,
+        "fromY": int(area["y"] + area["height"] * 3 / 4),
+        "toX": x,
+        "toY": int(area["y"] + area["height"] / 4),
+    }
+
+
 _SCRIPT = """\
 import argparse
 import json
@@ -1350,15 +1387,28 @@ def _hit_record(step):
     }
 
 
+SCROLL_SCRIPT = "mobile: dragFromToWithVelocity"
+
+
+__LDATM_SCROLL__
+
+def _scroll_bounds(driver, bounds):
+    size = driver.get_window_size()
+    area = scroll_area(bounds, {"x": 0, "y": 0, "width": size["width"], "height": size["height"]})
+    if area is None:
+        return False
+    driver.execute_script(SCROLL_SCRIPT, scroll_drag(area))
+    return True
+
+
 def perform_step(step, intake, driver):
-    if step.get("gesture") == "scroll":
-        return _miss_record(step)
     selector = step["selector"]
     kind = selector["kind"]
     if kind == "vision_crop":
         return _miss_record(step)
     if kind == "offset+under-tap":
-        if step.get("gesture") != "tap" or not _tap_bounds(driver, selector.get("bounds")):
+        on_bounds = {"tap": _tap_bounds, "scroll": _scroll_bounds}.get(step.get("gesture"))
+        if on_bounds is None or not on_bounds(driver, selector.get("bounds")):
             return _miss_record(step)
         return _hit_record(step)
     if kind == "id":
@@ -1384,6 +1434,9 @@ def perform_step(step, intake, driver):
         if typed is None or not hasattr(element, "send_keys"):
             return _miss_record(step)
         element.send_keys(typed)
+    elif gesture == "scroll":
+        if not _scroll_bounds(driver, element.rect):
+            return _miss_record(step)
     else:
         return _miss_record(step)
     return _hit_record(step)
@@ -1639,7 +1692,7 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
-"""
+""".replace("__LDATM_SCROLL__", inspect.getsource(scroll_area) + "\n\n" + inspect.getsource(scroll_drag))
 
 
 DEFAULT_SUBJECTS_ROOT = Path.home() / "Documents" / "LDATm-subjects"
@@ -3034,22 +3087,30 @@ def _selftest_gestures() -> None:
             f"vision geometry is not in the payload, so the gesture must not report success, record={vision_record!r}",
         )
 
-        scrolled = _GestureElement("row")
-        scroll = _GestureDriver(lambda _by, _value: [scrolled])
-        scroll_record = perform(
-            {
-                "authored_rung": "id",
-                "gesture": "scroll",
-                "min_polls": 1,
-                "deadline_s": 0,
-                "selector": {"kind": "id", "node_id": "PhotosGrid"},
-            },
-            intake,
-            scroll,
-        )
+        def scroll_on(selector, rect):
+            row = _GestureElement("row")
+            row.rect = rect
+            device = _GestureDriver(lambda _by, _value: [row])
+            device.get_window_size = lambda: {"width": 393, "height": 852}
+            record = perform(
+                {"authored_rung": selector["kind"], "gesture": "scroll", "min_polls": 1, "deadline_s": 0, "selector": selector},
+                intake,
+                device,
+            )
+            return record, device.scripts, row.clicked
+
+        tall = {"x": 0, "y": 340, "width": 393, "height": 657}
+        drag = scroll_drag({"x": 0, "y": 340, "width": 393, "height": 512})
+        for selector in ({"kind": "id", "node_id": "PhotosGrid"}, {"kind": "offset+under-tap", "bounds": tall}):
+            record, scripts, clicked = scroll_on(selector, tall)
+            _expect(
+                record.get("missed") is False and clicked is False and scripts == [(SCROLL_SCRIPT, drag)],
+                f"AC-OA5.6: replay makes the drag authoring made, record={record!r} scripts={scripts!r}",
+            )
+        record, scripts, _clicked = scroll_on({"kind": "id", "node_id": "Row"}, dict(tall, height=40))
         _expect(
-            scroll_record.get("missed") is True and scrolled.clicked is False,
-            f"scroll has no stored delta, so it must not report a successful gesture, record={scroll_record!r}",
+            record.get("missed") is True and scripts == [],
+            f"AC-OA5.6: a row too short to scroll is a miss and no gesture, record={record!r} scripts={scripts!r}",
         )
 
         polls = {"count": 0}
@@ -4785,7 +4846,7 @@ _PLAIN_IR = (
     b'"gesture":"tap","match_count":1,"min_polls":2,"prose":"tap create","selector":{"kind":"id",'
     b'"node_id":"floatingCreateButton"},"step_index":1}]}\n'
 )
-_PLAIN_SCRIPT_SHA = "ca23987ed80dbe91de43c76a1f36d390859ab15faaf4ecd138a12d18452737c4"
+_PLAIN_SCRIPT_SHA = "c082bea72cd509a1144bffff404aaca3ee7990d7b3aa279468d4bccc807828d6"
 
 
 def _selftest_locks() -> None:

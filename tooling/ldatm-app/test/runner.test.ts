@@ -8,6 +8,7 @@ import test from "node:test";
 
 import { invokePreToolUseHook, registeredPreToolUseHooks, SKIP_DEFERRED_ON_RESUME } from "../src/options.js";
 import {
+  loopEvents,
   parseAuthorArgs,
   readPrompt,
   recallPrompt,
@@ -1618,5 +1619,102 @@ test("FA44: the real helper's pause, called after a read segment, keeps deferred
     assert.equal(state.session_id, "sess-2");
     assert.equal(state.spend_usd, 2);
     assert.equal(state.turns, 7);
+  });
+});
+
+// R2 (L7, L16): a run the runner itself ends aborts the query, so no result event brings its turns and cost.
+
+const REVIEW = { finalize: { code: PAUSED, stdout: JSON.stringify({ result: "awaiting_review", url: "http://127.0.0.1:9/", items: [] }) } };
+
+test("R2: a run that ends awaiting review records its turns and the spend its transcript holds, and logs the form's address", async () => {
+  await inWorld(async (box) => {
+    const asked: Array<[string, number]> = [];
+    const lines: string[] = [];
+    const { query } = scripted(async function* (call, input) {
+      yield { type: "session", session_id: "sess-1" };
+      yield { type: "step", session_id: "sess-1" };
+      yield { type: "step", session_id: "sess-1" };
+      await call("finalize");
+      throwIfAborted(input);
+    });
+    const code = await run(box, {
+      execFile: helpers(REVIEW).execFile,
+      query,
+      log: (line) => lines.push(line),
+      transcriptSpend: async (id, floor) => {
+        asked.push([id, floor]);
+        return 2.5;
+      },
+    });
+    assert.equal(code, PAUSED);
+    const record = session(box.run);
+    assert.deepEqual([record.ended_by, record.turn_count, record.spend_usd], ["awaiting_review", 2, 2.5]);
+    assert.equal("spend_missing" in record, false);
+    assert.deepEqual(asked, [["sess-1", 0]]);
+    assert.ok(lines.some((line) => line.includes("review") && line.includes("http://127.0.0.1:9/")), lines.join("\n"));
+  });
+});
+
+test("R2: with no result and no transcript total, the record says the segment's spend is missing", async () => {
+  await inWorld(async (box) => {
+    const { query } = scripted(async function* (call, input) {
+      yield { type: "session", session_id: "sess-1" };
+      yield { type: "step", session_id: "sess-1" };
+      await call("finalize");
+      throwIfAborted(input);
+    });
+    await run(box, { execFile: helpers(REVIEW).execFile, query, transcriptSpend: async () => null });
+    const record = session(box.run) as Record<string, unknown>;
+    assert.deepEqual([record.turn_count, record.spend_usd, record.spend_missing], [1, 0, true]);
+  });
+});
+
+test("R2: a result event's own figures stand, and the transcript is not read", async () => {
+  await inWorld(async (box) => {
+    const { query } = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield { type: "step", session_id: "sess-1" };
+      yield result("success");
+    });
+    await run(box, { query, transcriptSpend: async () => assert.fail("read the transcript") });
+    const record = session(box.run);
+    assert.deepEqual([record.turn_count, record.spend_usd], [4, 1.5]);
+  });
+});
+
+test("R2: the SDK stream gives one step per assistant message id, and a result names the API error", async () => {
+  const said = (id: string, error?: string) => ({
+    type: "assistant", session_id: "sess-1", parent_tool_use_id: null, message: { id }, ...(error ? { error } : {}),
+  });
+  async function* stream(): AsyncGenerator<never> {
+    for (const message of [
+      { type: "system", session_id: "sess-1" },
+      said("m1"), said("m1"), said("m2", "billing_error"),
+      { type: "result", subtype: "success", session_id: "sess-1", num_turns: 2, total_cost_usd: 0.5, is_error: true, stop_reason: "stop_sequence", result: "x" },
+    ]) yield message as never;
+  }
+  const events: LoopEvent[] = [];
+  for await (const event of loopEvents(stream())) events.push(event);
+  assert.deepEqual(events.map((event) => event.type), ["session", "step", "step", "result"]);
+  const last = events.at(-1);
+  assert.equal(last?.type === "result" && last.api_error, "billing_error");
+});
+
+test("helper trace: a run logs each helper the app starts, and a refused run folder is left alone", async () => {
+  await inWorld(async (box) => {
+    const { execFile } = helpers();
+    const { query } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("lint");
+      yield result("success");
+    });
+    await run(box, { query, execFile });
+    const file = path.join(box.run, "helper-calls.jsonl");
+    const logged = fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => (JSON.parse(line) as { command: string }).command);
+    assert.deepEqual(logged, ["start-record", "lint"]);
+  });
+  await inWorld(async (box) => {
+    assert.equal(await run(box, { execFile: helpers().execFile, allowlistPath: path.join(box.root, "none.txt") }), 2);
+    assert.ok(!fs.existsSync(path.join(box.run, "helper-calls.jsonl")));
   });
 });

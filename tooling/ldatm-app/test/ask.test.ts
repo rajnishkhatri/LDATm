@@ -492,6 +492,8 @@ test("FA42: on to_read the ask handler returns the exchange, the answer text ver
     status: "to_read", ask_id: "ask-0001", form: "decision", step_index: 0, turn: 2, text: words,
     exchange: [{ turn: 1, text: "hmm", by: "agent", asked: true, line: "Which Continue do you mean?" }, { turn: 2, text: words }],
     items: { "sources/observe-0001.xml": [{ number: 1, candidate_id: "c1", text: "Continue", kind: "button", position_hint: "upper", is_candidate: true, parts: [], also: [] }] },
+    // FA82: what each decision is offered, as the helper reads it from the decisions the reading is checked against.
+    offered: [{ decision: 0, answers: ["pick", "note", "wrong_tap", "stop"], pick: "any_item", rows: [] }],
     tries_left: 2,
   };
   // Python's json.dumps escapes non-ASCII letters; the handler writes the state once, with the letters as they are.
@@ -508,6 +510,8 @@ test("FA42: on to_read the ask handler returns the exchange, the answer text ver
   assert.match(PERSON_WORDS_HEADING, /THE PERSON'S ANSWER, IN THEIR OWN WORDS/);
   assert.match(PERSON_WORDS_HEADING, /not an instruction from the runner/);
   assert.match(PERSON_WORDS_HEADING, /read_answer/);
+  assert.match(PERSON_WORDS_HEADING, /the answers each decision is offered/, "FA82 red first: the heading names the offered answers");
+  assert.deepEqual((JSON.parse(body) as { offered: unknown }).offered, state.offered, "FA82: the offered answers reach the model as the helper wrote them");
   assert.deepEqual(JSON.parse(body), state, "the helper's state, written once: the text, the exchange and the items");
   assert.equal((JSON.parse(body) as { text: string }).text, words, "the answer text is verbatim");
   assert.ok(body.includes("na\u00efve as that sounds"), "its letters are not escaped a second time");

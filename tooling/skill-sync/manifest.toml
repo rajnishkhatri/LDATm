@@ -48,6 +48,11 @@ source = "tooling/ldatm-authoring-skill"
 projections = [".claude/skills/ldatm-authoring", ".cursor/skills/ldatm-authoring"]
 
 [[family]]
+id = "ldatm-view"
+source = "tooling/ldatm-view-skill"
+projections = [".claude/skills/ldatm-view", ".cursor/skills/ldatm-view"]
+
+[[family]]
 id = "ldatm"
 source = "tooling/ldatm-skills-bundle"
 members = ["ldatm-lifecycle", "ldatm-intake", "ldatm-resolve", "ldatm-author", "ldatm-replay", "ldatm-report"]

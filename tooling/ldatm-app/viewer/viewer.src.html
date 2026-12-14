@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Author runs</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink2: #666; --line: #e7e7e7; --axis: #c2c2c2; --soft: #f2f2f2;
+  --tool: #257de0; --tool-soft: #e4effc; --model: #9a9a9a; --warn: #fbb315; --crit: #dc3c3d; --good: #006c10; --helper: #00b894;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030; --axis: #474747; --soft: #242424;
+    --tool: #338ced; --tool-soft: #16304d; --model: #7a7a7a; --good: #53c556; --helper: #00a888; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--sans); }
+button, input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 4px 10px; }
+button { cursor: pointer; } button:disabled { opacity: .4; cursor: default; }
+button[aria-pressed="true"] { background: var(--tool-soft); border-color: var(--tool); }
+:focus-visible { outline: 2px solid var(--tool); outline-offset: 1px; }
+a { color: var(--tool); }
+header.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+header.top h1 { font-size: 15px; margin: 0; } header.top select { max-width: min(560px, 60vw); } .push { margin-left: auto; }
+main { max-width: 1500px; margin: 0 auto; padding: 18px 20px 60px; }
+h2 { font-size: 19px; margin: 0 0 2px; overflow-wrap: anywhere; } h3 { font-size: 13px; margin: 16px 0 6px; }
+.muted { color: var(--ink2); } .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; } th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--ink2); font-weight: 500; white-space: nowrap; } th.num { text-align: right; } tr.go { cursor: pointer; } tr.go:hover { background: var(--soft); }
+.runname { overflow-wrap: anywhere; min-width: 240px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.tile { padding: 10px 12px; } .tile b { display: block; font-size: 21px; font-weight: 600; line-height: 1.3; } .tile span { color: var(--ink2); font-size: 12.5px; display: block; }
+.note { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; background: var(--surface); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink2); font-size: 12.5px; } .key { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.tl { display: grid; grid-template-columns: 128px minmax(0, 1fr); padding: 10px 12px 4px; } .tl svg { display: block; } .lanes div { height: 26px; line-height: 26px; color: var(--ink2); font-size: 12.5px; }
+.mark { cursor: pointer; } .mark:hover { opacity: .75; } svg text { fill: var(--ink2); font: 11px var(--sans); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 480px); gap: 14px; align-items: start; margin-top: 14px; }
+@media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } .inspect { position: static !important; max-height: none !important; } }
+.ev { display: grid; grid-template-columns: 46px 152px minmax(0, 1fr) 54px 56px; gap: 8px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 7px 10px; scroll-margin: 60px; }
+.ev:hover { background: var(--soft); } .ev.on { background: var(--tool-soft); } .ev .what { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ev small { color: var(--ink2); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.tag { display: inline-block; border: 1px solid var(--axis); border-left: 4px solid var(--tool); border-radius: 4px; padding: 0 5px; margin-right: 5px; font-size: 11.5px; line-height: 17px; color: var(--ink2); } .tag.py { border-left-color: var(--helper); }
+.ev.helper { padding-top: 3px; padding-bottom: 5px; } .ev .name { white-space: nowrap; } .ev.helper .name { padding-left: 14px; } .ev.helper .what { color: var(--ink2); } button.link { border: 0; padding: 0; background: none; color: var(--tool); text-align: left; }
+.seg { padding: 8px 10px; background: var(--soft); font-size: 12.5px; color: var(--ink2); border-bottom: 1px solid var(--line); }
+.st { font-weight: 600; } .st::before { margin-right: 4px; } .st.refused::before { content: "▲"; color: var(--warn); } .st.cut::before, .st.error::before { content: "✕"; color: var(--crit); } .st.paused::before { content: "❚❚"; font-size: 9px; color: var(--tool); }
+.inspect { position: sticky; top: 56px; max-height: calc(100vh - 70px); overflow: auto; padding: 12px 14px; }
+pre { font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: 6px; padding: 8px 10px; margin: 0; max-height: 360px; overflow: auto; }
+.prose { white-space: pre-wrap; overflow-wrap: anywhere; } .phone { display: block; width: 100%; max-width: 300px; border: 1px solid var(--axis); border-radius: 10px; background: var(--surface); margin: 6px 0; }
+.phone rect { fill: transparent; stroke: var(--axis); stroke-width: .7; } .phone rect:hover { stroke: var(--tool); stroke-width: 2; } .phone rect.target { stroke: var(--crit); stroke-width: 4; } .phone text { fill: var(--ink); font-size: 10px; pointer-events: none; }
+@media (max-width: 600px) { .ev { grid-template-columns: 40px 128px minmax(0, 1fr); } .ev > .num { display: none; } .ev.helper .name { padding-left: 6px; } }
+summary { cursor: pointer; color: var(--ink2); margin: 8px 0 4px; }
+#tip { position: fixed; z-index: 9; pointer-events: none; max-width: 340px; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.18); } #tip[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header class="top"><h1><a href="#" id="home">Author runs</a></h1><select id="pick" aria-label="Run"></select><button id="newer">Newer</button><button id="older">Older</button><span class="muted push" id="built"></span></header>
+<main id="main"></main>
+<div id="tip" hidden></div>
+<!--DATA-->
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const RUNS = DATA.runs, $ = (id) => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+// Every value from a run goes in as text, never as markup.
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k === "class" ? (n.className = v) : k.startsWith("on") ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v);
+  n.append(...kids.filter((k) => k !== null && k !== undefined)); return n;
+}
+function svg(tag, props = {}, ...kids) { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(props)) n.setAttribute(k, v); n.append(...kids); return n; }
+const usd = (v) => (typeof v === "number" ? "$" + v.toFixed(2) : "–");
+const count = (v) => (v || 0).toLocaleString("en-US");
+function clock(s) { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+function span(s) { return s < 10 ? s.toFixed(1) + " s" : s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h"; }
+const day = (s) => new Date(s * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const plural = (n, word) => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
+const LANES = ["Model", "Tool: observe", "Tool: act", "Tool: plan, checks", "Tool: ask", "Python helper"];
+const laneOf = (e) => (e.kind === "model" || e.kind === "error" ? 0 : e.kind === "helper" ? 5 : e.kind !== "tool" ? -1 : e.name === "observe" ? 1 : e.name === "act" ? 2 : e.name === "ask" || e.name === "read_answer" ? 4 : 3);
+const isProblem = (e) => e.kind === "error" || (e.kind === "tool" && (e.status === "refused" || e.status === "cut"));
+const STATUS = { refused: "Refused", cut: "Cut off", paused: "Paused", error: "API error" };
+
+const JOBS = { "start-record": "record what the run starts from", "ask-open": "open the question form and pause the run", pause: "pause the run again", resume: "check the device before the run goes on", "ask-status": "look for the person's answer", "read-answer": "check the agent's reading of the answer", observe: "read the screen", act: "do the gesture and wait for the screen", stamp: "write the replay script", lint: "check the stamped plan", finalize: "finish the run" };
+function exitOf(e) { return e.exit === 0 ? "exit 0" : typeof e.exit === "number" ? `exit ${e.exit}${e.exit === 5 ? " (paused)" : ""}` : e.from === "trace" ? "no exit code" : "exit code not logged"; }
+function what(e) {
+  const i = e.input || {};
+  if (e.kind === "helper") {
+    const part = e.inner.page_source_s !== undefined ? `${span(e.inner.page_source_s)} of it reading the page source` : e.inner.settle_wait_s !== undefined ? `${span(e.inner.settle_wait_s)} of it waiting for the screen to settle` : "";
+    return [`${e.script} ${e.name}: ${JOBS[e.name] || "helper command"}`, exitOf(e) + (e.why ? ` (${e.why})` : ""), part].filter(Boolean).join(" · ");
+  }
+  if (e.kind === "prompt") return e.text.split("\n")[0];
+  if (e.kind === "reminder") return "Claude Code reminder: " + e.text;
+  if (e.kind === "error") return e.text || e.code;
+  if (e.kind === "model") {
+    if (e.text) return e.text;
+    const calls = []; for (let n = e.i + 1; /^(tool|helper)$/.test(run?.events[n]?.kind); n++) if (run.events[n].kind === "tool") calls.push(run.events[n].name);
+    return (e.thinking_ms ? `Thought for ${span(e.thinking_ms / 1000)}, then ` : "") + (calls.length ? `called ${calls.join(", ")}` : "wrote nothing") + (e.thinking_ms ? "" : " with no text");
+  }
+  if (e.name === "observe") return `Screen for step ${i.step_index}` + (e.rows ? `: ${plural(e.rows.length, "row")}` : "");
+  if (e.name === "act") {
+    const on = `${e.label ? `“${e.label}” ` : ""}(${i.candidate_id}, by ${i.rung})`;
+    if (i.gesture !== "type") return `${i.gesture} ${on}`;
+    return `type ${i.text_env ? `the value of ${i.text_env}` : `“${i.text ?? ""}”`} into ${on}`;
+  }
+  if (e.name === "write_plan") return `Plan with ${plural((i.steps || []).length, "step")}`;
+  if (e.name === "ask") return i.decisions ? i.decisions.map((d) => `“${d.phrase}”: ${d.reasoning}`).join(" ") : `${i.proposal ?? ""} ${i.reason ?? ""}`.trim();
+  if (e.name === "read_answer") return i.summary || "Reading of the person's answer";
+  return { stamp: "Write the replay script from the plan", lint: "Check the stamped plan", finalize: "Finish the run" }[e.name] || "";
+}
+const nameOf = (e) => (e.kind === "tool" || e.kind === "helper" ? e.name : { prompt: "prompt", reminder: "reminder", error: "API error", model: "model" }[e.kind]);
+const tagged = (e) => [e.kind === "tool" ? el("span", { class: "tag" }, "tool") : e.kind === "helper" ? el("span", { class: "tag py" }, "python") : null, nameOf(e)].filter(Boolean);
+function badge(e) { const s = e.kind === "error" ? "error" : e.status; return STATUS[s] ? el("span", { class: "st " + s }, STATUS[s]) : null; }
+
+function stats(r) {
+  const tools = r.events.filter((e) => e.kind === "tool");
+  return { tools: tools.length, refused: tools.filter((e) => e.status === "refused").length, cut: tools.filter((e) => e.status === "cut").length,
+    errors: r.events.filter((e) => e.kind === "error").length, paused: r.segments.reduce((a, s) => a + s.pause, 0), start: r.segments[0]?.start };
+}
+
+let hideFixture = false, find = "";
+function overview() {
+  const body = el("tbody");
+  const fill = () => {
+    body.replaceChildren(...RUNS.filter((r) => !(hideFixture && r.fixture) && r.id.toLowerCase().includes(find)).map((r) => {
+      const s = stats(r), open = () => { location.hash = "run=" + encodeURIComponent(r.id); };
+      return el("tr", { class: "go", onclick: open },
+        el("td", { class: "runname" }, el("a", { href: "#run=" + encodeURIComponent(r.id) }, r.id), r.fixture ? el("div", { class: "muted" }, "recorded screen, no device") : null),
+        el("td", {}, s.start ? day(s.start) : "–"), el("td", {}, r.model),
+        el("td", {}, r.status, el("div", { class: "muted" }, r.failure || r.ended_by)),
+        el("td", { class: "num" }, count(r.segments.length)), el("td", { class: "num" }, count(r.turns)), el("td", { class: "num" }, count(s.tools)), el("td", { class: "num" }, count(s.refused)),
+        el("td", { class: "num" }, clock(r.active_s)), el("td", { class: "num" }, usd(r.usd)));
+    }));
+  };
+  fill();
+  const total = RUNS.reduce((a, r) => a + (r.usd || 0), 0);
+  $("main").replaceChildren(
+    el("h2", {}, `${plural(RUNS.length, "author run")}, ${usd(total)} in total`),
+    el("p", { class: "muted" }, "Costs are Claude Code's own estimates, read from each session transcript."),
+    el("div", { class: "bar" }, el("input", { type: "search", placeholder: "Find a run", "aria-label": "Find a run", value: find, oninput: (ev) => { find = ev.target.value.toLowerCase(); fill(); } }),
+      el("button", { "aria-pressed": String(hideFixture), onclick: (ev) => { hideFixture = !hideFixture; ev.currentTarget.setAttribute("aria-pressed", String(hideFixture)); fill(); } }, "Hide runs with no device")),
+    el("div", { class: "card scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Run", "Started", "Model", "Author status"].map((t) => el("th", {}, t)),
+      ...["Segments", "Model turns", "Tool calls", "Refused", "Active", "Cost"].map((t) => el("th", { class: "num" }, t)))), body)));
+}
+
+let run = null, sel = -1, zoom = 1, only = "all", text = "";
+const FILTERS = { all: ["Everything", () => true], tools: ["Tool calls", (e) => e.kind === "tool"], helpers: ["Python helpers", (e) => e.kind === "helper"], problems: ["Problems", isProblem], text: ["Agent's words", (e) => e.kind === "model" && e.text], observe: ["Observe", (e) => laneOf(e) === 1], act: ["Act", (e) => laneOf(e) === 2], plan: ["Plan and checks", (e) => laneOf(e) === 3], ask: ["Ask", (e) => laneOf(e) === 4] };
+function setOnly(k) { only = k; drawList(); }
+/** One row per tool, with the Python helper behind it, then one per helper command the app starts on its own. */
+function callTable(r) {
+  const rows = new Map(), add = (key, seed) => rows.get(key) || rows.set(key, { calls: 0, refused: 0, cut: 0, secs: 0, runs: 0, helperSecs: 0, timed: 0, first: -1, ...seed }).get(key);
+  for (const e of r.events) {
+    if (e.kind === "tool") { const row = add(e.name, { tool: e.name, helper: null }); row.calls++; row.secs += e.d; if (e.status === "refused") row.refused++; if (e.status === "cut") row.cut++; if (row.first < 0) row.first = e.i; }
+    if (e.kind === "helper") { const own = e.parent === undefined, row = add(own ? "app " + e.name : r.events[e.parent].name, {}); row.helper = `${e.script} ${e.name}`; row.own = own; row.runs++; if (e.from !== "steps") { row.timed++; row.helperSecs += e.d; } if (row.first < 0) row.first = e.i; }
+  }
+  const none = (n) => (n ? count(n) : "–");
+  return el("div", { class: "card scroll", style: "margin-top:14px" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Tool call", "Python helper it starts"].map((t) => el("th", {}, t)), ...["Calls", "Refused", "Cut off", "Call time", "Helper runs", "Helper time"].map((t) => el("th", { class: "num" }, t)))),
+    el("tbody", {}, ...[...rows.values()].sort((a, b) => !!a.own - !!b.own || b.calls - a.calls).map((v) => el("tr", { class: "go", onclick: () => { setOnly(v.own ? "helpers" : "tools"); choose(v.first); } },
+      el("td", {}, v.own ? el("span", { class: "muted" }, "none, the app starts it") : el("span", {}, el("span", { class: "tag" }, "tool"), v.tool)),
+      el("td", {}, v.helper ? el("span", {}, el("span", { class: "tag py" }, "python"), v.helper) : el("span", { class: "muted" }, v.tool === "write_plan" ? "none, the app checks the plan itself" : "no helper run was found")),
+      ...[none(v.calls), none(v.refused), none(v.cut), v.calls ? span(v.secs) : "–", none(v.runs), v.timed ? span(v.helperSecs) : "–"].map((t) => el("td", { class: "num" }, t)))))));
+}
+const tile = (value, label, sub) => el("div", { class: "card tile" }, el("span", {}, label), el("b", {}, value), sub ? el("span", {}, sub) : null);
+
+function showRun(r, index) {
+  if (run !== r) { run = r; zoom = 1; only = "all"; text = ""; }
+  const s = stats(r), rec = r.recorded, t = r.tokens;
+  const off = r.events.length && typeof rec.usd === "number" && Math.abs(rec.usd - r.usd) > 0.005;
+  $("main").replaceChildren(...[
+    el("h2", {}, r.id),
+    el("div", { class: "muted" }, [r.model, s.start ? day(s.start) : "", `author status: ${r.status}`, `ended by: ${r.ended_by}`, r.fixture ? "recorded screen, no device" : ""].filter(Boolean).join(" · ")),
+    r.failure ? el("div", { class: "note" }, r.failure) : null, r.note ? el("div", { class: "note" }, r.note) : null,
+    off ? el("div", { class: "note" }, `agent-session.json records ${usd(rec.usd)} and ${plural(rec.turns, "turn")}. The transcript shows ${usd(r.usd)} and ${plural(r.turns, "model turn")}, which this page uses.`) : null,
+    ...(r.events.length ? [
+      el("div", { class: "tiles" }, tile(usd(r.usd), "Cost", "estimate"), tile(clock(r.active_s), "Active time", s.paused ? `plus ${span(s.paused)} paused` : "no pauses"),
+        tile(count(r.turns), "Model turns", `${count(t.out)} tokens written`), tile(count(t.in + t.cache_write + t.cache_read), "Tokens read", `${Math.round(100 * t.cache_read / Math.max(1, t.in + t.cache_write + t.cache_read))}% from cache`),
+        tile(count(s.tools), "Tool calls", `${s.refused} refused, ${s.cut} cut off`), s.errors ? tile(count(s.errors), "API errors") : null),
+      el("div", { class: "card" }, el("div", { class: "bar", style: "margin:10px 12px 0" }, legend(), el("span", { class: "push muted" }, "Zoom"), ...[1, 2, 4].map((z) => el("button", { "aria-pressed": String(z === zoom), "data-zoom": z, onclick: () => { zoom = z; drawTimeline(); } }, z + "×"))),
+        el("div", { class: "tl" }, el("div", { class: "lanes" }, ...LANES.map((l) => el("div", {}, l))), el("div", { class: "scroll", id: "tl" }))),
+      callTable(r),
+      r.traced ? null : el("div", { class: "note" }, "This run is older than the app's helper log, so its Python rows come from the tool results and author-steps.jsonl. Helpers the app started on its own, such as start-record and ask-status, are missing unless they left a line there."),
+      el("div", { class: "split" }, el("div", {}, el("div", { class: "bar", style: "margin-top:0" }, ...Object.entries(FILTERS).map(([k, [label]]) => el("button", { "aria-pressed": String(k === only), "data-only": k, onclick: () => setOnly(k) }, label)),
+        el("input", { type: "search", placeholder: "Find text", "aria-label": "Find text in events", value: text, oninput: (ev) => { text = ev.target.value.toLowerCase(); drawList(); } })), el("div", { class: "card", id: "list" })), el("div", { class: "card inspect", id: "inspect" })),
+    ] : [])].filter(Boolean));
+  if (!r.events.length) return;
+  sel = index >= 0 && index < r.events.length ? index : 0;
+  drawTimeline(); drawList(); inspect();
+}
+function legend() {
+  const k = (c, label) => el("span", {}, el("span", { class: "key", style: `background:var(--${c})` }), label);
+  return el("div", { class: "legend" }, k("model", "Model turn"), k("tool", "Tool call"), k("helper", "Python helper"), k("warn", "▲ Refused"), k("crit", "✕ Cut off or API error"), el("span", {}, "❚❚ Paused for a person"));
+}
+
+function drawTimeline() {
+  const box = $("tl"), GAP = 62, H = 26, top = 0, bottom = LANES.length * H, pads = run.segments.length - 1;
+  document.querySelectorAll("[data-zoom]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.zoom === zoom)));
+  const width = Math.max(320, box.clientWidth - 4) * zoom, scale = Math.max(0.05, (width - pads * GAP - 8) / Math.max(1, run.active_s));
+  const x = (t, seg) => 2 + t * scale + seg * GAP, total = x(run.active_s, pads) + 6;
+  const root = svg("svg", { width: total, height: bottom + 22, role: "img", "aria-label": "Timeline of the run. The event list below holds the same events." });
+  for (let i = 0; i <= LANES.length; i++) root.append(svg("line", { x1: 0, x2: total, y1: top + i * H, y2: top + i * H, stroke: "var(--line)" }));
+  const step = [5, 10, 15, 30, 60, 120, 300, 600].find((v) => v * scale >= 56) || 1200;
+  run.segments.forEach((s, n) => {
+    for (let t = Math.ceil(s.t / step) * step; t < s.t + s.seconds - 0.01; t += step) {
+      const px = x(t, n); root.append(svg("line", { x1: px, x2: px, y1: 0, y2: bottom, stroke: "var(--line)" }));
+      if (x(s.t + s.seconds, n) - px > 24) root.append(svg("text", { x: px + 2, y: bottom + 14 }, clock(t)));
+    }
+    if (n) { const px = x(s.t, n) - GAP; root.append(svg("rect", { x: px + 3, y: 0, width: GAP - 6, height: bottom, fill: "var(--soft)" }), svg("text", { x: px + GAP / 2, y: bottom / 2 - 4, "text-anchor": "middle" }, "❚❚"), svg("text", { x: px + GAP / 2, y: bottom / 2 + 11, "text-anchor": "middle" }, span(s.pause))); }
+  });
+  run.events.forEach((e) => {
+    const lane = laneOf(e); if (lane < 0) return;
+    const bad = isProblem(e), color = e.kind === "error" || e.status === "cut" ? "crit" : bad ? "warn" : e.kind === "model" ? "model" : e.kind === "helper" ? "helper" : "tool";
+    // A helper the app starts between segments is drawn in the pause, next to the segment it belongs to.
+    const w = Math.max(4, e.side ? Math.min(e.d * scale, GAP / 2 - 6) : e.d * scale - 1), px = Math.max(0, x(e.t, e.seg) - (e.side === "before" ? w + 1 : 0));
+    const g = svg("g", { class: "mark" }, svg("rect", { x: px, y: lane * H + 6, width: w, height: 14, rx: 2, fill: `var(--${color})`, stroke: e.i === sel ? "var(--ink)" : "none", "stroke-width": 2 }),
+      svg("rect", { x: px - 3, y: lane * H, width: Math.max(12, w + 6), height: H, fill: "transparent" }));
+    g.addEventListener("click", () => choose(e.i)); g.addEventListener("pointermove", (ev) => tip(ev, e)); g.addEventListener("pointerleave", () => { $("tip").hidden = true; });
+    root.append(g);
+  });
+  const left = box.scrollLeft; box.replaceChildren(root); box.scrollLeft = left;
+}
+function tip(ev, e) {
+  const box = $("tip"); box.replaceChildren(...[el("b", {}, `${nameOf(e)} · ${span(e.d)}`), el("div", {}, what(e).slice(0, 180)), STATUS[e.status] || e.kind === "error" ? el("div", {}, badge(e), e.why ? ": " + e.why : "") : null, el("div", { class: "muted" }, `at ${clock(e.t)} · ${usd(e.cost)} so far`)].filter(Boolean));
+  box.hidden = false; const r = box.getBoundingClientRect();
+  box.style.left = Math.min(ev.clientX + 14, innerWidth - r.width - 8) + "px"; box.style.top = Math.min(ev.clientY + 14, innerHeight - r.height - 8) + "px";
+}
+
+const matches = (e) => FILTERS[only][1](e) && (!text || `${nameOf(e)} ${what(e)} ${e.why || ""} ${e.result || ""}`.toLowerCase().includes(text));
+function drawList() {
+  document.querySelectorAll("[data-only]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.only === only)));
+  const out = []; let seg = -1;
+  for (const e of run.events) {
+    if (!matches(e)) continue;
+    if (e.seg !== seg) { seg = e.seg; const s = run.segments[seg]; out.push(el("div", { class: "seg" }, `Segment ${seg + 1} of ${run.segments.length} · ${day(s.start)} · ${span(s.seconds)} · ${usd(s.cost_end - s.cost_start)}` + (s.pause ? ` · after a pause of ${span(s.pause)}` : ""))); }
+    out.push(el("button", { class: "ev" + (e.kind === "helper" ? " helper" : "") + (e.i === sel ? " on" : ""), "data-i": e.i, onclick: () => choose(e.i) }, el("small", {}, clock(e.t)), el("span", { class: "name" }, ...tagged(e)),
+      el("span", { class: "what" }, badge(e), e.why && STATUS[e.status] ? `: ${e.why}. ` : badge(e) ? " " : "", what(e)), el("small", { class: "num" }, e.d ? span(e.d) : ""), el("small", { class: "num" }, usd(e.cost))));
+  }
+  $("list").replaceChildren(...(out.length ? out : [el("div", { class: "seg" }, "No event matches.")]));
+}
+function choose(i, scroll = true) {
+  sel = i; history.replaceState(null, "", `#run=${encodeURIComponent(run.id)}&e=${i}`);
+  if (!FILTERS[only][1](run.events[i])) setOnly("all");
+  document.querySelectorAll(".ev").forEach((b) => b.classList.toggle("on", +b.dataset.i === i));
+  if (scroll) document.querySelector(`.ev[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  drawTimeline(); inspect();
+}
+
+function phone(screen, target) {
+  const rows = screen.rows || [], w = Math.max(1, ...rows.slice(0, 2).map((r) => r[6])), h = Math.max(1, ...rows.slice(0, 2).map((r) => r[7]));
+  const root = svg("svg", { class: "phone", viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": "The screen the agent read" });
+  if (screen.image) root.append(svg("image", { href: screen.image, width: w, height: h, preserveAspectRatio: "none" }));
+  const shown = rows.filter((r) => (r[8] || r[0] === target) && r[6] > 0 && r[7] > 0 && !(r[6] >= w && r[7] >= h)).sort((a, b) => b[6] * b[7] - a[6] * a[7]);
+  for (const r of shown) {
+    const box = svg("rect", { x: r[4], y: r[5], width: r[6], height: r[7] }, svg("title", {}, `${r[0]} ${r[1]} ${r[2] || r[3]}`)); root.append(box);
+    if (!screen.image && r[2] && r[7] < 120) root.append(svg("text", { x: r[4] + 3, y: r[5] + Math.min(r[7] / 2 + 4, 14) }, r[2].slice(0, Math.max(2, Math.floor(r[6] / 5.6)))));
+  }
+  const hit = rows.find((r) => r[0] === target); if (hit) root.append(svg("rect", { class: "target", x: hit[4], y: hit[5], width: hit[6], height: hit[7], "pointer-events": "none" }));
+  return root;
+}
+const TIMED = { trace: "Timed by the app, from start to exit.", record: "Timed by the helper itself. Starting Python is not in it.", result: "Not timed on its own: this is the time of the whole tool call.", steps: "Not timed: only the moment is in author-steps.jsonl." };
+const INNER = { duration_s: "Work the helper timed itself", page_source_s: "Reading the page source", settle_wait_s: "Waiting for the screen to settle", judge_wait_s: "Waiting before the check", polls_completed: "Checks while it settled" };
+const jumpTo = (e, label) => el("button", { class: "link", onclick: () => choose(e.i) }, label);
+function helperFacts(e) {
+  const row = (a, b) => el("tr", {}, el("td", {}, a), el("td", {}, b));
+  return [
+    el("h3", {}, "Command"), el("pre", {}, `${e.script} ${e.name}` + (e.args ? " " + e.args.join(" ") : "")), e.args ? null : el("div", { class: "muted" }, "The flags were not logged for this run."),
+    el("h3", {}, "Started by"), e.parent === undefined ? el("div", {}, `The app itself, ${e.side} segment ${e.seg + 1}`) : jumpTo(run.events[e.parent], `The ${run.events[e.parent].name} call at ${clock(run.events[e.parent].t)}`),
+    el("h3", {}, "Facts"), el("table", {}, el("tbody", {}, ...[row("Exit code", exitOf(e)), e.why ? row("Error", e.why) : null, row("Time", `${e.from === "steps" ? "" : span(e.d) + ". "}${TIMED[e.from]}`),
+      ...Object.entries(INNER).filter(([k]) => e.inner[k] !== undefined && !(k === "duration_s" && e.from === "record")).map(([k, label]) => row(label, k === "polls_completed" ? count(e.inner[k]) : span(e.inner[k]))),
+      typeof e.out === "number" ? row("Output", `${count(e.out)} bytes to stdout, ${count(e.err)} to stderr`) : null].filter(Boolean))),
+  ].filter(Boolean);
+}
+function inspect() {
+  const e = run.events[sel], out = [];
+  const status = badge(e), facts = [`at ${clock(e.t)}`, e.d ? span(e.d) : "", `${usd(e.cost)} so far`].filter(Boolean).join(" · ");
+  out.push(el("b", {}, ...tagged(e)), " ", el("span", { class: "muted" }, facts));
+  if (status) out.push(el("div", {}, status, e.why ? ": " + e.why : ""));
+  out.push(el("p", { class: "prose" }, e.kind === "prompt" || e.kind === "model" ? (e.text || what(e)) : what(e)));
+  if (e.kind === "model") out.push(el("div", { class: "muted" }, `${e.model}. Read ${count(e.tokens.in + e.tokens.cache_write + e.tokens.cache_read)} tokens (${count(e.tokens.cache_read)} from cache), wrote ${count(e.tokens.out)}.` + (e.thinking_ms ? ` Thought for ${span(e.thinking_ms / 1000)}; the transcript doesn't keep the thinking text.` : "")));
+  if (e.kind === "prompt" && e.seg === 0 && DATA.prompts[run.prompt]) out.push(el("details", {}, el("summary", {}, "System prompt"), el("pre", {}, DATA.prompts[run.prompt])));
+  if (e.kind === "helper") out.push(...helperFacts(e));
+  if (e.kind === "tool") {
+    const behind = run.events.filter((h) => h.kind === "helper" && h.parent === e.i);
+    if (behind.length) out.push(el("h3", {}, "Python helper"), ...behind.map((h) => el("div", {}, jumpTo(h, `${h.script} ${h.name}`), `, ${exitOf(h)}, ${span(h.d)}`)));
+    if (e.input.reason && e.name === "act") out.push(el("h3", {}, "Agent's reason"), el("div", { class: "prose" }, e.input.reason + (e.input.confidence !== undefined ? ` (confidence ${e.input.confidence})` : "")));
+    const screen = e.name === "observe" ? e : run.events[e.screen];
+    if (screen?.rows) {
+      out.push(el("h3", {}, e.name === "observe" ? "Screen" : e.target ? "Screen before the call, with its target in red" : "Latest screen before the call"));
+      if (!screen.image) out.push(el("div", { class: "muted" }, "Drawn from the rows the agent read. This observe has no screenshot."));
+      out.push(phone(screen, e.target), el("details", {}, el("summary", {}, `All ${plural(screen.rows.length, "row")}`), el("div", { class: "scroll", style: "max-height:320px" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Id", "Type", "Text", "Strongest"].map((t) => el("th", {}, t)))),
+        el("tbody", {}, ...screen.rows.map((r) => el("tr", {}, el("td", {}, r[0]), el("td", {}, r[1]), el("td", {}, r[2] || r[3]), el("td", {}, r[9] || "none"))))))));
+    }
+    out.push(el("h3", {}, "Input"), el("pre", {}, JSON.stringify(e.input, null, 1)), el("h3", {}, "Result"), el("pre", {}, e.result || "No result is in the transcript."));
+  }
+  $("inspect").replaceChildren(...out); $("inspect").scrollTop = 0;
+}
+
+function route() {
+  const q = new URLSearchParams(location.hash.slice(1)), i = RUNS.findIndex((r) => r.id === q.get("run"));
+  $("pick").value = i < 0 ? "" : RUNS[i].id; $("newer").disabled = i <= 0; $("older").disabled = i < 0 || i === RUNS.length - 1; $("tip").hidden = true;
+  if (i < 0) { run = null; overview(); } else showRun(RUNS[i], q.has("e") ? +q.get("e") : -1);
+  scrollTo(0, 0);
+}
+const jump = (by) => { const i = RUNS.findIndex((r) => r.id === $("pick").value) + by; if (RUNS[i]) location.hash = "run=" + encodeURIComponent(RUNS[i].id); };
+$("pick").append(el("option", { value: "" }, "All runs"), ...RUNS.map((r) => el("option", { value: r.id }, r.id)));
+$("pick").addEventListener("change", (ev) => { location.hash = ev.target.value ? "run=" + encodeURIComponent(ev.target.value) : ""; });
+$("newer").addEventListener("click", () => jump(-1)); $("older").addEventListener("click", () => jump(1));
+$("built").textContent = "Built " + day(DATA.built_at);
+addEventListener("hashchange", route); addEventListener("resize", () => { if (run?.events.length) drawTimeline(); });
+addEventListener("keydown", (ev) => {
+  if (!run?.events.length || ev.metaKey || ev.ctrlKey || ev.altKey || /INPUT|SELECT/.test(ev.target.tagName)) return;
+  const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[ev.key]; if (!by) return;
+  const list = run.events.filter(matches).map((e) => e.i); if (!list.length) return;
+  ev.preventDefault(); const at = list.indexOf(sel); choose(list[Math.min(list.length - 1, Math.max(0, at < 0 ? 0 : at + by))]);
+});
+route();
+</script>
+</body>
+</html>

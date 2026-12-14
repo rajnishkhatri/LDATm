@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+"""Build one local page that shows the Author app's runs as timelines.
+
+Stdlib only, no model call, no network. Run with python3 -I -B:
+
+    python3 -I -B build_viewer.py --subjects-root <subjects workspace>
+
+It reads, for each runs/*/ folder with an agent-session.json:
+  - agent-session.json and author-meta.json: what the app recorded about the run;
+  - the SDK session transcript, <session_id>.jsonl, under projects/ in each --config-dir
+    (default: <subjects>/runner/claude-config, then ~/.claude). Exactly one match is required;
+  - helper-calls.jsonl, the app's line for each Python helper process it started (src/helper-trace.ts), and,
+    for runs older than that file, the ask and resume lines of author-steps.jsonl;
+  - sources/*.png named by an observe record, shrunk with macOS `sips` (--no-images skips them).
+It writes <subjects>/viewer/author-runs.html (or --out), readable by its owner only, and nothing else.
+
+The page holds screen text and prompts from the runs, so the default output stays in the subjects
+workspace, outside this repository. Only the transcript rows named in `read_rows` are used: the
+account, organization and user-context rows are never copied into the page.
+
+The transcript's line shapes are not documented by the SDK. They were read from runs recorded with
+SDK 0.3.337, so a row that doesn't fit is skipped and counted, and the page shows the count.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+TEMPLATE = HERE / "viewer.src.html"
+MARKER = "<!--DATA-->"
+SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+TOOL_PREFIX = "mcp__ldatm__"
+TRACE = "helper-calls.jsonl"
+SYNTHETIC = "<synthetic>"
+RESULT_LIMIT = 20_000
+IMAGE_WIDTH = 360
+# The helper script and command behind each tool (src/tools.ts). write_plan has none: the app checks the plan itself.
+HELPER = "author_observe_act.py"
+BEHIND = {
+    "observe": (HELPER, "observe"), "act": (HELPER, "act"), "finalize": (HELPER, "finalize"), "ask": (HELPER, "ask-status"),
+    "read_answer": (HELPER, "read-answer"), "stamp": ("author_stamp.py", "stamp"), "lint": ("author_stamp.py", "lint"),
+}
+# What the app starts as a segment ends. Everything else it starts on its own comes before a segment.
+AFTER_SEGMENT = ("ask-open", "pause")
+INNER = ("duration_s", "page_source_s", "settle_wait_s", "judge_wait_s", "polls_completed")
+
+
+def parse_time(value: object) -> float | None:
+    """Epoch seconds of an ISO timestamp, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def read_json(path: pathlib.Path) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def find_transcript(session_id: str, config_dirs: list[pathlib.Path]) -> pathlib.Path | None:
+    """The one transcript of a session. None when there is none, or more than one."""
+    if not SESSION_ID.match(session_id):
+        return None
+    found = [p for d in config_dirs for p in sorted((d / "projects").glob(f"*/{session_id}.jsonl"))]
+    return found[0] if len(found) == 1 else None
+
+
+def read_rows(path: pathlib.Path) -> tuple[list[dict], int]:
+    """The rows the page uses, in file order, and how many lines could not be read."""
+    rows: list[dict] = []
+    seen: set[str] = set()
+    bad = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if not isinstance(row, dict):
+            bad += 1
+            continue
+        kind = row.get("type")
+        if kind == "attachment":
+            attachment = row.get("attachment")
+            if not isinstance(attachment, dict) or attachment.get("type") not in (
+                "budget_usd", "hook_deferred_tool", "silent_turn_reminder", "prompt_snapshot",
+            ):
+                continue
+        elif kind not in ("assistant", "user", "api-request", "cost-state"):
+            continue
+        uid = row.get("uuid")
+        if isinstance(uid, str):
+            if uid in seen:
+                continue
+            seen.add(uid)
+        rows.append(row)
+    return rows, bad
+
+
+def read_lines(path: pathlib.Path) -> list[dict]:
+    """The JSON objects of a .jsonl file, or none when it is missing. A line that doesn't parse is skipped."""
+    out = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    for line in text.splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            out.append(value)
+    return out
+
+
+def result_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return ""
+
+
+def embedded_json(text: str) -> dict | None:
+    """The first JSON object in a tool result: the whole text, or the part after "... exited 2. "."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def helper_stdout(body: dict | None) -> dict | None:
+    """The helper's own JSON line, inside the result's `stdout`."""
+    if not body or not isinstance(body.get("stdout"), str):
+        return None
+    return embedded_json(body["stdout"])
+
+
+def clip(text: str) -> str:
+    if len(text) <= RESULT_LIMIT:
+        return text
+    return f"{text[:RESULT_LIMIT]}\n[cut here: {len(text) - RESULT_LIMIT} more characters are in the transcript]"
+
+
+def compact_candidates(candidates: object) -> list[list]:
+    """Each row as [id, type, text, node_id, x, y, width, height, visible, strongest_unique]."""
+    out: list[list] = []
+    for c in candidates if isinstance(candidates, list) else []:
+        if not isinstance(c, dict):
+            continue
+        bounds = c.get("bounds") if isinstance(c.get("bounds"), dict) else {}
+        box = [bounds.get(k) if isinstance(bounds.get(k), (int, float)) else 0 for k in ("x", "y", "width", "height")]
+        out.append([
+            str(c.get("candidate_id", "")), str(c.get("type", "")).replace("XCUIElementType", ""),
+            str(c.get("text") or ""), str(c.get("node_id") or ""), *[round(v) for v in box],
+            1 if c.get("visible") else 0, c.get("strongest_unique"),
+        ])
+    return out
+
+
+def outcome_of(name: str, text: str, is_error: bool, denial: object, deferred: bool) -> tuple[str, str]:
+    """(status, short reason) of a tool result. status: ok, paused, refused, cut."""
+    if deferred:
+        return "paused", "the run paused for a person"
+    if not is_error:
+        return "ok", ""
+    if denial in ("interrupted", "cancelled") or text.startswith(("[Tool call interrupted", "The tool call was interrupted")):
+        return "cut", "the call was cut off before its result came back"
+    said = helper_stdout(embedded_json(text)) or {}
+    for key in ("refused", "reason", "detail", "missing"):
+        value = said.get(key)
+        if isinstance(value, str) and value:
+            return "refused", value
+        if key == "missing" and value:
+            return "refused", f"missing {json.dumps(value)}"
+    first = text.split("{", 1)[0].strip() or text[:160]
+    for lead in (f"PreToolUse:{TOOL_PREFIX}{name} hook error: ", f"{name} failed: ", f"{name} refused: "):
+        first = first.removeprefix(lead)
+    first = first[:200].rstrip(" .:[")
+    return "refused", f"{first} and gave no reason" if re.fullmatch(r"the helper exited \d+", first) else first
+
+
+class RunBuilder:
+    """One run's events, in the order the transcript holds them."""
+
+    def __init__(self, run_dir: pathlib.Path, images: "Images", prompts: dict[str, str]):
+        self.run_dir = run_dir
+        self.images = images
+        self.prompts = prompts
+        self.events: list[dict] = []
+        self.segments: list[dict] = []
+        self.calls: dict[str, dict] = {}
+        self.turns: dict[str, dict] = {}
+        self.deferred: set[str] = set()
+        self.base_cost = 0.0
+        self.cost = 0.0
+        self.last_screen: int | None = None
+        self.last_time: float | None = None
+        self.request_at: float | None = None
+        self.prompt_sha: str | None = None
+        self.skipped = 0
+        # A segment closes when its run pauses or exits. On a resume, Claude Code writes the paused call's result
+        # and a filler reply before the new prompt: they must not stretch the closed segment over the pause.
+        self.closed = False
+        self.traced = False
+
+    def add(self, kind: str, start: float, end: float | None = None, **fields: object) -> dict:
+        event = {"i": len(self.events), "kind": kind, "seg": len(self.segments) - 1, "start": start, "end": end if end is not None else start, **fields}
+        self.events.append(event)
+        return event
+
+    def feed(self, row: dict) -> None:
+        kind = row["type"]
+        if kind == "cost-state":  # written as Claude Code exits
+            self.closed = True
+            total = row.get("totalCostUSD")
+            if isinstance(total, (int, float)):
+                self.base_cost = self.cost = max(self.cost, float(total))
+                if self.segments:
+                    self.segments[-1]["cost_end"] = self.cost
+            return
+        at = parse_time(row.get("timestamp"))
+        if at is None:
+            self.skipped += 1
+            return
+        if kind == "api-request":
+            self.request_at = at
+            return
+        if kind == "attachment":
+            self.attachment(row["attachment"], at)
+        elif kind == "user":
+            self.user(row, at)
+        else:
+            self.assistant(row, at)
+        if self.segments and not self.closed:
+            self.last_time = at
+            self.segments[-1]["end"] = max(self.segments[-1]["end"], at)
+
+    def attachment(self, att: dict, at: float) -> None:
+        kind = att["type"]
+        if kind == "prompt_snapshot":
+            parts = att.get("systemPrompt")
+            if isinstance(parts, list) and self.prompt_sha is None:
+                text = "\n\n".join(p for p in parts if isinstance(p, str))
+                self.prompt_sha = hashlib.sha256(text.encode()).hexdigest()[:12]
+                self.prompts[self.prompt_sha] = text
+        elif kind == "budget_usd":
+            used = att.get("used")
+            if isinstance(used, (int, float)):
+                # `used` starts again at 0 in each segment; the transcript's own total carries the rest.
+                self.cost = max(self.cost, self.base_cost + float(used))
+                if self.events:
+                    self.events[-1]["cost"] = self.cost
+        elif kind == "hook_deferred_tool":
+            call_id = att.get("toolUseID")
+            self.closed = True
+            if isinstance(call_id, str):
+                self.deferred.add(call_id)
+                if call_id in self.calls:
+                    self.calls[call_id].update(status="paused", why="the run paused for a person", end=at)
+        elif kind == "silent_turn_reminder" and self.segments:
+            self.add("reminder", at, text=str(att.get("text", "")))
+
+    def user(self, row: dict, at: float) -> None:
+        content = (row.get("message") or {}).get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text":
+                self.segments.append({"start": at, "end": at, "cost_start": self.cost, "cost_end": self.cost})
+                self.last_time = at
+                self.request_at = None
+                self.closed = False
+                self.add("prompt", at, text=str(block.get("text", "")))
+            elif block.get("type") == "tool_result":
+                self.result(block, row.get("toolDenialKind"), at)
+
+    def result(self, block: dict, denial: object, at: float) -> None:
+        call = self.calls.get(str(block.get("tool_use_id")))
+        if call is None:
+            self.skipped += 1
+            return
+        text = result_text(block.get("content"))
+        deferred = str(block.get("tool_use_id")) in self.deferred
+        call["status"], call["why"] = outcome_of(call["name"], text, bool(block.get("is_error")), denial, deferred)
+        if not self.closed:
+            call["end"] = max(call["start"], at)
+        body = embedded_json(text)
+        record = body.get("record") if body else None
+        code = body.get("exit_code") if body else None
+        # "<tool> refused" is the app's own refusal: it started no helper.
+        if call["name"] in BEHIND and isinstance(code, int) and not text.startswith(f"{call['name']} failed: {call['name']} refused"):
+            call["ran"] = {"exit": code, "record": record if isinstance(record, dict) else {}}
+        if call["name"] == "observe" and isinstance(record, dict):
+            rows = compact_candidates(record.get("candidates"))
+            call["rows"] = rows
+            call["image"] = self.images.add(self.run_dir, record.get("screenshot"))
+            record = {k: v for k, v in record.items() if k != "candidates"}
+            call["result"] = clip(json.dumps({**body, "record": record}, indent=1, ensure_ascii=False))
+            self.last_screen = call["i"]
+        elif body is not None and text.lstrip().startswith("{"):
+            said = helper_stdout(body)
+            call["result"] = clip(json.dumps({**body, "stdout": said} if said else body, indent=1, ensure_ascii=False))
+        else:
+            call["result"] = clip(text)
+
+    def assistant(self, row: dict, at: float) -> None:
+        message = row.get("message") or {}
+        blocks = [b for b in message.get("content") or [] if isinstance(b, dict)]
+        if not self.segments:
+            self.skipped += 1
+            return
+        if message.get("model") == SYNTHETIC:
+            # Claude Code's own line, not the model's: an API error, or a filler reply.
+            if row.get("error"):
+                self.add("error", at, text=result_text(blocks), code=str(row["error"]))
+            return
+        turn = self.turn(message, at)
+        turn["end"] = at
+        if isinstance(row.get("thinkingDurationMs"), (int, float)):
+            turn["thinking_ms"] = turn.get("thinking_ms", 0) + row["thinkingDurationMs"]
+        for block in blocks:
+            if block.get("type") == "text" and str(block.get("text", "")).strip():
+                turn["text"] = f"{turn['text']}\n\n{block['text']}".strip()
+            elif block.get("type") == "tool_use":
+                self.call(block, at)
+
+    def turn(self, message: dict, at: float) -> dict:
+        """The model request this block belongs to. Its blocks repeat one usage record, so it is read once."""
+        key = str(message.get("id"))
+        if key in self.turns:
+            return self.turns[key]
+        start = self.request_at if self.request_at is not None else self.last_time
+        usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
+        turn = self.add("model", min(start if start is not None else at, at), at, text="", model=str(message.get("model", "")), tokens={
+            "in": usage.get("input_tokens") or 0,
+            "cache_write": usage.get("cache_creation_input_tokens") or 0,
+            "cache_read": usage.get("cache_read_input_tokens") or 0,
+            "out": usage.get("output_tokens") or 0,
+        })
+        self.turns[key] = turn
+        self.request_at = None
+        return turn
+
+    def call(self, block: dict, at: float) -> None:
+        name = str(block.get("name", "")).removeprefix(TOOL_PREFIX)
+        given = block.get("input") if isinstance(block.get("input"), dict) else {}
+        event = self.add("tool", at, name=name, input=given, status="cut", why="no result is in the transcript", result="")
+        if name in ("act", "ask") and self.last_screen is not None:
+            event["screen"] = self.last_screen
+            rows = {r[0]: r for r in self.events[self.last_screen].get("rows", [])}
+            target = rows.get(str(given.get("candidate_id")))
+            if target is not None:
+                event["target"] = target[0]
+                event["label"] = target[2] or target[3] or target[1]
+        self.calls[str(block.get("id"))] = event
+
+    def finish(self) -> dict:
+        """Times become seconds of the run: `t` runs through the segments with the pauses taken out."""
+        offset = 0.0
+        for seg in self.segments:
+            seg["t"] = offset
+            seg["seconds"] = seg["end"] - seg["start"]
+            offset += seg["seconds"]
+        cost = 0.0
+        for event in self.events:
+            seg = self.segments[event["seg"]]
+            event["at"] = event["start"]
+            event["t"] = round(seg["t"] + event["start"] - seg["start"], 2)
+            event["d"] = round(max(0.0, event["end"] - event["start"]), 2)
+            cost = max(cost, event.get("cost", cost), seg["cost_start"])
+            event["cost"] = round(cost, 4)
+        self.add_helpers()
+        for event in self.events:
+            for key in ("start", "end", "ran"):
+                event.pop(key, None)
+        for before, seg in zip([None, *self.segments], self.segments):
+            seg["pause"] = round(seg["start"] - before["end"], 1) if before else 0
+        return {"segments": [{k: round(v, 3) for k, v in s.items()} for s in self.segments], "events": self.events, "active_s": round(offset, 1)}
+
+
+    def add_helpers(self) -> None:
+        """Put each Python helper process after the tool call that started it, or at the edge of a segment."""
+        tools = [e for e in self.events if e["kind"] == "tool"]
+        traced = [(parse_time(line.get("started_at")), line) for line in read_lines(self.run_dir / TRACE)]
+        traced = sorted(((at, line) for at, line in traced if at is not None), key=lambda pair: pair[0])
+        self.traced = bool(traced)
+        since = traced[0][0] if traced else float("inf")
+        under: dict[int, list[dict]] = {}
+        edge: dict[tuple[int, str], list[dict]] = {}
+
+        def place(helper: dict, parent: dict | None) -> None:
+            if parent is not None:
+                seg = self.segments[parent["seg"]]
+                helper.update(seg=parent["seg"], parent=parent["i"], cost=parent["cost"], t=round(seg["t"] + helper["at"] - seg["start"], 2))
+                under.setdefault(parent["i"], []).append(helper)
+                return
+            later = [n for n, s in enumerate(self.segments) if s["start"] >= helper["at"]]
+            earlier = [n for n, s in enumerate(self.segments) if s["start"] < helper["at"]]
+            side = "after" if not later or (earlier and helper["name"] in AFTER_SEGMENT) else "before"
+            n = earlier[-1] if side == "after" else later[0]
+            seg = self.segments[n]
+            helper.update(seg=n, side=side, t=round(seg["t"] + (seg["seconds"] if side == "after" else 0), 2), cost=round(seg["cost_end" if side == "after" else "cost_start"], 4))
+            edge.setdefault((n, side), []).append(helper)
+
+        for at, line in traced:
+            command, code = str(line.get("command", "")), line.get("exit_code")
+            seconds = line.get("duration_s") if isinstance(line.get("duration_s"), (int, float)) else 0
+            # A call cut off has no end in the transcript, so any later helper of its kind can be its own.
+            fits = [e for e in tools if BEHIND.get(e["name"], ("", ""))[1] == command and e["start"] - 0.5 <= at
+                    and (at <= e["end"] + 0.5 or e["status"] == "cut") and (command == "ask-status" or e["i"] not in under)]
+            parent = fits[-1] if fits else None
+            error = str(line.get("error") or "")
+            if parent is not None and error and parent.get("why", "").endswith(" and gave no reason"):
+                parent["why"] = f"{parent['why'].removesuffix(' and gave no reason')}: {error}"
+            record = parent.get("ran", {}).get("record", {}) if parent is not None else {}
+            place({"kind": "helper", "name": command, "script": str(line.get("script", "")), "args": [str(a) for a in line.get("args") or []],
+                   "exit": code if isinstance(code, int) else None, "why": error, "from": "trace", "at": at, "d": round(seconds, 2),
+                   "out": line.get("stdout_bytes"), "err": line.get("stderr_bytes"), "inner": {k: record[k] for k in INNER if k in record}}, parent)
+        for tool in tools:
+            if "ran" not in tool or tool["i"] in under or tool["start"] >= since:
+                continue
+            script, command = BEHIND[tool["name"]]
+            record = tool["ran"]["record"]
+            at, seconds = parse_time(record.get("started_at")), record.get("duration_s")
+            timed = at is not None and isinstance(seconds, (int, float))
+            place({"kind": "helper", "name": command, "script": script, "exit": tool["ran"]["exit"], "why": "", "from": "record" if timed else "result",
+                   "at": at if timed else tool["start"], "d": round(seconds, 2) if timed else tool["d"], "inner": {k: record[k] for k in INNER if k in record}}, tool)
+        for line in read_lines(self.run_dir / "author-steps.jsonl"):
+            command, key = {"ask": ("ask-open", "opened_at"), "resume": ("resume", "resumed_at")}.get(str(line.get("phase")), ("", ""))
+            at = parse_time(line.get(key))
+            if command and at is not None and at < since:
+                place({"kind": "helper", "name": command, "script": HELPER, "exit": None, "why": "", "from": "steps", "at": at, "d": 0, "inner": {}}, None)
+
+        merged: list[dict] = []
+        for n in range(len(self.segments)):
+            merged += edge.get((n, "before"), [])
+            for event in (e for e in self.events if e["seg"] == n):
+                merged += [event, *under.get(event["i"], [])]
+            merged += edge.get((n, "after"), [])
+        moved = {event["i"]: n for n, event in enumerate(merged) if event["kind"] != "helper"}
+        for n, event in enumerate(merged):
+            event["i"] = n
+            for key in ("screen", "parent"):
+                if key in event:
+                    event[key] = moved[event[key]]
+        self.events = merged
+
+
+class Images:
+    """Screenshots, shrunk to JPEG data URIs with `sips`. Off when `sips` is missing or --no-images is set."""
+
+    def __init__(self, on: bool):
+        self.on = on and pathlib.Path("/usr/bin/sips").exists()
+        self.failed = 0
+
+    def add(self, run_dir: pathlib.Path, name: object) -> str | None:
+        if not self.on or not isinstance(name, str):
+            return None
+        source = (run_dir / name).resolve()
+        # The name comes from a tool result: only a .png inside this run's own folder is read.
+        if source.suffix != ".png" or run_dir.resolve() not in source.parents or not source.is_file():
+            self.failed += 1
+            return None
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "screen.jpg"
+            done = subprocess.run(
+                ["/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "55", "--resampleWidth", str(IMAGE_WIDTH), str(source), "--out", str(out)],
+                capture_output=True, check=False,
+            )
+            if done.returncode != 0 or not out.is_file():
+                self.failed += 1
+                return None
+            return "data:image/jpeg;base64," + base64.b64encode(out.read_bytes()).decode()
+
+
+def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Images, prompts: dict[str, str]) -> dict:
+    session = read_json(run_dir / "agent-session.json")
+    meta = read_json(run_dir / "author-meta.json")
+    session_id = str(session.get("session_id", ""))
+    run = {
+        "id": run_dir.name,
+        "session_id": session_id,
+        "model": str(session.get("model_id", "")),
+        "fixture": "fixture_acts" in session,
+        "ended_by": str(session.get("ended_by", "")),
+        "status": str(meta.get("status") or "no author-meta.json"),
+        "failure": str(meta.get("failure_reason") or ""),
+        "recorded": {"turns": session.get("turn_count"), "usd": session.get("spend_usd"), "missing": session.get("spend_missing") is True},
+        "segments": [], "events": [], "active_s": 0, "note": "",
+    }
+    transcript = find_transcript(session_id, config_dirs)
+    if transcript is None:
+        run["note"] = "No single transcript was found for this session, so there is no timeline."
+        return run
+    rows, bad = read_rows(transcript)
+    builder = RunBuilder(run_dir, images, prompts)
+    for row in rows:
+        builder.feed(row)
+    run.update(builder.finish())
+    run["usd"] = round(builder.cost, 4)
+    run["turns"] = len(builder.turns)
+    run["traced"] = builder.traced
+    run["prompt"] = builder.prompt_sha
+    run["tokens"] = {k: sum(t["tokens"][k] for t in builder.turns.values()) for k in ("in", "cache_write", "cache_read", "out")}
+    if bad or builder.skipped:
+        run["note"] = f"Transcript lines that could not be read, so are not shown: {bad + builder.skipped}."
+    return run
+
+
+def pick_run(ids: list[str], words: str) -> str | None:
+    """The newest run whose id holds every word. `ids` is newest first; with no words, the newest run."""
+    wanted = words.lower().split()
+    return next((run_id for run_id in ids if all(word in run_id.lower() for word in wanted)), None)
+
+
+def page(data: dict) -> str:
+    template = TEMPLATE.read_text(encoding="utf-8")
+    if template.count(MARKER) != 1:
+        raise SystemExit(f"{TEMPLATE.name} needs exactly one {MARKER}")
+    # "<" is escaped so that text from a run can't close the script block.
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return template.replace(MARKER, f'<script type="application/json" id="data">{text}</script>')
+
+
+def write_private(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".author-runs-")  # mkstemp makes the file 0600
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Build the local page of Author app runs")
+    ap.add_argument("--subjects-root", required=True, type=pathlib.Path)
+    ap.add_argument("--config-dir", action="append", type=pathlib.Path, help="a Claude config folder that holds projects/ (repeatable)")
+    ap.add_argument("--out", type=pathlib.Path)
+    ap.add_argument("--run", default="", help="words from a run id: print the address that opens the newest match (default: the newest run)")
+    ap.add_argument("--no-images", action="store_true", help="leave the screenshots out")
+    args = ap.parse_args(argv)
+    root = args.subjects_root.expanduser().resolve()
+    config_dirs = [d.expanduser() for d in args.config_dir or [root / "runner" / "claude-config", pathlib.Path.home() / ".claude"]]
+    run_dirs = sorted((p.parent for p in (root / "runs").glob("*/agent-session.json")), reverse=True)
+    if not run_dirs:
+        print(f"no run with an agent-session.json under {root / 'runs'}", file=sys.stderr)
+        return 2
+    images, prompts = Images(not args.no_images), {}
+    runs = [build_run(d, config_dirs, images, prompts) for d in run_dirs]
+    out = (args.out or root / "viewer" / "author-runs.html").expanduser()
+    built_at = dt.datetime.now(dt.timezone.utc).timestamp()
+    write_private(out, page({"built_at": built_at, "runs": runs, "prompts": prompts}))
+    run_id = pick_run([r["id"] for r in runs], args.run)
+    print(json.dumps({
+        "out": str(out), "run": run_id, "page": f"{out.name}?built={int(built_at)}" + (f"#run={run_id}" if run_id else ""), "runs": len(runs), "without_transcript": sum(1 for r in runs if not r["events"]),
+        "events": sum(len(r["events"]) for r in runs), "screenshots_failed": images.failed, "kb": out.stat().st_size // 1024,
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

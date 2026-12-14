@@ -55,7 +55,9 @@ uniqueness table, the settle, or the author-meta clocks in the agent.
    `candidate_id` that line marks `unique`. Do not invent a selector, and do
    not commit a weaker rung when `strongest_unique` is higher.
 2. `act --run-dir <run_dir> --step-index N --candidate-id <id> --rung <rung> --gesture tap|type|scroll --prose-ref <prose step> --expect leave|stay --confidence <0 to 1> --free-text -`.
-   One gesture. Every act names the walk, with one of two flags and never
+   One gesture. A scroll is one upward drag that shows what is below: name the
+   row that holds the whole list or grid, not an item in it, with
+   `--expect stay`. Every act names the walk, with one of two flags and never
    both: `--prose-ref` and the number of the prose step the act carries out,
    or `--helper dismiss|unplanned_screen|wait|return` for an act no prose step
    names. The walk checks no act that names neither. An act with `--prose-ref`
@@ -189,7 +191,8 @@ it, and never try, probe or ask for it. In `prose_targets`, list every named
 target the observe result lists for the step's prose steps. Add a phrase
 beyond them only when it reads on a visible row exactly as the prose writes
 it, and never the text a step types. Write no plan step for a detour: a
-probe, a return tap, a failed trial's tap, or a helper act taken inside one.
+probe, a return tap, a failed trial's tap, a tap an observe marks
+act_result: failed, or a helper act taken inside one.
 Carry out a person's answer to an alert or sheet ask with helper
 unplanned_screen at a fresh step_index, and give that act's step no
 assist_trigger. Take that fresh step_index before you ask: the observe the ask
@@ -230,6 +233,13 @@ text_env for typed text, and finished_query for a tap whose effect is not a
 change of the tapped item's own value, such as a field that takes focus or a
 row that expands in place. A stay tap that declares no check is judged by the
 tapped item's value alone.
+
+A tap with expect: stay that is not a trial, such as one in a step that names
+no word, is checked too. When the tapped item is gone from the next screen, the
+next observe carries act_result: failed, and the act is taken back: it is not the step's act, and off_path is
+set. Take the one return tap, or observe so the helper rebuilds. Then act
+again: pick another row or another gesture, or name expect: leave when leaving
+the screen is what the step asks for.
 
 Probe only for an expected word that is pending: one the refusal
 `arrival_pending` names, or the latest observe lists under `latches.arrival_pending`.
@@ -314,7 +324,9 @@ command: code checks the reading, and only a bound answer is an answer.
      item the person named in their own words. It is the person's lock for
      that word, so act on that row, and it needs no `binding_ref`. An answer
      of `note` is the person's guidance for another try: read their words in
-     the answer's `exchange`, then go on by the rules above. `go_on` changes
+     the answer's `exchange`, then go on by the rules above. A note on an
+     expected word gives that word one more probe: take it through another
+     row, where the person's words point, before you ask again. `go_on` changes
      nothing for that word. Any `stop` ends the run `attempted_and_failed`
      with `ask_stopped: <step_index>`, the lowest one set to stop.
 
@@ -332,7 +344,9 @@ open, so call no device command: `observe`, `act` and `ask-open` refuse
 The `to_read` result holds `text`, the person's latest answer text, verbatim;
 `exchange`, the answer texts of this ask in order, the unread one last;
 `items`, the numbered items of each cited screen, listed under its observe
-path, with the numbers the form shows; and `tries_left`. Each item has its
+path, with the numbers the form shows; `offered`, the answers each decision
+is offered: its `answers` by name, and in `pick` which rows a pick may name;
+and `tries_left`. Each item has its
 `number`, `candidate_id`, `text` and `kind`. It also has `parts`, the ids of
 the labels and images inside a button; `also`, the texts of those labels that
 the button itself does not show; `position_hint`, such as "2nd of 3", where
@@ -373,6 +387,10 @@ How to read the answer:
   accept, pick and stop. On the decision form they are `pick`, `note`,
   `go_on`, `wrong_tap`, `back` and `stop`, and code refuses an answer the ask
   does not offer that decision.
+- The result's `offered` list says, for each decision, which answers code
+  takes from you: send no other answer. Where its `pick` is `any_item`, a
+  pick of any listed item is offered, also of one that does not show the
+  word.
 - A pick's row is one of the rows you gave that decision in the ask, where
   the person means one of them. That holds also when they name the button
   around it: an item's `parts` are the labels and images inside it. For any
@@ -382,6 +400,12 @@ How to read the answer:
   says the last tap was wrong: that step is undone, and you try another item.
   `back` means the person says the device is back on the screen the form
   showed.
+- When the person says the screen is the right one for an expected word and
+  names no item, send a pick of the one listed item you think marks that
+  screen, the one your own reasoning in the ask named, with `sure: false`.
+  The person then confirms it with one press. A note or `go_on` leaves the
+  word open, and the run cannot finish on an open word. Send a note only when
+  the person's words guide another try, such as where to look.
 - When one reading leads and you have some doubt, send it with `sure: false`
   and ask no open question. The person then confirms it with one press, which
   costs them less than answering a question.
@@ -447,7 +471,9 @@ one return tap, or observe so the helper rebuilds. After ask_shape, fix the
 decision and field it names, and ask again. After a failed rebuild, ask at
 once with the device's decision. The device's decision names the word whose
 trial or probe left the path: its `phrase` and `prose_ref`, with `rows` empty
-and `pick` and `confidence` null.
+and `pick` and `confidence` null. When the tap that left was for no word, they
+are the prose step's number and the words "step N", as `latches.off_path.word`
+gives them.
 
 While an ask is open, `observe`, `act` and `ask-open` refuse `paused`, and
 nothing is recorded. paused: Call no device command. The record's own `next`

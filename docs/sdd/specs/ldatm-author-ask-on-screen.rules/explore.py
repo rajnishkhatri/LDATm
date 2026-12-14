@@ -33,8 +33,8 @@ def agent_calls(test, st):
         s_ = R.step(test, n)
         named = set(s_.get('own', [])) | set(s_.get('dont', []))
         for r, words, _ in R.rows(test, scr):
-            if not (words & named):
-                continue          # a step's act taps a row of its own words; arrival rows are for probes
+            if not (words & named) and r not in s_.get('any_of', ()):
+                continue          # a step's act taps a row of its own words, or of `any_of` for a step that names none
             calls.append({'call': 'act', 'n': n, 'row': r, 'conf': 'hi'})
             if test.get('lowconf') and R.trial_key(test, st, {'call': 'act', 'n': n, 'row': r}) and not st['low']:
                 calls.append({'call': 'act', 'n': n, 'row': r, 'conf': 'lo'})

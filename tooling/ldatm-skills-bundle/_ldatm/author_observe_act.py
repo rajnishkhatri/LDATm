@@ -31,10 +31,12 @@ from author_walk import CONFIDENCE_MIN, _norm
 from author_stamp import (
     AA60_SIGN_IN_XML,
     AA60_SITE_XML,
+    SCROLL_SCRIPT,
     _derive_selector,
     _page_xml,
     _profile_expansion,
     _prose_of,
+    _visible_elements,
     alert_nodes,
     arrival_reason,
     derive_views,
@@ -44,12 +46,14 @@ from author_stamp import (
     page_rows,
     prose_steps,
     rows_matching,
+    scroll_area,
+    scroll_drag,
     t2_answered_steps,
     word_table,
     word_view,
 )
 from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256, xcuitest_session_capabilities
-from ladder_index import STUDIO_FIXTURE_XML, candidate_table
+from ladder_index import STUDIO_FIXTURE_XML, candidate_table, document_screen_box, structural_locator
 from replay_runtime import (
     ASSIST_DECISION,
     SEAL_MANIFEST,
@@ -560,7 +564,7 @@ def _judge_observe(run_dir, prior, record, xml, act_index, judge_wait_s, judge_d
         # judge_pending: an alert the test does not name judges nothing, checks no arrival, runs no return check.
         record["alert"] = alert
         if judge is not None:
-            record["probe_result" if judge[0] == "probe" else "trial_result"] = "alert"
+            record[{"probe": "probe_result", "left": "act_result"}.get(judge[0], "trial_result")] = "alert"
             record["act_line"] = judge[4]
         record["latches"] = _latches_of(state)
         return
@@ -727,6 +731,9 @@ def _withdrawn_records(before: dict, after: dict, act_line: int) -> list[dict]:
 # session that is gone. RuntimeError: the boot script failed. SubprocessError: the boot timed out.
 DEVICE_ERRORS = (OSError, RuntimeError, subprocess.SubprocessError)
 DEVICE_LOST = "no_progress: device_lost"
+# How long one session boot may take. The slowest of 307 recorded boots took 99.3 s (median 1.5 s). A dead
+# device can cost two boots before the run ends, so a longer wait doubles.
+BOOT_WAIT_S = 120
 
 
 class _DeviceLost(Exception):
@@ -1146,20 +1153,55 @@ def _same_node(row: dict, observe_row: dict) -> bool:
     return row.get("bounds") == observe_row.get("bounds") and row.get("text") == observe_row.get("text")
 
 
-def _unique_on(table: dict, observe_row: dict, rung: str) -> dict | None:
-    """The refetch row whose authored rung is unique, matched by node identity."""
-    matches = [
-        row
-        for row in table["candidates"]
-        if _same_node(row, observe_row) and row.get("rungs", {}).get(rung) == "unique"
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+def _places(xml: str) -> dict[str, tuple]:
+    """Each candidate's parent type, type and index: the place its structural selector names."""
+    parent_map, id_counts, area, elements = _visible_elements(xml)
+    found = {}
+    for index, (elem, box) in enumerate(elements):
+        locator = structural_locator(elem, parent_map, id_counts, screen_area=area, box=box)
+        if locator is not None:
+            found[f"c{index}"] = (locator["parent_type"], locator["child_type"], locator["index"])
+    return found
 
 
-def _identity_present(table: dict, observe_row: dict) -> bool:
-    return any(_same_node(row, observe_row) for row in table["candidates"])
+class _Target:
+    """The observed row an act names, found again on a later read.
+
+    Type plus id, or bounds and text, names most rows. Rows that share an id or a label need their place too:
+    the structural place on rung structural, the bounds on rung offset+under-tap. The place decides only which row
+    the gesture goes to. After it, the app may rebuild the row elsewhere, so the settle goes by the name alone."""
+
+    def __init__(self, row: dict, rung: str, observed_xml: str | None) -> None:
+        self.row = row
+        self.rung = rung
+        counts = row.get("match_counts") or {}
+        repeated = any((counts.get(name) or 0) > 1 for name in ("id", "text"))
+        self.by_place = repeated and rung == "structural"
+        self.by_bounds = repeated and rung == "offset+under-tap"
+        self.place = _places(observed_xml).get(row.get("candidate_id")) if self.by_place and observed_xml else None
+
+    def named(self, xml: str) -> list[dict]:
+        return [row for row in candidate_table(xml)["candidates"] if _same_node(row, self.row)]
+
+    def settled_on(self, rows: list[dict]) -> dict | None:
+        """A row that shows the tapped one is still there: the one match, or any match of a repeated name."""
+        matches = [row for row in rows if row.get("rungs", {}).get(self.rung) == "unique"]
+        return matches[0] if len(matches) == 1 or (matches and (self.by_place or self.by_bounds)) else None
+
+    def rows(self, xml: str) -> list[dict]:
+        """The rows that can take the gesture."""
+        found = self.named(xml)
+        if self.by_place:
+            places = _places(xml)
+            return [row for row in found if self.place is not None and places.get(row["candidate_id"]) == self.place]
+        if self.by_bounds:
+            return [row for row in found if row.get("bounds") == self.row.get("bounds")]
+        return found
+
+    def unique(self, rows: list[dict]) -> dict | None:
+        """The one row whose authored rung is unique."""
+        matches = [row for row in rows if row.get("rungs", {}).get(self.rung) == "unique"]
+        return matches[0] if len(matches) == 1 else None
 
 
 def _selector_refusal(row: dict | None, rung: str) -> str | None:
@@ -1529,7 +1571,8 @@ def run_act(
     """One gesture, then settle. A refusal appends committed false and exits 2.
 
     The gesture uses the refetch row's bounds. Settle commits when the authored
-    rung has been unique on min_polls polls (settle_outcome present) or the
+    rung has been unique on min_polls polls (settle_outcome present), a scroll's
+    screen has shown the same rows on min_polls polls (present, AC-OA5.6), or the
     authored node has been absent on min_polls consecutive visible polls
     (settle_outcome departed). Offset uniqueness does not satisfy an id, text,
     or structural rung.
@@ -1711,9 +1754,19 @@ def run_act(
         refetch = fetch()
     if not isinstance(refetch, str) or not source_carries_visible(refetch):
         return finish(False, 2)
-    live = _unique_on(candidate_table(refetch), chosen, authored_rung)
+    observed_xml, _reason = _page_xml(run_dir, act_observe)
+    target = _Target(chosen, authored_rung, observed_xml)
+    live = target.unique(target.rows(refetch))
     if live is None:
+        print(json.dumps({"refused": "the row is not on the screen now, or is no longer the only match on this rung; observe again"}))
         return finish(False, 2)
+    if kind == "scroll":
+        screen = dict(zip(("x", "y", "width", "height"), document_screen_box(ET.fromstring(refetch))))
+        area = scroll_area(live["bounds"], screen)
+        if area is None:
+            print(json.dumps({"refused": "the row is too short to scroll; name the row that holds the whole list or grid"}))
+            return finish(False, 2)
+        live = dict(live, bounds=area)
     if transport is not None:
         try:
             if kind == "type":
@@ -1737,6 +1790,7 @@ def run_act(
     deadline_hit = False
     match_count = None
     lost_after_gesture = False
+    last_rows = None
     while unique_polls < polls_needed and absent_run < polls_needed:
         if clock.monotonic() - settle_t >= deadline:
             deadline_hit = True
@@ -1755,14 +1809,20 @@ def run_act(
         polls_completed += 1
         if not source_carries_visible(xml):
             absent_run = 0
+        elif kind == "scroll":
+            # AC-OA5.6: a scroll moves its own row and can rename it, so it settles when the screen stands still.
+            now_rows = _identity_sha(candidate_table(xml)["candidates"])
+            unique_polls = unique_polls + 1 if now_rows == last_rows else 1
+            last_rows = now_rows
+            match_count = pre_tap_count
         else:
-            table = candidate_table(xml)
-            hit = _unique_on(table, chosen, authored_rung)
+            there = target.named(xml)
+            hit = target.settled_on(there)
             if hit is not None:
                 unique_polls += 1
                 absent_run = 0
                 match_count = hit["match_counts"][authored_rung]
-            elif not _identity_present(table, chosen):
+            elif not there:
                 absent_run += 1
             else:
                 absent_run = 0
@@ -2174,8 +2234,9 @@ def _typed_pairs(rows: list[dict], table: dict) -> set[tuple]:
             if isinstance(target, dict) and isinstance(target.get("position"), int):
                 at[target["position"]] = (key, _folded(target.get("word") or ""))
     found = set()
+    kept = _step_ids(rows)
     for row in rows:
-        if row.get("phase") == "act" and isinstance(row.get("typed_word"), int):
+        if row.get("phase") == "act" and id(row) in kept and isinstance(row.get("typed_word"), int):
             pair = at.get(row["typed_word"])
             if pair is not None and pair[0] == _ref_key(row.get("prose_ref")):
                 found.add(pair)
@@ -2260,7 +2321,8 @@ def _detour_observes(rows: list[dict], step_index) -> list[dict]:
         if row.get("step_index") != step_index or row.get("helper") == "return":
             continue
         if row.get("probe") is not True and not any(
-            later.get("act_line") == index + 1 and later.get("trial_result") == "failed" for later in rows[index + 1:]
+            later.get("act_line") == index + 1 and "failed" in (later.get("trial_result"), later.get("act_result"))
+            for later in rows[index + 1:]
         ):
             continue
         end = len(rows)
@@ -2566,14 +2628,14 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
     meta_path = run_dir / "author-meta.json"
     existing, unreadable = _load_meta(meta_path)
     if unreadable:
-        return 2
+        return _refused("meta_unreadable")
     if existing.get("status") == "awaiting_review":
         return _refused("awaiting_review", url=existing.get("review_url"))
     if existing.get("carried_from") not in (None, ""):
-        return 2
+        return _refused("carried_run")
     jsonl_path = run_dir / "author-steps.jsonl"
     if not jsonl_path.is_file():
-        return 2
+        return _refused("steps_missing")
     raw = jsonl_path.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     counts = {key: 0 for key in RUNG_COUNT_KEYS}
@@ -2581,13 +2643,13 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         if id(row) in _step_ids(rows):
             rung = row.get("authored_rung")
             if rung not in counts:
-                return 2
+                return _refused("rung_unknown", step_index=row.get("step_index"))
             counts[rung] += 1
     for script in sorted(run_dir.glob("*.py")):
         if script.name == "replay_runtime.py":
             continue
         if "author_observe_act" in script.read_text(encoding="utf-8"):
-            return 2
+            return _refused("script_names_helper", script=script.name)
     server_check = None
     for position, row in enumerate(rows):
         if id(row) not in _step_ids(rows):
@@ -2596,14 +2658,14 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         if row.get("completion_claim") is True:
             later = _observes_after_act(rows, position)
             if not _completion_pair_holds(observe, later, row.get("finished_query"), row.get("in_progress_query")):
-                return 2
+                return _refused("completion_pair", step_index=row.get("step_index"))
             if row.get("write_claim") is True and "server_check" not in row:
-                return 2
+                return _refused("server_check_missing", step_index=row.get("step_index"))
             if "server_check" in row and _secret_text(row.get("server_check")):
-                return 2
+                return _refused("server_check_secret", step_index=row.get("step_index"))
         if "expected_count" in row and row.get("expected_count") is not None:
             if _row_for_query(observe, row.get("end_state_block_query")) is None:
-                return 2
+                return _refused("block_query_missing", step_index=row.get("step_index"))
         if "server_check" in row:
             server_check = row.get("server_check")
     earliest_text = None
@@ -2614,19 +2676,21 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
             continue
         stamp = parse_helper_stamp(row.get("started_at"))
         if stamp is None:
-            return 2
+            return _refused("started_at_unreadable")
         if earliest is None or stamp < earliest:
             earliest = stamp
             earliest_text = row["started_at"]
         duration = row.get("duration_s")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)):
-            return 2
+            return _refused("duration_unreadable")
         total += float(duration)
     if earliest_text is None:
-        return 2
+        return _refused("no_steps")
     ir = _accepted_ir(run_dir, rows, existing)
     if ir is None:
-        return 2
+        # No stamped plan matches the committed steps: stamp never ran, it refused, or an act followed it.
+        return _refused("not_stamped", next="stamp",
+                        detail="no stamped plan matches the committed steps: run stamp, and follow its refusal if it refuses")
     reason = _arrival_refusal(run_dir, rows, ir)
     if reason:
         return _refused(reason)
@@ -3166,7 +3230,7 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
     (AC-FA5.3); a direct answer, a confirm, or a text whose checked reading bound at once is ``answered``,
     recorded the first time it is seen (AC-IB3.6). A stop ends the run (AC-IB3.3, AC-AS6.7)."""
     from author_forms import bound_answer, form_paths, latest_turn, set_aside
-    from author_reading import READ_TRIES
+    from author_reading import READ_TRIES, offered_summary
 
     try:
         form_paths(run_dir, "ask", ask_id)
@@ -3211,9 +3275,13 @@ def _ask_state(run_dir: Path, ask_id: str) -> tuple[dict, int]:
             first = _form_request(form_paths(run_dir, "ask", ask_id))
             if first is None:
                 return {"result": "refused", "reason": "ask_request_unreadable"}, 2
+            # What each decision offers, read from the decisions the reading is checked against, so the agent
+            # sends no answer the check refuses `reading_not_offered` (AA60 attempt 7 lost a try that way).
+            told = offered_summary(*_reading_decisions(ask, first))
             result = {"status": "to_read", "ask_id": ask_id, "form": "signed" if signed else "decision",
                       "step_index": ask.get("step_index"), "turn": turn, "text": text, "exchange": exchange,
-                      "items": first.get("items") or {}, "tries_left": max(0, READ_TRIES - len(tried))}
+                      "items": first.get("items") or {}, "offered": told,
+                      "tries_left": max(0, READ_TRIES - len(tried))}
             if tried:
                 result["refused"] = [row.get("reason") for row in tried]
             return result, 0
@@ -3687,8 +3755,8 @@ def _deferred_call(run_dir: Path, tool_use_id, tool_name, proposal_path) -> dict
     return {"id": tool_use_id, "name": tool_name, "input": proposal} if isinstance(proposal, dict) else None
 
 
-def _plan_steps_by_index(run_dir: Path) -> dict:
-    plan, unreadable = _load_meta(run_dir / "author-plan.json")
+def _plan_steps_by_index(run_dir: Path, name: str = "author-plan.json") -> dict:
+    plan, unreadable = _load_meta(run_dir / name)
     steps = plan.get("steps") if isinstance(plan, dict) and not unreadable else None
     return {step.get("step_index"): step for step in steps or [] if isinstance(step, dict)}
 
@@ -3739,19 +3807,27 @@ def _anchor_holds(run_dir: Path, rows: list[dict], anchor, page: str) -> bool:
 
 def _resume_anchor(run_dir: Path, rows: list[dict]):
     """AC-IB4.2 as amended: what the resumed screen is checked against. A row it must show once: the last
-    step's arrival anchor; before any navigation, its act's row. Where neither names a row (no step's act yet,
-    or the last one left its screen and no plan names its anchor), ``{"row_set": <observe path>}`` (AC-AS6.11)."""
+    step's arrival anchor, where a step of an accepted stamp names one; where the act stayed on its screen, its
+    act's row. A name is used only when one row of the last observe before the pause carries it (CQ-AS122).
+    Everywhere else, ``{"row_set": <observe path>}`` (AC-AS6.11)."""
     acts = [(position, row) for position, row in enumerate(rows) if id(row) in _step_ids(rows)]
     if not acts:
         return _row_set_anchor(rows)
     position, last = acts[-1]
     after = _observes_after_act(rows, position)
-    planned = _plan_steps_by_index(run_dir).get(last.get("step_index")) or {}
-    if planned.get("arrival_query"):
-        return _stable_query(after[-1] if after else None, planned["arrival_query"])
-    if last.get("settle_outcome") != "departed":
-        return _stable_query(_act_observe(rows, position), last.get("candidate_id"))
-    return _row_set_anchor(rows)
+    accepted = _plan_steps_by_index(run_dir, "author-ir.json").get(last.get("step_index")) or {}
+    if accepted.get("arrival_query"):
+        name = _stable_query(after[-1] if after else None, accepted["arrival_query"])
+    elif last.get("settle_outcome") != "departed":
+        name = _stable_query(_act_observe(rows, position), last.get("candidate_id"))
+    else:
+        return _row_set_anchor(rows)
+    paused = next((index for index in range(len(rows) - 1, -1, -1) if rows[index].get("phase") == "pause"), len(rows))
+    observed = next((row for row in reversed(rows[:paused]) if row.get("phase") == "observe"), None)
+    page, reason = _page_xml(run_dir, observed) if observed is not None else (None, "no_observe")
+    if reason or not isinstance(page, str) or query_count(page, name) != 1:
+        return _row_set_anchor(rows)
+    return name
 
 
 def _back_answered(rows: list[dict], ask_id) -> bool:
@@ -3800,7 +3876,8 @@ def _selector_hits(xml: str, selector: dict) -> tuple[list[dict] | None, str | N
 
 def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str | None:
     """One rebuild step through its derived selector: a gesture, then its settle. None when it settled."""
-    hits, reason = _selector_hits(transport.fetch_source(sid), item["selector"])
+    before = transport.fetch_source(sid)
+    hits, reason = _selector_hits(before, item["selector"])
     if reason:
         return reason
     if len(hits) != 1:
@@ -3819,8 +3896,13 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
         locator = ("accessibility id", item["selector"]["node_id"])
     elif kind == "text":
         locator = ("-ios predicate string", _predicate_text(item["selector"]["text"]))
+    bounds = hits[0]["bounds"]
+    if item.get("gesture") == "scroll":
+        bounds = scroll_area(bounds, dict(zip(("x", "y", "width", "height"), document_screen_box(ET.fromstring(before)))))
+        if bounds is None:
+            return "rebuild_target"
     try:
-        transport.perform(item.get("gesture"), hits[0]["bounds"], text,
+        transport.perform(item.get("gesture"), bounds, text,
                           locator=locator if item.get("gesture") == "type" else None)
     except Exception as exc:  # noqa: BLE001 - a failed gesture blocks the rebuild; only the class name is kept
         return f"rebuild_gesture: {type(exc).__name__}"
@@ -3828,9 +3910,16 @@ def _replay_item(run_dir: Path, transport, sid: str, item: dict, clock) -> str |
     deadline = item.get("deadline_s") or DEFAULT_DEADLINE_S
     started = clock.monotonic()
     streak = 0
+    last_rows = None
     while True:
         page = transport.fetch_source(sid)
-        if item.get("arrival_query"):
+        if item.get("gesture") == "scroll":
+            now_rows = _identity_sha(candidate_table(page)["candidates"])
+            if now_rows != last_rows:
+                streak = 0
+            last_rows = now_rows
+            settled = True
+        elif item.get("arrival_query"):
             settled = query_count(page, item["arrival_query"]) == 1
         else:
             found, _reason = _selector_hits(page, item["selector"])
@@ -4260,7 +4349,7 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         if strongest in RUNG_RANK and rung in RUNG_RANK and RUNG_RANK[rung] < RUNG_RANK[strongest]:
             found.append(("R4", index, f"authored on {rung}, weaker than the unique {strongest}", False))
         # AC-AS8.7: a tap on the rung that finds an item only by its position is used, and flagged. A scroll
-        # step and a vision_crop selector raise none: replay reports a miss for both.
+        # names a whole list and not one item, and replay misses a vision_crop selector, so neither raises one.
         if rung == FRAGILE_RUNG and span["act"].get("gesture") == "tap":
             found.append(("R4", index, f"authored on {rung}, which finds the item only by its position (fragile_rung)",
                           False, {"reason": "fragile_rung"}))
@@ -4328,6 +4417,23 @@ def _lock_exchange(rows: list[dict], lock: dict) -> dict | None:
             "confidence": decision.get("confidence"),
             "texts": [{"turn": entry.get("turn"), "text": entry["text"]} for entry in exchange if isinstance(entry.get("text"), str)],
             "summary": said[-1] if said else None}
+
+
+def _taken_back(run_dir: Path, rows: list[dict]) -> list[dict]:
+    """AC-AS8.3 (CQ-AS123): each failed step act, in the shape of a failed trial, with its prose step."""
+    found = []
+    for row in rows:
+        line = row.get("act_line")
+        if row.get("phase") != "observe" or row.get("act_result") != "failed" or type(line) is not int or not 1 <= line <= len(rows):
+            continue
+        act = rows[line - 1]
+        found.append({
+            "prose_ref": act.get("prose_ref"), "candidate_id": act.get("candidate_id"),
+            "observe_path": (_act_observe(rows, line - 1) or {}).get("page_source_path"), "reason": act.get("reason"),
+            "reason_withheld": act.get("reason_withheld"), "instruction": act.get("instruction"),
+            "confidence": act.get("confidence"), "result": "failed", "outcome": row.get("act_outcome"),
+        })
+    return found
 
 
 def _review_locks(run_dir: Path, rows: list[dict]) -> tuple[list[dict], list[dict], dict]:
@@ -4465,11 +4571,15 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
             })
     named = set()
     steps = []
+    taken_back = _taken_back(run_dir, rows)
     for step, span in zip(ir["steps"], _step_spans(rows)):
         refs = [str(ref) for ref in step.get("prose_ref") or []] if isinstance(step.get("prose_ref"), list) else []
         named.update(refs)
+        mine = [item for item in taken_back if str(item["prose_ref"]) in refs]
+        taken_back = [item for item in taken_back if item not in mine]
         steps.append({
             "step_index": step.get("step_index"),
+            "taken_back": mine,
             "prose": [{"ref": ref, "text": prose.get(ref, "")} for ref in refs],
             "authored": step,
             "arrival_query": step.get("arrival_query"),
@@ -4479,6 +4589,11 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
         })
     intake = _load_meta(run_dir / "intake.json")[0] or {}
     locks, open_words, screens = _review_locks(run_dir, rows)
+    shots = {row.get("page_source_path"): row for row in rows if row.get("phase") == "observe"}
+    for item in _taken_back(run_dir, rows):
+        shot = shots.get(item["observe_path"])
+        if shot is not None:
+            screens.setdefault(item["observe_path"], {key: shot.get(key) for key in ("screenshot", "screenshot_reason")})
     return {
         "run_id": intake.get("run_id") or run_dir.name,
         "items": items,
@@ -4487,6 +4602,8 @@ def _review_request(run_dir: Path, rows: list[dict], ir: dict, items: list[dict]
         "word_table": _start_table(run_dir),
         "locks": locks,
         "open_words": open_words,
+        # A failed step act whose prose step no plan step names.
+        "taken_back": taken_back,
         "screens": screens,
         # AC-FA7.3: the run's kept words, once.
         "kept_words": _kept_words(rows),
@@ -4875,7 +4992,7 @@ class AppiumTransport:
 
     def boot(self, caps: dict, script: str) -> str:
         python = wda_derived_path(self.run_dir).parents[2] / "toolchains" / "appium-venv" / "bin" / "python"
-        proc = subprocess.run([str(python), "-B", "-c", script], capture_output=True, text=True, timeout=240)
+        proc = subprocess.run([str(python), "-B", "-c", script], capture_output=True, text=True, timeout=BOOT_WAIT_S)
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "boot failed").strip()
             raise RuntimeError(detail[:300])
@@ -4947,7 +5064,7 @@ class AppiumTransport:
         self._call("POST", "/actions", {"actions": [pointer]})
 
     def perform(self, kind: str, bounds: dict, text: str | None = None, locator: tuple[str, str] | None = None) -> None:
-        """Tap is one pointer-only actions request.
+        """Tap is one pointer-only actions request. Scroll is one drag over `bounds`, the visible part of its row.
 
         Type follows replay (author_stamp.perform_step): find the element by the
         committed rung and set its value, which focuses it first. Keys are never
@@ -4958,6 +5075,9 @@ class AppiumTransport:
         """
         if not self.session_id:
             raise RuntimeError("act has no live session")
+        if kind == "scroll":
+            self._call("POST", "/execute/sync", {"script": SCROLL_SCRIPT, "args": [scroll_drag(bounds)]})
+            return
         if kind != "type" or not text:
             self._tap(bounds)
             return
@@ -5345,6 +5465,17 @@ def _selftest_type_transport() -> None:
                 and fake.calls[0]["body"]["actions"][0]["actions"][0] == {"type": "pointerMove", "duration": 0, "x": 60, "y": 40},
                 f"tap must be one pointer-only actions request at the bounds centre, got {fake.calls!r}",
             )
+            fake.calls.clear()
+            transport.perform("scroll", {"x": 0, "y": 340, "width": 393, "height": 512}, None)
+            _expect(
+                [c["path"] for c in fake.calls] == ["/execute/sync"]
+                and fake.calls[0]["body"]["script"] == "mobile: dragFromToWithVelocity"
+                and [{key: fake.calls[0]["body"]["args"][0][key] for key in ("fromX", "fromY", "toX", "toY")}]
+                == [{"fromX": 196, "fromY": 724, "toX": 196, "toY": 468}],
+                f"L18: a scroll is one upward drag from three quarters down to one quarter down, got {fake.calls!r}",
+            )
+            fake.calls.clear()
+            transport.perform("tap", bounds, None)
             _expect(
                 not any(s.get("type") == "key" for c in fake.calls if c["path"] == "/actions" for s in c["body"]["actions"]),
                 "no actions request may carry a key source",
@@ -6436,6 +6567,40 @@ def _finalize_out(run_dir: Path, **kwargs) -> tuple[int, dict]:
     return rc, (json.loads(text) if text else {})
 
 
+def _selftest_finalize_reasons() -> None:
+    """FA84: a refused finalize always says why. AA60 attempt 7 ended on an exit 2 with nothing printed: the
+    stamp had refused, so no stamped plan existed, and finalize returned before any check that names a reason."""
+    import inspect
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def run_of(name: str) -> Path:
+            run = root / name
+            run.mkdir()
+            _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"), _committed()],
+                      [{"step_index": 1, "prose_ref": [1]}])
+            return run
+
+        run = run_of("no-stamp")
+        (run / "author-ir.json").unlink()
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("result") == "refused" and out.get("reason") == "not_stamped" and out.get("next") == "stamp"
+                and isinstance(out.get("detail"), str) and _status_of(run) != "authored",
+                f"FA84 red first: finalize with no stamped plan says not_stamped and names stamp, rc={rc} out={out!r}")
+        run = run_of("bad-meta")
+        (run / "author-meta.json").write_text("not json\n", encoding="utf-8")
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("reason") == "meta_unreadable", f"FA84: an unreadable author-meta.json, rc={rc} out={out!r}")
+        run = run_of("no-steps")
+        (run / "author-steps.jsonl").unlink()
+        rc, out = _finalize_out(run)
+        _expect(rc == 2 and out.get("reason") == "steps_missing", f"FA84: no author-steps.jsonl, rc={rc} out={out!r}")
+    body = inspect.getsource(finalize)
+    _expect("return 2\n" not in body, "FA84: no path of finalize returns 2 without printing a reason")
+
+
 def _selftest_finalize_arrival_seal() -> None:
     """AC-IB1.1, AC-IB1.2, AC-IB1.7, AC-IB7.3: finalize checks arrival, flags an unproven anchor, and seals."""
     import hashlib
@@ -6902,7 +7067,8 @@ _MOVES = {("sign-in", "continueButton"): "site", ("site", "Blog Details Table"):
 
 
 def _paused_run(root: Path, name: str) -> Path:
-    """An AA60-shaped run paused on an answered ask: one departed tap, one probe, an anchored plan."""
+    """An AA60-shaped run paused on an answered ask: one departed tap, one probe and its return tap, and a
+    plan that no stamp accepted."""
     run = root / "runs" / name
     run.mkdir(parents=True)
     _write_intake(run)
@@ -6917,6 +7083,8 @@ def _paused_run(root: Path, name: str) -> Path:
         _observed(run, 2, AA60_SITE_XML, "observe-0002.xml"),
         _committed(2, candidate_id="c2", probe=True),
         _observed(run, 3, _POSTS_XML, "observe-0003.xml"),
+        _committed(3, candidate_id="c1", helper="return"),
+        _observed(run, 4, AA60_SITE_XML, "observe-0004.xml"),
         *_asked("ask-0001", 1, "A"),
     ])
     (run / "author-plan.json").write_text(json.dumps({"steps": [dict(_AA60_STEP, candidate_id="c2", authored_rung="id")]}),
@@ -7441,6 +7609,120 @@ def _selftest_assist_marks() -> None:
                 f"AC-AS14.1(e): an answered ask whose trigger is not T2 bars no assist choice, item={other!r}")
 
 
+def _grid_xml(photos=("Photo A", "Photo B", "Photo B", "Photo B"), *, top: int = 340, name: str = "Photos grid", toolbar: str = "") -> str:
+    """A synthetic photo grid: one named container, 657 high, and photos that share labels, three to a row."""
+    cells = "".join(
+        f'<XCUIElementTypeImage type="XCUIElementTypeImage" name="{label}" label="{label}" x="{131 * (n % 3)}"'
+        f' y="{top + 131 * (n // 3)}" width="131" height="131" visible="true"/>'
+        for n, label in enumerate(photos)
+    )
+    return ('<?xml version="1.0"?><XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Fixture" label="Fixture"'
+            ' x="0" y="0" width="393" height="852" visible="true">'
+            f'<XCUIElementTypeOther type="XCUIElementTypeOther" name="{name}" label="{name}" x="0" y="{top}" width="393"'
+            f' height="657" visible="true">{cells}</XCUIElementTypeOther>'
+            '<XCUIElementTypeButton type="XCUIElementTypeButton" name="doneButton" label="Done" x="330" y="60" width="50"'
+            f' height="30" visible="true"/>{toolbar}</XCUIElementTypeApplication>')
+
+
+def _act_on(root: Path, name: str, before: str, polls: list[str], *, pick, rung: str, gesture: str = "tap"):
+    """Observe `before`, act on the row `pick` chooses, and settle on `polls`. Returns rc, the act line, the sink, stdout."""
+    import contextlib
+    import io
+
+    run = root / name
+    run.mkdir()
+    _expect(run_observe(run, 1, xml_text=before) == 0, f"{name}: the fixture screen must observe")
+    row = [item for item in _last_observe(run)["candidates"] if pick(item)][0]
+    sink = _Sink()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        rc = run_act(run, 1, candidate_id=row["candidate_id"], authored_rung=rung, gesture=gesture,
+                     transport=sink, fetch=_scripted(polls))
+    return rc, _act_line(run), sink, said.getvalue()
+
+
+def _last_observe(run: Path) -> dict:
+    return [row for row in _lines(run / "author-steps.jsonl") if row.get("phase") == "observe"][-1]
+
+
+def _selftest_repeated_label() -> None:
+    """L19: a row whose label other rows share is acted on at its own place, as the replay's class chain finds it."""
+    grid = _grid_xml()
+    second = lambda row: row["text"] == "Photo B" and row["bounds"]["x"] == 262  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rc, act, sink, _said = _act_on(root, "repeat", grid, [grid] * 3, pick=second, rung="structural")
+        _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "present"
+                and [item["bounds"]["x"] for item in sink.gestures] == [262],
+                f"L19: the second of three photos with one label is tapped once, rc={rc} act={act!r} gestures={sink.gestures!r}")
+
+        # The tap made the app rebuild the row: its name is still shown, at another place. That is not a row that left
+        # (seed 1's fifth run, where a right tap on the empty paragraph was taken back).
+        for name, after in (("one", _grid_xml(("Photo B", "Photo A"))), ("two", _grid_xml(("Photo B", "Photo B", "Photo A")))):
+            rc, act, sink, _said = _act_on(root, f"rebuilt-{name}", grid, [grid, after, after], pick=second, rung="structural")
+            _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "present" and act["match_count"] == 1,
+                    f"L25: a repeated name still shown at another place settles present, rc={rc} act={act!r}")
+        rc, act, sink, _said = _act_on(root, "left", grid, [grid] + [_grid_xml(("Photo A",))] * 2, pick=second, rung="structural")
+        _expect(rc == 0 and act["committed"] is True and act.get("settle_outcome") == "departed",
+                f"L19: no row shows the name any more, so the act settles departed, rc={rc} act={act!r}")
+
+        gone = _grid_xml(("Photo A", "Photo B"))
+
+        rc, act, sink, said = _act_on(root, "stale", grid, [gone], pick=second, rung="structural")
+        _expect(rc == 2 and act["committed"] is False and sink.gestures == []
+                and "observe" in json.loads(said)["refused"] and "Photo" not in said,
+                f"L19: a row that is gone before the gesture is refused with a reason, rc={rc} said={said!r} act={act!r}")
+
+        # The position rung has the same need: equal names, and only the place tells them apart.
+        loose = grid.replace("XCUIElementTypeOther", "XCUIElementTypeWindow")
+        rows = [row for row in candidate_table(loose)["candidates"] if row["text"] == "Photo B"]
+        rung = rows[0]["strongest_unique"]
+        rc, act, sink, _said = _act_on(root, "place", loose, [loose] * 3, pick=second, rung=rung)
+        _expect(rc == 0 and [item["bounds"]["x"] for item in sink.gestures] == [262],
+                f"L19: on rung {rung} the same photo is tapped, rc={rc} gestures={sink.gestures!r}")
+
+
+def _selftest_scroll() -> None:
+    """L18: a scroll is one drag over the visible part of its row, and it settles when the screen stands still."""
+    grid = _grid_xml()
+    moved = _grid_xml(("Photo A", "Photo B", "Photo B", "Photo B", "Photo C"), top=112, name="Photos grid, Photo C")
+    named = lambda row: row["node_id"] == "Photos grid"  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rc, act, sink, _said = _act_on(root, "down", grid, [grid, moved, moved], pick=named, rung="id", gesture="scroll")
+        _expect(rc == 0 and act["committed"] is True and act["gesture"] == "scroll" and act.get("settle_outcome") == "present"
+                and act["match_count"] == 1 and act["polls_completed"] == 2
+                and [item["gesture"] for item in sink.gestures] == ["scroll"],
+                f"L18: a scroll that renames its own list is present, not departed, rc={rc} act={act!r}")
+        _expect(sink.gestures[0]["bounds"] == {"x": 0.0, "y": 340.0, "width": 393.0, "height": 512.0},
+                f"L18: the drag stays in the part of the row the screen shows, gestures={sink.gestures!r}")
+
+        rc, act, sink, _said = _act_on(root, "moving", grid, [grid, grid, moved, moved], pick=named, rung="id", gesture="scroll")
+        _expect(rc == 0 and act["committed"] is True and act["polls_completed"] == 3,
+                f"L18: the settle waits for two equal reads, act={act!r}")
+
+        # A rebuild repeats the scroll with the same drag and the same settle; the list's old name is gone after it.
+        item = {"gesture": "scroll", "selector": {"kind": "id", "node_id": "Photos grid"}, "settle_outcome": "present"}
+
+        class _Device(_Sink):
+            def __init__(self, pages: list[str]) -> None:
+                super().__init__()
+                self.pages = pages
+
+            def fetch_source(self, _sid: str) -> str:
+                return self.pages.pop(0)
+
+        device = _Device([grid, grid, moved, moved])
+        _expect(_replay_item(root, device, "S1", item, _Clock()) is None and device.pages == []
+                and device.gestures == [{"gesture": "scroll", "bounds": {"x": 0.0, "y": 340.0, "width": 393.0, "height": 512.0}}],
+                f"L18: a rebuild makes the same drag and waits for the screen to stand still, gestures={device.gestures!r}")
+
+        rc, act, sink, said = _act_on(root, "short", grid, [grid] * 3, pick=lambda row: row["text"] == "Done", rung="id",
+                                      gesture="scroll")
+        _expect(rc == 2 and act["committed"] is False and sink.gestures == [] and "list" in json.loads(said)["refused"],
+                f"L18: a row too short to scroll is refused with a reason, rc={rc} said={said!r}")
+
+
 def _position_only_xml() -> tuple[str, str]:
     """The Studio screen with one synthetic picture that only its position finds: no id, no text, and a parent
     that gives it no structural locator. Returns the page source and the picture's candidate id."""
@@ -7456,7 +7738,7 @@ def _position_only_xml() -> tuple[str, str]:
 
 def _selftest_fragile_rung() -> None:
     """AC-AS8.7: a tap authored on the fragile rung is used and raises R4 `fragile_rung`. A scroll step and a
-    `vision_crop` selector raise none: replay reports a miss for both."""
+    `vision_crop` selector raise none."""
     import contextlib
     import io
 
@@ -9696,6 +9978,24 @@ class _FlakyDevice(_FakeSession):
             self.stale |= set(self.alive)
 
 
+def _selftest_boot_wait() -> None:
+    """R4 (L16): one session boot has a bounded wait, above the slowest boot on record (99.3 s of 307)."""
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "subjects" / "runs" / "run-boot"
+        run.mkdir(parents=True)
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("python", 1)) as ran:
+            try:
+                AppiumTransport(run).boot({}, "pass")
+                raised = None
+            except DEVICE_ERRORS as exc:
+                raised = exc
+        _expect(isinstance(raised, subprocess.TimeoutExpired), f"a boot that hangs is a device error, got {raised!r}")
+        _expect(ran.call_args.kwargs.get("timeout") == BOOT_WAIT_S and 100 <= BOOT_WAIT_S <= 120,
+                f"R4: a boot waits 100 to 120 s, got {ran.call_args.kwargs.get('timeout')}")
+
+
 def _selftest_device_lost() -> None:
     """AS51 (AC-AS5.1): an observe that cannot reach the device opens one new session and repeats; an act
     is never repeated; a device that still does not answer ends the run device_lost with exit 3."""
@@ -10137,6 +10437,11 @@ def _selftest_to_read() -> None:
                 and out.get("items") == request["items"] and out.get("tries_left") == 2 and out.get("form") == "decision"
                 and lines(run, "ask_answer") == [],
                 f"AC-FA8.1: to_read carries the exchange, the answer text verbatim and the items, and binds nothing, out={out!r}")
+        told = (out.get("offered") or [{}])[0]
+        _expect(len(out.get("offered") or []) == 1 and told.get("decision") == 0 and told.get("pick") == "any_item"
+                and told.get("rows") == [go_a, go_b] and set(told.get("answers") or []) == {"go_on", "pick", "note", "stop"}
+                and "typed" not in json.dumps(out.get("offered")),
+                f"FA82 red first: to_read tells the agent which answers each decision is offered, out={out.get('offered')!r}")
         rc, again = _out_of(ask_status_input, run, json.dumps(ask))
         texts = lines(run, "ask_text")
         _expect(rc == 0 and again == out and len(texts) == 1 and texts[0].get("text") == words and texts[0].get("turn") == 1
@@ -10216,6 +10521,8 @@ def _selftest_to_read() -> None:
         _expect(rc == 0 and out.get("status") == "to_read" and out.get("form") == "signed" and out.get("items") == request["items"]
                 and out.get("exchange") == [{"turn": 1, "text": "use the site title"}] and lines(run, "ask_answer") == [],
                 f"AC-FA9.2: a text on the signed form is to_read, rc={rc} out={out!r}")
+        _expect(out.get("offered") == [{"decision": 0, "answers": ["accept", "pick", "stop"], "pick": "any_item", "rows": []}],
+                f"FA82: on the signed form to_read tells accept, a pick of a listed row, and stop, out={out.get('offered')!r}")
 
 
 def _reading(ask_id: str = "ask-0001", **over) -> str:
@@ -12954,7 +13261,8 @@ def _selftest_resume_row_set() -> None:
             run = _paused_run(root, f"row-set-{name}")
             (run / "author-plan.json").unlink()
             lines = [row for row in _read_jsonl(run / "author-steps.jsonl")
-                     if row.get("probe") is not True and row.get("page_source_path") != "sources/observe-0003.xml"]
+                     if row.get("probe") is not True and row.get("helper") != "return"
+                     and row.get("page_source_path") not in ("sources/observe-0003.xml", "sources/observe-0004.xml")]
             observe = next(row for row in lines if row.get("page_source_path") == "sources/observe-0002.xml")
             observe.update(_observed(run, 2, twice, "observe-0002.xml"))
             _write_lines(run / "author-steps.jsonl", lines)
@@ -12970,6 +13278,38 @@ def _selftest_resume_row_set() -> None:
                     and last.get("anchor") == {"row_set": "sources/observe-0002.xml"},
                     f"AC-IB4.2: with no arrival anchor a resume on the {name} screen is {want}, checked by the row set, "
                     f"rc={rc} out={out!r} last={last!r}")
+
+        # CQ-AS122 (2026-12-13): which names are a row to look for. The plan a refused stamp left names an
+        # anchor, and so may an accepted stamp's steps; a name on no row, or on two, names no row.
+        by_rows = {"row_set": "sources/observe-0002.xml"}
+        step = {"step_index": 1, "arrival_query": "site-title-button"}
+        for label, page, files, want in (
+            ("a plan no stamp accepted", AA60_SITE_XML, {"author-plan.json": step}, by_rows),
+            ("an accepted step, on one row", AA60_SITE_XML, {"author-ir.json": step}, "site-title-button"),
+            ("an accepted step, on two rows", twice, {"author-ir.json": step}, by_rows),
+            ("an accepted step, on no row", AA60_SITE_XML, {"author-ir.json": dict(step, arrival_query="Nowhere")}, by_rows),
+            ("an accepted step and a newer plan", AA60_SITE_XML,
+             {"author-ir.json": step, "author-plan.json": dict(step, arrival_query="Posts")}, "site-title-button"),
+        ):
+            run = _paused_run(root, "anchor-" + label.replace(" ", "-").replace(",", ""))
+            (run / "author-plan.json").unlink()
+            for file_name, named in files.items():
+                (run / file_name).write_text(json.dumps({"steps": [named]}) + "\n", encoding="utf-8")
+            lines = [_observed(run, 1, AA60_SIGN_IN_XML, "observe-0001.xml"),
+                     _committed(candidate_id="c2", settle_outcome="departed"),
+                     _observed(run, 2, page, "observe-0002.xml"), *_asked("ask-0001", 1, "A")]
+            got = _resume_anchor(run, lines)
+            _expect(got == want, f"AC-IB4.2, CQ-AS122: {label}: the resume check is {want!r}, got {got!r}")
+        # The act's own row, where the act stayed: named by one row it is looked for, by two it is not.
+        for label, page, want in (("one row", AA60_SITE_XML, "site-title-button"), ("two rows", twice, by_rows)):
+            run = _paused_run(root, "own-row-" + label.replace(" ", "-"))
+            (run / "author-plan.json").unlink()
+            first = _observed(run, 1, AA60_SITE_XML, "observe-0001.xml")
+            cid = next(row["candidate_id"] for row in first["candidates"] if row.get("node_id") == "site-title-button")
+            lines = [first, _committed(candidate_id=cid, settle_outcome="present"),
+                     _observed(run, 2, page, "observe-0002.xml"), *_asked("ask-0001", 1, "A")]
+            got = _resume_anchor(run, lines)
+            _expect(got == want, f"AC-IB4.2, CQ-AS122: the act's row, on {label}: the resume check is {want!r}, got {got!r}")
 
 
 def _selftest_act_screen() -> None:
@@ -13076,6 +13416,119 @@ def _selftest_undeclared_effect() -> None:
                 f"AC-AS2.14: a trial with no expect waits for its screen as a leave, rc={rc} reads={len(reads)} line={rows[-1]!r}")
         _expect(_effect(rows, _ir_locks(run, rows)[0]["evidence"]["act_line"]) == "leave",
                 f"AC-AS13.8: the locator map names its effect, got {_effect(rows, 2)!r}")
+
+
+def _selftest_failed_step_act() -> None:
+    """AC-AS2.15, CQ-AS123 (2026-12-13): a tap that should stay and whose row is gone, in a step that names no
+    word. The next observe records it as failed and opens its detour; one return tap closes it. The review shows
+    it with its prose step, and it is no plan step."""
+    import contextlib
+    import io
+
+    from author_forms import render_review_html, reproduce_steps, review_screens
+    from author_walk import _device_decision, step_acts
+
+    f = _review_fixtures()
+    screen, node, target, then, cid = f["screen"], f["node"], f["target"], f["then"], f["cid"]
+    grid = screen(node("p1", "Photo one", 16), node("p2", "Photo two", 120), node("sync", "Sync", 220), node("done", "Done", 300))
+    chosen = screen(node("p1", "Photo one", 16, value="chosen"), node("p2", "Photo two", 120), node("sync", "Sync", 220),
+                    node("done", "Done", 300), node("count", "1 chosen", 16))
+    preview = screen(node("big", "Preview", 16), node("back", "Back", 120))
+    table = [{"prose_ref": "1", "text": "Choose one photo.", "targets": []},
+             {"prose_ref": "2", "text": 'Turn on "Sync".', "targets": [target("Sync", 0)]},
+             {"prose_ref": "E", "text": "Welcome", "targets": [target("Welcome", 1, "arrival")]}]
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        root = Path(tmp)
+
+        def walk(name: str):
+            run = root / name
+            f["pin"](run, table)
+            _write_intake(run)
+            run_observe(run, 1, xml_text=grid, clock=_Clock())
+
+            def act(row: str, before: str, after: str, ref=1, **over) -> int:
+                fields = {"prose_ref": ref, "expect": "stay", "confidence": 0.9, "reason": "the photo the step means"}
+                if over:
+                    fields = over
+                return run_act(run, ref, candidate_id=cid(run, row), authored_rung="id", gesture="tap", clock=_Clock(),
+                               fetch=then(before, after), min_polls=1, **fields)
+
+            return run, act, lambda: _lines(run / "author-steps.jsonl")
+
+        run, act, lines = walk("mis-tap")
+        _expect(act("p2", grid, preview) == 0 and lines()[-1].get("settle_outcome") == "departed",
+                f"the tap opens the photo, and its row is gone: {lines()[-1]!r}")
+        _expect(run_observe(run, 1, xml_text=preview, clock=_Clock()) == 0, "the judging observe is written")
+        judged = lines()[-1]
+        _expect((judged.get("act_result"), judged.get("act_outcome"), judged.get("act_line")) == ("failed", "left_screen", 2)
+                and judged.get("off_path_set") == {"start_line": 1, "return_taken": False, "word": [1, "step 1"]}
+                and (judged.get("latches") or {}).get("off_path") == {"return_taken": False, "word": [1, "step 1"]}
+                and not judged.get("trial_result") and not judged.get("ask_due_set"),
+                f"AC-AS2.15: the judging observe records the failed step act and opens its detour, got "
+                f"{ {key: judged.get(key) for key in ('act_result', 'act_outcome', 'act_line', 'off_path_set', 'latches')} }")
+        _expect(act("big", preview, preview) == 2 and lines()[-1].get("cause") == "off_path",
+                f"AC-AS4.1: no act is taken on the wrong screen, got {lines()[-1]!r}")
+        _expect(act("back", preview, grid, helper="return") == 0, "the one return tap is taken")
+        run_observe(run, 1, xml_text=grid, clock=_Clock())
+        _expect(lines()[-1].get("return_check") == "passed" and "off_path" not in (lines()[-1].get("latches") or {}),
+                f"AC-AS4.1: the return check closes the detour, got {lines()[-1]!r}")
+        p1 = cid(run, "p1")
+        _expect(act("p1", grid, chosen) == 0, "the second photo is tapped")
+        run_observe(run, 1, xml_text=chosen, clock=_Clock())
+        rows = lines()
+        _expect(not any(rows[-1].get(key) for key in ("act_result", "off_path_set", "act_line")),
+                f"a stay act whose row is still there has nothing to judge, though the row set changed: {rows[-1]!r}")
+        _expect([row.get("candidate_id") for row in step_acts(rows)] == [p1],
+                f"section 2, Step's act: the failed step act is a detour: {step_acts(rows)!r}")
+        told = reproduce_steps(rows, [(1, "step 1")])
+        _expect(told == ["For prose step 1: tapped the button “Photo two”: left this screen."],
+                f"AC-AS7.4: the steps to reproduce of its device ask name the tap that left, got {told!r}")
+        ir = {"steps": [{"step_index": 1, "prose_ref": [1]}]}
+        request = _review_request(run, rows, ir, [])
+        back = request["steps"][0].get("taken_back")
+        _expect(isinstance(back, list) and len(back) == 1 and back[0].get("prose_ref") == 1
+                and back[0].get("observe_path") == "sources/observe-0001.xml" and back[0].get("outcome") == "left_screen"
+                and back[0].get("reason") == "the photo the step means" and request.get("taken_back") == []
+                and "sources/observe-0001.xml" in request["screens"],
+                f"AC-AS8.3: the review lists the act with its prose step, got {back!r}")
+        page = render_review_html(request, "t", review_screens(run, request))
+        _expect(page.count('class="taken-back"') == 1 and "Failed act, taken back" in page and "“Photo two”" in page
+                and "left this screen" in page.split('class="taken-back"')[1].split("</section>")[0]
+                and page.index('class="taken-back"') > page.index("<h2>Step 1</h2>"),
+                "AC-AS8.3: the review page shows the failed step act inside its step")
+        loose = _review_request(run, rows, {"steps": []}, [])
+        _expect(len(loose.get("taken_back") or []) == 1
+                and 'class="taken-back"' in render_review_html(loose, "t", review_screens(run, loose)),
+                f"AC-AS8.3: an act whose prose step no plan step names is still shown, got {loose.get('taken_back')!r}")
+        _expect(_review_items(run, rows[:1], {"steps": []}, {"prose_unnumbered": False, "deviations": {}}, [])
+                == _review_items(run, rows, {"steps": []}, {"prose_unnumbered": False, "deviations": {}}, []),
+                "AC-AS8.3: a failed step act raises no item of its own")
+
+        # An own word the act settled is open again, and an alert on the next screen leaves the act unjudged.
+        run, act, lines = walk("word")
+        detail = screen(node("detail", "Sync details", 16), node("back", "Back", 120))
+        _expect(act("p2", grid, detail, ref=2) == 0 and lines()[-1].get("settled") == [[2, "Sync"]]
+                and not lines()[-1].get("trial_for"), f"the act settles the own word its screen shows once: {lines()[-1]!r}")
+        run_observe(run, 2, xml_text=screen(
+            '<XCUIElementTypeAlert type="XCUIElementTypeAlert" name="Allow" label="Allow" visible="true" x="40" y="300" '
+            'width="300" height="200">' + node("ok", "OK", 60) + "</XCUIElementTypeAlert>"), clock=_Clock())
+        waits = lines()[-1]
+        _expect(waits.get("act_result") == "alert" and waits.get("act_line") == 2 and not waits.get("trial_result")
+                and (waits.get("latches") or {}).get("judge_pending") is True,
+                f"AC-AS1.5: an alert the test does not name leaves the act unjudged, got {waits!r}")
+        run_observe(run, 2, xml_text=detail, clock=_Clock())
+        _expect(lines()[-1].get("act_result") == "failed" and (2, "Sync") not in _walk_state(run, lines())["settled"],
+                f"AC-AS2.15: the word waits for an act that works, got {lines()[-1]!r}")
+        state = _walk_state(run, lines())
+        _expect(_device_decision(dict(state, due={"device": "device_off_path"}),
+                                 [{"prose_ref": 2, "phrase": "step 2", "rows": [], "pick": None, "confidence": None}]) == 0,
+                "AC-AS6.2(d): a device ask names the detour by its prose step")
+        # AC-AS2.11: a word counts as typed only when a step's act typed it.
+        words = {2: {"targets": [{"word": "Hello", "position": 0}]}}
+        typed = [{"phase": "observe"}, dict(_committed(2, gesture="type", settle_outcome="departed"), prose_ref=2, typed_word=0)]
+        taken = [*typed, {"phase": "observe", "act_line": 2, "act_result": "failed"}]
+        _expect(len(_typed_pairs(typed, words)) == 1 and _typed_pairs(taken, words) == set(),
+                f"AC-AS2.11: text typed by an act that was taken back covers no word, got {_typed_pairs(taken, words)!r}")
 
 
 def _selftest_steady_sets() -> None:
@@ -13242,6 +13695,7 @@ def selftest() -> int:
     _selftest_one_act_screen()
     _selftest_undeclared_effect()
     _selftest_steady_sets()
+    _selftest_failed_step_act()
     _selftest_live_polling()
     _selftest_words_after_withdrawal()
     _selftest_signed_stale()
@@ -13262,6 +13716,7 @@ def selftest() -> int:
     _selftest_one_lock_list()
     _selftest_aa60_like()
     _selftest_screenshot()
+    _selftest_boot_wait()
     _selftest_device_lost()
     _selftest_decision_ask()
     _selftest_decision_answered()
@@ -13399,9 +13854,12 @@ def selftest() -> int:
         )
 
     _selftest_act()
+    _selftest_repeated_label()
+    _selftest_scroll()
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
+    _selftest_finalize_reasons()
     _selftest_finalize_arrival_seal()
     _selftest_route()
     _selftest_ask()

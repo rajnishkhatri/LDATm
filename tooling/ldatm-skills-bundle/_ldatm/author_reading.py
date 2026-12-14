@@ -409,6 +409,29 @@ def _offered(decision: dict, item: dict, signed: bool) -> bool:
     return ("typed", None) in offers
 
 
+def offered_summary(decisions, signed=False) -> list[dict]:
+    """What the agent is told each decision offers when it reads an answer text (AC-FA5.3(a), AC-FA1.2). It
+    is read from the decisions `check_reading` reads, so it says what `_offered` takes. `answers` are the
+    answers by name, in the form's order. `pick` says which rows a pick may name: `any_item` where typed is
+    offered, or on the signed form (any listed item, which the row check may still refuse); `candidates`
+    where only the rows in `rows` are offered; None where the decision offers no pick."""
+    names = SIGNED_ANSWERS if signed else DECISION_ANSWERS
+    out = []
+    for at, decision in enumerate(decisions or ()):
+        listed = [(entry[0], entry[1]) for entry in (decision.get("offered") if isinstance(decision, dict) else None) or []
+                  if isinstance(entry, (list, tuple)) and len(entry) == 2]
+        rows = [row for answer, row in listed if answer == "pick" and isinstance(row, str)]
+        any_item = (("pick", None) if signed else ("typed", None)) in listed
+        answers = []
+        for answer, _row in listed:
+            name = "pick" if answer == "typed" else answer
+            if name in names and name not in answers:
+                answers.append(name)
+        out.append({"decision": at, "answers": answers,
+                    "pick": "any_item" if any_item else ("candidates" if rows else None), "rows": rows})
+    return out
+
+
 def check_reading(decisions, texts, reading, *, signed=False, refused=(), shown=None) -> dict:
     """Check one reading of the latest answer text and say what it does (AC-FA1, AC-FA3, AC-FA9.2).
 
@@ -784,6 +807,35 @@ def _selftest_not_offered() -> None:
     passed = check_reading([_decision()], _TEXT, _reading(_answer(0, "pick", quote, "c23")))
     _expect(passed["outcome"] == "confirm" and passed["reason"] is None and passed["answers"] == [{"position": 0, "answer": "pick", "row": "c23"}],
             f"AC-FA1.2: a pick of a non-candidate row where typed is offered passes, got {passed!r}")
+
+
+@_case("FA82 what the agent is told each decision offers")
+def _selftest_offered_summary() -> None:
+    quote = "the Posts button"
+    # The ask of AA60 attempt 7: an expected word with no candidate, after a failed probe.
+    arrival = _decision(offered=[["typed", None], ["note", None], ["wrong_tap", None], ["stop", None]], own=False,
+                        candidates=[], pick=None)
+    told = offered_summary([arrival, _decision(), _decision(offered=[["back", None], ["stop", None]], candidates=[], own=False)])
+    _expect(told == [
+        {"decision": 0, "answers": ["pick", "note", "wrong_tap", "stop"], "pick": "any_item", "rows": []},
+        {"decision": 1, "answers": ["pick", "note", "stop"], "pick": "any_item", "rows": ["c2"]},
+        {"decision": 2, "answers": ["back", "stop"], "pick": None, "rows": []},
+    ], f"FA82: the offered answers by name, with typed told as a pick of any listed item, got {told!r}")
+    only = offered_summary([_decision(offered=[["go_on", None], ["pick", "c2"], ["stop", None]])])
+    _expect(only == [{"decision": 0, "answers": ["go_on", "pick", "stop"], "pick": "candidates", "rows": ["c2"]}],
+            f"FA82: with no typed, a pick is of the listed rows only, got {only!r}")
+    signed = offered_summary([{"offered": [["accept", None], ["pick", None], ["stop", None]]}], signed=True)
+    _expect(signed == [{"decision": 0, "answers": ["accept", "pick", "stop"], "pick": "any_item", "rows": []}],
+            f"FA82: the signed form offers accept, a pick of a listed row, and stop, got {signed!r}")
+    # What the agent is told is what the offered check takes: every answer told passes it, and no other does.
+    for at, decision in enumerate([arrival, _decision()]):
+        names = offered_summary([decision])[0]["answers"]
+        for answer in DECISION_ANSWERS:
+            got = _refusal([decision], _TEXT, _reading(_answer(0, answer, quote, "c23" if answer == "pick" else None)))
+            _expect((got[1] != "reading_not_offered") == (answer in names),
+                    f"FA82: decision {at}, {answer}: told {answer in names}, the check gave {got!r}")
+    _expect(offered_summary(None) == [] and offered_summary(["x"]) == [{"decision": 0, "answers": [], "pick": None, "rows": []}],
+            "FA82: a decision that is no object offers nothing")
 
 
 @_case("FA23 reading_row", "reason:reading_row")

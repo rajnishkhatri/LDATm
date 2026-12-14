@@ -30,6 +30,13 @@
       "env": {
         "PYTHONDONTWRITEBYTECODE": "1"
       }
+    },
+    {
+      "name": "ldatm-author-runs",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "54712", "--bind", "127.0.0.1", "--directory", "../LDATm-subjects/viewer"],
+      "port": 54712,
+      "autoVerify": false
     }
   ]
 }

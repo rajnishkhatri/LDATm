@@ -216,3 +216,25 @@ Version gates hit: none
 Probe: not run again (no guard, option or handler changed; it last passed at the Wave 3 gate, 60 pass, before commit 6b00475); live run: not run (no simulator, model or live run in this session; FA14 is the owner's)
 Status: provisional: no live run of the free-text path through a read segment
 ```
+
+**Live run of 2026-12-13 (task `FA14` of the free-text task list).** One live AA60 run went through two read segments: `run-20261213-130400-aa60-seed8-attempt7-freetext` in the subjects workspace, on `claude-opus-5-5`, recorded as "AA60 attempt 7" on [the Author board](ldatm-author-agent.tasks.md). What it showed for the free-text rows:
+
+- **Proved live, the allow side.** In a read segment `mcp__ldatm__ask` was allowed on `to_read` and `mcp__ldatm__read_answer` ran, three times in two segments; one reading was refused by the helper (`reading_not_offered`) and bound nothing. A reading that code gave `confirm` left the run paused, and the device stayed untouched until an answer was bound. `--resume` ran a read segment before the device `resume`, and every `resume` check said `matched`. The answer store was written only through a checked reading and the forms.
+- **Not reached live, the deny side.** The agent called no device tool in a read segment and no `read_answer` in a device segment, so those denials still rest on the offline probe (60 pass) and the no-key tests (181 pass on 2026-12-13).
+- **Not seen live.** A `pick` bound from a reading, with or without a confirm press, and the threat row's case of a page text that pushes a reading.
+
+```
+Policy table: unchanged; the free-text answer rows approved by the owner, 2026-12-12
+Probe: not run again (no guard, option or handler changed since the Phase 4 gate); no-key app tests 181 pass, 0 fail (2026-12-13)
+Live run: launch_author.py with --resume, four resumes, two read segments; allowed calls ran as the rows say; no denied call was attempted
+Status: provisional: the allow side of the free-text rows is proved by one live run; the deny side and a pick bound from a reading are not
+```
+
+**Second live run of 2026-12-13 (AA60 attempt 8).** `run-20261213-135409-aa60-seed8-attempt8-freetext`, on `claude-opus-5-5` at `d3d32be`. It adds one thing to the run above: a `pick` was bound from a reading after the person's confirm press, and nothing was bound before that press. Four read segments that the API refused bound nothing and left the run paused. Still not seen live: the deny side, a pick bound with no press, and a page text that pushes a reading.
+
+```
+Policy table: unchanged
+Probe: guard-probe.js 60 pass, 0 fail; no-key app tests 183 pass, 0 fail (2026-12-13, before d3d32be was committed)
+Live run: launch_author.py with --resume, six resumes, one completed read segment; no denied call was attempted
+Status: provisional: the deny side of the free-text rows is not proved live
+```

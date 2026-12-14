@@ -114,6 +114,7 @@ def initial(test):
         'alert': None,             # an alert the test does not name, on the latest observe
         'acts': (),                # committed acts: (kind, n, row, from_screen, to_screen, is_detour)
         'judge': None,             # LATCH judge_pending: (kind, key, row, from_screen, act_index, person)
+        'act_settled': frozenset(),   # own words the open act settled; a failed step act gives them back
         'locks': {},               # (n, w) -> (source, row)
         'failed': {},              # (n, w) -> frozenset of rows that failed a trial
         'settled': frozenset(),    # (n, w) with exactly one candidate where the run used or saw it
@@ -372,7 +373,7 @@ GUARDS = [
     ('judge_pending', 'act, probe', g_judge, None, 'observe',
      'A trial or probe is not judged yet, because the observe after it showed an alert the test does not name.'),
     ('off_path', 'act, probe', g_off_path, None, 'return_or_observe',
-     'A detour is open: a failed trial or a probe left the screen it started from, or the person called a tap wrong.'),
+     'A detour is open: a failed trial, a failed step act or a probe left the screen it started from, or the person called a tap wrong.'),
     ('return_limit', 'return', g_return_limit, None, 'observe',
      'No detour is open, its one return tap is already taken, or the device is lost.'),
     ('dont_tap', 'act, probe, return, dismiss', g_dont_tap, None, 'other_row',
@@ -446,7 +447,7 @@ LATCHES = [
      'the first later observe with no such alert: it judges the act',
      'acts and probes (`judge_pending`); not a dismiss, an ask on the signed form, an observe or finalize'),
     ('off_path',
-     'a judging observe on which a failed trial or a probe left the screen it started from; an answer that calls a leave lock wrong',
+     'a judging observe on which a failed trial, a failed step act or a probe left the screen it started from; an answer that calls a leave lock wrong',
      'an observe whose return check passes; a rebuild whose check passes; a person\'s "back" answer whose resume check passes',
      'acts and probes (`off_path`); an ask is refused `return_first`'),
     ('arrival_pending',
@@ -505,6 +506,10 @@ def do_act(test, st, c):
         else:
             if step(test, c['n'])['expect'] == 'leave' and to != scr:
                 s2['judge'] = ('step', None, r, scr, idx, False)
+            elif step(test, c['n'])['expect'] == 'stay' and not on_screen(test, to, r):
+                # Section 2, Failed step act: the settle outcome is `departed`, so the tapped row is gone
+                s2['judge'] = ('left', None, r, scr, idx, False)
+                s2['act_settled'] = s2['settled'] - st['settled']
         return s2
     if c['call'] == 'probe':
         k, r = c['key'], c['row']
@@ -532,7 +537,7 @@ def do_act(test, st, c):
         s2['screen'] = under
         s2['alert'] = None
         s2['seen'] = None
-        inside = st['off_path'] is not None or (st['judge'] is not None and st['judge'][0] in ('probe',))
+        inside = st['off_path'] is not None or (st['judge'] is not None and st['judge'][0] in ('probe', 'left'))
         s2['acts'] = st['acts'] + ((c['call'], None, None, scr, under, inside),)
         s2['r2'] = 1
         return s2
@@ -641,6 +646,15 @@ def observe(test, st, outcome=None):
                 set_due(s2, k, 'probe_failed')     # a failed probe asks only when the word has no probe left
             if changed:
                 s2['off_path'] = (frm, False, k)
+                return return_check(test, s2, scr, first=True)
+        elif kind == 'left':
+            # AC-AS2.15: the failed step act is a detour, and its own words wait for an act that works
+            n = st['acts'][idx][1]
+            mark_detour(s2, idx)
+            s2['settled'] = s2['settled'] - st['act_settled']
+            s2['act_settled'] = frozenset()
+            if changed:
+                s2['off_path'] = (frm, False, (n, 'step %d' % n))
                 return return_check(test, s2, scr, first=True)
         elif kind == 'step':
             evaluate_arrival(test, s2, st['acts'][idx][1], scr)

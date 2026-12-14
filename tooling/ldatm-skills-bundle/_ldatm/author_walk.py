@@ -22,7 +22,7 @@ LATCHES: list[tuple] = [
      "the first later observe with no such alert: it judges the act",
      "acts and probes"),
     ("off_path",
-     "a judging observe on which a failed trial or a probe left the screen it started from",
+     "a judging observe on which a failed trial, a failed step act or a probe left the screen it started from",
      "a passing return check, a passing rebuild, or a back answer whose check passes",
      "acts and probes"),
     ("arrival_pending",
@@ -97,13 +97,13 @@ def _committed_act(row) -> bool:
 
 
 def _act_line_named(row) -> int | None:
-    """The 1-based line a later record names as a failed trial or a withdrawn lock."""
+    """The 1-based line a later record names as a failed trial, a failed step act or a withdrawn lock."""
     if not isinstance(row, dict):
         return None
     act_line = row.get("act_line")
     if type(act_line) is not int or act_line < 1:
         return None
-    if row.get("trial_result") == "failed" or row.get("lock_withdrawn"):
+    if row.get("trial_result") == "failed" or row.get("act_result") == "failed" or row.get("lock_withdrawn"):
         return act_line
     return None
 
@@ -112,9 +112,9 @@ def _judging_mark(row, act_line: int):
     """The non-alert result that names this act, or None when the line is not that result."""
     if not isinstance(row, dict) or row.get("act_line") != act_line:
         return None
-    if row.get("trial_result") == "alert" or row.get("probe_result") == "alert":
+    if "alert" in (row.get("trial_result"), row.get("probe_result"), row.get("act_result")):
         return None
-    if row.get("trial_result") == "failed" or row.get("lock_withdrawn"):
+    if row.get("trial_result") == "failed" or row.get("act_result") == "failed" or row.get("lock_withdrawn"):
         return row
     if row.get("probe_result") in ("found", "failed"):
         return row
@@ -152,8 +152,8 @@ def _detour_close(rows: list, opener: int):
 def step_acts(rows):
     """Committed act rows that are not detours, in log order.
 
-    A detour is a probe, a return tap, an act a later line names by act_line as a failed trial or a
-    withdrawn lock, or a dismiss / unplanned_screen / wait that lies after such an act and before
+    A detour is a probe, a return tap, an act a later line names by act_line as a failed trial, a failed
+    step act or a withdrawn lock, or a dismiss / unplanned_screen / wait that lies after such an act and before
     the observe that closes that detour. A detour that never closes keeps every later helper act.
     """
     if not isinstance(rows, list):
@@ -712,7 +712,7 @@ def _clone_state(state) -> dict:
         value = state.get(key)
         if isinstance(value, dict):
             copied[key] = dict(value)
-    for key in ("settled", "arrival_pending", "low", "notes", "answer_failed", "alert_rows"):
+    for key in ("settled", "act_settled", "arrival_pending", "low", "notes", "answer_failed", "alert_rows"):
         value = state.get(key)
         if isinstance(value, (set, frozenset)):
             copied[key] = frozenset(value)
@@ -888,6 +888,10 @@ def do_act(state, call) -> dict:
             copied["judge"] = ("trial", key, call.get("row"), from_ids, len(copied.get("acts") or ()), person)
         elif expect == "leave" and lands:
             copied["judge"] = ("step", None, call.get("row"), from_ids, len(copied.get("acts") or ()), False)
+        elif expect == "stay" and call.get("settle_outcome") == "departed":
+            # Section 2, Failed step act: the next observe judges it (AC-AS2.15).
+            copied["judge"] = ("left", None, call.get("row"), from_ids, len(copied.get("acts") or ()), False)
+            copied["act_settled"] = copied["settled"] - frozenset(state.get("settled") or ())
         else:
             copied["judge"] = None
         copied["seen"] = None
@@ -939,8 +943,13 @@ def _fail_trial(state, key, rid, person, before, changed, from_ids) -> str:
     return "failed"
 
 
+def step_word(prose_ref):
+    """The word of a failed step act's detour. Such an act was for no word, so it is named by its prose step."""
+    return (prose_ref, f"step {prose_ref}")
+
+
 def observe(state, facts) -> dict:
-    """Judge a pending trial or probe from injected facts. An alert the test does not name judges nothing."""
+    """Judge a pending trial, probe or step's act from injected facts. An alert the test does not name judges nothing."""
     copied = _clone_state(state)
     if not isinstance(copied.get("due"), dict):
         copied["due"] = {}
@@ -957,6 +966,8 @@ def observe(state, facts) -> dict:
             copied["result"] = {"trial_result": "alert"}
         elif judge is not None and judge[0] == "probe":
             copied["result"] = {"probe_result": "alert"}
+        elif judge is not None and judge[0] == "left":
+            copied["result"] = {"act_result": "alert"}
         return copied
     copied["alert"] = None
     if judge is None:
@@ -1001,6 +1012,17 @@ def observe(state, facts) -> dict:
                 set_due(copied, key, "probe_failed")
         if changed:
             copied["off_path"] = (from_ids, False, key)
+        return copied
+    if kind == "left":
+        # AC-AS2.15: the act is a detour, and each own word it settled waits for an act that works.
+        given_back = frozenset(copied.get("act_settled") or ())
+        copied["settled"] = frozenset(copied.get("settled") or ()) - given_back
+        if copied.get("typed"):
+            copied["typed"] = frozenset(copied["typed"]) - given_back
+        copied["act_settled"] = frozenset()
+        copied["result"] = {"act_result": "failed", "act_outcome": "left_screen"}
+        if changed:
+            copied["off_path"] = (from_ids, False, step_word(call.get("prose_ref")))
         return copied
     if kind == "step" and changed and type(call.get("prose_ref")) is int:
         return evaluate_arrival(copied, call["prose_ref"], after)
@@ -1594,6 +1616,12 @@ def _fold_observe(state, line_no, row) -> None:
             failed[key] = frozenset(failed.get(key, ())) | {rid}
             state["failed"] = failed
         _fold_detour(state, act_line)
+    if row.get("act_result") == "failed" and act is not None:
+        # AC-AS2.15: the act is a detour, and the words it settled or typed are open again.
+        _fold_detour(state, act_line)
+        state["settled"] = state["settled"] - {_recorded_key(item) for item in act.get("settled") or []}
+        if not any(other.get("typed_word") == act.get("typed_word") for line, other in acts.items() if line != act_line):
+            state["typed_at"] = state["typed_at"] - {act.get("typed_word")}
     if row.get("trial_result") == "worked" and act is not None and judge is not None:
         key = _tup(act.get("trial_for"))
         if isinstance(key, tuple) and type(key[0]) is int and _act_expect(state, act) == "leave":
@@ -1726,6 +1754,9 @@ def _fold_act(state, line_no, row) -> None:
         state["judge"] = ("trial", key, rid, obs, line_no, person)
     elif _act_expect(state, row) == "leave" and row.get("screen_changed", True):
         state["judge"] = ("step", None, rid, obs, line_no, False)
+    elif _act_expect(state, row) == "stay" and row.get("settle_outcome") == "departed":
+        state["judge"] = ("left", None, rid, obs, line_no, False)
+        state["act_settled"] = frozenset(_recorded_key(item) for item in row.get("settled") or [])
     else:
         state["judge"] = None
 
@@ -1858,7 +1889,7 @@ def fold(rows, start, memory) -> dict:
 
     `start` is the word table ({prose_ref: {own, arrival, dont, conflict, expect}}); `memory` the locator
     memory's hits. Every change is a field on the line that shows it: the act's `trial_for`, `settled`,
-    `row_identity` and `probe_for`; the observe's `trial_result` and `probe_result` with `act_line`, `lock`,
+    `row_identity` and `probe_for`; the observe's `trial_result`, `probe_result` and `act_result` with `act_line`, `lock`,
     `lock_withdrawn`, `settled`, `arrival_pending_set`, `arrival_pending_cleared`, `ask_due_set`,
     `off_path_set`, `return_check` and `alert`; the refusal's `word` and `ask_due_set`; the ask's decisions;
     the answer's `answers`, `failed_cleared`, `lock_withdrawn` and `ask_due_set`; the `return_check` of a
@@ -1873,7 +1904,7 @@ def fold(rows, start, memory) -> dict:
         "due": {}, "late": frozenset(), "notes": frozenset(), "low": frozenset(), "answer_failed": frozenset(),
         "off_path": None, "after_back": None, "r2": 0, "answered": 0, "end": None, "paused": None, "last_leave": {},
         "observe_line": None, "act_lines": {}, "asks": {},
-        "ref_max": 0, "typed_at": frozenset(), "cite_line": {}, "lock_lines": {},
+        "act_settled": frozenset(), "ref_max": 0, "typed_at": frozenset(), "cite_line": {}, "lock_lines": {},
     }
     for line_no, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
@@ -3220,6 +3251,77 @@ def _fold_failures() -> list[str]:
     return out
 
 
+def _left_failures() -> list[str]:
+    """AC-AS2.15 (2026-12-13): a step's act that names stay and whose tapped row is gone is a failed step act."""
+    out: list[str] = []
+    table = {
+        1: {"own": ["Add"], "arrival": [], "dont": [], "conflict": [], "expect": "leave"},
+        2: {"own": ["Photos"], "arrival": [], "dont": [], "conflict": [], "expect": "stay"},
+    }
+    photo, done = _ident("Button", "Photo two"), _ident("Button", "Done")
+    grid = [_screen_row("p", "Photo two", identity=photo), _screen_row("t", "Photos", identity=_ident("Text", "Photos")),
+            _screen_row("d", "Done", identity=done)]
+    preview = [_screen_row("big", "Preview", identity=_ident("Image", "Preview"))]
+    call = {"call": "act", "prose_ref": 2, "row": "p", "expect": "stay", "gesture": "tap", "settle_outcome": "departed"}
+    ready = _ready(rows=grid, word_table=table)
+    acted = do_act(ready, call)
+    if (acted.get("judge") or (None,))[0] != "left" or (2, "Photos") not in acted["settled"]:
+        out.append(f"AC-AS2.15: a departed stay act waits for its judge: {acted.get('judge')!r} {acted.get('settled')!r}")
+    here = do_act(ready, dict(call, settle_outcome="present"))
+    if here.get("judge") is not None:
+        out.append(f"AC-AS2.15: a stay act whose row is still there has nothing to judge: {here.get('judge')!r}")
+    judged = observe(acted, {"rows": preview, "settle_outcome": "departed"})
+    if judged.get("result") != {"act_result": "failed", "act_outcome": "left_screen"} or judged.get("judge") is not None \
+            or (2, "Photos") in judged["settled"] or judged.get("due") or judged.get("failed") \
+            or judged.get("off_path") != (_identity_set(grid), False, (2, "step 2")):
+        out.append(f"AC-AS2.15: the judging observe opens the detour and gives the word back: {judged.get('result')!r} "
+                   f"settled {judged.get('settled')!r} off_path {judged.get('off_path')!r} due {judged.get('due')!r}")
+    back = observe(acted, {"rows": grid, "settle_outcome": "departed"})
+    if back.get("off_path") is not None or (back.get("result") or {}).get("act_result") != "failed":
+        out.append(f"AC-AS2.15: on the start screen again the detour closes at once: {back.get('off_path')!r} {back.get('result')!r}")
+    waits = observe(acted, {"rows": preview, "settle_outcome": "departed", "alert": {"candidate_ids": []}})
+    if waits.get("result") != {"act_result": "alert"} or waits.get("judge") is None:
+        out.append(f"AC-AS1.5: an alert leaves the act unjudged: {waits.get('result')!r} {waits.get('judge')!r}")
+    lost = dict(judged, due={"device": "device_off_path"})
+    named = {"prose_ref": 2, "phrase": "step 2", "rows": [], "pick": None, "confidence": None}
+    if _device_decision(lost, [named]) != 0 or _device_decision(lost, [dict(named, phrase="Photos")]) is not None:
+        out.append("AC-AS6.2(d): a device decision names the failed step act's detour as its prose step and 'step 2'")
+    log = [
+        {"phase": "observe", "step_index": 1},
+        {"phase": "act", "committed": True, "prose_ref": 2, "step_index": 2, "candidate_id": "p", "expect": "stay",
+         "row_identity": list(photo), "settle_outcome": "departed", "settled": [[2, "Photos"]], "typed_word": 4},
+        {"phase": "observe", "step_index": 2, "act_line": 2, "act_result": "failed", "act_outcome": "left_screen",
+         "off_path_set": {"start_line": 1, "return_taken": False, "word": [2, "step 2"]}},
+        {"phase": "act", "committed": True, "helper": "return", "step_index": 2, "candidate_id": "back"},
+        {"phase": "act", "committed": True, "helper": "dismiss", "step_index": 2, "candidate_id": "in"},
+        {"phase": "observe", "step_index": 2, "return_check": "passed"},
+        {"phase": "act", "committed": True, "prose_ref": 2, "step_index": 2, "candidate_id": "p2", "expect": "stay",
+         "row_identity": list(done), "settle_outcome": "present"},
+    ]
+    pending = fold(log[:2], table, {})
+    if (pending.get("judge") or (None,))[0] != "left" or pending["judge"][3:5] != (1, 2):
+        out.append(f"AC-AS2.15 fold: the act line waits for its judge: {pending.get('judge')!r}")
+    alerted = fold(log[:2] + [{"phase": "observe", "act_line": 2, "act_result": "alert", "alert": {"candidate_ids": []}}], table, {})
+    if alerted.get("judge") is None or step_acts(log[:2] + [{"phase": "observe", "act_line": 2, "act_result": "alert"}]) != [log[1]]:
+        out.append("AC-AS1.5 fold: an alert judges no act, and the act is still a step's act")
+    failed = fold(log[:3], table, {})
+    if failed.get("settled") or failed.get("typed_at") or failed.get("off_path") != (1, False, (2, "step 2")) \
+            or failed.get("judge") is not None or [act[5] for act in failed["acts"]] != [True]:
+        out.append(f"AC-AS2.15 fold: settled {failed.get('settled')!r} typed {failed.get('typed_at')!r} "
+                   f"off_path {failed.get('off_path')!r} acts {failed.get('acts')!r}")
+    twice = [log[0], dict(log[1], settle_outcome="present"), {"phase": "observe", "step_index": 2}, dict(log[1], settled=[]),
+             dict(log[2], act_line=4)]
+    kept = fold(twice, table, {})
+    if kept.get("settled") != frozenset({(2, "Photos")}) or kept.get("typed_at") != frozenset({4}):
+        out.append(f"AC-AS2.15 fold: what an earlier act settled stays: {kept.get('settled')!r} {kept.get('typed_at')!r}")
+    if [row.get("candidate_id") for row in step_acts(log)] != ["p2"]:
+        out.append(f"section 2, Step's act: a failed step act and what its detour holds are no steps: {step_acts(log)!r}")
+    old = fold([log[0], log[1], {"phase": "observe", "step_index": 2}], table, {})
+    if old.get("judge") is not None or old.get("settled") != frozenset({(2, "Photos")}) or old.get("off_path") is not None:
+        out.append("AC-AS2.15 fold: a line of a run from before this rule changes nothing")
+    return out
+
+
 def selftest() -> int:
     failures: list[str] = []
     if [row[0] for row in GUARDS] != list(R1_ORDER) or len(R1_ORDER) != 22:
@@ -3307,6 +3409,7 @@ def selftest() -> int:
     failures.extend(_answer_failures())
     failures.extend(_shape_failures())
     failures.extend(_fold_failures())
+    failures.extend(_left_failures())
     if failures:
         for item in failures:
             print(f"FAIL {item}", file=sys.stderr)

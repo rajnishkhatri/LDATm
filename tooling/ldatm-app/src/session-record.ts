@@ -19,6 +19,8 @@ export interface SessionRecordInput {
   model_id: string;
   turn_count: number;
   spend_usd: number;
+  /** The last segment's cost could not be read, so `spend_usd` leaves it out. */
+  spend_missing?: boolean;
   ended_by: string;
   /** Seconds the run's segments ran, paused time excluded (IB31). The wall-clock abort uses the same sum. */
   active_s?: number;
@@ -44,6 +46,7 @@ export function writeSessionRecord(runDir: string, input: SessionRecordInput): v
     turn_count: input.turn_count,
     spend_usd: input.spend_usd,
     spend_label: "estimate",
+    ...(input.spend_missing === true ? { spend_missing: true } : {}),
     ended_by: input.ended_by,
     ...(input.active_s !== undefined ? { active_s: input.active_s } : {}),
     tool_calls: input.tool_calls.map((call) => ({ name: call.name, exit_code: call.exit_code })),
