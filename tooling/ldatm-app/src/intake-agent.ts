@@ -15,6 +15,7 @@ import {
   type IntakeOutcome,
   type IntakeReport,
 } from "./intake-report.js";
+import { apiErrorLine } from "./api-error.js";
 import { pickEarlierRuns, type EarlierRun, type PickInput } from "./intake-runs.js";
 import { decideClosedSet, REMOVED_BUILTINS } from "./options.js";
 import type { LoopEvent, QueryFn, TimerFn } from "./runner.js";
@@ -326,7 +327,7 @@ export function classifyIntake(
   switch (result.subtype) {
     case "success":
       if (result.stop_reason === "refusal") return { outcome: "refusal", reason: "the model refused" };
-      if (result.is_error === true) return { outcome: "api_error", reason: result.api_error ?? "the final request failed" };
+      if (result.is_error === true) return { outcome: "api_error", reason: apiErrorLine(result) ?? "the final request failed" };
       if (submitted) return { outcome: "ready", reason: "" };
       return { outcome: "no_list_submitted", reason: `the agent ended without calling ${INTAKE_SUBMIT_TOOL}` };
     case "error_max_turns":

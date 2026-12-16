@@ -190,6 +190,10 @@ Run on 2026-12-14 in the Claude Console with Claude Opus 5.5, read-only tools. T
 | Intake now calls a model before approval | high | it conflicts with today's "no model before approval" intake rule | the owner changes that rule before the real build |
 | Trial data stays with Anthropic | certain | sessions and uploads are kept until deleted | only files from the open-source app; the owner decides when to delete them |
 
+**Tier 2 pass mark, set 2026-12-15 before its first run.** The owner chose it ("Use proposed mark"): a run passes when it is authored and asks no question about a step the intake list covered. A step counts as covered when the list gave it a candidate with a locator from a passing run. The first run is the gallery-block test, `run-20261215-194958-aa61-seed1-gallery-block-run8-intake`, on `claude-opus-5-5`, the model of runs 4 to 7.
+
+**Tier 2, first attempt, 2026-12-15: no work done.** The owner approved the intake form and the run provisioned. Then the API refused the first call of the intake agent and of the author with a 400: the key's account had reached the usage limit set for it, until 2027-01-01. Nothing was spent ($0) and nothing ran on the phone. The intake report says `api_error` and the app's log says "unknown", because the app did not copy the API's error text; the transcripts hold it. A fresh run needs the limit raised. The owner then asked for that to be fixed ("Yes, fix it"): the app now keeps the text of the assistant message that carries the error beside the SDK's code, and shows both in its log, the intake report and `author-meta.json` (`src/api-error.ts`). Fed the failed run's real message offline, it gives "unknown: API Error: 400 You have reached your specified API usage limits. …".
+
 ## Hand-off
 
 - **Next:** run the trial, then decide. If it passes, `sdd-spec` turns the success criteria into a spec and `cas-build` builds the agent in the app.

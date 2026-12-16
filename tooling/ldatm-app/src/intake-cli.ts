@@ -85,7 +85,7 @@ export async function intakeOnly(args: IntakeOnlyArgs, log: (line: string) => vo
     transcriptSpend,
     log,
   });
-  log(`intake-only: ${report.outcome}; ${report.candidates.length} candidates, ${report.dropped.length} dropped, ${report.earlier_answers.length} earlier answers, cost ${report.cost_usd.toFixed(2)} USD`);
+  log(`intake-only: ${report.outcome}${report.reason ? ` (${report.reason})` : ""}; ${report.candidates.length} candidates, ${report.dropped.length} dropped, ${report.earlier_answers.length} earlier answers, cost ${report.cost_usd.toFixed(2)} USD`);
   return report.outcome === "ready" ? 0 : 1;
 }
 

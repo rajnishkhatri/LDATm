@@ -285,6 +285,7 @@ test("ADR 0026: every result subtype has an outcome; a list already submitted st
   assert.equal(classifyIntake(result("success"), false, undefined).outcome, "no_list_submitted");
   assert.equal(classifyIntake(result("success", { stop_reason: "refusal" }), false, undefined, true).outcome, "refusal");
   assert.equal(classifyIntake(result("success", { is_error: true }), false, undefined).outcome, "api_error");
+  assert.deepEqual(classifyIntake(result("success", { is_error: true, api_error: "unknown", api_error_text: "API Error: 400 usage limits" }), false, undefined), { outcome: "api_error", reason: "unknown: API Error: 400 usage limits" });
   assert.equal(classifyIntake(result("error_max_turns"), false, undefined).outcome, "max_turns");
   assert.equal(classifyIntake(result("error_max_budget_usd"), false, undefined).outcome, "max_budget");
   assert.equal(classifyIntake(result("error_during_execution", { errors: ["boom"] }), false, undefined).reason, "boom");

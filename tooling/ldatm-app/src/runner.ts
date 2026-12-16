@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { query, type Options, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
+import { apiErrorLine, apiErrorText } from "./api-error.js";
 import { readBinding, repositoryRoot } from "./binding.js";
 import { INTAKE_CWD, runIntake } from "./intake-agent.js";
 import { INTAKE_REPORT_FILE, intakeUsage, type IntakeReport } from "./intake-report.js";
@@ -56,6 +57,8 @@ export type LoopEvent =
       errors?: string[];
       /** The last assistant message's `error`, such as `billing_error` (mirror:typescript.md, `SDKAssistantMessage`). */
       api_error?: string;
+      /** That message's text, where Claude Code puts the API's own error message (`api-error.ts`). */
+      api_error_text?: string;
     };
 
 export interface QueryInput {
@@ -236,7 +239,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       transcriptSpend: ports.transcriptSpend ?? transcriptSpend,
       log,
     });
-    log(`intake: ${earlier.outcome}; ${earlier.candidates.length} candidates, ${earlier.earlier_answers.length} earlier answers, cost ${earlier.cost_usd.toFixed(2)} USD`);
+    log(`intake: ${earlier.outcome}${earlier.reason ? ` (${earlier.reason})` : ""}; ${earlier.candidates.length} candidates, ${earlier.earlier_answers.length} earlier answers, cost ${earlier.cost_usd.toFixed(2)} USD`);
     used = intakeUsage(args.runDir);
     cap = fullCap - used.spentUsd;
     limitMs = fullLimitMs - used.activeMs;
@@ -326,7 +329,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
         continue;
       }
       sawResult = true;
-      if (event.api_error !== undefined) log(`the SDK reported an API error: ${event.api_error}`);
+      if (event.api_error !== undefined) log(`the SDK reported an API error: ${apiErrorLine(event)}`);
       // Record the result's figures first, whatever ended the run. A resumed session's cost "continues from
       // the total its transcript saved" (sdk.d.ts, total_cost_usd), so the recorded spend never goes back.
       captured.turns = (prior?.turns ?? 0) + event.num_turns;
@@ -396,7 +399,7 @@ function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
   }
   switch (event.subtype) {
     case "success":
-      if (event.is_error) return { kind: "runner_error", className: "SDKResult" };
+      if (event.is_error) return { kind: "runner_error", className: event.api_error === undefined ? "SDKResult" : `SDKResult (${apiErrorLine(event)})` };
       if (event.stop_reason === "tool_deferred" || event.terminal_reason === "tool_deferred") {
         return event.deferred_tool_use ? { kind: "deferred", deferred: event.deferred_tool_use } : { kind: "runner_error", className: "tool_deferred" };
       }
@@ -571,7 +574,7 @@ function classifyRead(event: Extract<LoopEvent, { type: "result" }>): ReadEnding
   }
   switch (event.subtype) {
     case "success":
-      if (event.is_error) return { ok: false, why: `an SDK error result${event.api_error !== undefined ? `: ${event.api_error}` : ""}` };
+      if (event.is_error) return { ok: false, why: `an SDK error result${event.api_error !== undefined ? `: ${apiErrorLine(event)}` : ""}` };
       if (event.stop_reason === "refusal") return { ok: false, why: "a model refusal" };
       // A deferred ask in a read segment opens no form: the open ask's own status decides what follows.
       return { ok: true, deferred: event.stop_reason === "tool_deferred" || event.terminal_reason === "tool_deferred" };
@@ -968,6 +971,7 @@ export async function* loopEvents(messages: AsyncIterable<SDKMessage>): AsyncIte
   // mirror:agent-loop.md#handle-the-result
   let announced = false;
   let apiError: string | undefined;
+  let apiText: string | undefined;
   const steps = new Set<string>();
   for await (const message of messages) {
     // Keep the session id from the first message, so an aborted run still records it.
@@ -977,13 +981,20 @@ export async function* loopEvents(messages: AsyncIterable<SDKMessage>): AsyncIte
     }
     if (message.type === "assistant") {
       apiError = message.error;
+      apiText = message.error === undefined ? undefined : apiErrorText(message.message.content);
       // mirror:cost-tracking.md: one step can send several assistant messages that share one id.
       if (!steps.has(message.message.id)) {
         steps.add(message.message.id);
         yield { type: "step", session_id: message.session_id };
       }
     }
-    if (message.type === "result") yield { ...sdkResult(message), ...(apiError !== undefined ? { api_error: apiError } : {}) };
+    if (message.type === "result") {
+      yield {
+        ...sdkResult(message),
+        ...(apiError !== undefined ? { api_error: apiError } : {}),
+        ...(apiError !== undefined && apiText !== undefined ? { api_error_text: apiText } : {}),
+      };
+    }
   }
 }
 

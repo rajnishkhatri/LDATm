@@ -430,6 +430,13 @@ test("each result subtype maps to its plan §4 ending", async () => {
       reason: "no_progress: runner_error SDKResult",
     },
     {
+      name: "success with is_error and the API's own text (2026-12-15, a usage limit)",
+      event: result("success", { is_error: true, api_error: "unknown", api_error_text: "API Error: 400 You have reached your specified API usage limits." }),
+      code: 1,
+      ended: "runner_error",
+      reason: "no_progress: runner_error SDKResult (unknown: API Error: 400 You have reached your specified API usage limits.)",
+    },
+    {
       name: "refusal",
       event: result("success", { stop_reason: "refusal" }),
       code: 1,
@@ -1698,6 +1705,27 @@ test("R2: the SDK stream gives one step per assistant message id, and a result n
   assert.deepEqual(events.map((event) => event.type), ["session", "step", "step", "result"]);
   const last = events.at(-1);
   assert.equal(last?.type === "result" && last.api_error, "billing_error");
+  assert.equal(last?.type === "result" && last.api_error_text, undefined, "no content, no text");
+});
+
+test("2026-12-15: a result carries the API's own error text beside the SDK's code, and only while the last message had an error", async () => {
+  const said = (id: string, error?: string, text?: string) => ({
+    type: "assistant", session_id: "s", parent_tool_use_id: null,
+    message: { id, content: text === undefined ? [] : [{ type: "text", text }] }, ...(error ? { error } : {}),
+  });
+  const end = { type: "result", subtype: "success", session_id: "s", num_turns: 1, total_cost_usd: 0, is_error: true, stop_reason: null, result: "x" };
+  async function* stream(messages: unknown[]): AsyncGenerator<never> {
+    for (const message of messages) yield message as never;
+  }
+  const lastOf = async (messages: unknown[]) => {
+    let last: LoopEvent | undefined;
+    for await (const event of loopEvents(stream(messages))) last = event;
+    return last?.type === "result" ? last : undefined;
+  };
+  const limited = await lastOf([said("m1", "unknown", "API Error: 400 You have reached\n your specified API usage limits."), end]);
+  assert.deepEqual([limited?.api_error, limited?.api_error_text], ["unknown", "API Error: 400 You have reached your specified API usage limits."]);
+  const recovered = await lastOf([said("m1", "unknown", "API Error: 500"), said("m2", undefined, "a normal reply"), end]);
+  assert.deepEqual([recovered?.api_error, recovered?.api_error_text], [undefined, undefined]);
 });
 
 test("helper trace: a run logs each helper the app starts, and a refused run folder is left alone", async () => {
