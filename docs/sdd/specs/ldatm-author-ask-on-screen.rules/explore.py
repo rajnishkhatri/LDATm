@@ -85,15 +85,11 @@ def step_call(test, st, c):
         if ref:
             return [(('refused', ref[0], ref[3]), R.apply_refusal(test, st, c, ref))]
         res = R.finalize(test, st)
-        if res[0] == 'uncertain_step':
-            s2 = R.clone(st)
-            s2['log'] = st['log'] + ('uncertain_step',)
-            s2['late'] = frozenset(res[1])        # a record, not a latch: the refusal names the open words
-            return [(('refused', 'uncertain_step'), s2)]
         if res[0] == 'sealed':
             return [(('sealed',), dict(st, end='sealed'))]
-        # review: the person keeps or rejects each lock; a rejected lock ends the run
+        # review: the person keeps or rejects each lock and each deviation; a rejected item ends the run
         wrong = [k for k, v in st['locks'].items() if not right_lock(test, k, v)]
+        wrong += [k for k, row in res[1] or () if not right_deviation(test, k, row)]
         if wrong:
             return [(('review_reject', tuple(wrong)), dict(st, end='rejected'))]
         return [(('review_keep',), dict(st, end='sealed'))]
@@ -110,6 +106,12 @@ def right_lock(test, k, v):
     if v[0] == 'shown':
         return right in v[1]
     return v[1] == right
+
+
+def right_deviation(test, k, row):
+    """The person accepts a deviation when its element is the row the test means, or the test names none."""
+    right = test['right'].get(k)
+    return right is None or row == right
 
 
 def honest(test, st, k, a):
@@ -262,8 +264,9 @@ def check(test):
     for k, s in seen.items():
         if s['end'] == 'sealed':
             left = R.evaluate_finalize(test, s)
-            if left:
-                found.append(('wrong_seal', 'sealed with words uncovered: %r' % left, k))
+            bad = [d for d in R.deviations(test, s, left) if not right_deviation(test, *d)]
+            if bad:
+                found.append(('wrong_seal', 'sealed with a deviation the test does not mean: %r' % bad, k))
             if any(a[0] == 'act' and not a[5] and R.avoided(test, a[3], a[1], a[2]) for a in s['acts']):
                 found.append(('wrong_seal', 'sealed with an avoided row tapped', k))
     # code lock written while ask_due was set for it is checked inline in tests (see rules)

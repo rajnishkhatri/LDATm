@@ -15,6 +15,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, hu
 
 **Amendment note — 2026-12-12.** Amended by [ADR 0024](0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (Accepted 2026-12-12) on one point: a person may answer an ask in free text, the run's agent reads it, and the reading binds only after code checks it against the person's words, with one confirm click unless the person named the item. So the agent may write the answer store, through that check only. Everything else here stands.
 
+**Amendment note — 2026-12-14.** Amended by [ADR 0025](0025-fall-back-to-the-tapped-element-and-leave-deviations-to-the-end-review.md) (Accepted 2026-12-14) on one point: at `finalize`, a word the test names that no screen item shows becomes a deviation for the end review, not a refusal and an ask.
+
 - Raised by the spec [`ldatm-author-intent-binding.spec.md`](../../../../sdd/specs/ldatm-author-intent-binding.spec.md) (SPEC-OK 2026-12-09), from the owner's direction of 2026-12-09 in §11 of the [intent-sync spike](../../../../research/mobile-test-automation-ldatm-intent-sync-spike.md).
 - It is the follow-up ADR that [`ldatm-pipeline-hardening.spec.md`](../../../../sdd/specs/ldatm-pipeline-hardening.spec.md) §4 deferred the interactive review loop to.
 - LDATm MVP tooling on open-source subjects. Its numbers are indicative, never ADR 0018 gate-2 evidence.

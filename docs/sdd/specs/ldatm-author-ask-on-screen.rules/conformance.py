@@ -366,7 +366,9 @@ def _finalize_same(model, helper) -> bool:
         got = {(item["prose_ref"], item["word"]) for item in helper.get("failing") or []}
         return helper.get("outcome") == "uncertain_step" and got == set(model[1])
     if model[0] == "review":
-        return helper.get("outcome") == "review"
+        want = {(k[0], k[1]) for k, _row in model[1] or ()}
+        got = {(item["prose_ref"], item["word"]) for item in helper.get("deviations") or []}
+        return helper.get("outcome") == "review" and got == want
     if model[0] == "sealed":
         return helper.get("outcome") == "sealed"
     return False

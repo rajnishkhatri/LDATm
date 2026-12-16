@@ -1718,3 +1718,83 @@ test("helper trace: a run logs each helper the app starts, and a refused run fol
     assert.ok(!fs.existsSync(path.join(box.run, "helper-calls.jsonl")));
   });
 });
+
+/** ADR 0026: an earlier run of the same test beside the current run, with a passing verdict and a script. */
+function earlierRun(box: World): void {
+  const dir = path.join(path.dirname(box.run), "run-0-earlier");
+  fs.mkdirSync(dir, { recursive: true });
+  const prose = path.join(box.subjects, "prose", "case.md");
+  fs.writeFileSync(path.join(dir, "intake.json"), JSON.stringify({ target: { platform: "ios" }, test_source: { path: prose } }));
+  fs.writeFileSync(path.join(dir, "verdict.json"), JSON.stringify({ verdict: "PASS" }));
+  fs.writeFileSync(path.join(dir, "case.py"), "tap(id='floatingCreateButton')\n");
+}
+
+test("ADR 0026 AC-26.1, AC-26.5, AC-26.7: a fresh run calls the intake agent first, hands its list to the author, and takes its spend off the budget", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const helper = helpers();
+    const { query, seen } = scripted(async function* (call, input) {
+      if (input.tools.some((item) => item.name === "submit_list")) {
+        yield { type: "session", session_id: "sess-intake" };
+        await call("submit_list", {
+          intent: "Open the editor and add a gallery block.",
+          candidates: [{ step: "2", action: "tap", locator: "floatingCreateButton", from_run: "run-1", try_first: true, note: "the earlier run's create button" }],
+          earlier_answers: [],
+          open_questions: [],
+        });
+        yield result("success", { session_id: "sess-intake", num_turns: 3, total_cost_usd: 0.25 });
+        return;
+      }
+      yield result("success");
+    });
+    await run(box, { execFile: helper.execFile, query });
+    assert.equal(seen.length, 2, "the intake agent, then the author");
+    const [intakeCall, author] = seen;
+    assert.ok(intakeCall && author);
+    assert.deepEqual(intakeCall.options.allowedTools, ["mcp__ldatm_intake__read_run_file", "mcp__ldatm_intake__submit_list"]);
+    assert.equal(intakeCall.options.cwd, path.join(box.run, "intake-agent"));
+    assert.ok(typeof author.prompt === "string" && author.prompt.includes("<earlier_runs>"));
+    assert.ok(typeof author.prompt === "string" && author.prompt.includes('Step 2: tap "floatingCreateButton" (run-0-earlier, passed)'));
+    assert.equal(author.options.maxBudgetUsd, 24 - 0.25, "the intake agent's spend is off the author's budget");
+    const report = JSON.parse(fs.readFileSync(path.join(box.run, "intake-report.json"), "utf8")) as { outcome: string; cost_usd: number };
+    assert.equal(report.outcome, "ready");
+    assert.equal(report.cost_usd, 0.25);
+    assert.equal(helper.spawned[0]?.sub, "start-record", "intake runs after start-record");
+  });
+});
+
+test("ADR 0026 AC-26.8, AC-26.7: a resume makes no intake call, and the first segment's intake spend and time stay off the caps", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    pauseState(box);
+    fs.writeFileSync(path.join(box.run, "intake-report.json"), JSON.stringify({ schema_version: 1, cost_usd: 0.4, duration_ms: 30_000, candidates: [], earlier_answers: [] }));
+    const fake = helpers({
+      "ask-status": { code: 0, stdout: JSON.stringify({ status: "answered", ask_id: "ask-0001", choice: "A" }) },
+      resume: { code: 0, stdout: JSON.stringify({ result: "matched", session_id: "sess-1", spend_usd: 1.5, turns: 4, paused_s: 1800 }) },
+    });
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.0 });
+    });
+    const clock = handTimer();
+    assert.equal(await run(box, { execFile: fake.execFile, query, timer: clock.timer }, undefined, true), 0);
+    assert.equal(seen.length, 1, "no intake call on a resume");
+    assert.equal(seen[0]?.options.maxBudgetUsd, 24 - 1.5 - 0.4);
+    assert.deepEqual(clock.ms, [(60 + 2) * 60_000 - 30_000 - 600_000], "intake's time is off the clock too");
+  });
+});
+
+test("ADR 0026: --no-intake starts the author with no list and no intake call", async () => {
+  assert.equal(parseAuthorArgs(["--run-dir", "/r", "--subjects-root", "/s", "--model", "m", "--no-intake"]).intake, false);
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const { query, seen } = scripted(async function* () {
+      yield result("success");
+    });
+    const code = await runAuthor({ runDir: box.run, subjectsRoot: box.subjects, model: "model-m", intake: false }, { execFile: helpers().execFile, query, timer: handTimer().timer, log: () => {} });
+    assert.equal(code, 3, "a success with no finalize ends unauthored, as without intake");
+    assert.equal(seen.length, 1);
+    assert.equal(fs.existsSync(path.join(box.run, "intake-report.json")), false);
+  });
+});

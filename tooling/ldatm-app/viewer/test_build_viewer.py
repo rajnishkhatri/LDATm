@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
+import os
 import pathlib
+import random
+import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -169,6 +176,84 @@ class Viewer(unittest.TestCase):
         ids = ["run-3-aa60-attempt8", "run-2-aa61", "run-1-aa60-attempt7"]
         self.assertEqual([bv.pick_run(ids, w) for w in ("", "AA60", "attempt7 aa60", "aa61 attempt7")], [ids[0], ids[0], ids[2], None])
 
+    def test_thinking_text_is_kept_with_its_model_turn(self) -> None:
+        thought = use(3, "m1", "t1", "observe", {"step_index": 0})
+        thought["message"]["content"].insert(0, {"type": "thinking", "thinking": "Look at the screen first.", "signature": "x"})
+        thought["thinkingDurationMs"] = 900
+        self.transcript.write_text("\n".join(json.dumps(thought if r is ROWS[3] else r) for r in ROWS) + "\n")
+        turns = [e for e in self.build()["events"] if e["kind"] == "model"]
+        self.assertEqual((turns[0]["thinking"], turns[0]["thinking_ms"], turns[0]["text"]), ("Look at the screen first.", 900, ""))
+        self.assertNotIn("thinking", turns[1])
+
+    def first_segment(self, rows: int, tail: str = "") -> pathlib.Path:
+        """A run that has only started: no agent-session.json, and a transcript in the folder named after the run."""
+        (self.run_dir / "agent-session.json").unlink(missing_ok=True)
+        folder = self.config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(self.run_dir))
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{SID}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in ROWS[:rows]) + tail)
+        return path
+
+    def test_a_run_that_is_still_going_is_found_and_says_what_it_does(self) -> None:
+        self.first_segment(4, '{"type": "user", "uuid": "half a li')
+        self.assertEqual(bv.find_runs(self.root, [self.config]), [self.run_dir])
+        run = self.build()
+        self.assertEqual((run["status"], run["live"]["name"], run["model"], run["session_id"], run["note"]), ("running", "observe", "m", SID, ""))
+        self.assertEqual([e["status"] for e in run["events"] if e["kind"] == "tool"], ["running"])
+        self.first_segment(3)
+        self.assertEqual(self.build()["live"], {"name": "model", "since": bv.parse_time(at(1))})
+
+    def test_a_run_is_not_running_after_it_closes_or_goes_quiet(self) -> None:
+        self.assertIsNotNone(self.build()["live"], "its last segment never closed and its files are new")
+        path = self.first_segment(11)
+        self.assertIsNone(self.build()["live"], "Claude Code wrote its last cost line")
+        path = self.first_segment(4)
+        os.utime(path, (1, 1))
+        run = self.build()
+        self.assertIsNone(run["live"])
+        self.assertEqual([e["status"] for e in run["events"] if e["kind"] == "tool"], ["cut"])
+
+    def test_an_open_page_gets_only_the_runs_that_changed(self) -> None:
+        other = self.root / "runs" / "run-0"
+        other.mkdir()
+        (other / "agent-session.json").write_text(json.dumps({"session_id": "none"}))
+        self.first_segment(3)
+        live = bv.Live(self.root, [self.config], bv.Images(False))
+        self.assertIn('"live":"', live.page())
+        since = live.since()
+        self.assertEqual(live.changes(since)["runs"], [])
+        self.first_segment(5)
+        got = live.changes(since)
+        self.assertEqual([(r["id"], r["live"]["name"]) for r in got["runs"]], [("run-1", "model")])
+        self.assertEqual(live.changes(got["since"])["runs"], [])
+        self.assertEqual(live.changes("another-start:3"), {"reload": True})
+        shutil.rmtree(other)
+        self.assertEqual(live.changes(got["since"]), {"reload": True}, "a removed run needs a new page")
+
+    def test_the_server_answers_this_mac_only_and_only_its_own_pages(self) -> None:
+        folder = self.root / "viewer"
+        folder.mkdir()
+        (folder / "intake-runs.html").write_text("intake")
+        (self.root / "secret.html").write_text("secret")
+        server = bv.make_server(bv.Live(self.root, [self.config], bv.Images(False)), folder, 0)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+
+        def get(path: str, host: str = "localhost") -> tuple[int, str]:
+            link = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            link.request("GET", path, headers={"Host": host})
+            answer = link.getresponse()
+            return answer.status, answer.read().decode()
+
+        self.assertEqual(get("/author-runs.html?built=1")[0], 200)
+        self.assertEqual(get("/intake-runs.html"), (200, "intake"))
+        self.assertEqual(json.loads(get("/changes?since=x")[1]), {"reload": True})
+        for path in ("/../secret.html", "/%2e%2e/secret.html", "/viewer/../../secret.html", "/runs", "/nothing.html"):
+            self.assertEqual(get(path)[0], 404, path)
+        self.assertEqual(get("/author-runs.html", "evil.example")[0], 403)
+
     def test_the_page_is_private_and_holds_no_account_row_or_live_markup(self) -> None:
         out = self.root / "out" / "page.html"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -178,6 +263,71 @@ class Viewer(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
         self.assertNotIn("person@example.com", text)
         self.assertNotIn("</script><b>", text)
+
+
+# A stand-in for the page's el(): an element is [tag, its attributes, its children], so a test can see exactly what would be made.
+FAKE_PAGE = """
+function el(tag, props = {}, ...kids) { const n = [tag, props, []]; n.append = (...more) => { n[2].push(...more); }; n.append(...kids); return n; }
+"""
+PLAIN_TAGS = {"div", "p", "h4", "h5", "h6", "ul", "ol", "li", "code", "strong", "em", "span", "pre", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td"}
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node, which the app itself needs")
+class FormattedText(unittest.TestCase):
+    """The page's own formatted(), cut out of viewer.src.html and run in Node."""
+
+    def show(self, *texts: str) -> list:
+        page = bv.TEMPLATE.read_text(encoding="utf-8")
+        code = page.split("// formatted:start", 1)[1].split("\n", 1)[1].split("// formatted:end", 1)[0]
+        run = FAKE_PAGE + code + "\nconst texts = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(JSON.stringify(texts.map(formatted)));"
+        done = subprocess.run(["node", "-e", run], input=json.dumps(texts), capture_output=True, text=True, timeout=20, check=True)
+        return json.loads(done.stdout)
+
+    def blocks(self, text: str) -> list:
+        return self.show(text)[0][2]
+
+    def walk(self, node: object) -> list:
+        return [node] + [n for kid in node[2] for n in self.walk(kid)] if isinstance(node, list) else []
+
+    def words(self, node: object) -> str:
+        return node if isinstance(node, str) else "".join(self.words(kid) for kid in node[2])
+
+    def test_headings_bold_and_code(self) -> None:
+        self.assertEqual(self.blocks("# One\n## Two\nUse **id `a*b`** and `` x[`y`] ``, *maybe*."), [
+            ["h4", {}, ["One"]], ["h5", {}, ["Two"]],
+            ["p", {}, ["Use ", ["strong", {}, ["id ", ["code", {}, ["a*b"]]]], " and ", ["code", {}, ["x[`y`]"]], ", ", ["em", {}, ["maybe"]], "."]]])
+
+    def test_lists_nest_and_keep_their_numbers(self) -> None:
+        self.assertEqual(self.blocks("3. c\n   - inner\n4. d\n   more"), [["ol", {}, [
+            ["li", {"value": 3}, ["c", ["ul", {}, [["li", {}, ["inner"]]]]]], ["li", {"value": 4}, ["d", "\n", "more"]]]]])
+
+    def test_a_table_keeps_a_bar_inside_code_in_its_cell(self) -> None:
+        table = self.blocks("| Step | Try |\n|---|---|\n| 1 | `a|b` or c\\|d |")[0]
+        self.assertEqual([self.words(n) for n in self.walk(table) if n[0] in ("th", "td")], ["Step", "Try", "1", "a|b or c|d"])
+
+    def test_a_code_block_is_left_as_written(self) -> None:
+        self.assertEqual(self.blocks("```json\n{\"a\": \"**b**\"}\n# not a heading\n```\nafter"), [["pre", {}, ['{"a": "**b**"}\n# not a heading']], ["p", {}, ["after"]]])
+        self.assertEqual(self.blocks("```\nnever closed"), [["pre", {}, ["never closed"]]])
+
+    def test_text_from_a_run_never_becomes_markup_or_a_live_link(self) -> None:
+        nasty = "<img src=x onerror=alert(1)> **<script>alert(2)</script>** [tap](javascript:alert(3)) [site](https://example.com/a)\n\n| <b>a</b> |\n|---|\n| [x](data:text/html,hi) |"
+        tree = self.show(nasty)[0]
+        self.assertLessEqual({n[0] for n in self.walk(tree)}, PLAIN_TAGS)
+        self.assertLessEqual({k for n in self.walk(tree) for k in n[1]}, {"class", "value"})
+        for piece in ("<img src=x onerror=alert(1)>", "<script>alert(2)</script>", "[tap](javascript:alert(3))", "site (https://example.com/a)", "x (data:text/html,hi)"):
+            self.assertIn(piece, self.words(tree))
+
+    def test_plain_text_and_names_with_symbols_are_unchanged(self) -> None:
+        for text in ("Tapped add-block-button.", "snake_case_name and 2 * 3 * 4", "**/XCUIElementTypeImage[1]", "one `open tick", "line one\nline two"):
+            self.assertEqual(self.blocks(text), [["p", {}, [text]]])
+
+    def test_odd_input_ends_and_loses_no_word(self) -> None:
+        bits = ["- ", "  - ", "1. ", "\n", "\n\n", "**", "*", "`", "``", "|", "|---|\n", "> ", "# ", "[w](u)", " ", "word", "---\n", "    "]
+        pick = random.Random(7)
+        texts = ["".join(pick.choice(bits) for _ in range(60)) for _ in range(400)] + [">" * 20_000, "-" * 20_000 + "x", "*" * 20_000, "`a" * 10_000, "| " * 10_000]
+        for text, tree in zip(texts, self.show(*texts)):
+            labels = len(re.findall(r"(?m)^\s*`{3,}\s*word[\w+#.-]*\s*$", text))  # a code block's language name isn't shown
+            self.assertIn(text.count("word") - self.words(tree).count("word"), range(labels + 1), text[:200])
 
 
 if __name__ == "__main__":

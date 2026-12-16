@@ -326,6 +326,14 @@ One session id, `d70610db…`, held across every segment. Spend is an estimate f
 - **Not reached.** The photos, so neither the real scroll nor the same-name tap was seen in a live run.
 - **Secrets.** `check_secret_absent.py` exits `0`: `absent` for every file and the transcript.
 
+**AA61 seed 1, seventh run, 2026-12-14: every phone step done and the script stamped and linted, but not authored: `finalize` could not pass.** The run is `~/Documents/LDATm-subjects/runs/run-20261214-224840-aa61-seed1-gallery-block-run7/`, on the owner's word, at `bfb1277` with uncommitted changes to the app's thinking option and the viewer, using `claude-opus-5-5`, with a limit of $25 or 60 minutes. The owner approved the intake on the form at 22:54:51Z.
+
+- **Cost.** Nine segments, 64 turns, $8.69 (estimate), 855 s active. $2.73 was spent before the `L26` fix.
+- **End.** After the fix the stamp passed (step 6's name was corrected by the agent once the refusal named the step) and lint passed. `finalize` then refused `uncertain_step` for eight words. Five asks (ask-0004 to ask-0008) were answered `go_on` for all six asked words, and `finalize` refused the same eight again. The agent stopped: `attempted_and_failed`, `no_progress`. See `L27` and `L28`.
+- **Asks.** "My Site" (go on) and "Choose from device" (A), the same two answers as the sixth run. The third ask comes from a fault in the helper (`L26` on the [ask-on-screen task list](ldatm-author-ask-on-screen.tasks.md)), not from the test. Asks four to eight come from `finalize` (`L27`, `L28`).
+- **Two tool versions.** `L26` was fixed while the run was paused, so whatever it does after that ask ran on changed helpers. Don't count it for either eval version.
+- **Secrets.** `check_secret_absent.py` exits `0`: `absent` for every file and the transcript, with the thinking text in it.
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.

@@ -168,6 +168,8 @@ export interface AuthorOptionsInput {
    * the recorded spend and turns, so one run's stop-loss holds across every resume (permission policy).
    */
   resume?: { sessionId: string; spentUsd: number; turns: number };
+  /** ADR 0026, AC-26.7: what the intake agent spent before this run's author, taken off the same stop-loss. */
+  otherSpendUsd?: number;
 }
 
 /** What differs between the device segment and a read segment: the allow rules, the guard and the turn cap. */
@@ -180,7 +182,7 @@ interface SegmentRules {
 
 /** The spend and turns one segment may still use: the stop-loss caps minus what earlier segments recorded. */
 function remaining(input: AuthorOptionsInput): { budget: number; turns: number } {
-  const budget = spendCap(input.stopLossUsd) - (input.resume?.spentUsd ?? 0);
+  const budget = spendCap(input.stopLossUsd) - (input.resume?.spentUsd ?? 0) - (input.otherSpendUsd ?? 0);
   const turns = TURN_CAP - (input.resume?.turns ?? 0);
   if (!(budget > 0) || !(turns > 0)) {
     throw new Error(`a resume has no budget left (spend ${budget}, turns ${turns}); the runner ends it before a model call`);
@@ -221,6 +223,9 @@ function segmentOptions(input: AuthorOptionsInput, rules: SegmentRules): Options
     settingSources: [],
     // mirror:typescript.md#options
     systemPrompt: input.systemPrompt,
+    // mirror:typescript.md#thinkingconfig: the type is the default. "summarized" makes the transcript hold a summary
+    // of the thinking, which the run viewer shows; without it, thinking blocks come back empty on current models.
+    thinking: { type: "adaptive", display: "summarized" },
     // mirror:configuration.md#limit-turns-and-spend
     maxTurns: rules.maxTurns,
     // mirror:agent-loop.md#budget-headroom

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { query, type Options, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
 import { readBinding, repositoryRoot } from "./binding.js";
+import { INTAKE_CWD, runIntake } from "./intake-agent.js";
+import { INTAKE_REPORT_FILE, intakeUsage, type IntakeReport } from "./intake-report.js";
 import { decide } from "./gate.js";
 import { traceHelpers } from "./helper-trace.js";
 import { writeFailure } from "./meta.js";
@@ -77,6 +79,8 @@ export interface AuthorArgs {
   fixtureSource?: string;
   /** Arm C: resume a run that paused on an ask, once a person's answer is bound to it. */
   resume?: boolean;
+  /** ADR 0026: false (`--no-intake`) starts the author with no earlier-runs list and makes no intake call. */
+  intake?: boolean;
 }
 
 export interface RunPorts {
@@ -119,6 +123,7 @@ type RunIntake = ToolContext["intake"] &
   PromptIntake & {
     test_source?: { path?: unknown };
     policies?: { stop_loss_usd?: unknown; stop_loss_minutes?: unknown };
+    target?: { platform?: unknown; build?: { bundle_id?: unknown } | null };
   };
 
 /** setTimeout fires at once above this many milliseconds, so the limit is clamped to it. */
@@ -133,6 +138,7 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
       model: { type: "string" },
       "fixture-source": { type: "string" },
       resume: { type: "boolean" },
+      "no-intake": { type: "boolean" },
     },
     strict: true,
   });
@@ -140,9 +146,10 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const subjectsRoot = values["subjects-root"];
   const model = values.model;
   if (typeof runDir !== "string" || typeof subjectsRoot !== "string" || typeof model !== "string") {
-    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume]");
+    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume] [--no-intake]");
   }
   const parsed: AuthorArgs = { runDir, subjectsRoot, model };
+  if (values["no-intake"] === true) parsed.intake = false;
   const fixtureSource = values["fixture-source"];
   if (typeof fixtureSource === "string") parsed.fixtureSource = fixtureSource;
   if (values.resume === true) {
@@ -187,14 +194,19 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   if (typeof prosePath !== "string" || prosePath === "") {
     throw new Error("intake test_source.path is missing");
   }
-  const cap = spendCap(stopLossUsd);
-  const limitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
+  // ADR 0026, AC-26.7: the intake agent's spend and time come off the run's stop-loss, on every segment. A resume
+  // reads them from the report the first segment wrote; the first segment updates them once intake has run.
+  let used = intakeUsage(args.runDir);
+  const fullCap = spendCap(stopLossUsd);
+  const fullLimitMs = Math.min(Math.max((stopLossMinutes + 2) * 60_000, 0), MAX_TIMER_MS);
+  let cap = fullCap - used.spentUsd;
+  let limitMs = fullLimitMs - used.activeMs;
   const abort = new AbortController();
   // The gate has passed, so the run folder is the run's own: from here each helper call is also logged there.
   const ctx = toolContext(args, binding, traceHelpers(exec, args.runDir), intake, abort.signal, gate.fixtureSource, gate.fixtureSha256);
   let prior: Prior | undefined;
   if (args.resume === true) {
-    const ready = await prepareResume(ctx, cap, limitMs, log, { model: args.model, stopLossUsd, ports });
+    const ready = await prepareResume(ctx, cap, limitMs, log, { model: args.model, stopLossUsd, otherSpendUsd: used.spentUsd, ports });
     if ("exit" in ready) return ready.exit;
     prior = ready.prior;
   }
@@ -207,7 +219,34 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   // The gate has already realpath-checked test_source.path inside the subjects root. A resume skips the
   // paused call (`SKIP_DEFERRED_ON_RESUME`, set by authorOptions) and sends the fixed recall prompt, so the
   // model calls ask again and the gate checks that new call against the bound answer.
-  const prompt = prior ? recallPrompt(prior.deferredId) : userPrompt(intake, fs.readFileSync(prosePath, "utf8"));
+  let earlier: IntakeReport | null = null;
+  if (!prior && args.intake !== false) {
+    earlier = await runIntake({
+      runDir: args.runDir,
+      outFile: path.join(args.runDir, INTAKE_REPORT_FILE),
+      cwd: path.join(args.runDir, INTAKE_CWD),
+      testPath: prosePath,
+      prose: fs.readFileSync(prosePath, "utf8"),
+      platform: typeof intake.target?.platform === "string" ? intake.target.platform : null,
+      appId: typeof intake.target?.build?.bundle_id === "string" ? intake.target.build.bundle_id : null,
+      model: args.model,
+      query: ports.query ?? liveQuery,
+      ...(ports.now !== undefined ? { now: ports.now } : {}),
+      ...(ports.timer !== undefined ? { timer: ports.timer } : {}),
+      transcriptSpend: ports.transcriptSpend ?? transcriptSpend,
+      log,
+    });
+    log(`intake: ${earlier.outcome}; ${earlier.candidates.length} candidates, ${earlier.earlier_answers.length} earlier answers, cost ${earlier.cost_usd.toFixed(2)} USD`);
+    used = intakeUsage(args.runDir);
+    cap = fullCap - used.spentUsd;
+    limitMs = fullLimitMs - used.activeMs;
+    if (!(cap > 0) || !(limitMs > 0)) {
+      writeFailure(args.runDir, `stop_loss_usd: intake left no budget (${used.spentUsd} of ${fullCap})`);
+      log("the intake agent used up the run's stop-loss; the author was not started");
+      return 3;
+    }
+  }
+  const prompt = prior ? recallPrompt(prior.deferredId) : userPrompt(intake, fs.readFileSync(prosePath, "utf8"), earlier);
   const systemPrompt = fs.readFileSync(promptPath(), "utf8");
 
   const now = ports.now ?? Date.now;
@@ -265,6 +304,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     abortController: abort,
     mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host, tools) },
     askGate: askDeferGate((input) => readAskState(input, host.ctx)),
+    otherSpendUsd: used.spentUsd,
     ...(prior ? { resume: { sessionId: prior.sessionId, spentUsd: prior.spentUsd, turns: prior.turns } } : {}),
   });
 
@@ -517,6 +557,8 @@ async function repause(prior: Prior, ctx: ToolContext, usage: Usage, log: (line:
 interface ReadDeps {
   model: string;
   stopLossUsd: number;
+  /** ADR 0026, AC-26.7: the intake agent's spend, taken off the same stop-loss. */
+  otherSpendUsd: number;
   ports: RunPorts;
 }
 
@@ -595,6 +637,7 @@ async function readSegment(
     model: deps.model,
     cwd: ctx.runDir,
     stopLossUsd: deps.stopLossUsd,
+    otherSpendUsd: deps.otherSpendUsd,
     systemPrompt: fs.readFileSync(promptPath(), "utf8"),
     abortController: abort,
     mcpServers: { [AUTHOR_SERVER]: createAuthorServer(host, tools) },

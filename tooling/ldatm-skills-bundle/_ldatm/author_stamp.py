@@ -916,6 +916,21 @@ def _completion_pair_reason(run_dir: Path, rows: list, act: dict, merged: dict, 
     return None
 
 
+def _check_is_moot(run_dir: Path, rows: list, act: dict) -> bool:
+    """AC-SA1.3 as amended 2026-12-14: an act names its finished query before the tap, so the name can be wrong.
+    One that no row of the after-tap observe has proves nothing, and the plan may correct it: the screen checks
+    judge the plan's name. Not on a completion claim, whose pair finalize reads from the act itself."""
+    if act.get("completion_claim") is True or _missing(act, "finished_query"):
+        return False
+    xml, reason = _after_tap_source(run_dir, rows, act)
+    if reason or xml is None:
+        return False
+    try:
+        return _row_for_query(candidate_table(xml)["candidates"], act["finished_query"]) is None
+    except ET.ParseError:
+        return False
+
+
 def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_index: dict) -> tuple[list | None, str | None]:
     merged_steps = []
     for step in plan_steps:
@@ -928,7 +943,8 @@ def _merge_steps(run_dir: Path, rows: list, plan_steps: list[dict], acts_by_inde
             return None, "rung"
         merged = {key: step[key] for key in (*SEMANTIC_KEYS, *ROUTE_KEYS) if key in step}
         for key in DISAGREE_KEYS:
-            value, reason = _merged_value(step, act, key)
+            corrected = key == "finished_query" and not _missing(step, key) and _check_is_moot(run_dir, rows, act)
+            value, reason = _merged_value(step, {} if corrected else act, key)
             if reason:
                 return None, reason
             if value is not None or (key in step and not _missing(step, key)) or (key in act and not _missing(act, key)):
@@ -1998,9 +2014,12 @@ def stamp(run_dir, profile=None) -> int:
         has_env = _nonempty_text(step, "text_env")
         if has_text == has_env:
             return _refuse("type_step")
-    merged, merge_reason = _merge_steps(run_dir, rows, plan_steps, acts_by_index)
-    if merge_reason:
-        return _refuse(merge_reason)
+    merged = []
+    for step in plan_steps:
+        one, merge_reason = _merge_steps(run_dir, rows, [step], acts_by_index)
+        if merge_reason:
+            return _refuse(merge_reason, step_index=step.get("step_index"))
+        merged += one
     targets_refusal = _targets_refusal(run_dir, plan_steps)
     if targets_refusal:
         return _refuse("prose_targets", **targets_refusal)
@@ -3433,6 +3452,37 @@ def _selftest_after_tap() -> None:
             if not ok:
                 failures.append(f"{label}: want {want}, got code={code} out={out.strip()}")
     _expect(not failures, "completion-pair screens (CQ-AA16):\n  " + "\n  ".join(failures))
+
+
+def _selftest_check_corrected() -> None:
+    """L26: an act names its finished query before the tap. A name that no row of the after-tap screen has is
+    corrected by the plan, and every refusal of a step names the step."""
+    wrong, right = "Publish", "publishedNotice"
+    rows = [_observe(), _act(), _observe(2), _act(2, finished_query=wrong), _observe(3, "observe-0002.xml")]
+    claim = [*rows[:3], _act(2, finished_query=wrong, completion_claim=True), rows[4]]
+    sound = [*rows[:3], _act(2, finished_query=right), rows[4]]
+    cases = {
+        "the plan corrects a name that is on no row": (rows, right, None),
+        "the plan leaves the wrong name": (rows, None, "finished_query"),
+        "the plan repeats the wrong name": (rows, wrong, "finished_query"),
+        "the plan's own name is on no row": (rows, "no-such-row", "finished_query"),
+        "the plan's own name was there before the tap": (rows, "floatingCreateButton", "finished_before_tap"),
+        "the act's name is sound, so the plan may not differ": (sound, "floatingCreateButton", "disagree"),
+        "the act made a completion claim, which finalize reads": (claim, right, "disagree"),
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for number, (label, (lines, query, want)) in enumerate(cases.items()):
+            run = Path(tmp) / f"case-{number}"
+            _prepare(run, lines, [_plan_step(), _plan_step(2, prose="tap create again", **({"finished_query": query} if query else {}))])
+            (run / "sources" / "observe-0002.xml").write_text(_after_tap_xml(), encoding="utf-8")
+            before = _snapshot(run)
+            code, out = _invoke(["stamp", "--run-dir", str(run)])
+            if want is None:
+                steps = json.loads((run / "author-ir.json").read_text(encoding="utf-8"))["steps"] if code == 0 else []
+                _expect(code == 0 and steps[1].get("finished_query") == right, f"L26: {label}, code={code} out={out!r}")
+                continue
+            _expect(code == 2 and _one_object(out) == {"reason": want, "result": "refused", "step_index": 2}
+                    and _snapshot(run) == before, f"L26: {label}: want {want} at step 2, code={code} out={out!r}")
 
 
 def _keyboard_xml() -> str:
@@ -4987,6 +5037,7 @@ def selftest() -> int:
     _selftest_sticky_signal()
     _selftest_query_fields()
     _selftest_after_tap()
+    _selftest_check_corrected()
     _selftest_arrival()
     _selftest_template_wait_seal()
     _selftest_must_fail()

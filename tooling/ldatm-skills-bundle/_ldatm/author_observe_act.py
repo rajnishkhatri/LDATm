@@ -1463,7 +1463,7 @@ def _walk_engage(run_dir: Path, step_index: int, call: dict, rows: list[dict], c
     """Ask Table R1 before the gesture. Returns (exit code of the refusal, None) or (None, the act line's walk fields)."""
     from author_walk import refusal
 
-    from author_walk import _table_call, do_act, trial_key
+    from author_walk import _table_call, _typed_key, do_act, trial_key
 
     walk = _walk_state(run_dir, rows) if walk is None else walk
     agent_row = call.get("row")
@@ -1480,6 +1480,8 @@ def _walk_engage(run_dir: Path, step_index: int, call: dict, rows: list[dict], c
         if key is not None:
             fields["trial_for"] = list(key)
         settled = do_act(walk, inner).get("settled", frozenset()) - (walk.get("settled") or frozenset())
+        # AC-AS2.11(b): the line names a typed word only by typed_word, never by its text (L27).
+        settled = settled - {_typed_key(walk, inner)}
         if settled:
             fields["settled"] = _key_list(settled)
     return None, fields
@@ -1844,6 +1846,14 @@ def run_act(
         settle_outcome = None
         committed = False
         match_count = None
+    if committed and finished_query is not None and _row_for_query(candidate_table(xml), finished_query) is None:
+        # L26: the name was given before the gesture. Told now, the agent can read the right one off the next observe.
+        print(json.dumps({
+            "notice": "finished_query_absent",
+            "sentence": "No row has the finished_query as its whole text or id on the screen after this gesture. "
+                        "If the next observe has none either, give the step's finished_query in the plan as the exact "
+                        "text or id of a row that is there and was not there before.",
+        }))
     code = finish(
         committed,
         3 if lost_after_gesture else 0,
@@ -2420,6 +2430,7 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
     arrivals = _arrival_reasons(run_dir, rows, ir)
     routed = []
     uncertain = []
+    open_words: list[dict] = []
     for step, span, arrival in zip(steps, spans, arrivals):
         index = step.get("step_index")
         c2: list[str] = []
@@ -2446,6 +2457,11 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
                     continue
                 target = (info.get("words") or {}).get(folded)
                 if _target_covered(run_dir, steps, spans, span, item, key, phrase, folded, target, locks, typed):
+                    continue
+                if target is not None:
+                    # AC-AS8.12 (ADR 0025): a named target nothing covers is a deviation for the review, not C2.
+                    open_words.append({"step_index": index, "prose_ref": key, "word": phrase,
+                                       "own": isinstance(target, dict) and target.get("role") == "own"})
                     continue
                 seen = _row_count(run_dir, _c2_observe(span, item, target, key), phrase)
                 where = "no readable observe" if seen is None else f"{seen} rows"
@@ -2475,6 +2491,7 @@ def route_steps(run_dir, rows: list[dict], ir: dict, *, ledger=None) -> dict:
         "uncertain": uncertain,
         "prose_unnumbered": not numbered,
         "deviations": _deviations(prose or {}, ir, answered),
+        "open_words": open_words,
     }
 
 
@@ -2583,27 +2600,55 @@ def _c2_observes(rows: list[dict], state: dict) -> dict:
     return observes
 
 
-def _walk_finalize(run_dir: Path, rows: list[dict], clock) -> int | None:
-    """Table R1's finalize rows, then one uncertain_step line. None when the walk has nothing to refuse."""
+def _walk_finalize(run_dir: Path, rows: list[dict], clock) -> tuple[int | None, list[dict]]:
+    """Table R1's finalize rows, then the walk's deviations (AC-AS8.12, ADR 0025): (exit code of a refusal or
+    None, the words nothing covers). A deviation appends no line and refuses nothing; the review decides it."""
     if not (run_dir / "author-start.json").is_file():
-        return None
+        return None, []
     from author_walk import evaluate_finalize
 
     state = _walk_state(run_dir, rows)
     verdict = evaluate_finalize(state, _c2_observes(rows, state))
     if verdict.get("outcome") == "refused":
-        return _refused(verdict.get("cause"))
-    if verdict.get("outcome") != "uncertain_step":
-        return None
-    _append_jsonl(run_dir / "author-steps.jsonl", {
-        "phase": "refusal",
-        "cause": "uncertain_step",
-        "next": "ask",
-        "failing": verdict.get("failing") or [],
-        "started_at": _stamp((clock or _SystemClock()).now()),
-        "step_index": 0,
-    })
-    return _refused("uncertain_step", failing=verdict.get("failing") or [])
+        return _refused(verdict.get("cause")), []
+    return None, list(verdict.get("deviations") or [])
+
+
+def _element_of(act: dict | None, observe: dict | None) -> dict:
+    """The element a step's act tapped, as a deviation shows it: its line's candidate, screen text, id and rung."""
+    if not act:
+        return {"kind": "missing"}
+    row = _candidate_by_id(observe, act.get("candidate_id")) or {}
+    return {"kind": "element", "candidate_id": act.get("candidate_id"), "text": row.get("text"),
+            "id": row.get("node_id"), "rung": act.get("authored_rung")}
+
+
+def _word_deviations(rows: list[dict], walked: list[dict], route: dict, steps: list) -> list[dict]:
+    """AC-AS8.12: one deviation per prose step and word that nothing covers, from the walk or the route's C2.
+    The walk names the last kept act of the prose step; the route names its plan step's act."""
+    found: dict = {}
+    for item in walked:
+        record = {"prose_ref": item.get("prose_ref"), "word": item.get("word"), "observe_path": item.get("observe_path")}
+        line = item.get("act_line") if item.get("kind") == "element" else None
+        if type(line) is int and 1 <= line <= len(rows):
+            record.update(_element_of(rows[line - 1], _act_observe(rows, line - 1)))
+            record["act_line"] = line
+        else:
+            record["kind"] = "missing"
+        found[(_ref_key(record["prose_ref"]), _folded(str(record["word"] or "")))] = record
+    spans = dict(zip((step.get("step_index") for step in steps if isinstance(step, dict)), _step_spans(rows)))
+    for item in route.get("open_words") or []:
+        key = (_ref_key(item.get("prose_ref")), _folded(str(item.get("word") or "")))
+        if key in found:
+            continue
+        span = spans.get(item.get("step_index")) or {}
+        act = span.get("act")
+        if not act or _ref_key(act.get("prose_ref")) != key[0] or item.get("own") is not True:
+            act = None  # as in the walk: an own word of the prose step the act names; an expected word never
+        record = {"prose_ref": item.get("prose_ref"), "word": item.get("word"), "observe_path": None}
+        record.update(_element_of(act, span.get("own")))
+        found[key] = record
+    return list(found.values())
 
 
 def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=None, **_ignored) -> int:
@@ -2696,10 +2741,11 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         return _refused(reason)
     if ledger is None or str(ledger) == "":
         return _refused("ledger_missing")
-    walked = _walk_finalize(run_dir, rows, clock)
+    walked, walk_open = _walk_finalize(run_dir, rows, clock)
     if walked is not None:
         return walked
     route = route_steps(run_dir, rows, ir, ledger=ledger)
+    route["word_deviations"] = _word_deviations(rows, walk_open, route, ir["steps"])
     if route["uncertain"]:
         failing = [{"step_index": item["step_index"], "condition": item["condition"], "detail": item["detail"]}
                    for item in route["uncertain"]]
@@ -2735,6 +2781,8 @@ def finalize(run_dir, *, clock=None, agent=None, model=None, ledger=None, start=
         "paused_s": sum((end - start).total_seconds()
                         for start, end in _pause_intervals(rows, parse_helper_stamp(finished_at))),
         "terminal_anchor_unproven": bool(unproven),
+        "deviations": route["word_deviations"],
+        "passed_with_deviations": bool(route["word_deviations"]),
         "terminal_anchor_unproven_rows": unproven,
         "duration_s": total,
         "runtime_sha256": hashlib.sha256(blob).hexdigest(),
@@ -4314,6 +4362,33 @@ def _open_failed_words(rows: list[dict], locks: list[dict]) -> list[tuple]:
     return found
 
 
+INTAKE_REPORT_NAME = "intake-report.json"  # ADR 0026: written by the Author app's intake stage
+
+
+def _earlier_firsts(run_dir: Path) -> list[dict]:
+    """ADR 0026: the first candidate a passed earlier run gave for each prose step, from the run's intake report.
+    The app kept only candidates whose locator it found in that run's files. A missing or unreadable report has none."""
+    report, _unreadable = _load_meta(run_dir / INTAKE_REPORT_NAME)
+    if not isinstance(report, dict) or report.get("schema_version") != 1:
+        return []
+    return [item for item in report.get("candidates") or []
+            if isinstance(item, dict) and item.get("try_first") is True and item.get("run_passed") is True
+            and isinstance(item.get("locator"), str) and item.get("locator") and isinstance(item.get("run_id"), str)]
+
+
+def _earlier_match(firsts: list[dict], deviation: dict) -> str | None:
+    """AC-26.9: the run id whose first candidate for the deviation's prose step is the tapped element: the locator is
+    the element's id or screen text, or names one of them as a quoted value. None when no run's does."""
+    names = [value for value in (deviation.get("id"), deviation.get("text")) if isinstance(value, str) and value]
+    for item in firsts:
+        if str(item.get("step")) != str(deviation.get("prose_ref")):
+            continue
+        locator = item["locator"]
+        if any(locator == name or f"'{name}'" in locator or f'"{name}"' in locator for name in names):
+            return item["run_id"]
+    return None
+
+
 def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unproven: list[str]) -> list[dict]:
     """AC-IB6.1 (``CQ-IB5``): every R1-R5 item that holds. An empty list means the run seals with no review."""
     found: list[tuple[str, object, str, bool]] = []
@@ -4372,6 +4447,22 @@ def _review_items(run_dir: Path, rows: list[dict], ir: dict, route: dict, unprov
         found.append(("R3", ask.get("step_index"), f"{ask['ask_id']} answered {how}", False))
     for ref, word in _open_failed_words(rows, locks):
         found.append(("R2", ref, f"failed trials of {word!r} on prose {ref} ended with no lock", False))
+    earlier = _earlier_firsts(run_dir)
+    for item in route.get("word_deviations") or []:
+        # AC-AS8.12 (ADR 0025): one R2 per deviation. Approving the review accepts it; rejecting it fails the run.
+        extra = {"deviation": item}
+        if item.get("kind") == "element":
+            summary = (f"deviation: {item.get('word')!r} (prose {item.get('prose_ref')}) is on no item; the step tapped "
+                       f"{item.get('text')!r} (id {item.get('id')}, rung {item.get('rung')}) instead")
+            # ADR 0026, AC-26.9: say when a passed earlier run's first candidate for the step is this element.
+            match = _earlier_match(earlier, item)
+            if match is not None:
+                summary += f"; a passed earlier run, {match}, used the same item first"
+                extra["earlier_run"] = match
+        else:
+            summary = (f"deviation: {item.get('word')!r} (prose {item.get('prose_ref')}) is on no item, and no step's "
+                       f"act names prose {item.get('prose_ref')}")
+        found.append(("R2", None, summary, False, extra))
     if unproven:
         found.append(("R4", ir["steps"][-1].get("step_index"),
                       f"terminal anchor unproven: {', '.join(unproven)} (AC-IB1.7)", False))
@@ -6771,9 +6862,11 @@ def _selftest_route() -> None:
         _sealable(bare, _aa60_records(bare), [dict(_AA60_STEP)], prose=_SEED8_PROSE)
         rc, out = _finalize_out(bare, ledger=ledger)
         failing = [(item.get("step_index"), item.get("condition")) for item in out.get("failing", [])]
-        _expect(rc == 2 and out.get("reason") == "uncertain_step" and failing == [(1, "C2")]
-                and _status_of(bare) != "authored" and not (bare / "seal-manifest.json").exists(),
-                f"AC-IB2.1: an AA60-shaped run with no ask must refuse uncertain_step on step 1 C2, rc={rc} out={out!r}")
+        words = [(item["deviation"]["prose_ref"], item["deviation"]["kind"]) for item in out.get("items") or [] if item.get("deviation")]
+        # AC-AS8.12 (ADR 0025): the uncovered word goes to the review as a deviation; nothing is authored until it.
+        _expect(rc == PAUSED_EXIT and failing == [] and words == [("E", "missing")]
+                and _status_of(bare) == "awaiting_review" and not (bare / "seal-manifest.json").exists(),
+                f"AC-AS8.12: an AA60-shaped run with no ask goes to the review with its deviation, rc={rc} out={out!r}")
 
         asked = root / "aa60-asked"
         asked.mkdir()
@@ -6786,7 +6879,7 @@ def _selftest_route() -> None:
         unbound.mkdir()
         _sealable(unbound, _aa60_records(unbound, _asked("ask-0001", 1, "D")),
                   [dict(_AA60_STEP, binding_ref="ask-0001", binding=dict(_AA60_BINDING))], prose=_SEED8_PROSE)
-        _expect([item["condition"] for item in _route_of(unbound, ledger)["uncertain"]] == ["C2"],
+        _expect([item["step_index"] for item in _route_of(unbound, ledger)["open_words"]] == [1],
                 "AC-IB3.5: a D answer binds nothing, so the binding does not cover C2")
 
         alert = root / "unnamed-alert"
@@ -6884,7 +6977,7 @@ def _selftest_route() -> None:
             run.mkdir()
             _sealable(run, _aa60_records(run), [dict(_AA60_STEP)], prose=_SEED8_PROSE, tree=tree)
             route = _route_of(run, ledger)
-            _expect([item["condition"] for item in route["uncertain"]] == ["C2"]
+            _expect([item["step_index"] for item in route["open_words"]] == [1] and route["uncertain"] == []
                     and route["steps"][0]["bindings_reused"] == [],
                     f"AC-AS8.10: a sealed {label} run covers nothing, route={route!r}")
 
@@ -7624,7 +7717,7 @@ def _grid_xml(photos=("Photo A", "Photo B", "Photo B", "Photo B"), *, top: int =
             f' height="30" visible="true"/>{toolbar}</XCUIElementTypeApplication>')
 
 
-def _act_on(root: Path, name: str, before: str, polls: list[str], *, pick, rung: str, gesture: str = "tap"):
+def _act_on(root: Path, name: str, before: str, polls: list[str], *, pick, rung: str, gesture: str = "tap", **fields):
     """Observe `before`, act on the row `pick` chooses, and settle on `polls`. Returns rc, the act line, the sink, stdout."""
     import contextlib
     import io
@@ -7637,7 +7730,7 @@ def _act_on(root: Path, name: str, before: str, polls: list[str], *, pick, rung:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         rc = run_act(run, 1, candidate_id=row["candidate_id"], authored_rung=rung, gesture=gesture,
-                     transport=sink, fetch=_scripted(polls))
+                     transport=sink, fetch=_scripted(polls), **fields)
     return rc, _act_line(run), sink, said.getvalue()
 
 
@@ -7680,6 +7773,23 @@ def _selftest_repeated_label() -> None:
         rc, act, sink, _said = _act_on(root, "place", loose, [loose] * 3, pick=second, rung=rung)
         _expect(rc == 0 and [item["bounds"]["x"] for item in sink.gestures] == [262],
                 f"L19: on rung {rung} the same photo is tapped, rc={rc} gestures={sink.gestures!r}")
+
+
+def _selftest_check_absent() -> None:
+    """L26: the act says at once when its finished_query is on no row of the screen the tap left."""
+    grid = _grid_xml(("Photo A",))
+    after = _grid_xml(("Photo A",), toolbar='<XCUIElementTypeOther type="XCUIElementTypeOther" name="Paragraph Block. Row 1. Empty"'
+                      ' label="Paragraph Block. Row 1. Empty" x="0" y="100" width="393" height="60" visible="true"/>')
+    photo = lambda row: row["text"] == "Photo A"  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rc, act, _sink, said = _act_on(root, "short", grid, [after] * 3, pick=photo, rung="id", finished_query="Paragraph Block. Row 1")
+        _expect(rc == 0 and act["committed"] is True and json.loads(said or "{}").get("notice") == "finished_query_absent"
+                and "Paragraph" not in said,
+                f"L26: a name on no row is told with the act and the tap stands, rc={rc} said={said!r} act={act!r}")
+        for name, fields in (("whole", {"finished_query": "Paragraph Block. Row 1. Empty"}), ("none", {})):
+            rc, act, _sink, said = _act_on(root, name, grid, [after] * 3, pick=photo, rung="id", **fields)
+            _expect(rc == 0 and act["committed"] is True and said == "", f"L26: {name} says nothing, rc={rc} said={said!r}")
 
 
 def _selftest_scroll() -> None:
@@ -8920,6 +9030,64 @@ def _review_stay_end() -> None:
                 f"{verdict.get('failing')!r}")
 
 
+def _selftest_deviation_review() -> None:
+    """AC-AS8.12 (ADR 0025): a word no item shows goes to the review as a deviation, never uncertain_step. The
+    element is the row the step tapped; a prose step that no act names is a missing deviation."""
+    create = next(row for row in candidate_table(STUDIO_FIXTURE_XML)["candidates"] if row["node_id"] == "floatingCreateButton")
+    prose = '1. Tap "+".\n2. Tap "Gone".\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / "deviation"
+        run.mkdir()
+        _sealable(run, [_observed(run, 1, STUDIO_FIXTURE_XML, "observe-0001.xml"),
+                        _committed(candidate_id=create["candidate_id"], prose_ref=1, expect="stay", gesture="tap"),
+                        _observed(run, 2, STUDIO_FIXTURE_XML, "observe-0002.xml")],
+                  [{"step_index": 1, "prose_ref": [1, 2], "prose_targets": [{"phrase": "+"}, {"phrase": "Gone"}]}],
+                  prose=prose)
+        pinned = (run / "prose.md").read_bytes()
+        (run / "author-start.json").write_text(json.dumps({
+            "prose_path": str(run / "prose.md"),
+            "prose_sha256": hashlib.sha256(pinned).hexdigest(),
+            "word_table": word_table(pinned.decode("utf-8")),
+        }) + "\n", encoding="utf-8")
+        forms = _FakeForms()
+        rc, out = _finalize_out(run, ledger=root / "ledger.jsonl", start=forms)
+        meta = json.loads((run / "author-meta.json").read_text(encoding="utf-8"))
+        refusals = [row for row in _read_jsonl(run / "author-steps.jsonl") if row.get("phase") == "refusal"]
+        found = {(item.get("prose_ref"), item.get("word")): item for item in meta.get("deviations") or []}
+        _expect(rc == PAUSED_EXIT and out.get("result") == "awaiting_review" and refusals == [] and forms.started != [],
+                f"AC-AS8.12: open words go to the review, rc={rc} out={out!r} refusals={refusals!r}")
+        plus, gone = found.get((1, "+")) or {}, found.get((2, "Gone")) or {}
+        _expect(plus.get("kind") == "element" and plus.get("id") == "floatingCreateButton"
+                and plus.get("candidate_id") == create["candidate_id"] and gone.get("kind") == "missing"
+                and meta.get("passed_with_deviations") is True and len(found) == 2,
+                f"AC-AS8.12: the tapped element stands in for '+', and 'Gone' is missing: {meta.get('deviations')!r}")
+        items = [item for item in meta.get("review_items") or [] if item.get("deviation")]
+        _expect(len(items) == 2 and all(item["trigger"] == "R2" and item["helper"] is False for item in items)
+                and any("floatingCreateButton" in item["summary"] for item in items)
+                and not any(item.get("earlier_run") for item in items),
+                f"AC-AS8.12: one R2 item per deviation, naming the element: {items!r}")
+        # ADR 0026, AC-26.9: with an intake report whose passed run used this element first for step 1, the item
+        # names that run. A run that did not pass, a candidate not tried first, or another step names nothing.
+        report = {"schema_version": 1, "candidates": [
+            {"step": "1", "locator": "type == 'XCUIElementTypeButton' AND name == 'floatingCreateButton'",
+             "run_id": "run-passed", "run_passed": True, "try_first": True},
+            {"step": "1", "locator": "floatingCreateButton", "run_id": "run-failed", "run_passed": False, "try_first": True},
+            {"step": "1", "locator": "floatingCreateButton", "run_id": "run-second", "run_passed": True, "try_first": False},
+            {"step": "2", "locator": "floatingCreateButton", "run_id": "run-other-step", "run_passed": True, "try_first": True},
+        ]}
+        named = [item for item in _review_items(run, _lines(run / "author-steps.jsonl"), {"steps": [{}]},
+                                                {"word_deviations": meta.get("deviations"), "deviations": {}, "prose_unnumbered": False}, []) if item.get("deviation")]
+        _expect(not any(item.get("earlier_run") for item in named), f"AC-26.9: no report names no run: {named!r}")
+        (run / INTAKE_REPORT_NAME).write_text(json.dumps(report) + "\n", encoding="utf-8")
+        named = [item for item in _review_items(run, _lines(run / "author-steps.jsonl"), {"steps": [{}]},
+                                                {"word_deviations": meta.get("deviations"), "deviations": {}, "prose_unnumbered": False}, []) if item.get("deviation")]
+        runs = {item["deviation"].get("word"): item.get("earlier_run") for item in named}
+        _expect(runs == {"+": "run-passed", "Gone": None}
+                and any("a passed earlier run, run-passed, used the same item first" in item["summary"] for item in named),
+                f"AC-26.9: the '+' item names the passed run whose first candidate was the tapped element: {named!r}")
+
+
 def _review_finalize_observes() -> None:
     """F5: uncertain_step names, for each open word, the observe C2 reads for it: the step's act's own
     observe for an own word, the observe after it for an arrival word, not the latest observe."""
@@ -8945,13 +9113,13 @@ def _review_finalize_observes() -> None:
                                                     "step_index": 2, "started_at": "2026-12-03T12:00:00+00:00"})
         run_observe(run, 2, xml_text=last, clock=_Clock())
         rows = _lines(run / "author-steps.jsonl")
-        _walk_finalize(run, rows, _Clock())
-        refusal = _lines(run / "author-steps.jsonl")[-1]
-    named = {(item.get("prose_ref"), item.get("word")): item.get("observe_path") for item in refusal.get("failing") or []}
-    _expect(refusal.get("cause") == "uncertain_step"
+        code, found = _walk_finalize(run, rows, _Clock())
+        after = _lines(run / "author-steps.jsonl")
+    named = {(item.get("prose_ref"), item.get("word")): item.get("observe_path") for item in found or []}
+    _expect(code is None and len(after) == len(rows)
             and named.get((1, "Name")) == rows[0].get("page_source_path")
             and named.get(("E", "Welcome")) == rows[2].get("page_source_path"),
-            f"uncertain_step must name the observe C2 reads for each word: {named!r}")
+            f"AC-AS8.12: a deviation names the observe C2 reads for each word, and appends no line: {code!r} {named!r}")
 
 
 def _selftest_observe_walk() -> None:
@@ -9308,8 +9476,10 @@ def _selftest_route_cover() -> None:
         )
 
     def conditions(run: Path) -> list[tuple]:
+        # A named target nothing covers is listed in open_words (a deviation, AC-AS8.12); it is still uncovered.
         route = _route_of(run, None)
-        return [(item.get("step_index"), item.get("condition")) for item in route["uncertain"]]
+        return [(item.get("step_index"), item.get("condition")) for item in route["uncertain"]] + \
+            [(item.get("step_index"), "C2") for item in route["open_words"]]
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -9513,12 +9683,10 @@ def _selftest_finalize_order() -> None:
         forms = _FakeForms()
         rc, out = _finalize_out(open_words, ledger=root / "ledger.jsonl", start=forms)
         refusal = [row for row in _read_jsonl(open_words / "author-steps.jsonl") if row.get("phase") == "refusal"]
-        named = {(item.get("prose_ref"), item.get("word")) for item in (refusal[-1].get("failing") if refusal else [])}
-        _expect(rc == 2 and out.get("reason") == "uncertain_step" and len(refusal) == 1
-                and refusal[0].get("next") == "ask" and named == {(1, "Go"), (2, "Save")}
-                and all(item.get("observe_path") for item in refusal[0]["failing"])
-                and "ask_due_set" not in refusal[0] and forms.started == [],
-                f"two open words are one refusal and no form, rc={rc} out={out!r} refusal={refusal!r}")
+        # AC-AS8.12 (ADR 0025): open words are deviations, not a walk refusal. This plan names no prose_targets,
+        # so the route still refuses the plan itself, with no line and no form.
+        _expect(refusal == [] and not any(item.get("word") for item in out.get("failing") or []) and forms.started == [],
+                f"two open words make no walk refusal line, rc={rc} out={out!r} refusal={refusal!r}")
 
         for source in ("probe", "shown"):
             anchored = root / f"anchor-{source}"
@@ -11696,7 +11864,9 @@ def _selftest_one_lock_list() -> None:
 
         # Route, over the route selftest's fixture lines: a withdrawn lock leaves C2 uncovered, and a pick covers it.
         def conditions(folder: Path) -> list[tuple]:
-            return [(item.get("step_index"), item.get("condition")) for item in _route_of(folder, None)["uncertain"]]
+            route = _route_of(folder, None)
+            return [(item.get("step_index"), item.get("condition")) for item in route["uncertain"]] + \
+                [(item.get("step_index"), "C2") for item in route["open_words"]]
 
         other = f["screen"](f["node"]("other", "Other", 16))
         plan = [{"step_index": 1, "prose_ref": [1], "prose_targets": [{"phrase": "Go", "on": "own"}]}]
@@ -13738,6 +13908,7 @@ def selftest() -> int:
     _review_stay_omitted()
     _review_stay_end()
     _review_finalize_observes()
+    _selftest_deviation_review()
     _selftest_step_acts_only()
     _selftest_route_cover()
     _selftest_finalize_order()
@@ -13856,6 +14027,7 @@ def selftest() -> int:
     _selftest_act()
     _selftest_repeated_label()
     _selftest_scroll()
+    _selftest_check_absent()
     _selftest_session()
     _selftest_breaker()
     _selftest_finalize()
