@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'">
 <title>Author runs</title>
 <style>
 :root {
   color-scheme: light dark;
   --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink2: #666; --line: #e7e7e7; --axis: #c2c2c2; --soft: #f2f2f2;
-  --tool: #257de0; --tool-soft: #e4effc; --model: #9a9a9a; --warn: #fbb315; --crit: #dc3c3d; --good: #006c10; --helper: #00b894;
+  --tool: #257de0; --tool-soft: #e4effc; --model: #9a9a9a; --think: #4d4d4d; --warn: #fbb315; --crit: #dc3c3d; --good: #006c10; --helper: #00b894;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030; --axis: #474747; --soft: #242424;
-    --tool: #338ced; --tool-soft: #16304d; --model: #7a7a7a; --good: #53c556; --helper: #00a888; }
+    --tool: #338ced; --tool-soft: #16304d; --model: #7a7a7a; --think: #d0d0d0; --good: #53c556; --helper: #00a888; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--sans); }
@@ -36,6 +36,7 @@ th { color: var(--ink2); font-weight: 500; white-space: nowrap; } th.num { text-
 .runname { overflow-wrap: anywhere; min-width: 240px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
 .tile { padding: 10px 12px; } .tile b { display: block; font-size: 21px; font-weight: 600; line-height: 1.3; } .tile span { color: var(--ink2); font-size: 12.5px; display: block; }
+.now { font-weight: 600; margin: 6px 0 0; } .now::before, .on-air::before { content: "●"; color: var(--good); margin-right: 6px; } .md.thought { color: var(--ink2); }
 .note { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; background: var(--surface); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink2); font-size: 12.5px; } .key { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 5px; }
 .tl { display: grid; grid-template-columns: 128px minmax(0, 1fr); padding: 10px 12px 4px; } .tl svg { display: block; } .lanes div { height: 26px; line-height: 26px; color: var(--ink2); font-size: 12.5px; }
@@ -54,6 +55,8 @@ pre { font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywher
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; } .phone { display: block; width: 100%; max-width: 300px; border: 1px solid var(--axis); border-radius: 10px; background: var(--surface); margin: 6px 0; }
 .phone rect { fill: transparent; stroke: var(--axis); stroke-width: .7; } .phone rect:hover { stroke: var(--tool); stroke-width: 2; } .phone rect.target { stroke: var(--crit); stroke-width: 4; } .phone text { fill: var(--ink); font-size: 10px; pointer-events: none; }
 @media (max-width: 600px) { .ev { grid-template-columns: 40px 128px minmax(0, 1fr); } .ev > .num { display: none; } .ev.helper .name { padding-left: 6px; } }
+.md { overflow-wrap: anywhere; margin: 10px 0; } .md > :first-child { margin-top: 0; } .md p { margin: 8px 0; } .md p, .md li, .md td { white-space: pre-wrap; } .md h4, .md h5, .md h6 { margin: 16px 0 6px; line-height: 1.35; } .md h4 { font-size: 17px; } .md h5 { font-size: 15px; } .md h6 { font-size: 13.5px; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; } .md li { margin: 3px 0; } .md code { font: 12px/1.45 var(--mono); background: var(--soft); border-radius: 4px; padding: 1px 4px; } .md th, .md td { min-width: 84px; } .md pre, .md .scroll { margin: 8px 0; } .md blockquote { margin: 8px 0; padding-left: 10px; border-left: 3px solid var(--axis); } .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 summary { cursor: pointer; color: var(--ink2); margin: 8px 0 4px; }
 #tip { position: fixed; z-index: 9; pointer-events: none; max-width: 340px; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.18); } #tip[hidden] { display: none; }
 </style>
@@ -83,8 +86,13 @@ const plural = (n, word) => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 const LANES = ["Model", "Tool: observe", "Tool: act", "Tool: plan, checks", "Tool: ask", "Python helper"];
 const laneOf = (e) => (e.kind === "model" || e.kind === "error" ? 0 : e.kind === "helper" ? 5 : e.kind !== "tool" ? -1 : e.name === "observe" ? 1 : e.name === "act" ? 2 : e.name === "ask" || e.name === "read_answer" ? 4 : 3);
 const isProblem = (e) => e.kind === "error" || (e.kind === "tool" && (e.status === "refused" || e.status === "cut"));
-const STATUS = { refused: "Refused", cut: "Cut off", paused: "Paused", error: "API error" };
+const STATUS = { running: "Running", refused: "Refused", cut: "Cut off", paused: "Paused", error: "API error" };
 
+/** What a model turn did, in a few words. */
+function did(e) {
+  const calls = []; for (let n = e.i + 1; /^(tool|helper)$/.test(run?.events[n]?.kind); n++) if (run.events[n].kind === "tool") calls.push(run.events[n].name);
+  return (e.thinking_ms ? `Thought for ${span(e.thinking_ms / 1000)}, then ` : "") + (calls.length ? `called ${calls.join(", ")}` : "wrote nothing") + (e.thinking_ms ? "" : " with no text");
+}
 const JOBS = { "start-record": "record what the run starts from", "ask-open": "open the question form and pause the run", pause: "pause the run again", resume: "check the device before the run goes on", "ask-status": "look for the person's answer", "read-answer": "check the agent's reading of the answer", observe: "read the screen", act: "do the gesture and wait for the screen", stamp: "write the replay script", lint: "check the stamped plan", finalize: "finish the run" };
 function exitOf(e) { return e.exit === 0 ? "exit 0" : typeof e.exit === "number" ? `exit ${e.exit}${e.exit === 5 ? " (paused)" : ""}` : e.from === "trace" ? "no exit code" : "exit code not logged"; }
 function what(e) {
@@ -96,11 +104,7 @@ function what(e) {
   if (e.kind === "prompt") return e.text.split("\n")[0];
   if (e.kind === "reminder") return "Claude Code reminder: " + e.text;
   if (e.kind === "error") return e.text || e.code;
-  if (e.kind === "model") {
-    if (e.text) return e.text;
-    const calls = []; for (let n = e.i + 1; /^(tool|helper)$/.test(run?.events[n]?.kind); n++) if (run.events[n].kind === "tool") calls.push(run.events[n].name);
-    return (e.thinking_ms ? `Thought for ${span(e.thinking_ms / 1000)}, then ` : "") + (calls.length ? `called ${calls.join(", ")}` : "wrote nothing") + (e.thinking_ms ? "" : " with no text");
-  }
+  if (e.kind === "model") return e.text || did(e) + (e.thinking ? `: ${e.thinking}` : "");
   if (e.name === "observe") return `Screen for step ${i.step_index}` + (e.rows ? `: ${plural(e.rows.length, "row")}` : "");
   if (e.name === "act") {
     const on = `${e.label ? `“${e.label}” ` : ""}(${i.candidate_id}, by ${i.rung})`;
@@ -119,7 +123,7 @@ function badge(e) { const s = e.kind === "error" ? "error" : e.status; return ST
 function stats(r) {
   const tools = r.events.filter((e) => e.kind === "tool");
   return { tools: tools.length, refused: tools.filter((e) => e.status === "refused").length, cut: tools.filter((e) => e.status === "cut").length,
-    errors: r.events.filter((e) => e.kind === "error").length, paused: r.segments.reduce((a, s) => a + s.pause, 0), start: r.segments[0]?.start };
+    errors: r.events.filter((e) => e.kind === "error").length, paused: r.segments.reduce((a, s) => a + s.pause, 0), thought: r.events.reduce((a, e) => a + (e.thinking_ms || 0), 0) / 1000, start: r.segments[0]?.start };
 }
 
 let hideFixture = false, find = "";
@@ -148,7 +152,7 @@ function overview() {
 }
 
 let run = null, sel = -1, zoom = 1, only = "all", text = "";
-const FILTERS = { all: ["Everything", () => true], tools: ["Tool calls", (e) => e.kind === "tool"], helpers: ["Python helpers", (e) => e.kind === "helper"], problems: ["Problems", isProblem], text: ["Agent's words", (e) => e.kind === "model" && e.text], observe: ["Observe", (e) => laneOf(e) === 1], act: ["Act", (e) => laneOf(e) === 2], plan: ["Plan and checks", (e) => laneOf(e) === 3], ask: ["Ask", (e) => laneOf(e) === 4] };
+const FILTERS = { all: ["Everything", () => true], tools: ["Tool calls", (e) => e.kind === "tool"], helpers: ["Python helpers", (e) => e.kind === "helper"], problems: ["Problems", isProblem], text: ["Agent's words", (e) => e.kind === "model" && (e.text || e.thinking)], observe: ["Observe", (e) => laneOf(e) === 1], act: ["Act", (e) => laneOf(e) === 2], plan: ["Plan and checks", (e) => laneOf(e) === 3], ask: ["Ask", (e) => laneOf(e) === 4] };
 function setOnly(k) { only = k; drawList(); }
 /** One row per tool, with the Python helper behind it, then one per helper command the app starts on its own. */
 function callTable(r) {
@@ -172,12 +176,13 @@ function showRun(r, index) {
   const off = r.events.length && typeof rec.usd === "number" && Math.abs(rec.usd - r.usd) > 0.005;
   $("main").replaceChildren(...[
     el("h2", {}, r.id),
-    el("div", { class: "muted" }, [r.model, s.start ? day(s.start) : "", `author status: ${r.status}`, `ended by: ${r.ended_by}`, r.fixture ? "recorded screen, no device" : ""].filter(Boolean).join(" · ")),
+    el("div", { class: "muted" }, [r.model, s.start ? day(s.start) : "", `author status: ${r.status}`, r.ended_by ? `ended by: ${r.ended_by}` : "", r.fixture ? "recorded screen, no device" : ""].filter(Boolean).join(" · ")),
+    r.live ? el("div", { class: "now", id: "now" }) : null,
     r.failure ? el("div", { class: "note" }, r.failure) : null, r.note ? el("div", { class: "note" }, r.note) : null,
     off ? el("div", { class: "note" }, `agent-session.json records ${usd(rec.usd)} and ${plural(rec.turns, "turn")}. The transcript shows ${usd(r.usd)} and ${plural(r.turns, "model turn")}, which this page uses.`) : null,
     ...(r.events.length ? [
       el("div", { class: "tiles" }, tile(usd(r.usd), "Cost", "estimate"), tile(clock(r.active_s), "Active time", s.paused ? `plus ${span(s.paused)} paused` : "no pauses"),
-        tile(count(r.turns), "Model turns", `${count(t.out)} tokens written`), tile(count(t.in + t.cache_write + t.cache_read), "Tokens read", `${Math.round(100 * t.cache_read / Math.max(1, t.in + t.cache_write + t.cache_read))}% from cache`),
+        tile(count(r.turns), "Model turns", `thought for ${span(s.thought)}, wrote ${count(t.out)} tokens`), tile(count(t.in + t.cache_write + t.cache_read), "Tokens read", `${Math.round(100 * t.cache_read / Math.max(1, t.in + t.cache_write + t.cache_read))}% from cache`),
         tile(count(s.tools), "Tool calls", `${s.refused} refused, ${s.cut} cut off`), s.errors ? tile(count(s.errors), "API errors") : null),
       el("div", { class: "card" }, el("div", { class: "bar", style: "margin:10px 12px 0" }, legend(), el("span", { class: "push muted" }, "Zoom"), ...[1, 2, 4].map((z) => el("button", { "aria-pressed": String(z === zoom), "data-zoom": z, onclick: () => { zoom = z; drawTimeline(); } }, z + "×"))),
         el("div", { class: "tl" }, el("div", { class: "lanes" }, ...LANES.map((l) => el("div", {}, l))), el("div", { class: "scroll", id: "tl" }))),
@@ -187,12 +192,17 @@ function showRun(r, index) {
         el("input", { type: "search", placeholder: "Find text", "aria-label": "Find text in events", value: text, oninput: (ev) => { text = ev.target.value.toLowerCase(); drawList(); } })), el("div", { class: "card", id: "list" })), el("div", { class: "card inspect", id: "inspect" })),
     ] : [])].filter(Boolean));
   if (!r.events.length) return;
-  sel = index >= 0 && index < r.events.length ? index : 0;
-  drawTimeline(); drawList(); inspect();
+  sel = index >= 0 && index < r.events.length ? index : r.live ? r.events.length - 1 : 0;
+  drawTimeline(); drawList(); inspect(); sayNow();
+}
+/** The line above a running run: what it is doing and for how long. */
+function sayNow() {
+  if (!run?.live || !$("now")) return;
+  const name = run.live.name; $("now").textContent = `Running now: ${name === "model" ? "the model is thinking or writing" : name} for ${clock(Math.max(0, Date.now() / 1000 - run.live.since))}`;
 }
 function legend() {
   const k = (c, label) => el("span", {}, el("span", { class: "key", style: `background:var(--${c})` }), label);
-  return el("div", { class: "legend" }, k("model", "Model turn"), k("tool", "Tool call"), k("helper", "Python helper"), k("warn", "▲ Refused"), k("crit", "✕ Cut off or API error"), el("span", {}, "❚❚ Paused for a person"));
+  return el("div", { class: "legend" }, k("model", "Model turn"), k("think", "Model thinking"), k("tool", "Tool call"), k("helper", "Python helper"), k("warn", "▲ Refused"), k("crit", "✕ Cut off or API error"), el("span", {}, "❚❚ Paused for a person"));
 }
 
 function drawTimeline() {
@@ -217,6 +227,7 @@ function drawTimeline() {
     const w = Math.max(4, e.side ? Math.min(e.d * scale, GAP / 2 - 6) : e.d * scale - 1), px = Math.max(0, x(e.t, e.seg) - (e.side === "before" ? w + 1 : 0));
     const g = svg("g", { class: "mark" }, svg("rect", { x: px, y: lane * H + 6, width: w, height: 14, rx: 2, fill: `var(--${color})`, stroke: e.i === sel ? "var(--ink)" : "none", "stroke-width": 2 }),
       svg("rect", { x: px - 3, y: lane * H, width: Math.max(12, w + 6), height: H, fill: "transparent" }));
+    if (e.thinking_ms) g.insertBefore(svg("rect", { x: px, y: lane * H + 9, width: Math.min(w, Math.max(2, e.thinking_ms / 1000 * scale)), height: 8, fill: "var(--think)" }), g.lastChild);
     g.addEventListener("click", () => choose(e.i)); g.addEventListener("pointermove", (ev) => tip(ev, e)); g.addEventListener("pointerleave", () => { $("tip").hidden = true; });
     root.append(g);
   });
@@ -273,13 +284,86 @@ function helperFacts(e) {
       typeof e.out === "number" ? row("Output", `${count(e.out)} bytes to stdout, ${count(e.err)} to stderr`) : null].filter(Boolean))),
   ].filter(Boolean);
 }
+// formatted:start (test_build_viewer.py runs this part on its own in Node)
+// An agent's Markdown as page elements. Every piece goes in through el() as text: no HTML from a run, and a link shows its address but can't be clicked.
+const INLINE = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)|\*\*(?=\S)((?:`[^`\n]+`|[^`\n])+?)(?<=\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])|\[([^[\]\n]+)\]\(([^\s()]+)\)/g;
+function inline(text) {
+  const out = []; let from = 0;
+  for (const m of text.matchAll(INLINE)) {
+    if (m.index > from) out.push(text.slice(from, m.index));
+    from = m.index + m[0].length;
+    out.push(m[1] ? el("code", {}, /^ .*\S.* $/.test(m[2]) ? m[2].slice(1, -1) : m[2]) : m[3] ? el("strong", {}, ...inline(m[3])) : m[4] ? el("em", {}, ...inline(m[4])) : el("span", {}, ...inline(m[5]), el("span", { class: "muted" }, ` (${m[6]})`)));
+  }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
+}
+const FENCE = /^\s*(`{3,}|~{3,})\s*[\w+#.-]*\s*$/, HEADING = /^(#{1,6})\s+(.*)$/, RULE = /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/, QUOTE = /^\s*(?:>\s?)+/, ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const isTable = (lines, n) => lines[n].includes("|") && /^[\s|:-]+$/.test(lines[n + 1] ?? "") && /-/.test(lines[n + 1]) && lines[n + 1].includes("|");
+const opens = (lines, n) => FENCE.test(lines[n]) || HEADING.test(lines[n]) || RULE.test(lines[n]) || QUOTE.test(lines[n]) || isTable(lines, n);
+/** A table row's cells. A bar inside `code` or written \| doesn't end a cell. */
+function cells(line) {
+  const out = [""];
+  for (const part of line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").match(/\\\||`[^`]*`|[^|\\`]+|[\s\S]/g) || []) part === "|" ? out.push("") : (out[out.length - 1] += part === "\\|" ? "|" : part);
+  return out.map((c) => inline(c.trim()));
+}
+/** Puts the list that starts at line `n` into `box` and returns the line after it. Deeper indents nest. */
+function list(lines, n, box) {
+  const open = [];
+  for (; n < lines.length; n++) {
+    const m = opens(lines, n) ? null : lines[n].match(ITEM);
+    if (m) {
+      const indent = m[1].length, tag = /\d/.test(m[2]) ? "ol" : "ul";
+      while (open.length > 1 && indent < open.at(-1).indent) open.pop();
+      const deeper = !open.length || indent > open.at(-1).indent + 1;
+      if (deeper || open.at(-1).tag !== tag) {
+        if (!deeper) open.pop();
+        const node = el(tag); (open.at(-1)?.item ?? box).append(node); open.push({ indent, tag, node });
+      }
+      open.at(-1).item = el("li", tag === "ol" ? { value: parseInt(m[2], 10) } : {}, ...inline(m[3]));
+      open.at(-1).node.append(open.at(-1).item);
+    } else if (!lines[n].trim()) {
+      const next = lines[n + 1] ?? "";
+      if (!ITEM.test(next) && !/^\s{2,}\S/.test(next)) return n;
+    } else if (opens(lines, n)) return n;
+    else open.at(-1).item.append("\n", ...inline(lines[n].trim()));
+  }
+  return n;
+}
+function formatted(text) {
+  const lines = text.split("\n"), box = el("div", { class: "md" });
+  for (let n = 0; n < lines.length;) {
+    const line = lines[n], fence = line.match(FENCE), heading = line.match(HEADING), body = [];
+    if (!line.trim()) n++;
+    else if (fence) {
+      const ends = (t) => t.startsWith(fence[1]) && /^(`+|~+)$/.test(t);
+      for (n++; n < lines.length && !ends(lines[n].trim()); n++) body.push(lines[n]);
+      n++; box.append(el("pre", {}, body.join("\n")));
+    } else if (heading) { box.append(el("h" + Math.min(6, heading[1].length + 3), {}, ...inline(heading[2].replace(/\s+#+\s*$/, "")))); n++; }
+    else if (RULE.test(line)) { box.append(el("hr")); n++; }
+    else if (QUOTE.test(line)) { for (; n < lines.length && QUOTE.test(lines[n]); n++) body.push(lines[n].replace(QUOTE, "")); box.append(el("blockquote", {}, formatted(body.join("\n")))); }
+    else if (isTable(lines, n)) {
+      const head = cells(line);
+      for (n += 2; n < lines.length && lines[n].includes("|"); n++) body.push(el("tr", {}, ...cells(lines[n]).map((c) => el("td", {}, ...c))));
+      box.append(el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...head.map((c) => el("th", {}, ...c)))), el("tbody", {}, ...body))));
+    } else if (ITEM.test(line)) n = list(lines, n, box);
+    else { do body.push(lines[n++]); while (n < lines.length && lines[n].trim() && !opens(lines, n) && !ITEM.test(lines[n])); box.append(el("p", {}, ...inline(body.join("\n")))); }
+  }
+  return box;
+}
+// formatted:end
+let raw = false;
 function inspect() {
   const e = run.events[sel], out = [];
   const status = badge(e), facts = [`at ${clock(e.t)}`, e.d ? span(e.d) : "", `${usd(e.cost)} so far`].filter(Boolean).join(" · ");
   out.push(el("b", {}, ...tagged(e)), " ", el("span", { class: "muted" }, facts));
   if (status) out.push(el("div", {}, status, e.why ? ": " + e.why : ""));
-  out.push(el("p", { class: "prose" }, e.kind === "prompt" || e.kind === "model" ? (e.text || what(e)) : what(e)));
-  if (e.kind === "model") out.push(el("div", { class: "muted" }, `${e.model}. Read ${count(e.tokens.in + e.tokens.cache_write + e.tokens.cache_read)} tokens (${count(e.tokens.cache_read)} from cache), wrote ${count(e.tokens.out)}.` + (e.thinking_ms ? ` Thought for ${span(e.thinking_ms / 1000)}; the transcript doesn't keep the thinking text.` : "")));
+  if (e.kind === "model" && (e.text || e.thinking)) {
+    const show = (t) => (raw ? el("p", { class: "prose" }, t) : formatted(t));
+    out.push(el("div", {}, el("button", { class: "link", onclick: () => { raw = !raw; inspect(); } }, raw ? "Show formatted" : "Show plain text")));
+    if (e.thinking) { const t = show(e.thinking); t.classList.add("thought"); out.push(el("details", { open: "" }, el("summary", {}, "Thinking, as the model's own summary" + (e.thinking_ms ? ` (${span(e.thinking_ms / 1000)})` : "")), t)); }
+    out.push(e.text ? show(e.text) : el("p", { class: "prose" }, did(e)));
+  } else out.push(el("p", { class: "prose" }, e.kind === "prompt" ? (e.text || what(e)) : what(e)));
+  if (e.kind === "model") out.push(el("div", { class: "muted" }, `${e.model}. Read ${count(e.tokens.in + e.tokens.cache_write + e.tokens.cache_read)} tokens (${count(e.tokens.cache_read)} from cache), wrote ${count(e.tokens.out)}.` + (e.thinking_ms && !e.thinking ? ` Thought for ${span(e.thinking_ms / 1000)}; this run didn't save the thinking text.` : "")));
   if (e.kind === "prompt" && e.seg === 0 && DATA.prompts[run.prompt]) out.push(el("details", {}, el("summary", {}, "System prompt"), el("pre", {}, DATA.prompts[run.prompt])));
   if (e.kind === "helper") out.push(...helperFacts(e));
   if (e.kind === "tool") {
@@ -305,7 +389,8 @@ function route() {
   scrollTo(0, 0);
 }
 const jump = (by) => { const i = RUNS.findIndex((r) => r.id === $("pick").value) + by; if (RUNS[i]) location.hash = "run=" + encodeURIComponent(RUNS[i].id); };
-$("pick").append(el("option", { value: "" }, "All runs"), ...RUNS.map((r) => el("option", { value: r.id }, r.id)));
+const fillPick = () => $("pick").replaceChildren(el("option", { value: "" }, "All runs"), ...RUNS.map((r) => el("option", { value: r.id }, (r.live ? "● " : "") + r.id)));
+fillPick();
 $("pick").addEventListener("change", (ev) => { location.hash = ev.target.value ? "run=" + encodeURIComponent(ev.target.value) : ""; });
 $("newer").addEventListener("click", () => jump(-1)); $("older").addEventListener("click", () => jump(1));
 $("built").textContent = "Built " + day(DATA.built_at);
@@ -317,6 +402,43 @@ addEventListener("keydown", (ev) => {
   ev.preventDefault(); const at = list.indexOf(sel); choose(list[Math.min(list.length - 1, Math.max(0, at < 0 ? 0 : at + by))]);
 });
 route();
+
+// Live updates, when build_viewer.py --serve made this page. A saved page has no DATA.live and stays as it was built.
+let since = DATA.live, waiting = false;
+/** Draws the changed runs where the reader is: same event, same scroll. On the newest event, it moves on to the next. */
+function redraw() {
+  const y = scrollY, atEnd = innerHeight + y >= document.documentElement.scrollHeight - 40;
+  const next = run && RUNS.find((r) => r.id === run.id);
+  if (run && next === run) return;
+  let to = y;
+  if (!next) overview();
+  else {
+    const old = run.events[sel], newest = sel === run.events.length - 1, box = $("inspect"), top = box?.scrollTop, left = $("tl")?.scrollLeft ?? 0;
+    // In a narrow window the details sit under the list, which grows. If they are in view, they stay where they are.
+    const spot = box && getComputedStyle(box).position === "static" ? box.getBoundingClientRect() : null, hold = spot && spot.top < innerHeight && spot.bottom > 0;
+    const at = next.events.findIndex((e) => e.kind === old?.kind && e.at === old.at && nameOf(e) === nameOf(old));
+    run = next;
+    showRun(next, newest || at < 0 ? next.events.length - 1 : at);
+    if (box && JSON.stringify(next.events[sel]) === JSON.stringify(old)) { $("inspect").replaceWith(box); box.scrollTop = top; }
+    if ($("tl")) $("tl").scrollLeft = left;
+    to = hold ? scrollY + $("inspect").getBoundingClientRect().top - spot.top : atEnd && newest ? document.documentElement.scrollHeight : y;
+  }
+  scrollTo(0, to);
+}
+async function poll() {
+  let wait = 2000;
+  if (!document.hidden) try {
+    const got = await (await fetch("changes?since=" + encodeURIComponent(since), { cache: "no-store" })).json();
+    if (got.reload) return location.reload();
+    since = got.since; Object.assign(DATA.prompts, got.prompts);
+    for (const r of got.runs) { const i = RUNS.findIndex((x) => x.id === r.id); if (i < 0) RUNS.push(r); else RUNS[i] = r; waiting = true; }
+    // Someone typing or choosing keeps their place: the redraw waits for them.
+    if (waiting && !/INPUT|SELECT/.test(document.activeElement?.tagName)) { waiting = false; RUNS.sort((a, b) => (a.id < b.id ? 1 : -1)); fillPick(); $("pick").value = run?.id ?? ""; redraw(); }
+    $("built").className = "muted push on-air"; $("built").textContent = "Live";
+  } catch { wait = 10000; $("built").className = "muted push"; $("built").textContent = "Live updates stopped. Trying again."; }
+  setTimeout(poll, wait);
+}
+if (since) { poll(); setInterval(sayNow, 1000); }
 </script>
 </body>
 </html>

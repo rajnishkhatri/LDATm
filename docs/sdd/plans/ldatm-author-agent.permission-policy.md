@@ -58,6 +58,20 @@ The code narrows the second part (the model never sees a value). With AC-AA8.4 i
 | `mcp__ldatm__lint` | Nothing: read-only, no fields. | allow. |
 | `mcp__ldatm__finalize` | End the run early. Integrity, not exfiltration. | allow. A stamp that doesn't match the script and the IR doesn't become authored, and the report grades the rest. |
 
+## The intake agent (ADR 0026)
+
+Added 2026-12-15. A second, smaller agent runs before the author in the same app ([ADR 0026](../../architecture/adrs/application/mobile-test-automation/0026-run-the-intake-agent-before-the-author-and-hand-it-the-earlier-runs-list.md)). Its options are built by `intakeOptions` in `src/intake-agent.ts`.
+
+| Capability | Decision | Mechanism | Guarantee | Gap / note |
+|---|---|---|---|---|
+| `mcp__ldatm_intake__read_run_file`: read one file of an earlier run | allow | `allowedTools` under `dontAsk`; the input is an enum of the names code picked | reads only a run's script, `author-plan.json` and a digest of its asks; no screen, log, transcript or `.env` file is ever picked; `readOnlyHint: true` | the files were written by agents that read screen text, so they can carry text from the subject app |
+| `mcp__ldatm_intake__submit_list`: hand back the list | allow | as above; Zod input schema | code keeps a locator only when it is in the named run's files, and sets each run's verdict and each earlier answer itself | none |
+| Every built-in tool, any other tool name, subagents | deny | `tools: []`, the 12 bare-name `disallowedTools`, a closed-set `PreToolUse` guard with `onFailure: "block"` | as for the author | as for the author |
+
+**Prompt-injection exposure.** The untrusted channel is the earlier runs' files. An instruction planted there could make the agent suggest wrong items for a step. It has no way out of the app: it can't write, send or run anything. Its list reaches the author's first message inside `earlier_runs` tags marked as data, and the author confirms each item on the live screen, so the worst case is a misleading suggestion, which the end review shows. This is integrity, not exfiltration: the files hold no secret value.
+
+**Approval.** The owner approved the design on 2026-12-15 ("Yes, build it"), after being shown that the agent "can only read the files code picked" and "can't write files, run commands or use the web". The full `cas-guard` review of this agent has not been done.
+
 ## Verification
 
 - Offline probe: `node tooling/ldatm-app/dist/src/guard-probe.js`, after `npm --prefix tooling/ldatm-app run build`. It calls the PreToolUse hook the options register, not an exported copy, with all six allowed names, a denied `Bash`, an altered `mcp__ldatm__observe_extra`, and an allowed name with no input, which must throw.

@@ -13,6 +13,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, hu
 
 **Amendment note — 2026-12-12.** Amended by [ADR 0024](0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (Accepted 2026-12-12) on one point: a person may answer an ask in free text, the run's agent reads it, and the reading binds only after code checks it against the person's words, with one confirm click unless the person named the item. So the agent may write the answer store, through that check only. Everything else here stands.
 
+**Amendment note — 2026-12-14.** Amended by [ADR 0025](0025-fall-back-to-the-tapped-element-and-leave-deviations-to-the-end-review.md) (Accepted 2026-12-14) on one point: at `finalize`, a word the test names that no screen item shows becomes a deviation for the end review, not a refusal and an ask.
+
 - Raised by the spec [`ldatm-author-ask-on-screen.spec.md`](../../../../sdd/specs/ldatm-author-ask-on-screen.spec.md) (SPEC-OK 2026-12-10) and its plan [`ldatm-author-ask-on-screen.plan.md`](../../../../sdd/plans/ldatm-author-ask-on-screen.plan.md) (PLAN-OK 2026-12-10), which proposes this ADR in its §12. Tasks: [`ldatm-author-ask-on-screen.tasks.md`](../../../../sdd/plans/ldatm-author-ask-on-screen.tasks.md).
 - It amends [ADR 0022](0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) (Accepted). It supersedes nothing. At acceptance, ADR 0022 gains a dated note that links here.
 - LDATm MVP tooling on open-source subjects. Its numbers are indicative, never ADR 0018 gate-2 evidence.

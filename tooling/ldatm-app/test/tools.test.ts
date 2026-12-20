@@ -7,9 +7,15 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { SCRIPTED_LABEL, scriptedLoop } from "../src/adapters/scripted/loop.js";
 import { readBinding } from "../src/binding.js";
+import { parseAuthorArgs, runAuthorEnded } from "../src/runner.js";
 import { writeSessionRecord } from "../src/session-record.js";
+import { drive } from "../src/stages/drive.js";
 import { TOOL_DESCRIPTIONS, callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
+import { HELPERS_DIR } from "./support/contract.js";
+import { fakeHelpers, flag } from "./support/fake-helpers.js";
+import { argv as worldArgv, handTimer, inWorld, result, scripted } from "./support/world.js";
 
 type Call = { file: string; args: readonly string[]; options: { shell: boolean; input?: string } };
 
@@ -204,7 +210,7 @@ test("AC-AA8.4: a key name is typed only into a secure text field from the lates
   }
 });
 
-test("stamp adds --profile only when a profile is set, and finalize names ldatm-app", async () => {
+test("stamp adds --profile only when a profile is set, and finalize names the model and the binding's ledger", async () => {
   const run = runDir();
   try {
     const plain = harness(run);
@@ -224,7 +230,7 @@ test("stamp adds --profile only when a profile is set, and finalize names ldatm-
     const fin = harness(run);
     await callTool("finalize", {}, fin.ctx);
     const args = fin.calls[0].args;
-    assert.equal(flagValue(args, "--agent"), "ldatm-app");
+    // The agent is the loop's label: ADR 0028 FF-28.8, below, replaces ADR 0021's check of a fixed flag here.
     assert.equal(flagValue(args, "--model"), "ldatm-test-model");
     // AC-IB7.3: finalize seals onto the ledger the binding names; the run folder never chooses it.
     assert.equal(flagValue(args, "--ledger"), "/subjects/ledger/authored.jsonl");
@@ -695,6 +701,50 @@ test("probe_for reaches the helper as one --probe-for=<pair> item, so a word tha
       { cwd: root, input: JSON.stringify(act), encoding: "utf8" },
     ).trim();
     assert.deepEqual(JSON.parse(parsed), probeFor);
+  } finally {
+    fs.rmSync(run, { recursive: true, force: true });
+  }
+});
+
+test("ADR 0028 FF-28.8: finalize gets the loop's label: ldatm-app/scripted through the scripted loop, and exactly ldatm-app through the Claude loop", async () => {
+  // The scripted loop, through the driver over the port.
+  await inWorld(async (box) => {
+    const helpers = fakeHelpers();
+    const loop = scriptedLoop({ schema: 1, segments: [{ start: "first", steps: [{ finalize: true }] }] });
+    const ran = await drive({
+      args: parseAuthorArgs(worldArgv(box)),
+      loop,
+      loopName: "scripted",
+      helpers: { execFile: helpers.execFile, allowlistPath: box.allowlist, pythonCmd: "python3", appiumPython: "python3", helpersDir: HELPERS_DIR },
+      caps: { turns: 150, readTurns: 6, spendCap: (usd: number) => usd },
+      rows: () => {},
+    })(async () => true, new AbortController().signal);
+    assert.equal(ran.exit, 0);
+    const fin = helpers.calls.find((call) => call.sub === "finalize");
+    assert.equal(flag(fin?.args ?? [], "--agent"), SCRIPTED_LABEL);
+  });
+  // The Claude loop, through the runner.
+  await inWorld(async (box) => {
+    const helpers = fakeHelpers();
+    const query = scripted(async function* (call) {
+      await call("finalize");
+      yield result("success");
+    }).query;
+    const ran = await runAuthorEnded(parseAuthorArgs(worldArgv(box)), { execFile: helpers.execFile, query, timer: handTimer().timer, allowlistPath: box.allowlist, log: () => {} });
+    assert.equal(ran.exit, 0);
+    const fin = helpers.calls.find((call) => call.sub === "finalize");
+    assert.equal(flag(fin?.args ?? [], "--agent"), "ldatm-app");
+  });
+  // The tool context: a label it is given, and ldatm-app when it is given none.
+  const run = runDir();
+  try {
+    const plain = harness(run);
+    await callTool("finalize", {}, plain.ctx);
+    assert.equal(flagValue(plain.calls[0].args, "--agent"), "ldatm-app");
+    const labelled = harness(run);
+    labelled.ctx.agent = SCRIPTED_LABEL;
+    await callTool("finalize", {}, labelled.ctx);
+    assert.equal(flagValue(labelled.calls[0].args, "--agent"), SCRIPTED_LABEL);
   } finally {
     fs.rmSync(run, { recursive: true, force: true });
   }

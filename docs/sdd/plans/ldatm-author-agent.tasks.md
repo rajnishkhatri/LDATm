@@ -326,6 +326,29 @@ One session id, `d70610db…`, held across every segment. Spend is an estimate f
 - **Not reached.** The photos, so neither the real scroll nor the same-name tap was seen in a live run.
 - **Secrets.** `check_secret_absent.py` exits `0`: `absent` for every file and the transcript.
 
+**AA61 seed 1, seventh run, 2026-12-14: every phone step done and the script stamped and linted, but not authored: `finalize` could not pass.** The run is `~/Documents/LDATm-subjects/runs/run-20261214-224840-aa61-seed1-gallery-block-run7/`, on the owner's word, at `bfb1277` with uncommitted changes to the app's thinking option and the viewer, using `claude-opus-5-5`, with a limit of $25 or 60 minutes. The owner approved the intake on the form at 22:54:51Z.
+
+- **Cost.** Nine segments, 64 turns, $8.69 (estimate), 855 s active. $2.73 was spent before the `L26` fix.
+- **End.** After the fix the stamp passed (step 6's name was corrected by the agent once the refusal named the step) and lint passed. `finalize` then refused `uncertain_step` for eight words. Five asks (ask-0004 to ask-0008) were answered `go_on` for all six asked words, and `finalize` refused the same eight again. The agent stopped: `attempted_and_failed`, `no_progress`. See `L27` and `L28`.
+- **Asks.** "My Site" (go on) and "Choose from device" (A), the same two answers as the sixth run. The third ask comes from a fault in the helper (`L26` on the [ask-on-screen task list](ldatm-author-ask-on-screen.tasks.md)), not from the test. Asks four to eight come from `finalize` (`L27`, `L28`).
+- **Two tool versions.** `L26` was fixed while the run was paused, so whatever it does after that ask ran on changed helpers. Don't count it for either eval version.
+- **Secrets.** `check_secret_absent.py` exits `0`: `absent` for every file and the transcript, with the thinking text in it.
+
+**The Author app foundation, 2026-12-19: built and green; no live run.** Waves 1 to 7 are committed as `1ebe9a4`; wave 8 (the docs) is not. The [foundation's tasks](ldatm-author-port.tasks.md) (`AP10` to `AP98`) were built on the owner's acceptance of its spec, plan, tasks and ADRs 0027 to 0029 ("Accept all"), with the scripted loop's policy approved ("I approve the permission policy"). No device, simulator, Appium server, launcher or model was used. What changes for an Author run:
+
+- **A clean stop on the API.** An API error classed as the usage limit or authentication ends the run after that one model call, with exit 4 and a `failure_reason` that starts `api_usage_limit:` or `api_auth:` and then the API's own line. When the intake agent ends on one, the author makes no call. Before, the event of 2026-12-15 ended as `runner_error`, exit 1.
+- **A typed ending.** Every ending maps to one reason code and class from the contract table, and `author-meta.json` gains `failure_code`, `agent` and `model`. The exit codes are 0 to 5, listed in the [app's README](../../../tooling/ldatm-app/README.md#exit-codes).
+- **One events file.** `run-events.jsonl` in the run folder holds the run's card, each segment's start and end rows, the tool calls with typed text left out, pauses and resumes ([ADR 0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md)). A write that fails is counted and changes nothing else.
+- **Entry and exit checks.** `stage_contract.py` checks the run folder against `schemas/stage-contract.json` before the loop (a block exits 2 and spends nothing) and after it (a block exits 3 and changes no file) ([ADR 0029](../../architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md)). A new `author-meta` schema kind checks the meta file.
+- **The loop behind a port.** `--loop claude-sdk` is the default and runs as before. `--loop scripted` plays a script with no model, on a fixture run only, and `finalize` records its agent as `ldatm-app/scripted` ([ADR 0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md)).
+- **A read-only tally.** `stage_tally.py --runs-root <dir>` counts the runs by the furthest stage they reached and by agent, model and platform, and writes nothing.
+
+**For the eval binding:** the helpers' folder gains four files (`stage_tally.py`, `stage_contract.py`, `schemas/stage-contract.json`, `schemas/author-meta.schema.json`) and two are edited (`schema_check.py`, `run_selftests.py`); `src/tools.ts` changes one line, `finalize`'s `--agent`. No prompt changed.
+
+**Gate:** `test_gate` from the repository root exits 0: sixteen helpers PASS, 287 of 287 app tests with no key, 0 skipped.
+
+**Before the next live run, the owner's:** one eval version for the foundation (`AP06`), and the account's usage limit raised or confirmed (`AP07`). **Usage limit, 2026-12-19:** asked at `AP98` whether the account's API usage limit was raised or confirmed as it is, the owner answered "Raised". `AP07` is done; `AP06` still waits.
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.

@@ -1,0 +1,562 @@
+{
+  "schema_version": "1.0",
+  "about": "The stage contract (ADR 0029; spec ldatm-author-port AC-AP6.5). Rules with applied false are written down for the runner; the checker refuses to run them.",
+  "device_adapters": [
+    "ios"
+  ],
+  "statuses": [
+    "draft",
+    "awaiting_review",
+    "authored",
+    "attempted_and_failed"
+  ],
+  "reasons": [
+    {
+      "code": "authored",
+      "class": null,
+      "outcome": "done",
+      "prefixes": []
+    },
+    {
+      "code": "ask_open",
+      "class": null,
+      "outcome": "paused",
+      "prefixes": []
+    },
+    {
+      "code": "awaiting_review",
+      "class": null,
+      "outcome": "paused",
+      "prefixes": []
+    },
+    {
+      "code": "ask_unavailable",
+      "class": null,
+      "outcome": "paused",
+      "prefixes": []
+    },
+    {
+      "code": "api_usage_limit",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": [
+        "api_usage_limit:"
+      ]
+    },
+    {
+      "code": "api_auth",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": [
+        "api_auth:"
+      ]
+    },
+    {
+      "code": "device_lost",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": [
+        "no_progress: device_lost"
+      ]
+    },
+    {
+      "code": "start_record_unavailable",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": [
+        "start_record_unavailable"
+      ]
+    },
+    {
+      "code": "check_unavailable",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": [
+        "check_unavailable"
+      ]
+    },
+    {
+      "code": "max_turns",
+      "class": "cap",
+      "outcome": "failed",
+      "prefixes": [
+        "max_turns:"
+      ]
+    },
+    {
+      "code": "stop_loss_usd",
+      "class": "cap",
+      "outcome": "failed",
+      "prefixes": [
+        "stop_loss_usd:"
+      ]
+    },
+    {
+      "code": "stop_loss_minutes",
+      "class": "cap",
+      "outcome": "failed",
+      "prefixes": [
+        "stop_loss_minutes:"
+      ]
+    },
+    {
+      "code": "ended_without_finalize",
+      "class": "agent",
+      "outcome": "failed",
+      "prefixes": [
+        "no_progress: loop ended without finalize"
+      ]
+    },
+    {
+      "code": "no_progress",
+      "class": "agent",
+      "outcome": "failed",
+      "prefixes": [
+        "no_progress:"
+      ]
+    },
+    {
+      "code": "model_refusal",
+      "class": "agent",
+      "outcome": "failed",
+      "prefixes": [
+        "no_progress: runner_error refusal"
+      ]
+    },
+    {
+      "code": "resolve_studio",
+      "class": "agent",
+      "outcome": "failed",
+      "prefixes": [
+        "resolve_studio:"
+      ]
+    },
+    {
+      "code": "ask_stopped",
+      "class": "person",
+      "outcome": "failed",
+      "prefixes": [
+        "ask_stopped:"
+      ]
+    },
+    {
+      "code": "review_rejected",
+      "class": "person",
+      "outcome": "failed",
+      "prefixes": [
+        "review_rejected:"
+      ]
+    },
+    {
+      "code": "review_returned",
+      "class": "person",
+      "outcome": "failed",
+      "prefixes": [
+        "review_returned:"
+      ]
+    },
+    {
+      "code": "prose_changed",
+      "class": "data",
+      "outcome": "failed",
+      "prefixes": [
+        "prose_changed"
+      ]
+    },
+    {
+      "code": "login_profile_miss",
+      "class": "data",
+      "outcome": "failed",
+      "prefixes": [
+        "login_profile_miss:"
+      ]
+    },
+    {
+      "code": "gate_refused",
+      "class": "contract",
+      "outcome": "failed",
+      "prefixes": []
+    },
+    {
+      "code": "entry_check_failed",
+      "class": "contract",
+      "outcome": "failed",
+      "prefixes": []
+    },
+    {
+      "code": "exit_check_failed",
+      "class": "contract",
+      "outcome": "failed",
+      "prefixes": []
+    },
+    {
+      "code": "runner_error",
+      "class": "runner",
+      "outcome": "failed",
+      "prefixes": [
+        "no_progress: runner_error"
+      ]
+    },
+    {
+      "code": "unmapped",
+      "class": "unknown",
+      "outcome": "failed",
+      "prefixes": []
+    }
+  ],
+  "stages": {
+    "intake": {
+      "entry": [
+        {
+          "id": "intake.entry.not_approved",
+          "layer": "rule",
+          "level": "block",
+          "file": "intake-approved.sha256",
+          "kind": null,
+          "check": "file_absent",
+          "applied": false
+        }
+      ],
+      "exit": [
+        {
+          "id": "intake.exit.intake_valid",
+          "layer": "schema",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "kind_valid",
+          "applied": false
+        },
+        {
+          "id": "intake.exit.person_approved",
+          "layer": "guard",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "approved_by_person",
+          "applied": false
+        },
+        {
+          "id": "intake.exit.device_ready",
+          "layer": "rule",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "provision_ready",
+          "applied": false
+        },
+        {
+          "id": "intake.exit.approved_hash",
+          "layer": "guard",
+          "level": "block",
+          "file": "intake-approved.sha256",
+          "kind": null,
+          "check": "approved_hash_matches",
+          "applied": false
+        }
+      ]
+    },
+    "resolve": {
+      "entry": [
+        {
+          "id": "resolve.entry.intake_valid",
+          "layer": "schema",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "kind_valid",
+          "applied": false,
+          "from": "intake"
+        }
+      ],
+      "exit": [
+        {
+          "id": "resolve.exit.trace_valid",
+          "layer": "schema",
+          "level": "block",
+          "file": "navigation-trace.json",
+          "kind": "navigation-trace",
+          "check": "kind_valid",
+          "applied": false
+        },
+        {
+          "id": "resolve.exit.same_run",
+          "layer": "rule",
+          "level": "block",
+          "file": "navigation-trace.json",
+          "kind": "navigation-trace",
+          "check": "run_id_is_intakes",
+          "applied": false
+        }
+      ]
+    },
+    "author": {
+      "files": [
+        "author-steps.jsonl",
+        "author-plan.json",
+        "author-ir.json",
+        "author-session.json",
+        "author-meta.json",
+        "agent-session.json",
+        "sources",
+        "run-events.jsonl",
+        "helper-calls.jsonl",
+        "pause-state.json",
+        "deferred-tool-use.json",
+        "asks",
+        "review-request.json",
+        "review-decision.json",
+        "review-server.json",
+        "review.token",
+        "seal-manifest.json",
+        "author-start.json",
+        "author-start-prose.txt",
+        "author-main-flow.json",
+        "author-locator-map.json",
+        "author-setup-arrival.json",
+        "failure-sources"
+      ],
+      "entry": [
+        {
+          "id": "author.entry.intake_valid",
+          "layer": "schema",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "kind_valid",
+          "applied": true,
+          "from": "intake"
+        },
+        {
+          "id": "author.entry.platform_supported",
+          "layer": "guard",
+          "level": "block",
+          "file": "intake.json",
+          "kind": "intake",
+          "check": "platform_supported",
+          "applied": true,
+          "from": "intake"
+        },
+        {
+          "id": "author.entry.pause_state_valid",
+          "layer": "rule",
+          "level": "block",
+          "file": "pause-state.json",
+          "kind": null,
+          "check": "names_one_open",
+          "applied": true,
+          "mode": "resume"
+        },
+        {
+          "id": "author.entry.intake_approved",
+          "layer": "guard",
+          "level": "warn",
+          "file": "intake-approved.sha256",
+          "kind": null,
+          "check": "approved_hash_matches",
+          "applied": true,
+          "from": "intake"
+        },
+        {
+          "id": "author.entry.fresh",
+          "layer": "rule",
+          "level": "warn",
+          "file": ".",
+          "kind": null,
+          "check": "no_author_output",
+          "applied": true,
+          "mode": "start"
+        }
+      ],
+      "exit": [
+        {
+          "id": "author.exit.meta_present",
+          "layer": "schema",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "file_is_object",
+          "applied": true
+        },
+        {
+          "id": "author.exit.status_known",
+          "layer": "schema",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "status_known",
+          "applied": true
+        },
+        {
+          "id": "author.exit.outcome_matches",
+          "layer": "rule",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "state_matches_claim",
+          "applied": true
+        },
+        {
+          "id": "author.exit.authored_has_script",
+          "layer": "rule",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "authored_has_script",
+          "applied": true
+        },
+        {
+          "id": "author.exit.authored_sealed",
+          "layer": "guard",
+          "level": "block",
+          "file": "seal-manifest.json",
+          "kind": null,
+          "check": "seal_verifies",
+          "applied": true
+        },
+        {
+          "id": "author.exit.paused_has_open",
+          "layer": "rule",
+          "level": "block",
+          "file": "pause-state.json",
+          "kind": null,
+          "check": "names_one_open",
+          "applied": true
+        },
+        {
+          "id": "author.exit.meta_shape",
+          "layer": "schema",
+          "level": "warn",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "kind_valid",
+          "applied": true
+        },
+        {
+          "id": "author.exit.agent_model_present",
+          "layer": "rule",
+          "level": "warn",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "agent_model_present",
+          "applied": true
+        },
+        {
+          "id": "author.exit.reason_mapped",
+          "layer": "rule",
+          "level": "warn",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "reason_mapped",
+          "applied": true
+        }
+      ]
+    },
+    "replay": {
+      "entry": [
+        {
+          "id": "replay.entry.authored",
+          "layer": "rule",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "author_state_is_authored",
+          "applied": false,
+          "from": "author"
+        },
+        {
+          "id": "replay.entry.sealed",
+          "layer": "guard",
+          "level": "block",
+          "file": "seal-manifest.json",
+          "kind": null,
+          "check": "seal_verifies",
+          "applied": false,
+          "from": "author"
+        }
+      ],
+      "exit": [
+        {
+          "id": "replay.exit.rows_for_profile",
+          "layer": "rule",
+          "level": "block",
+          "file": "replay-log.jsonl",
+          "kind": null,
+          "check": "rows_for_profile",
+          "applied": false
+        },
+        {
+          "id": "replay.exit.every_row_has_outcome",
+          "layer": "rule",
+          "level": "block",
+          "file": "replay-log.jsonl",
+          "kind": null,
+          "check": "rows_have_outcome",
+          "applied": false
+        },
+        {
+          "id": "replay.exit.failures_have_cause",
+          "layer": "rule",
+          "level": "block",
+          "file": "replay-log.jsonl",
+          "kind": null,
+          "check": "failures_have_cause",
+          "applied": false
+        }
+      ]
+    },
+    "report": {
+      "entry": [
+        {
+          "id": "report.entry.replay_ended",
+          "layer": "rule",
+          "level": "block",
+          "file": "replay-log.jsonl",
+          "kind": null,
+          "check": "rows_have_outcome",
+          "applied": false,
+          "from": "replay"
+        },
+        {
+          "id": "report.entry.or_author_failed",
+          "layer": "rule",
+          "level": "block",
+          "file": "author-meta.json",
+          "kind": "author-meta",
+          "check": "author_state_is_failed",
+          "applied": false,
+          "from": "author"
+        }
+      ],
+      "exit": [
+        {
+          "id": "report.exit.verdict_valid",
+          "layer": "schema",
+          "level": "block",
+          "file": "verdict.json",
+          "kind": "verdict",
+          "check": "kind_valid",
+          "applied": false
+        },
+        {
+          "id": "report.exit.log_unchanged",
+          "layer": "guard",
+          "level": "block",
+          "file": "replay-log.jsonl",
+          "kind": null,
+          "check": "log_unchanged",
+          "applied": false
+        },
+        {
+          "id": "report.exit.page_present",
+          "layer": "rule",
+          "level": "block",
+          "file": "verdict.html",
+          "kind": null,
+          "check": "file_present",
+          "applied": false
+        }
+      ]
+    }
+  }
+}

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { argvPrefix } from "./binding.js";
+import { argvPrefix, readBinding } from "./binding.js";
 
 export type ExecFileFn = (
   file: string,
@@ -19,6 +19,11 @@ export interface GateInput {
   execFile: ExecFileFn;
   /** Operator path for AC-AA11. Absent on a live run. */
   fixtureSource?: string;
+  /**
+   * The stage contract table (ADR 0029, AC-AP6.12). The runner passes its binding's; absent, it is the one in the
+   * helpers' folder the app's own binding names.
+   */
+  contractPath?: string;
 }
 
 export type GateDecision =
@@ -66,7 +71,9 @@ export async function decide(input: GateInput): Promise<GateDecision> {
       reason: `intake.json could not be read: ${err instanceof Error ? err.message : "read failed"}`,
     };
   }
-  const fields = fieldRefusal(intake);
+  const contract = readContract(input.contractPath);
+  if ("error" in contract) return { decision: "refuse", reason: contract.error };
+  const fields = fieldRefusal(intake, contract.platforms);
   if (fields !== null) return { decision: "refuse", reason: fields };
 
   const subjects = resolved(input.subjectsRoot);
@@ -108,34 +115,45 @@ export async function decide(input: GateInput): Promise<GateDecision> {
   if (input.fixtureSource === undefined) return { decision: "allow", reason: "" };
   const fixture = fixtureFile(subjects.path, input.fixtureSource);
   if ("error" in fixture) return { decision: "refuse", reason: fixture.error };
-  const stale = staleRunFolder(run.path);
+  const stale = staleRunFolder(run.path, contract.authorFiles);
   if (stale !== null) return { decision: "refuse", reason: stale };
   return { decision: "allow", reason: "", fixtureSource: fixture.path, fixtureSha256: fixture.sha256 };
 }
 
-/** Files the Author stage writes. The launcher's own files and intake.json are not among them. */
-const AUTHOR_OUTPUTS = new Set([
-  "author-steps.jsonl",
-  "author-plan.json",
-  "author-ir.json",
-  "author-session.json",
-  "author-meta.json",
-  "agent-session.json",
-  "sources",
-]);
+interface Contract {
+  /** Files the Author stage writes. The launcher's own files and intake.json are not among them. */
+  authorFiles: ReadonlySet<string>;
+  /** Platforms with a device adapter. */
+  platforms: readonly string[];
+}
+
+/** The two lists the gate takes from the stage contract table (AC-AP6.12). A table that can't be read refuses. */
+function readContract(contractPath: string | undefined): Contract | { error: string } {
+  try {
+    const file = contractPath ?? path.join(readBinding().helpers_dir, "schemas", "stage-contract.json");
+    const table = JSON.parse(fs.readFileSync(file, "utf8")) as { device_adapters?: unknown; stages?: { author?: { files?: unknown } } };
+    const files = table.stages?.author?.files;
+    const platforms = table.device_adapters;
+    const strings = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string");
+    if (!strings(files) || !strings(platforms)) return { error: "the stage contract table can't be read: it lacks the author's files or the platforms" };
+    return { authorFiles: new Set(files), platforms };
+  } catch (err) {
+    return { error: `the stage contract table can't be read: ${err instanceof Error ? err.message : "read failed"}` };
+  }
+}
 
 /**
  * AC-AA11.4: a fixture run can't end authored and leaves no author-session.json only in a new folder, so a
  * folder that already holds Author output, or any script, is refused. Returns the refusal, or null.
  */
-function staleRunFolder(runReal: string): string | null {
+function staleRunFolder(runReal: string, authorFiles: ReadonlySet<string>): string | null {
   let names: string[];
   try {
     names = fs.readdirSync(runReal).sort();
   } catch (err) {
     return `fixture run folder can't be listed (${(err as NodeJS.ErrnoException).code ?? "readdir failed"})`;
   }
-  const held = names.find((name) => AUTHOR_OUTPUTS.has(name) || name.endsWith(".py"));
+  const held = names.find((name) => authorFiles.has(name) || name.endsWith(".py"));
   return held === undefined ? null : `fixture run folder is not fresh: it already holds ${held}`;
 }
 
@@ -156,14 +174,14 @@ function readAllowlist(filePath: string): { entries: string[] } | { error: strin
   return { entries };
 }
 
-function fieldRefusal(intake: unknown): string | null {
+function fieldRefusal(intake: unknown, platforms: readonly string[]): string | null {
   if (!isRecord(intake)) return "intake.json is not an object";
   const approval = isRecord(intake.approval) ? intake.approval : {};
   if (approval.approved_by !== "hitl") return "approval.approved_by is not hitl";
   const provision = isRecord(intake.provision) ? intake.provision : {};
   if (provision.status !== "ready") return "provision.status is not ready";
   const target = isRecord(intake.target) ? intake.target : {};
-  if (target.platform !== "ios") return "target.platform is not ios";
+  if (typeof target.platform !== "string" || !platforms.includes(target.platform)) return `target.platform is not ${platforms.join(" or ")}`;
   const policies = isRecord(intake.policies) ? intake.policies : {};
   if (typeof policies.stop_loss_usd !== "number" || !(policies.stop_loss_usd > 0)) {
     return "policies.stop_loss_usd is not above 0";

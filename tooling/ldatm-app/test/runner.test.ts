@@ -20,6 +20,7 @@ import {
   type TimerFn,
 } from "../src/runner.js";
 import type { ExecFileFn } from "../src/tools.js";
+import { classifyApiError, type ApiFaultClass } from "../src/api-error.js";
 
 // These tests drive the real tool handlers the runner registers, through a scripted query,
 // the same path a live run takes. No model is called and no key is needed.
@@ -428,6 +429,21 @@ test("each result subtype maps to its plan §4 ending", async () => {
       code: 1,
       ended: "runner_error",
       reason: "no_progress: runner_error SDKResult",
+    },
+    {
+      // Changed by AP21 (spec AC-AP2.1): this event exited 1 as a runner error until 2026-12-19.
+      name: "success with is_error and the API's own text (2026-12-15, a usage limit)",
+      event: result("success", { is_error: true, api_error: "unknown", api_error_text: "API Error: 400 You have reached your specified API usage limits." }),
+      code: 4,
+      ended: "api_usage_limit",
+      reason: "api_usage_limit: unknown: API Error: 400 You have reached your specified API usage limits.",
+    },
+    {
+      name: "success with is_error and an unknown code with other text stays a runner error",
+      event: result("success", { is_error: true, api_error: "unknown", api_error_text: "API Error: 400 usage limits" }),
+      code: 1,
+      ended: "runner_error",
+      reason: "no_progress: runner_error SDKResult (unknown: API Error: 400 usage limits)",
     },
     {
       name: "refusal",
@@ -1698,6 +1714,27 @@ test("R2: the SDK stream gives one step per assistant message id, and a result n
   assert.deepEqual(events.map((event) => event.type), ["session", "step", "step", "result"]);
   const last = events.at(-1);
   assert.equal(last?.type === "result" && last.api_error, "billing_error");
+  assert.equal(last?.type === "result" && last.api_error_text, undefined, "no content, no text");
+});
+
+test("2026-12-15: a result carries the API's own error text beside the SDK's code, and only while the last message had an error", async () => {
+  const said = (id: string, error?: string, text?: string) => ({
+    type: "assistant", session_id: "s", parent_tool_use_id: null,
+    message: { id, content: text === undefined ? [] : [{ type: "text", text }] }, ...(error ? { error } : {}),
+  });
+  const end = { type: "result", subtype: "success", session_id: "s", num_turns: 1, total_cost_usd: 0, is_error: true, stop_reason: null, result: "x" };
+  async function* stream(messages: unknown[]): AsyncGenerator<never> {
+    for (const message of messages) yield message as never;
+  }
+  const lastOf = async (messages: unknown[]) => {
+    let last: LoopEvent | undefined;
+    for await (const event of loopEvents(stream(messages))) last = event;
+    return last?.type === "result" ? last : undefined;
+  };
+  const limited = await lastOf([said("m1", "unknown", "API Error: 400 You have reached\n your specified API usage limits."), end]);
+  assert.deepEqual([limited?.api_error, limited?.api_error_text], ["unknown", "API Error: 400 You have reached your specified API usage limits."]);
+  const recovered = await lastOf([said("m1", "unknown", "API Error: 500"), said("m2", undefined, "a normal reply"), end]);
+  assert.deepEqual([recovered?.api_error, recovered?.api_error_text], [undefined, undefined]);
 });
 
 test("helper trace: a run logs each helper the app starts, and a refused run folder is left alone", async () => {
@@ -1716,5 +1753,202 @@ test("helper trace: a run logs each helper the app starts, and a refused run fol
   await inWorld(async (box) => {
     assert.equal(await run(box, { execFile: helpers().execFile, allowlistPath: path.join(box.root, "none.txt") }), 2);
     assert.ok(!fs.existsSync(path.join(box.run, "helper-calls.jsonl")));
+  });
+});
+
+/** ADR 0026: an earlier run of the same test beside the current run, with a passing verdict and a script. */
+function earlierRun(box: World): void {
+  const dir = path.join(path.dirname(box.run), "run-0-earlier");
+  fs.mkdirSync(dir, { recursive: true });
+  const prose = path.join(box.subjects, "prose", "case.md");
+  fs.writeFileSync(path.join(dir, "intake.json"), JSON.stringify({ target: { platform: "ios" }, test_source: { path: prose } }));
+  fs.writeFileSync(path.join(dir, "verdict.json"), JSON.stringify({ verdict: "PASS" }));
+  fs.writeFileSync(path.join(dir, "case.py"), "tap(id='floatingCreateButton')\n");
+}
+
+test("ADR 0026 AC-26.1, AC-26.5, AC-26.7: a fresh run calls the intake agent first, hands its list to the author, and takes its spend off the budget", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const helper = helpers();
+    const { query, seen } = scripted(async function* (call, input) {
+      if (input.tools.some((item) => item.name === "submit_list")) {
+        yield { type: "session", session_id: "sess-intake" };
+        await call("submit_list", {
+          intent: "Open the editor and add a gallery block.",
+          candidates: [{ step: "2", action: "tap", locator: "floatingCreateButton", from_run: "run-1", try_first: true, note: "the earlier run's create button" }],
+          earlier_answers: [],
+          open_questions: [],
+        });
+        yield result("success", { session_id: "sess-intake", num_turns: 3, total_cost_usd: 0.25 });
+        return;
+      }
+      yield result("success");
+    });
+    await run(box, { execFile: helper.execFile, query });
+    assert.equal(seen.length, 2, "the intake agent, then the author");
+    const [intakeCall, author] = seen;
+    assert.ok(intakeCall && author);
+    assert.deepEqual(intakeCall.options.allowedTools, ["mcp__ldatm_intake__read_run_file", "mcp__ldatm_intake__submit_list"]);
+    assert.equal(intakeCall.options.cwd, path.join(box.run, "intake-agent"));
+    assert.ok(typeof author.prompt === "string" && author.prompt.includes("<earlier_runs>"));
+    assert.ok(typeof author.prompt === "string" && author.prompt.includes('Step 2: tap "floatingCreateButton" (run-0-earlier, passed)'));
+    assert.equal(author.options.maxBudgetUsd, 24 - 0.25, "the intake agent's spend is off the author's budget");
+    const report = JSON.parse(fs.readFileSync(path.join(box.run, "intake-report.json"), "utf8")) as { outcome: string; cost_usd: number };
+    assert.equal(report.outcome, "ready");
+    assert.equal(report.cost_usd, 0.25);
+    assert.equal(helper.spawned[0]?.sub, "start-record", "intake runs after start-record");
+  });
+});
+
+test("ADR 0026 AC-26.8, AC-26.7: a resume makes no intake call, and the first segment's intake spend and time stay off the caps", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    pauseState(box);
+    fs.writeFileSync(path.join(box.run, "intake-report.json"), JSON.stringify({ schema_version: 1, cost_usd: 0.4, duration_ms: 30_000, candidates: [], earlier_answers: [] }));
+    const fake = helpers({
+      "ask-status": { code: 0, stdout: JSON.stringify({ status: "answered", ask_id: "ask-0001", choice: "A" }) },
+      resume: { code: 0, stdout: JSON.stringify({ result: "matched", session_id: "sess-1", spend_usd: 1.5, turns: 4, paused_s: 1800 }) },
+    });
+    const { query, seen } = scripted(async function* (call) {
+      yield { type: "session", session_id: "sess-1" };
+      await call("finalize");
+      yield result("success", { num_turns: 2, total_cost_usd: 2.0 });
+    });
+    const clock = handTimer();
+    assert.equal(await run(box, { execFile: fake.execFile, query, timer: clock.timer }, undefined, true), 0);
+    assert.equal(seen.length, 1, "no intake call on a resume");
+    assert.equal(seen[0]?.options.maxBudgetUsd, 24 - 1.5 - 0.4);
+    assert.deepEqual(clock.ms, [(60 + 2) * 60_000 - 30_000 - 600_000], "intake's time is off the clock too");
+  });
+});
+
+test("ADR 0026: --no-intake starts the author with no list and no intake call", async () => {
+  assert.equal(parseAuthorArgs(["--run-dir", "/r", "--subjects-root", "/s", "--model", "m", "--no-intake"]).intake, false);
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const { query, seen } = scripted(async function* () {
+      yield result("success");
+    });
+    const code = await runAuthor({ runDir: box.run, subjectsRoot: box.subjects, model: "model-m", intake: false }, { execFile: helpers().execFile, query, timer: handTimer().timer, log: () => {} });
+    assert.equal(code, 3, "a success with no finalize ends unauthored, as without intake");
+    assert.equal(seen.length, 1);
+    assert.equal(fs.existsSync(path.join(box.run, "intake-report.json")), false);
+  });
+});
+
+/** The event of 2026-12-15: a success result marked as an error, under the code `unknown`, with the API's own line. */
+const USAGE_LIMIT_EVENT = { is_error: true, api_error: "unknown", api_error_text: "API Error: 400 You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC." };
+
+test("AP21 (AC-AP2.1, AC-AP2.4): the usage-limit event of 2026-12-15 ends the run with exit 4 after one model call, and the meta names api_usage_limit", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield { type: "session", session_id: "sess-1" };
+      yield result("success", USAGE_LIMIT_EVENT);
+    });
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+    assert.equal(code, 4);
+    assert.equal(fake.seen.length, 1, "one model call, and no other after it");
+    assert.equal(meta(box.run).status, "attempted_and_failed");
+    assert.equal(meta(box.run).failure_reason, `api_usage_limit: unknown: ${USAGE_LIMIT_EVENT.api_error_text}`);
+    assert.equal(session(box.run).ended_by, "api_usage_limit");
+  });
+});
+
+test("AP21 (AC-AP2.1): an auth code ends the run with exit 4 and api_auth; another code ends as today", async () => {
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield result("error_during_execution", { is_error: true, api_error: "authentication_failed", api_error_text: "Invalid API key" });
+    });
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 4);
+    assert.equal(fake.seen.length, 1);
+    assert.equal(meta(box.run).failure_reason, "api_auth: authentication_failed: Invalid API key");
+  });
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield result("success", { is_error: true, api_error: "server_error", api_error_text: "API Error: 529" });
+    });
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 1, "server_error stays a runner error");
+    assert.equal(meta(box.run).failure_reason, "no_progress: runner_error SDKResult (server_error: API Error: 529)");
+  });
+});
+
+/** A scripted query whose intake call ends with `intakeEnd` and whose author call only counts itself. */
+function intakeThen(intakeEnd: LoopEvent, submit = false): { query: QueryFn; authorCalls: () => number; intakeCalls: () => number } {
+  const counts = { intake: 0, author: 0 };
+  const { query } = scripted(async function* (call, input) {
+    if (input.tools.some((item) => item.name === "submit_list")) {
+      counts.intake += 1;
+      yield { type: "session", session_id: "sess-intake" };
+      if (submit) {
+        await call("submit_list", { intent: "Open the editor and add a gallery block.", candidates: [], earlier_answers: [], open_questions: [] });
+      }
+      yield intakeEnd;
+      return;
+    }
+    counts.author += 1;
+    yield result("success");
+  });
+  return { query, authorCalls: () => counts.author, intakeCalls: () => counts.intake };
+}
+
+test("AP22 (AC-AP2.2): when the intake agent ends on the usage-limit event, the author loop is not started, and the run exits 4", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const fake = intakeThen(result("success", { ...USAGE_LIMIT_EVENT, session_id: "sess-intake", total_cost_usd: 0.01 }));
+    const code = await run(box, { execFile: helpers().execFile, query: fake.query });
+    assert.equal(fake.intakeCalls(), 1);
+    assert.equal(fake.authorCalls(), 0, "no author call after an intake usage-limit fault");
+    assert.equal(code, 4);
+    assert.equal(meta(box.run).failure_reason, `api_usage_limit: unknown: ${USAGE_LIMIT_EVENT.api_error_text}`);
+  });
+});
+
+test("AP22 (AC-AP2.2): a list already kept doesn't start the author after an intake auth fault; another intake fault still starts it (AC-26.6)", async () => {
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const fake = intakeThen(result("success", { session_id: "sess-intake", is_error: true, api_error: "account_on_hold", api_error_text: "Your account is on hold" }), true);
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 4);
+    assert.equal(fake.authorCalls(), 0);
+    assert.equal(meta(box.run).failure_reason, "api_auth: account_on_hold: Your account is on hold");
+  });
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const fake = intakeThen(result("success", { session_id: "sess-intake", is_error: true, api_error: "server_error", api_error_text: "API Error: 529" }));
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 3, "the author starts with no list and ends without finalize, as today");
+    assert.equal(fake.authorCalls(), 1);
+  });
+});
+
+/** FF-28.7's classifier cases: each with the class DR-AP1 gives it. The last three must stay `other`. */
+const FF_28_7_CASES: Array<{ name: string; code: string; text: string; want: ApiFaultClass }> = [
+  { name: "the recorded event of 2026-12-15", code: "unknown", text: USAGE_LIMIT_EVENT.api_error_text, want: "usage_limit" },
+  { name: "a changed wording under unknown", code: "unknown", text: "API Error: 400 You have hit your monthly usage limit.", want: "other" },
+  { name: "the same text under invalid_request", code: "invalid_request", text: USAGE_LIMIT_EVENT.api_error_text, want: "other" },
+  { name: "a context-length error", code: "invalid_request", text: "API Error: 400 input length and max_tokens exceed context limit: 198000 + 8192 > 200000", want: "other" },
+];
+
+/** The cases a classifier gets wrong, by name. A pure function, so the test can show it a bad classifier. */
+function ff287Misses(classify: (code: string, text: string) => ApiFaultClass): string[] {
+  return FF_28_7_CASES.filter((item) => classify(item.code, item.text) !== item.want).map((item) => item.name);
+}
+
+test("ADR 0028 FF-28.7: the classifier and the clean stop: the recorded event is a usage limit, three near misses stay other, one model call, no author call after an intake fault", async () => {
+  assert.deepEqual(ff287Misses(classifyApiError), []);
+  // The bad example: a text match widened to "limit" takes the near misses for usage limits, and the group fails.
+  const widened = (code: string, text: string): ApiFaultClass => (text.includes("limit") ? "usage_limit" : classifyApiError(code, text));
+  assert.deepEqual(ff287Misses(widened), ["a changed wording under unknown", "the same text under invalid_request", "a context-length error"]);
+
+  await inWorld(async (box) => {
+    const fake = scripted(async function* () {
+      yield result("success", USAGE_LIMIT_EVENT);
+    });
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 4);
+    assert.equal(fake.seen.length, 1, "one model call");
+  });
+  await inWorld(async (box) => {
+    earlierRun(box);
+    const fake = intakeThen(result("success", { ...USAGE_LIMIT_EVENT, session_id: "sess-intake" }));
+    assert.equal(await run(box, { execFile: helpers().execFile, query: fake.query }), 4);
+    assert.equal(fake.authorCalls(), 0, "zero author calls after an intake fault");
   });
 });

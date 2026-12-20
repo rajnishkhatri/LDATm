@@ -8,22 +8,55 @@ Local CLI for one Author run on an allowlisted open-source subject.
 npm test
 ```
 
-`npm test` typechecks, then runs the no-key suite with `node --test`. The suite does not call a model and does not boot a simulator. One placeholder test is present until the later units land.
+`npm test` typechecks, then runs the no-key suite with `node --test`. The suite does not call a model and does not boot a simulator. The repository's `test_gate` (`.sdd/binding.toml`) runs it with no API key, no OAuth token and a fresh Claude config folder, after the helpers' selftests.
 
-One authoring run, once the CLI is wired:
+One authoring run:
 
 ```bash
-node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id>
+node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>]
 ```
+
+## Loops
+
+`--loop` picks the loop that drives the author ([ADR 0028](../../docs/architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md)). An unknown name is refused with exit 2 before any process starts.
+
+| Loop | What it is |
+|---|---|
+| `claude-sdk` | The default. The Claude Agent SDK loop of ADR 0021, as before `--loop` existed. |
+| `scripted` | Plays a script of steps and calls no model. For tests and fixture runs only. |
+
+`--loop scripted` needs `--model scripted`, `--fixture-source <path>` (it never runs on a device) and `--script <file>`, a JSON script whose real path is under `--subjects-root`. It refuses `--resume`: a scripted run resumes only inside the tests. Each refusal exits 2 before any process starts. `finalize` records its agent as `ldatm-app/scripted`; the default loop's is `ldatm-app`.
+
+```bash
+node dist/src/cli.js --loop scripted --model scripted --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path> --script <subjects-root>/<script>.json
+```
+
+Either loop writes `run-events.jsonl` in the run folder ([ADR 0027](../../docs/architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md)), and the author stage checks the run folder on the way in and the way out against the contract table ([ADR 0029](../../docs/architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md)).
+
+## Earlier runs
+
+Before the author's first model call, a fresh run starts a small read-only intake agent ([ADR 0026](../../docs/architecture/adrs/application/mobile-test-automation/0026-run-the-intake-agent-before-the-author-and-hand-it-the-earlier-runs-list.md), `src/intake-agent.ts`). Code picks up to 4 earlier runs of the same test and the newest passing run of the 2 closest other tests, from the run folders beside this one with the same platform. The agent reads only their scripts, plans and a digest of their questions and answers, and hands back a list. Code keeps a suggestion only when its locator is word for word in that run's files, writes `intake-report.json` in the run folder, and puts the list in the author's first message. Caps: 15 turns, $0.75 and 5 minutes; the spend and time come off the run's stop-loss. With no earlier run it makes no model call. A resume never runs it again. `--no-intake` turns it off.
+
+The validation suite's Tier 1 runs the agent alone, with no device and no author:
+
+```bash
+node dist/src/intake-cli.js --test <test.md> --runs-dir <subjects-root>/runs --model <model-id> --platform ios --out <subjects-root>/scratch/<name>.json [--hide-same-test]
+```
+
+`--out` must be a new `.json` file outside this repository. The command exits 0 when a list was kept, 1 when none was, and 2 on a refusal.
 
 ## Exit codes
 
-| Code | Ending |
-|---|---|
-| 0 | Authored. `finalize` set `status: authored` and the loop ended. |
-| 1 | Runner fault (SDK error or spawn failure). |
-| 2 | Refused before any model call. |
-| 3 | The run stopped: `no_progress:`, `resolve_studio:`, `login_profile_miss:`, the turn cap, the spend cap, the wall-clock timer, or the loop ended without finalize. |
+The codes follow the author-port spec's `DR-AP2`, and `exitCodeFor` in `src/wire/reasons.ts` derives each from the run's reason code. The reason code is in the `stage_ended` row of `run-events.jsonl`, and a failed run's is `failure_code` in `author-meta.json`.
+
+| Code | Ending | Reason codes |
+|---|---|---|
+| 0 | Authored. `finalize` set `status: authored`, the loop ended and the exit check passed. | `authored` |
+| 1 | Runner fault: an SDK error, a spawn failure or a model refusal. | `runner_error`, `model_refusal` |
+| 2 | Refused before the loop started: a usage error or an unknown `--loop`, the gate, a blocking entry check, or an entry check that couldn't run. No model call was made. | `gate_refused`, `entry_check_failed`, `check_unavailable` on entry |
+| 3 | A finished failure: a cap, a stop the helpers named, the loop ending without finalize, a person's stop or rejection, or a blocking exit check. | `max_turns`, `stop_loss_usd`, `stop_loss_minutes`, `ended_without_finalize`, `no_progress`, `resolve_studio`, `device_lost`, `start_record_unavailable`, `ask_stopped`, `review_rejected`, `review_returned`, `prose_changed`, `login_profile_miss`, `exit_check_failed`, `unmapped` |
+| 4 | An infrastructure stop: the API's usage limit or its authentication, after one model call and no more, or an exit check that couldn't run. A batch must not start another run. | `api_usage_limit`, `api_auth`, `check_unavailable` on exit |
+| 5 | Paused: an open ask or the end review. `--resume` continues it. | `ask_open`, `awaiting_review`, `ask_unavailable` |
 
 ## See the runs
 
@@ -33,7 +66,11 @@ In Claude or Cursor, `/ldatm-view` rebuilds the page and opens it at the newest 
 python3 -I -B viewer/build_viewer.py --subjects-root <subjects-root>
 ```
 
-This builds one page from the saved session transcripts: `<subjects-root>/viewer/author-runs.html`. It shows each run's timeline, cost, tool calls, refusals, the screen behind each call and the Python helper each call started. It calls no model and sends nothing. The page holds screen text from the runs, so keep it out of this repository. Run the command again to add new runs. Tests: `python3 -B viewer/test_build_viewer.py`.
+This builds one page from the saved session transcripts: `<subjects-root>/viewer/author-runs.html`. It shows each run's timeline, cost, tool calls, refusals, the screen behind each call, the Python helper each call started, and the agent's reports and thinking as formatted text. It calls no model and sends nothing. The page holds screen text from the runs, so keep it out of this repository. Run the command again to add new runs. Tests: `python3 -B viewer/test_build_viewer.py`.
+
+With `--serve` the command writes no file. It serves the same page at `http://localhost:54712/author-runs.html` (`--port` or `PORT` picks another port), to this Mac only, and the open page follows a run while it goes: it reads a run again when one of its files changes. A run counts as running while its segment is open and one of its files changed in the last 10 minutes.
+
+Thinking text is the model's own summary. The app asks for it since 2026-12-14 (`thinking.display` in `src/options.ts`); runs made before that show only how long the model thought.
 
 The app writes one line to `helper-calls.jsonl` in the run folder for each Python helper it starts once the gate has passed (`src/helper-trace.ts`): the command and its flags, start time, duration, exit code, and the error type or argparse's message when it failed. Typed text, stdin, stdout and stderr are not copied. Runs made before this file existed show only the helpers that left a tool result or a line in `author-steps.jsonl`.
 

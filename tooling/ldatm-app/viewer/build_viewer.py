@@ -14,6 +14,10 @@ It reads, for each runs/*/ folder with an agent-session.json:
   - sources/*.png named by an observe record, shrunk with macOS `sips` (--no-images skips them).
 It writes <subjects>/viewer/author-runs.html (or --out), readable by its owner only, and nothing else.
 
+With --serve it writes nothing: it serves the same page on this Mac only (127.0.0.1) and reads a run again when
+its files change, so an open page follows a run while it goes. A run that is still in its first segment has no
+agent-session.json yet. It is found by its transcript's folder, which Claude Code names after the run folder.
+
 The page holds screen text and prompts from the runs, so the default output stays in the subjects
 workspace, outside this repository. Only the transcript rows named in `read_rows` are used: the
 account, organization and user-context rows are never copied into the page.
@@ -25,15 +29,21 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import datetime as dt
 import hashlib
+import http.server
 import json
 import os
 import pathlib
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATE = HERE / "viewer.src.html"
@@ -52,6 +62,9 @@ BEHIND = {
 }
 # What the app starts as a segment ends. Everything else it starts on its own comes before a segment.
 AFTER_SEGMENT = ("ask-open", "pause")
+# A run counts as running while its segment is open and one of its files changed in the last QUIET_S seconds.
+QUIET_S = 600
+NO_RESULT = "no result is in the transcript"
 INNER = ("duration_s", "page_source_s", "settle_wait_s", "judge_wait_s", "polls_completed")
 
 
@@ -81,18 +94,42 @@ def find_transcript(session_id: str, config_dirs: list[pathlib.Path]) -> pathlib
     return found[0] if len(found) == 1 else None
 
 
+def folder_name(run_dir: pathlib.Path) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "-", str(run_dir))
+
+
+def transcript_by_folder(run_dir: pathlib.Path, config_dirs: list[pathlib.Path]) -> pathlib.Path | None:
+    """The one transcript of a run that has not recorded its session yet: the app's cwd is the run folder."""
+    found = [p for d in config_dirs for p in (d / "projects" / folder_name(run_dir)).glob("*.jsonl")]
+    return found[0] if len(found) == 1 else None
+
+
+def transcript_of(run_dir: pathlib.Path, config_dirs: list[pathlib.Path]) -> pathlib.Path | None:
+    session_id = str(read_json(run_dir / "agent-session.json").get("session_id", ""))
+    return find_transcript(session_id, config_dirs) if session_id else transcript_by_folder(run_dir, config_dirs)
+
+
+def find_runs(root: pathlib.Path, config_dirs: list[pathlib.Path]) -> list[pathlib.Path]:
+    """The run folders the page shows, newest first: those with a recorded session or a transcript of their own."""
+    own = {f.name for d in config_dirs if (d / "projects").is_dir() for f in os.scandir(d / "projects")}
+    runs = [pathlib.Path(f.path) for f in os.scandir(root / "runs") if f.is_dir()] if (root / "runs").is_dir() else []
+    return sorted((d for d in runs if (d / "agent-session.json").is_file() or (folder_name(d) in own and transcript_by_folder(d, config_dirs))), reverse=True)
+
+
 def read_rows(path: pathlib.Path) -> tuple[list[dict], int]:
     """The rows the page uses, in file order, and how many lines could not be read."""
     rows: list[dict] = []
     seen: set[str] = set()
     bad = 0
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    for line in lines:
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except ValueError:
-            bad += 1
+            # A last line with no line end is still being written: the next read gets it whole.
+            bad += line is not lines[-1] or line.endswith("\n")
             continue
         if not isinstance(row, dict):
             bad += 1
@@ -344,7 +381,9 @@ class RunBuilder:
         if isinstance(row.get("thinkingDurationMs"), (int, float)):
             turn["thinking_ms"] = turn.get("thinking_ms", 0) + row["thinkingDurationMs"]
         for block in blocks:
-            if block.get("type") == "text" and str(block.get("text", "")).strip():
+            if block.get("type") == "thinking" and str(block.get("thinking") or "").strip():
+                turn["thinking"] = f"{turn.get('thinking', '')}\n\n{block['thinking']}".strip()
+            elif block.get("type") == "text" and str(block.get("text", "")).strip():
                 turn["text"] = f"{turn['text']}\n\n{block['text']}".strip()
             elif block.get("type") == "tool_use":
                 self.call(block, at)
@@ -369,7 +408,7 @@ class RunBuilder:
     def call(self, block: dict, at: float) -> None:
         name = str(block.get("name", "")).removeprefix(TOOL_PREFIX)
         given = block.get("input") if isinstance(block.get("input"), dict) else {}
-        event = self.add("tool", at, name=name, input=given, status="cut", why="no result is in the transcript", result="")
+        event = self.add("tool", at, name=name, input=given, status="cut", why=NO_RESULT, result="")
         if name in ("act", "ask") and self.last_screen is not None:
             event["screen"] = self.last_screen
             rows = {r[0]: r for r in self.events[self.last_screen].get("rows", [])}
@@ -378,6 +417,15 @@ class RunBuilder:
                 event["target"] = target[0]
                 event["label"] = target[2] or target[3] or target[1]
         self.calls[str(block.get("id"))] = event
+
+    def working_on(self) -> dict:
+        """What a running run is doing: {name, since}. Calls that wait for their result read as running, not cut off."""
+        waiting = [e for e in self.events if e["kind"] == "tool" and e["seg"] == len(self.segments) - 1 and e["why"] == NO_RESULT]
+        for event in waiting:
+            event.update(status="running", why="")
+        if waiting:
+            return {"name": waiting[-1]["name"], "since": waiting[-1]["start"]}
+        return {"name": "model", "since": self.request_at or self.last_time}
 
     def finish(self) -> dict:
         """Times become seconds of the run: `t` runs through the segments with the pauses taken out."""
@@ -477,6 +525,7 @@ class Images:
     def __init__(self, on: bool):
         self.on = on and pathlib.Path("/usr/bin/sips").exists()
         self.failed = 0
+        self.made: dict[tuple, str] = {}
 
     def add(self, run_dir: pathlib.Path, name: object) -> str | None:
         if not self.on or not isinstance(name, str):
@@ -486,6 +535,9 @@ class Images:
         if source.suffix != ".png" or run_dir.resolve() not in source.parents or not source.is_file():
             self.failed += 1
             return None
+        key = (str(source), source.stat().st_mtime_ns)
+        if key in self.made:
+            return self.made[key]
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "screen.jpg"
             done = subprocess.run(
@@ -495,13 +547,25 @@ class Images:
             if done.returncode != 0 or not out.is_file():
                 self.failed += 1
                 return None
-            return "data:image/jpeg;base64," + base64.b64encode(out.read_bytes()).decode()
+            self.made[key] = "data:image/jpeg;base64," + base64.b64encode(out.read_bytes()).decode()
+            return self.made[key]
+
+
+def files_of(run_dir: pathlib.Path, transcript: pathlib.Path | None) -> list[pathlib.Path]:
+    """The files a run's part of the page is read from."""
+    return [p for p in (transcript, *(run_dir / n for n in ("agent-session.json", "author-meta.json", TRACE, "author-steps.jsonl"))) if p]
+
+
+def quiet_for(paths: list[pathlib.Path]) -> float:
+    """Seconds since one of the files last changed."""
+    return time.time() - max((p.stat().st_mtime for p in paths if p.is_file()), default=0)
 
 
 def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Images, prompts: dict[str, str]) -> dict:
     session = read_json(run_dir / "agent-session.json")
     meta = read_json(run_dir / "author-meta.json")
-    session_id = str(session.get("session_id", ""))
+    transcript = transcript_of(run_dir, config_dirs)
+    session_id = str(session.get("session_id", "")) or (transcript.stem if transcript else "")
     run = {
         "id": run_dir.name,
         "session_id": session_id,
@@ -511,9 +575,8 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
         "status": str(meta.get("status") or "no author-meta.json"),
         "failure": str(meta.get("failure_reason") or ""),
         "recorded": {"turns": session.get("turn_count"), "usd": session.get("spend_usd"), "missing": session.get("spend_missing") is True},
-        "segments": [], "events": [], "active_s": 0, "note": "",
+        "segments": [], "events": [], "active_s": 0, "note": "", "live": None,
     }
-    transcript = find_transcript(session_id, config_dirs)
     if transcript is None:
         run["note"] = "No single transcript was found for this session, so there is no timeline."
         return run
@@ -521,7 +584,12 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
     builder = RunBuilder(run_dir, images, prompts)
     for row in rows:
         builder.feed(row)
+    # A segment is open from its prompt until Claude Code writes its last cost line.
+    if builder.segments and not builder.closed and quiet_for(files_of(run_dir, transcript)) < QUIET_S:
+        # What the files say about the ending belongs to an earlier segment.
+        run.update(live=builder.working_on(), status="running", failure="", ended_by="", recorded={"turns": None, "usd": None, "missing": False})
     run.update(builder.finish())
+    run["model"] = run["model"] or next((t["model"] for t in builder.turns.values()), "")
     run["usd"] = round(builder.cost, 4)
     run["turns"] = len(builder.turns)
     run["traced"] = builder.traced
@@ -530,6 +598,12 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
     if bad or builder.skipped:
         run["note"] = f"Transcript lines that could not be read, so are not shown: {bad + builder.skipped}."
     return run
+
+
+def build_runs(run_dirs: list[pathlib.Path], config_dirs: list[pathlib.Path], images: Images, prompts: dict[str, str]) -> list[dict]:
+    """Several runs at once: most of the time goes on shrinking screenshots, which runs in other processes."""
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return list(pool.map(lambda d: build_run(d, config_dirs, images, prompts), run_dirs))
 
 
 def pick_run(ids: list[str], words: str) -> str | None:
@@ -547,6 +621,94 @@ def page(data: dict) -> str:
     return template.replace(MARKER, f'<script type="application/json" id="data">{text}</script>')
 
 
+class Live:
+    """The page's data, kept current. A run is read again only when one of its files changed."""
+
+    def __init__(self, root: pathlib.Path, config_dirs: list[pathlib.Path], images: Images):
+        self.root, self.config_dirs, self.images = root, config_dirs, images
+        self.lock = threading.Lock()
+        self.start_over()
+
+    def start_over(self) -> None:
+        self.token, self.version = secrets.token_hex(8), 0
+        self.runs: dict[str, dict] = {}
+        self.prompts: dict[str, str] = {}
+        self.stamps: dict[str, tuple] = {}
+        self.transcripts: dict[str, pathlib.Path] = {}
+        self.changed: dict[str, int] = {}
+
+    def refresh(self) -> None:
+        found = {d.name: d for d in find_runs(self.root, self.config_dirs)}
+        if set(self.runs) - set(found):  # a run folder was removed: an open page has to load again
+            self.start_over()
+        stamps = {}
+        for name, run_dir in found.items():
+            # A run keeps its transcript, so it is looked up once.
+            if name not in self.transcripts and (path := transcript_of(run_dir, self.config_dirs)):
+                self.transcripts[name] = path
+            files = files_of(run_dir, self.transcripts.get(name))
+            stamps[name] = (*((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files if p.is_file()), quiet_for(files) < QUIET_S)
+        stale = [name for name in found if self.stamps.get(name) != stamps[name]]
+        for name, run in zip(stale, build_runs([found[name] for name in stale], self.config_dirs, self.images, self.prompts)):
+            self.stamps[name] = stamps[name]
+            if run != self.runs.get(name):
+                self.version += 1
+                self.runs[name], self.changed[name] = run, self.version
+
+    def since(self) -> str:
+        return f"{self.token}:{self.version}"
+
+    def page(self) -> str:
+        with self.lock:
+            self.refresh()
+            runs = [self.runs[name] for name in sorted(self.runs, reverse=True)]
+            return page({"built_at": time.time(), "runs": runs, "prompts": self.prompts, "live": self.since()})
+
+    def changes(self, since: str) -> dict:
+        """The runs that changed after `since`, or {"reload": true} when that page is from another start of the server."""
+        with self.lock:
+            self.refresh()
+            token, _, version = since.partition(":")
+            if token != self.token or not version.isdigit():
+                return {"reload": True}
+            runs = [self.runs[name] for name, changed in self.changed.items() if changed > int(version)]
+            used = {r.get("prompt") for r in runs}
+            return {"since": self.since(), "runs": runs, "prompts": {k: v for k, v in self.prompts.items() if k in used}}
+
+
+def make_server(live: Live, folder: pathlib.Path, port: int) -> http.server.ThreadingHTTPServer:
+    """Serves the live page, its changes and the other saved pages in the viewer folder. This Mac only."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path, _, query = self.path.partition("?")
+            # The page holds screens and prompts. A web page can point its own name at 127.0.0.1, so the name is checked.
+            if self.headers.get("Host", "").rsplit(":", 1)[0] not in ("localhost", "127.0.0.1"):
+                self.send_error(403)
+            elif path in ("/", "/author-runs.html"):
+                self.reply("text/html", live.page())
+            elif path == "/changes":
+                self.reply("application/json", json.dumps(live.changes(urllib.parse.parse_qs(query).get("since", [""])[0]), ensure_ascii=False))
+            elif re.fullmatch(r"/[A-Za-z0-9_-]+\.html", path) and (folder / path[1:]).is_file():
+                self.reply("text/html", (folder / path[1:]).read_text(encoding="utf-8"))
+            else:
+                self.send_error(404)
+
+        def reply(self, kind: str, text: str) -> None:
+            body = text.encode()
+            self.send_response(200)
+            for key, value in (("Content-Type", f"{kind}; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
+                               ("X-Content-Type-Options", "nosniff"), ("Cross-Origin-Resource-Policy", "same-origin")):
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    return http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
 def write_private(path: pathlib.Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".author-runs-")  # mkstemp makes the file 0600
@@ -562,15 +724,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=pathlib.Path)
     ap.add_argument("--run", default="", help="words from a run id: print the address that opens the newest match (default: the newest run)")
     ap.add_argument("--no-images", action="store_true", help="leave the screenshots out")
+    ap.add_argument("--serve", action="store_true", help="serve the page on this Mac and keep it current, instead of writing it")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 54712), help="port for --serve (default: PORT, then 54712)")
     args = ap.parse_args(argv)
     root = args.subjects_root.expanduser().resolve()
     config_dirs = [d.expanduser() for d in args.config_dir or [root / "runner" / "claude-config", pathlib.Path.home() / ".claude"]]
-    run_dirs = sorted((p.parent for p in (root / "runs").glob("*/agent-session.json")), reverse=True)
-    if not run_dirs:
-        print(f"no run with an agent-session.json under {root / 'runs'}", file=sys.stderr)
-        return 2
     images, prompts = Images(not args.no_images), {}
-    runs = [build_run(d, config_dirs, images, prompts) for d in run_dirs]
+    if args.serve:
+        live = Live(root, config_dirs, images)
+        server = make_server(live, root / "viewer", args.port)
+        threading.Thread(target=live.page, daemon=True).start()  # the first read takes seconds: start it before the page asks
+        print(json.dumps({"serving": f"http://localhost:{server.server_address[1]}/author-runs.html"}), flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return 0
+    run_dirs = find_runs(root, config_dirs)
+    if not run_dirs:
+        print(f"no Author app run under {root / 'runs'}", file=sys.stderr)
+        return 2
+    runs = build_runs(run_dirs, config_dirs, images, prompts)
     out = (args.out or root / "viewer" / "author-runs.html").expanduser()
     built_at = dt.datetime.now(dt.timezone.utc).timestamp()
     write_private(out, page({"built_at": built_at, "runs": runs, "prompts": prompts}))

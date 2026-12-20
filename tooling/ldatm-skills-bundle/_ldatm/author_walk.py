@@ -304,9 +304,13 @@ def _typed_key(state, call):
     if type(pos) is not int:
         return None
     target = (state.get("target_at") or {}).get(pos)
-    if isinstance(target, tuple) and len(target) == 2:
-        return target
-    return None
+    if not (isinstance(target, tuple) and len(target) == 2):
+        return None
+    # L27: target_at holds the word as the start record folds it; a key names it as the word table spells it.
+    for word in _step(state, target[0]).get("own") or ():
+        if _norm(word) == _norm(target[1]):
+            return (target[0], word)
+    return target
 
 
 def trial_key(state, call):
@@ -1527,22 +1531,31 @@ def _stay_covers(state, key) -> bool:
 
 
 def evaluate_finalize(state, observes=None):
-    """Table R1's finalize rows, then one uncertain_step for every word still open. That refusal sets no latch."""
+    """Table R1's finalize rows, then one deviation for every word still open (AC-AS8.12). A deviation sets no latch."""
     observes = observes or {}
     ref = refusal(state, {"call": "finalize"})
     if ref is not None:
         return {"outcome": "refused", "cause": ref[0], "next": ref[3], "state": apply_refusal(state, {"call": "finalize"}, ref)}
+    # AC-AS8.2: a typed word of N covers W under N. "typed" names it as the start record folds it (L27).
+    typed = {(item[0], _norm(item[1])) for item in state.get("typed") or () if isinstance(item, tuple) and len(item) == 2}
     open_words = [
         key for key in _named_words(state)
-        if key not in (state.get("locks") or {}) and key not in (state.get("settled") or ()) and not _stay_covers(state, key)
+        if key not in (state.get("locks") or {}) and key not in (state.get("settled") or ())
+        and (key[0], _norm(key[1])) not in typed and not _stay_covers(state, key)
     ]
     copied = _clone_state(state)
     if open_words:
-        return {
-            "outcome": "uncertain_step",
-            "failing": [{"prose_ref": key[0], "word": key[1], "observe_path": observes.get(key)} for key in open_words],
-            "state": copied,
-        }
+        # AC-AS8.12 (ADR 0025): a word nothing covers is a deviation for the review, not a refusal. For an own word,
+        # the element is the row the last kept act of its prose step tapped; an expected word, or no act, is missing.
+        found = []
+        for key in open_words:
+            acts = [act for act in state.get("acts") or () if isinstance(act, tuple) and len(act) >= 6
+                    and act[0] == "act" and act[1] == key[0] and not act[5]] if key in own_words(state, key[0]) else []
+            item = {"prose_ref": key[0], "word": key[1], "observe_path": observes.get(key), "kind": "missing"}
+            if acts:
+                item.update(kind="element", row=acts[-1][2], act_line=acts[-1][4])
+            found.append(item)
+        return {"outcome": "review", "deviations": found, "state": copied}
     if copied.get("locks") or copied.get("answered") or copied.get("r2"):
         return {"outcome": "review", "state": copied}
     return {"outcome": "sealed", "state": copied}
@@ -2541,6 +2554,34 @@ def _r3_cases() -> list[str]:
         out.append("a typed word was treated as a trial")
     if (1, "Hello") not in (typed_act.get("settled") or ()):
         out.append("a typed word was not covered")
+    # L27: the start record holds a typed word folded ("hello"); the word table keeps the test's spelling.
+    folded_state = _ready(
+        word_table={1: {"own": ["Hello"], "arrival": [], "dont": [], "conflict": [], "expect": "stay"}},
+        rows=typed_rows,
+        target_at={3: (1, "hello")},
+        prose_text={1: 'Type "Hello" into Title.'},
+    )
+    folded_act = do_act(folded_state, {"call": "act", "prose_ref": 1, "row": "f", "confidence": 0.4, "expect": "stay",
+                                       "gesture": "type", "check": "text", "typed_word": 3})
+    if folded_act.get("judge") is not None:
+        out.append("L27: a typed word the start record folds was treated as a trial")
+    if (1, "Hello") not in (folded_act.get("settled") or ()):
+        out.append(f"L27: a typed word the start record folds was not covered: {folded_act.get('settled')!r}")
+    typed_done = observe(folded_act, {"rows": [_screen_row("f", "Title", identity=_ident("Field", "Title"), value="Hello"),
+                                               typed_rows[1]], "settle_outcome": "present"})
+    if evaluate_finalize(typed_done).get("outcome") == "refused" or evaluate_finalize(typed_done).get("deviations"):
+        out.append(f"L27: finalize did not count the typed word: {evaluate_finalize(typed_done)!r}")
+    # A record written before the fix names the typed word folded; the helper's state carries it in "typed".
+    recorded = _ready(word_table={1: {"own": ["Hello"], "arrival": [], "dont": [], "conflict": [], "expect": "stay"}},
+                      rows=typed_rows, typed=frozenset({(1, "hello")}))
+    if evaluate_finalize(recorded).get("outcome") == "refused" or evaluate_finalize(recorded).get("deviations"):
+        out.append(f"L27: finalize did not count a typed word the record folds: {evaluate_finalize(recorded)!r}")
+    elsewhere = _ready(word_table={1: {"own": ["Hello"], "arrival": [], "dont": [], "conflict": [], "expect": "stay"},
+                                   2: {"own": ["Hello"], "arrival": [], "dont": [], "conflict": [], "expect": "stay"}},
+                       rows=typed_rows, typed=frozenset({(1, "hello")}))
+    named = {(item["prose_ref"], item["word"]) for item in evaluate_finalize(elsewhere).get("deviations") or []}
+    if named != {(2, "Hello")}:
+        out.append(f"L27: a word typed under step 1 must not cover step 2: {named!r}")
     # The text check still judges when the act is a trial of another word. Here the only word is the typed one.
     text_rows = [_screen_row("f", "Note", identity=_ident("Field", "Note"), value=""),
                  _screen_row("q", "Note", identity=_ident("Field", "Note2"), value="")]
@@ -2907,14 +2948,29 @@ def _answer_cases() -> list[str]:
                                                     _screen_row("n1", "Next"), _screen_row("n2", "Next")])
     observes = {word: "sources/observe-0001.xml", (1, "Next"): "sources/observe-0001.xml"}
     final = evaluate_finalize(final_state, observes)
-    failing = final.get("failing") or []
+    failing = final.get("deviations") or []
     named = {(item.get("prose_ref"), item.get("word")) for item in failing}
-    if final.get("outcome") != "uncertain_step" or named != {word, (1, "Next")}:
-        out.append(f"uncertain_step did not name both words: {final!r}")
-    if any(item.get("observe_path") != "sources/observe-0001.xml" for item in failing):
-        out.append("uncertain_step did not name the observes")
+    # AC-AS8.12 (ADR 0025): a word nothing covers is a deviation for the review, never uncertain_step.
+    if final.get("outcome") != "review" or named != {word, (1, "Next")}:
+        out.append(f"AC-AS8.12: the review did not list both words as deviations: {final!r}")
+    if any(item.get("observe_path") != "sources/observe-0001.xml" or item.get("kind") != "missing" for item in failing):
+        out.append(f"AC-AS8.12: a step with no act gives a missing deviation on its observe: {failing!r}")
     if final.get("state", final_state).get("due") or final.get("state", final_state).get("arrival_pending"):
-        out.append("uncertain_step set a latch")
+        out.append("a deviation set a latch")
+    tapped = _ready(word_table=open_table, rows=final_state["rows"],
+                    acts=(("act", 1, "a", 3, 4, True), ("act", 1, "b", 5, 6, False), ("probe", 1, "n1", 7, 8, True)))
+    element = {(item["prose_ref"], item["word"]): item for item in evaluate_finalize(tapped).get("deviations") or []}
+    if {key: (item.get("kind"), item.get("row"), item.get("act_line")) for key, item in element.items()} \
+            != {word: ("element", "b", 6), (1, "Next"): ("element", "b", 6)}:
+        out.append(f"AC-AS8.12: the last kept act of the step is the element, never a detour: {element!r}")
+    expected = _ready(word_table={1: {"own": [], "arrival": ["Home"], "dont": [], "conflict": [], "expect": "leave"}},
+                      rows=final_state["rows"], acts=(("act", 1, "a", 3, 4, False),))
+    kinds = [item.get("kind") for item in evaluate_finalize(expected).get("deviations") or []]
+    if kinds != ["missing"]:
+        out.append(f"AC-AS8.12: an expected word no row shows is missing, never the step's tap: {kinds!r}")
+    shown = _ready(word_table=open_table, rows=final_state["rows"], settled=frozenset({word}), locks={(1, "Next"): ("trial", "n1")})
+    if {(item["prose_ref"], item["word"]) for item in evaluate_finalize(shown).get("deviations") or []}:
+        out.append(f"AC-AS8.12: a settled or locked word is no deviation: {evaluate_finalize(shown)!r}")
     stale = evaluate_finalize(_ready(seen=None, word_table=open_table))
     if (stale.get("cause")) != "stale_observe":
         out.append(f"finalize did not refuse stale_observe first: {stale!r}")

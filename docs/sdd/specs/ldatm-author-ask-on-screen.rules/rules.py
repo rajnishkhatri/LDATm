@@ -879,11 +879,23 @@ def answer(test, st, choice):
     return s2
 
 
+def deviations(test, st, left):
+    """AC-AS8.12 (ADR 0025): each word nothing covers, with the element the last kept act of its step tapped,
+    or None when no kept act names the step. An expected word never takes the step's tap."""
+    out = []
+    for k in left:
+        own = k[0] != 'E' and k in own_words(test, k[0])
+        rows = [a[2] for a in st['acts'] if a[0] == 'act' and not a[5] and a[1] == k[0]] if own else []
+        out.append((k, rows[-1] if rows else None))
+    return tuple(out)
+
+
 def finalize(test, st):
-    """stamp and finalize. Returns ('refused', cause, words) or ('review', locks) or ('sealed',)."""
+    """stamp and finalize. Returns ('review', deviations) or ('review', None) or ('sealed', None).
+    A word nothing covers is a deviation for the review, never a refusal (AC-AS8.12)."""
     left = evaluate_finalize(test, st)
     if left:
-        return ('uncertain_step', left)
+        return ('review', deviations(test, st, left))
     if st['locks'] or st['answered'] or st['r2']:
         return ('review', None)
     return ('sealed', None)

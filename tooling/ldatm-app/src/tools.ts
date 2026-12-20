@@ -36,6 +36,8 @@ export interface ToolContext {
   fixtureSource?: string;
   /** sha256 of the fixture bytes the gate read. Set whenever fixtureSource is. */
   fixtureSha256?: string;
+  /** ADR 0028, rule 10: the loop's label, which `finalize` records as the agent. Absent means `ldatm-app`. */
+  agent?: string;
 }
 
 /** The four fields a fixture act may record. Never text, and never a key name. */
@@ -162,7 +164,7 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   if (name === "finalize") {
     return empty("finalize", "author_observe_act.py", "appium", input, ctx, [
       "--agent",
-      "ldatm-app",
+      ctx.agent ?? "ldatm-app",
       "--model",
       ctx.modelId,
       "--ledger",

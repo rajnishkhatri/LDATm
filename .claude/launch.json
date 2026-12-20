@@ -34,8 +34,9 @@
     {
       "name": "ldatm-author-runs",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "54712", "--bind", "127.0.0.1", "--directory", "../LDATm-subjects/viewer"],
+      "runtimeArgs": ["-I", "-B", "tooling/ldatm-app/viewer/build_viewer.py", "--subjects-root", "../LDATm-subjects", "--serve"],
       "port": 54712,
+      "autoPort": true,
       "autoVerify": false
     }
   ]

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "segments": [
+    {
+      "start": "first",
+      "steps": [
+        { "say": "I look at the screen first." },
+        { "call": "observe", "input": { "step_index": 1 } },
+        { "think": "No row on this screen says My Site, so I ask the person." },
+        { "pause": "ask", "input": { "step_index": 1, "trigger": "T1", "prose_step": "E", "proposal": "The site title row shows the My Site screen.", "reason": "No row says My Site.", "rows": ["site-title-button"], "observe_path": "sources/observe-0001.xml" } }
+      ]
+    },
+    {
+      "start": "resume",
+      "steps": [
+        { "say": "The person answered. I stamp the plan." },
+        { "call": "stamp", "input": {} },
+        { "finalize": true }
+      ]
+    }
+  ]
+}

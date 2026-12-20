@@ -77,6 +77,13 @@ test("the allow list is the six names, the turn cap is 150, and there is no sett
   assert.equal((options.allowedTools ?? []).length, 6);
 });
 
+test("both segments ask for thinking summaries, so the transcript holds text the run viewer can show", () => {
+  const author = authorOptions({ model: "model-m", cwd: "/tmp/run-1", stopLossUsd: 25, systemPrompt: "Author contract", askGate });
+  for (const options of [author, readOptions(READ_BASE)]) {
+    assert.deepEqual(options.thinking, { type: "adaptive", display: "summarized" });
+  }
+});
+
 test("IB35: only a resume skips the deferred call, through the SDK env option, and its source page is in the mirror", () => {
   const base = { model: "model-m", cwd: "/tmp/run-1", stopLossUsd: 25, systemPrompt: "Author contract", askGate };
   assert.equal(SKIP_DEFERRED_ON_RESUME, "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME");
