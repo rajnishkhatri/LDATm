@@ -2,8 +2,8 @@
 type: plan
 title: 'Tasks: unit C — the console, in twelve waves'
 description: >-
-  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
-  confirmation of the revisions. Waves 1 to 6 are approved for building;
+  TASKS-OK 2026-12-20, by the owner: accepted as first drafted, revised, and
+  the revisions confirmed the same day. Waves 1 to 6 are approved for building;
   the rest wait. Atomic tasks for the plan ldatm-console, shaped for an
   unattended build: a wave group for each step C0 to C4, one wave per session,
   at most about eight tasks a wave, a gate task at the end of each, and every
@@ -18,7 +18,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, console, frontend, hitl,
 
 # Tasks: unit C — the console, in twelve waves
 
-**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the tasks". That answer was to the first draft (commit `570e742`). The list was then revised with [the plan](ldatm-console.plan.md) and [the spec](../specs/ldatm-console.spec.md), so it is **not** marked TASKS-OK. The sheet's last section lists every change. No task has been started, and no build starts now: by the order the owner accepted, the console is built after the stage runner.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the tasks". That answer was to the first draft (commit `570e742`). The list was then revised with [the plan](ldatm-console.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-console.spec.md), SPEC-OK 2026-12-20, so the revisions went back to the owner once (commit `6f81349`). Asked "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?", the owner answered "Confirm all". Two points were asked apart: on `CN17`, which changes two helpers in wave 1, the owner answered "Keep it in wave 1" (P1); on the wording of the note for ADR 0021, "Name C0 and C1 (Recommended)" (P2). The sheet's last section holds the list, the three questions and the answers. No task has been started, and no build starts now: by the order the owner accepted, the console is built after the stage runner.
 
 **What is approved for building.** Waves 1 to 6 (C0 and C1), then one review session and one fix session. The unattended run stops there. No task id changed in the revision: none was added and none dropped. Twelve rows were reworded, and the sheet lists them.
 
@@ -72,14 +72,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, console, frontend, hitl,
 
 ## Owner gates (no code)
 
-The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's gate picks `G0` to `G9`. The last column is where each stood after the owner's sitting of 2026-12-20. `OG12` to `OG14` are new since the sitting.
+The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's gate picks `G0` to `G9`. The last column is where each stands after the owner's sitting of 2026-12-20 and the owner's confirmation of the revisions the same day. `OG12` to `OG14` are new since the sitting.
 
-| Gate | Needs | Blocks | After the sitting |
+| Gate | Needs | Blocks | Where it stands |
 |---|---|---|---|
 | OG1 | H1: the console is built now | Everything | Answered: "C0 and C1 now". Open for waves 1 to 6 only |
-| OG2 | S1 to S3: spec, plan, tasks accepted | Everything | Accepted as drafted. The revisions wait on `OG14` |
-| OG3 | S4, A1 to A3: ADR 0032 accepted; the notes on ADR 0021 and ADR 0008; the amendment to the foundation spec's §8.3 | Wave 1 | Answered. The ADR stays Proposed and no note is written until `OG14` |
-| OG4 | S5: the access rule approved | Wave 1 | Answered: "Approve the rule". Waits on `OG14` |
+| OG2 | S1 to S3: spec, plan, tasks accepted | Everything | Closed: SPEC-OK, PLAN-OK and TASKS-OK, 2026-12-20 |
+| OG3 | S4, A1 to A3: ADR 0032 accepted; the notes on ADR 0021 and ADR 0008; the amendment to the foundation spec's §8.3 | Wave 1 | Closed: ADR 0032 Accepted 2026-12-20; both notes written that day. The §8.3 amendment (A3) takes effect with C2 |
+| OG4 | S5: the access rule approved | Wave 1 | Closed: "Approve the rule", then "Confirm all". Approved 2026-12-20 |
 | OG5 | K1 to K3: the look signed off | Wave 4 | Answered: "Sign off", "Commit them for me", "Accept" |
 | OG6 | W1: whole turns, or the reveal | `CN52` | Answered: "Whole turns". `CN52` no longer waits on it |
 | OG7 | C1, A4: the eval version the forms' change starts | Wave 7 | Answered: two cuts; "Accept, with C2". Wave 7 waits on `OG12` |
@@ -89,7 +89,7 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 | OG11 | D1 to D3: the owner's files | Nothing | Answered: the text is accepted. `CN19` and `CN69` apply it |
 | OG12 | The owner's decision on C2 and C3, after watching one live run in the read-only page | Waves 7 to 10 | Open |
 | OG13 | The owner's word for C4, once the stage runner is built (`CQ-CN22`) | Waves 11 and 12 | Open |
-| OG14 | The owner's confirmation of the revisions after the sitting | Everything | Open |
+| OG14 | The owner's confirmation of the revisions after the sitting | Everything | Closed 2026-12-20: "Confirm all", with "Keep it in wave 1" (P1) and "Name C0 and C1 (Recommended)" (P2) |
 
 ---
 
@@ -344,7 +344,7 @@ Read-only. The branch now holds the stage runner's accepted documents, merged fr
 - **Grounding rows that changed.** The reasons list: the runner adds five codes, not six, so 31 in all, and DR-CN5 names every failure among them. The runner's seam: accepted and not built; `cli.ts` still has no `run` argument. The seam now has `--engine` and an `engine` field, and the console passes and uses neither (AC-CN4.16). The pause kinds are four; the console's waits are six, two of them read from files (DR-CN4).
 - **Cross-check, run again by script:** every live criterion has a task. AC-CN4.16 is new and is `CN112`'s. AC-CN5.32 is withdrawn and has none. 151 criterion ids, 150 live. 92 tasks, as before.
 - **A finding closed:** "C4 is specified against a draft" is now "against accepted documents whose code is not built". `CN110` still reads the code first.
-- **A finding added, MEDIUM:** the owner's answer H1 was given to words that said C0 and C1 change no helper. With G0-2 accepted, `CN17` changes two helpers in wave 1. It is on the sheet's revisions list for the owner to confirm.
+- **A finding added, MEDIUM:** the owner's answer H1 was given to words that said C0 and C1 change no helper. With G0-2 accepted, `CN17` changes two helpers in wave 1. It went to the owner as point P1 of the sheet's revisions list, and the owner answered "Keep it in wave 1".
 
 ### Findings
 

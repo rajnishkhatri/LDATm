@@ -2,8 +2,9 @@
 type: plan
 title: 'Access rule: the console'
 description: >-
-  Approved as drafted on 2026-12-20; the documents it rests on were revised;
-  awaiting the owner's confirmation of the revisions, so not marked approved.
+  Approved by the owner on 2026-12-20, by two answers: "Approve the rule" to
+  the first draft, and "Confirm all" after the documents it rests on were
+  revised. Rows 8 to 14 are not in force until their step is built.
   The access rule for the console: one row for each page
   and each command, with what it may read, what it may write, what it may
   start and who may call it, then the mechanism that holds each row and its
@@ -16,13 +17,13 @@ tags: [sdd, plan, mobile-test-automation, ldatm, console, permissions, access]
 
 # Access rule: the console
 
-**Approval: approved as drafted on 2026-12-20; awaiting the owner's confirmation of the revisions.** Asked about this rule (item S5 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Approve the rule": the whole rule, not the rows of C0 and C1 alone. That answer was to the first draft (commit `570e742`). No row of the tables below changed since. The spec the rows point to was revised, so the rule is **not** marked approved until the owner confirms the sheet's revisions list. No code for it exists, so nothing here has been run.
+**Approval: approved by the owner on 2026-12-20,** by two answers. Asked about this rule (item S5 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Approve the rule": the whole rule, not the rows of C0 and C1 alone. That answer was to the first draft (commit `570e742`). No row of the tables below changed since. The spec the rows point to was revised, so the rule went back to the owner with the sheet's revisions list. Asked "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?", the owner answered "Confirm all". No code for it exists, so nothing here has been run.
 
-**What is in force when.** By the owner's answer H1, only C0 and C1 are built now. Rows 1 to 7 describe what that build may do. Rows 8 to 14 describe steps that are not approved for building yet.
+**What is in force when.** By the owner's answer H1, only C0 and C1 are built now. Rows 1 to 7 describe what that build may do. Rows 8 to 14 are approved and are not in force until their step is built. Those steps (C2, C3 and C4) are not approved for building yet.
 
 **Two readings the revision made explicit, inside rows 3 and 4.** The run files now name `navigation-trace.json` and `unreachable-choice.json` (the spec's AC-CN1.6). And from C4 the start and the resume of rows 11 and 12 pass no engine name.
 
-**Scope.** The console of [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md): the server and the page under `tooling/ldatm-app/console/`, and the functions two form helpers gain for it.
+**Scope.** The console of [ADR 0032, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md): the server and the page under `tooling/ldatm-app/console/`, and the functions two form helpers gain for it.
 
 **Why a table of its own.** The console is not an agent. It calls no model and no option of the Claude Agent SDK, so the permission policies of the Author loops and [the stage runner's policy, approved 2026-12-20](ldatm-stage-runner.permission-policy.md) don't cover it, and it changes none of them. The question here is not what a model may do. It is what a browser page, and whoever can reach it, may read, write or start.
 
@@ -87,9 +88,9 @@ The console reads no instruction. It has no model, so text can't steer it. The q
 - **Not verified at all:** every row of §1 and §2. No code exists. Each row names the criterion or the fitness function that will hold it, and each of those is a test with a bad example in the task list.
 - **Not verifiable by the build:** rule 2's dependence on the browser's own headers; the page in Cursor's browser; a real notification's text on a locked screen.
 
-## 5. What the owner is asked to approve
+## 5. What the owner approved
 
-Item S5 of [the approval sheet](ldatm-console.approval-sheet.md): the table of §1 as the whole of what the console may do, with these three points called out.
+Item S5 of [the approval sheet](ldatm-console.approval-sheet.md), approved on 2026-12-20: the table of §1 as the whole of what the console may do, with these three points called out. None of the three is in force until its step is built.
 
 1. From C2, a browser page on this Mac can bind a test's intent and approve a result, where today only a helper's own page can.
 2. From C3, the same page can approve an intake.

@@ -2,10 +2,11 @@
 type: plan
 title: 'Approval sheet: unit C — the console'
 description: >-
-  The owner answered all 51 items on 2026-12-20; each answer is in the last
-  column, in the owner's words. The documents were then revised, and the last
-  section lists every revision for the owner to confirm; until then nothing is
-  marked accepted. The sheet for the owner's sitting on unit C, the console,
+  All 51 items are answered and the revisions are confirmed, by the owner on
+  2026-12-20; each answer is in the last column, in the owner's words. The
+  last section lists every revision made after the sitting, with the three
+  questions the owner then answered. The documents are marked accepted; the
+  build is approved for C0 and C1 only. The sheet for the owner's sitting on unit C, the console,
   steps C0 to C4.
   51 items, each with an id, a recommendation and its trade-off: whether the
   console is built now, the five documents, the amendments by reference with
@@ -21,11 +22,15 @@ tags: [sdd, plan, approval, mobile-test-automation, ldatm, console, frontend, hi
 
 **The owner answered all 51 items on 2026-12-20, each on screen.** The answers reached this thread from the driver session, quoted from its question dialogs; three were checked against that session's transcript word for word (C1, X2, G0-1).
 
-**What that settles, and what it doesn't yet.** The owner accepted the spec, the plan, the task list and ADR 0032, and approved the access rule, as first drafted (commit `570e742`). Since then the stage runner's documents were revised and accepted, and four of the owner's own answers change this unit's text. So the documents are **accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Nothing is marked SPEC-OK, PLAN-OK or TASKS-OK, ADR 0032 stays Proposed, the access rule is not marked approved, and ADR 0021 and ADR 0008 are not touched. The last section, "Revisions after the sitting", is the list to confirm.
+**The owner then confirmed the revisions, the same day, by three answers on screen.** The owner accepted the spec, the plan, the task list and ADR 0032, and approved the access rule, as first drafted (commit `570e742`). The stage runner's accepted documents and four of the owner's own answers then changed this unit's text (commit `6f81349`), so the revisions went back to the owner once. The answers: "Keep it in wave 1" (P1), "Name C0 and C1 (Recommended)" (P2) and "Confirm all" (the rest). The last section, "Revisions after the sitting", holds the list, the three questions and the answers. These too reached this thread from the driver session, and each was checked against that session's transcript word for word.
+
+**What is marked.** The spec is SPEC-OK, the plan PLAN-OK and the task list TASKS-OK. ADR 0032 is Accepted. The access rule is approved. ADR 0021 and ADR 0008 each carry a dated note, written out in section A. All of 2026-12-20, by the owner.
+
+**What is approved for building.** Waves 1 to 6 (C0 and C1), as the owner's answer H1 set it. Waves 7 to 12 wait for the owner.
 
 **What it doesn't start.** The build. By the order the owner accepted, the console is built after the stage runner.
 
-**How to read the tables.** The first columns are the items as the owner saw them. They are not changed, so that each answer stands beside the text it answered. Where an answer or the stage runner's accepted text changed something an item says, the last column or the revisions list says so.
+**How to read the tables.** The first columns are the items as the owner saw them. They are not changed, so that each answer stands beside the text it answered. So an item may still say "Proposed", "not approved" or "the note proposed": that is how it stood when the owner was asked, and the last column says how it stands now. Where an answer or the stage runner's accepted text changed something an item says, the last column or the revisions list says so.
 
 **In one paragraph.** The unit adds one local page where a person watches a run and answers it: a Python server on the standard library beside the run viewer, and a hand-written page with no package and no build step. It is built in five steps. C0 is one guard for every new page. C1 is the read-only console. C2 answers an ask and a review through the form helper's own check. C3 moves the whole review and the intake approval in. C4 starts and stops a run through the stage runner's commands. The build proves it on hand-written run folders only, with no key, no device and no browser a person drives.
 
@@ -35,18 +40,18 @@ tags: [sdd, plan, approval, mobile-test-automation, ldatm, console, frontend, hi
 
 | Id | Item | Recommendation | Trade-off | The owner's answer, 2026-12-20 |
 |---|---|---|---|---|
-| H1 | **Is the console built now?** ADR 0021 holds further app work until the owner says so, and the gate's G9 is not picked | Build C0 and C1 now. Decide C2 and C3 after watching one live run in C1. C4 after unit B | C0 and C1 are six sessions, change no helper and need no other unit. They give the view of a run and the signal that it waits. Against: the viewer already shows finished runs, and the console is unproven on a live run until the owner watches one | "C0 and C1 now (Recommended)". The build is approved for C0 and C1 only; the unattended run stops after C1 (revisions, R5) |
+| H1 | **Is the console built now?** ADR 0021 holds further app work until the owner says so, and the gate's G9 is not picked | Build C0 and C1 now. Decide C2 and C3 after watching one live run in C1. C4 after unit B | C0 and C1 are six sessions, change no helper and need no other unit. They give the view of a run and the signal that it waits. Against: the viewer already shows finished runs, and the console is unproven on a live run until the owner watches one | "C0 and C1 now (Recommended)". The build is approved for C0 and C1 only; the unattended run stops after C1 (revisions, R5). On the wrong words "no helper changes": "Keep it in wave 1" (P1) |
 | H2 | **What depends on unit B.** C4 (start, stop, resume) needs unit B's H1: the runner built. It is written against unit B's command line and holds for either engine of unit B's H2 | Confirm. If unit B's H1 is "no", C4 is parked and the unit closes at C3 | C0 to C3 need nothing of unit B. C4's argument names are a draft's; `CN110` reads them as built before any code | "Confirm" |
 
 ## S. The documents
 
 | Id | Item | Recommendation | Trade-off | The owner's answer, 2026-12-20 |
 |---|---|---|---|---|
-| S1 | [The spec](../specs/ldatm-console.spec.md) | Accept | Six criteria groups, failure paths first. It amends six accepted texts by reference (section A) and edits none | "Accept the spec". Given to the first draft. Revised since, so not marked SPEC-OK until the revisions are confirmed |
-| S2 | [The plan](ldatm-console.plan.md) | Accept | One new folder. Nothing changes under the app's `src/`. One new idea on the page, the view tree, argued in its §1 | "Accept the plan". Given to the first draft. Revised since, so not marked PLAN-OK |
-| S3 | [The task list](ldatm-console.tasks.md) | Accept | Twelve waves, 92 tasks, then one review session and one fix session: fourteen sessions against an estimate of about twelve | "Accept the tasks". Given to the first draft. Revised since, so not marked TASKS-OK |
-| S4 | [ADR 0032](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md), Proposed | Accept | A second local server beside the viewer's, and a hand-written page. In return: one guard, no package, the answer's check in one place | "Accept ADR 0032". The ADR stays Proposed until the revisions are confirmed |
-| S5 | [The access rule](ldatm-console.access-rule.md), not approved | Approve | From C2 a browser page on this Mac can bind a test's intent; from C3 it can approve an intake; from C4 it can start a paid run. The guard stops another site, not a program running as you | "Approve the rule". The whole rule; "Approve for C0 and C1 only" was not chosen. Not marked approved until the revisions are confirmed |
+| S1 | [The spec](../specs/ldatm-console.spec.md) | Accept | Six criteria groups, failure paths first. It amends six accepted texts by reference (section A) and edits none | "Accept the spec", to the first draft. Then "Confirm all" to the revisions. SPEC-OK, 2026-12-20 |
+| S2 | [The plan](ldatm-console.plan.md) | Accept | One new folder. Nothing changes under the app's `src/`. One new idea on the page, the view tree, argued in its §1 | "Accept the plan", to the first draft. Then "Confirm all" to the revisions. PLAN-OK, 2026-12-20 |
+| S3 | [The task list](ldatm-console.tasks.md) | Accept | Twelve waves, 92 tasks, then one review session and one fix session: fourteen sessions against an estimate of about twelve | "Accept the tasks", to the first draft. Then "Confirm all" to the revisions. TASKS-OK, 2026-12-20 |
+| S4 | [ADR 0032](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md), Proposed | Accept | A second local server beside the viewer's, and a hand-written page. In return: one guard, no package, the answer's check in one place | "Accept ADR 0032", to the first draft. Then "Confirm all" to the revisions. Accepted, 2026-12-20 |
+| S5 | [The access rule](ldatm-console.access-rule.md), not approved | Approve | From C2 a browser page on this Mac can bind a test's intent; from C3 it can approve an intake; from C4 it can start a paid run. The guard stops another site, not a program running as you | "Approve the rule". The whole rule; "Approve for C0 and C1 only" was not chosen. Then "Confirm all", P3 with it. Approved, 2026-12-20; rows 8 to 14 are not in force until their step is built |
 
 ## A. Amendments by reference, and the notes proposed for two ADRs
 
@@ -54,8 +59,8 @@ No accepted text is edited by this unit. Each row takes effect only by the owner
 
 | Id | Accepted text | What changes | Recommendation | Trade-off | The owner's answer, 2026-12-20 |
 |---|---|---|---|---|---|
-| A1 | ADR 0021, Compliance: the hold on further app work | Lifted for the console's steps the owner approves in H1. Note below | Accept with H1 | Without it the build can't start | "Add the note". Not written into ADR 0021 yet. Its wording is point P2 of the revisions |
-| A2 | ADR 0008: the review queue is the only Phase 1 web UI | A scope note: the console is local MVP tooling, outside ADR 0008. Note below | Accept | ADR 0008 stays whole for the product. The other way is a superseding ADR, which would say the product's UI rule changed when it didn't | "Add the scope note". Not written into ADR 0008 yet |
+| A1 | ADR 0021, Compliance: the hold on further app work | Lifted for the console's steps the owner approves in H1. Note below | Accept with H1 | Without it the build can't start | "Add the note". Its wording: "Name C0 and C1 (Recommended)" (P2). Written into ADR 0021, dated 2026-12-20; the text is below |
+| A2 | ADR 0008: the review queue is the only Phase 1 web UI | A scope note: the console is local MVP tooling, outside ADR 0008. Note below | Accept | ADR 0008 stays whole for the product. The other way is a superseding ADR, which would say the product's UI rule changed when it didn't | "Add the scope note". Written into ADR 0008 as proposed, dated 2026-12-20 |
 | A3 | The foundation spec's §8.3: the console "writes nothing into a run folder" | From C2 an answer is written by the form helper's own function, called by the console's server. The console's own code still writes nothing | Accept with C2 | One check for both pages. The other way, the console copying the check, was rejected (the spec's F20) | "Accept, with C2" |
 | A4 | AC-IB3.4 as built: a form's server stops after its own accepted submit | It also stops when its form was answered through the console | Accept with C2 | No listener left behind. A helper change | "Accept, with C2" |
 | A5 | The intake form as built: `intake.json` is written by replace | A second approval is refused once the run has an approved intake | Accept with C3 | First answer wins for the approval too. It changes what a second click on today's page does: refused, where today the server is already gone | "Accept, with C3" |
@@ -67,11 +72,19 @@ No accepted text is edited by this unit. Each row takes effect only by the owner
 Amendment note: <date> / agent, at ADR 0032's acceptance by the owner / the hold in Compliance ("before any further LDATm app work (UI, batch runner)") is lifted for the console of ADR 0032, for the steps the owner approved on that day; decision otherwise unchanged.
 ```
 
+**A1, the note as written into ADR 0021's Notes on 2026-12-20,** in the wording the owner chose at P2 ("Name C0 and C1 (Recommended)"), after the stage runner's own note of the same day:
+
+```text
+Amendment note: 2026-12-20 / agent, at ADR 0032's acceptance by the owner / the hold in Compliance ("before any further LDATm app work (UI, batch runner)") is lifted for steps C0 and C1 of the console of ADR 0032; steps C2 to C4 stay under the hold until the owner says so; decision otherwise unchanged.
+```
+
 **A2, the note proposed for ADR 0008's Notes:**
 
 ```text
 Scope note: <date> / agent, at ADR 0032's acceptance by the owner / "the only Phase 1 UI" and the rule against a second web client govern the product. The LDATm console of ADR 0032 is local MVP tooling on allowlisted open-source subjects, served on one Mac to one person, and is outside this ADR's scope, as ADR 0021 placed the Author app outside ADR 0001's. Decision unchanged.
 ```
+
+**A2, the note as written into ADR 0008's Notes on 2026-12-20:** the text above, with that date.
 
 ## G. The device's ports (G0-b, then a)
 
@@ -192,7 +205,17 @@ Each had a safe default, so none was asked. Five more are items of their own abo
 
 ## Revisions after the sitting
 
-**Not confirmed yet.** This section lists everything that differs between the text the owner answered (commit `570e742`) and the text as it stands now. Nothing else changed. The owner is asked to confirm it: the ten groups of revisions (R1 to R10), the seven new defaults (N1 to N7) and the four points (P1 to P4).
+**Confirmed by the owner on 2026-12-20.** This section lists everything that differs between the text the owner first answered (commit `570e742`) and the revised text (commit `6f81349`). The owner was asked to confirm it: the ten groups of revisions (R1 to R10), the seven new defaults (N1 to N7) and the four points (P1 to P4). Nothing in R1 to R10 or N1 to N7 was changed by the confirmation.
+
+**The three questions and the owner's answers,** each on screen, 2026-12-20:
+
+| Covers | The question, as shown | The owner's answer |
+|---|---|---|
+| P1 | "P1. When you answered H1, the option wrongly said C0 and C1 make 'no helper changes'. Wave 1's task CN17 sets the control port in intake_form.py and author_observe_act.py. Where should CN17 go?" | "Keep it in wave 1" |
+| P2 | "P2. Which wording should the note on ADR 0021 use for lifting its hold?" | "Name C0 and C1 (Recommended)". That option read: "The note says the hold is lifted for steps C0 and C1 of the console, and that steps C2 to C4 stay under the hold until you say so." |
+| R1 to R10, N1 to N7, P3, P4 | "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?" | "Confirm all" |
+
+**What the owner saw with them:** the correction that H1's option wrongly said "no helper changes"; a table of what changed; the totals; the seven new defaults, one line each; and a link to this section.
 
 **Where the changes come from.** R1 to R4 come from the stage runner's documents, which the owner revised and accepted on 2026-12-20 after this unit's drafts were written (merged here from `6e3cb2b`). R5 to R10 come from the owner's answers on this sheet.
 
@@ -316,6 +339,8 @@ None of the three files is changed by this revision. They are as they were.
 
 ### R10. From K2, X2, and the standing of the documents
 
+The rows on the status line, on ADR 0032's Status and on the access rule's header show the standing at the revision (commit `6f81349`). "After the confirmation", at the end of this section, shows it now.
+
 | What | Was | Is now |
 |---|---|---|
 | The design folder (K2) | "In the main checkout and not committed" | The owner asked for the commit; the driver session makes it, not this branch. The spec still carries the tokens and the states in text |
@@ -327,25 +352,41 @@ None of the three files is changed by this revision. They are as they were.
 
 ### The seven new defaults
 
-Each had a safe default, so none was asked.
+Each had a safe default, so none was asked before it was taken. The owner confirmed all seven in one answer.
 
-| Id | In the spec | Question | Default taken | Trade-off |
-|---|---|---|---|---|
-| N1 | `CQ-CN19` | The runner now takes `--engine`. Does the console pass one? | No. The runner's default applies | The console names no engine, as AC-CN4.14 says. To use the other engine, a person uses the command line. A run started there with the plain loop and resumed from the console changes engine, which the runner allows |
-| N2 | `CQ-CN20` | The runner has no `walkthrough` pause. How is a needed walkthrough shown? | As a wait read from the files, with the "needs you" look and the attention signals, a link to the resolve studio if it is served, and the words that it is done by the skill path | What the first draft showed, from another source. Nothing is built for resolve. The other way: show it as a plain note with no signal, and a person may not notice the run is stuck |
-| N3 | `CQ-CN21` | Is provisioning's retry page shown? | Yes, as a wait read from `unreachable-choice.json`, only while its page answers, with a link and no form | Without it a person sees a live run doing nothing for up to ten minutes. Cost: one more file read and one more check that a page answers |
-| N4 | `CQ-CN22` | H1 says C4 comes after the stage runner. Does C4 then start by itself? | No. It needs the owner's word once the runner is built | C4 lets a page start a paid run. The cost is one more question to the owner |
-| N5 | `CQ-CN23` | The build stops after C1. When are the review and the fix sessions? | After each part that is built | Each part is reviewed before the owner relies on it. Up to four more sessions than one review at the end |
-| N6 | `CQ-CN24` | Who applies the accepted text to the owner's three files? | The build: `CN19` for D2 and D3, `CN69` for D1 | The text is the owner's, word for word, and each change waits until the file it names exists. The other way: the owner edits the three files by hand |
-| N7 | `CQ-CN25` | Which fixtures show a needed walkthrough and the retry page? | Two more folders, `walkthrough-needed` and `retry-waiting` | The first draft named none for either, so `CN93` had nothing to run on |
+| Id | In the spec | Question | Default taken | Trade-off | The owner's answer, 2026-12-20 |
+|---|---|---|---|---|---|
+| N1 | `CQ-CN19` | The runner now takes `--engine`. Does the console pass one? | No. The runner's default applies | The console names no engine, as AC-CN4.14 says. To use the other engine, a person uses the command line. A run started there with the plain loop and resumed from the console changes engine, which the runner allows | "Confirm all" |
+| N2 | `CQ-CN20` | The runner has no `walkthrough` pause. How is a needed walkthrough shown? | As a wait read from the files, with the "needs you" look and the attention signals, a link to the resolve studio if it is served, and the words that it is done by the skill path | What the first draft showed, from another source. Nothing is built for resolve. The other way: show it as a plain note with no signal, and a person may not notice the run is stuck | "Confirm all" |
+| N3 | `CQ-CN21` | Is provisioning's retry page shown? | Yes, as a wait read from `unreachable-choice.json`, only while its page answers, with a link and no form | Without it a person sees a live run doing nothing for up to ten minutes. Cost: one more file read and one more check that a page answers | "Confirm all" |
+| N4 | `CQ-CN22` | H1 says C4 comes after the stage runner. Does C4 then start by itself? | No. It needs the owner's word once the runner is built | C4 lets a page start a paid run. The cost is one more question to the owner | "Confirm all" |
+| N5 | `CQ-CN23` | The build stops after C1. When are the review and the fix sessions? | After each part that is built | Each part is reviewed before the owner relies on it. Up to four more sessions than one review at the end | "Confirm all" |
+| N6 | `CQ-CN24` | Who applies the accepted text to the owner's three files? | The build: `CN19` for D2 and D3, `CN69` for D1 | The text is the owner's, word for word, and each change waits until the file it names exists. The other way: the owner edits the three files by hand | "Confirm all" |
+| N7 | `CQ-CN25` | Which fixtures show a needed walkthrough and the retry page? | Two more folders, `walkthrough-needed` and `retry-waiting` | The first draft named none for either, so `CN93` had nothing to run on | "Confirm all" |
 
 ### Four points for the owner
 
-| Id | Point | What is proposed |
-|---|---|---|
-| P1 | **H1 was answered to words that said "no helper changes".** This sheet's H1 said C0 and C1 "change no helper", and the option shown on screen said the same. That was wrong once G0-2 is accepted: `CN17`, in wave 1, changes `intake_form.py` and `author_observe_act.py`. The owner's own answers to G0-2 ("Accept") and C1 (a first cut after C0 and C1) fit a helper change in C0 | Confirm that C0 includes `CN17`. The other way: move `CN17` out of wave 1 and build it with C2, so C0 and C1 change no helper and the first eval cut has nothing to cover |
-| P2 | **The wording of the note for ADR 0021 (A1).** As proposed it says the hold is lifted "for the steps the owner approved on that day". The question on screen named them: "for the steps you approved today (C0 and C1)". The note is not written yet, and its wording was not adapted | Choose one. As proposed above, in section A. Or naming the steps: `Amendment note: 2026-12-20 / agent, at ADR 0032's acceptance by the owner / the hold in Compliance ("before any further LDATm app work (UI, batch runner)") is lifted for steps C0 and C1 of the console of ADR 0032; steps C2 to C4 stay under the hold until the owner says so; decision otherwise unchanged.` |
-| P3 | **The whole access rule was approved, and two steps are built.** Rows 8 to 14 of the rule describe C2, C3 and C4, which are not approved for building. The rule's header now says so | Confirm. Nothing in rows 8 to 14 is in force until its step is built |
-| P4 | **The retry page has no Host check either.** It is served by `intake_form.py`, by a handler of its own. The owner's answer X2 puts the Host check for that file in wave 10 | When wave 10 is replanned, the one task covers both handlers of `intake_form.py`. Until then C1 only links to that page |
+| Id | Point | What was proposed | The owner's answer, 2026-12-20 |
+|---|---|---|---|
+| P1 | **H1 was answered to words that said "no helper changes".** This sheet's H1 said C0 and C1 "change no helper", and the option shown on screen said the same. That was wrong once G0-2 is accepted: `CN17`, in wave 1, changes `intake_form.py` and `author_observe_act.py`. The owner's own answers to G0-2 ("Accept") and C1 (a first cut after C0 and C1) fit a helper change in C0 | Confirm that C0 includes `CN17`. The other way: move `CN17` out of wave 1 and build it with C2, so C0 and C1 change no helper and the first eval cut has nothing to cover | "Keep it in wave 1". `CN17` stays in wave 1, and C0 changes two helpers |
+| P2 | **The wording of the note for ADR 0021 (A1).** As proposed it says the hold is lifted "for the steps the owner approved on that day". The question on screen named them: "for the steps you approved today (C0 and C1)". The note is not written yet, and its wording was not adapted | Choose one. As proposed above, in section A. Or naming the steps: `Amendment note: 2026-12-20 / agent, at ADR 0032's acceptance by the owner / the hold in Compliance ("before any further LDATm app work (UI, batch runner)") is lifted for steps C0 and C1 of the console of ADR 0032; steps C2 to C4 stay under the hold until the owner says so; decision otherwise unchanged.` | "Name C0 and C1 (Recommended)". The note is written in the wording that names the steps |
+| P3 | **The whole access rule was approved, and two steps are built.** Rows 8 to 14 of the rule describe C2, C3 and C4, which are not approved for building. The rule's header now says so | Confirm. Nothing in rows 8 to 14 is in force until its step is built | "Confirm all" |
+| P4 | **The retry page has no Host check either.** It is served by `intake_form.py`, by a handler of its own. The owner's answer X2 puts the Host check for that file in wave 10 | When wave 10 is replanned, the one task covers both handlers of `intake_form.py`. Until then C1 only links to that page | "Confirm all" |
 
-**The question for the owner:** do you confirm the console's revisions (R1 to R10), its seven new defaults (N1 to N7) and the four points (P1 to P4)? On a yes with no change, the spec becomes SPEC-OK, the plan PLAN-OK and the task list TASKS-OK, ADR 0032 is set to Accepted, the access rule is marked approved, and the two notes are added to ADR 0021 and ADR 0008.
+### After the confirmation
+
+Marked on 2026-12-20, by the owner's three answers above. No criterion, task, number or file list changed in this step.
+
+| What | At the revision | Now |
+|---|---|---|
+| The spec | Accepted as drafted; revised; awaiting confirmation | SPEC-OK, 2026-12-20 |
+| The plan | The same | PLAN-OK, 2026-12-20 |
+| The task list | The same | TASKS-OK, 2026-12-20. Owner gates `OG2`, `OG3`, `OG4` and `OG14` are closed |
+| ADR 0032 | Proposed | Accepted, 2026-12-20, by the owner |
+| The access rule | Not marked approved | Approved, 2026-12-20. Rows 8 to 14 are not in force until their step is built (P3) |
+| ADR 0021 | Not touched by this unit | One note added to its Notes, after the stage runner's: the wording of P2 that names C0 and C1 |
+| ADR 0008 | Not touched | One scope note added at the end of its Notes, as item A2 proposed it |
+| `CN17` | In wave 1, with point P1 open | In wave 1, by the owner's answer |
+| What is approved for building | Waves 1 to 6 | The same. The confirmation approved no further wave |
+
+**Still open, and the owner's:** `OG12` (C2 and C3, after a live run in the read-only page) and `OG13` (C4, once the stage runner is built). No build starts now: the console is built after the stage runner.

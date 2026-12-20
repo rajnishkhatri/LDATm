@@ -2,9 +2,9 @@
 type: specification
 title: 'Spec: unit C — the console, one local page to watch a run and answer it'
 description: >-
-  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
-  confirmation of the revisions. Built for C0 and C1 only, by the owner's
-  answer. EARS spec for unit C of the tracks plan, steps C0 to
+  SPEC-OK 2026-12-20, by the owner: accepted as first drafted, revised, and
+  the revisions confirmed the same day. Built for C0 and C1 only, by the
+  owner's answer. EARS spec for unit C of the tracks plan, steps C0 to
   C4: one guard for every new page; a read-only console with the stage strip,
   the run timeline, the device panel, a pause shown with a link to today's
   form, the run list and attention; answering a pause through the forms' own
@@ -21,16 +21,17 @@ tags: [sdd, specification, mobile-test-automation, ldatm, console, frontend, hit
 
 # Spec: unit C — the console, one local page to watch a run and answer it
 
-**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the spec (item S1 of [the approval sheet](../plans/ldatm-console.approval-sheet.md)), the owner answered "Accept the spec". That answer was to the first draft (commit `570e742`). The text was then revised, for the stage runner's accepted documents and for the owner's answers H1, C1, W1, G0-2 and D1 to D3. So it is **not** marked SPEC-OK. The sheet's last section, "Revisions after the sitting", lists every change, old against new, and every new default. No code for it exists.
+**Status:** **SPEC-OK — 2026-12-20, by the owner.** Asked whether they accept the spec (item S1 of [the approval sheet](../plans/ldatm-console.approval-sheet.md)), the owner answered "Accept the spec". That answer was to the first draft (commit `570e742`). The text was then revised, for the stage runner's accepted documents and for the owner's answers H1, C1, W1, G0-2 and D1 to D3, so the revisions went back to the owner once (commit `6f81349`). Asked "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?", the owner answered "Confirm all". Two points were asked apart: on `CN17`, which changes two helpers in wave 1, the owner answered "Keep it in wave 1" (P1); on the wording of the note for ADR 0021, "Name C0 and C1 (Recommended)" (P2). The sheet's last section holds the list, the three questions and the answers. No code for it exists.
 
 **What is approved for building.** By the owner's answer H1 ("C0 and C1 now"), the build is approved for steps C0 and C1 only. The unattended run stops after C1's last wave. C2 and C3 wait for the owner's decision after watching one live run in the read-only page. C4 comes after the stage runner is built. This spec still covers all five steps.
 
 | Date | Change |
 |---|---|
 | 2026-12-20 | First draft, from the code on the branch `claude/spec-c-console-6cd0ed` at `322621b` (the drafts of unit B on top of the drafts of track A, step 2). Commit `570e742`. |
-| 2026-12-20 | Revised after the owner's sitting, on top of the stage runner's accepted documents (`6e3cb2b`, merged). **From the stage runner:** resolve is not one of its stages, so a needed walkthrough is no pause; there are two engines; provisioning's retry page is a wait that is not a pause; five new reason codes, not six. **From the answers:** H1 (C0 and C1 are built now), C1 (two eval cuts), W1 (whole turns, no reveal), G0-2 (the capability is set), D1 to D3 (the owner's files change at two gates). One criterion is new (AC-CN4.16) and one is withdrawn (AC-CN5.32). |
+| 2026-12-20 | Revised after the owner's sitting, on top of the stage runner's accepted documents (`6e3cb2b`, merged). **From the stage runner:** resolve is not one of its stages, so a needed walkthrough is no pause; there are two engines; provisioning's retry page is a wait that is not a pause; five new reason codes, not six. **From the answers:** H1 (C0 and C1 are built now), C1 (two eval cuts), W1 (whole turns, no reveal), G0-2 (the capability is set), D1 to D3 (the owner's files change at two gates). One criterion is new (AC-CN4.16) and one is withdrawn (AC-CN5.32). Commit `6f81349`. |
+| 2026-12-20 | The owner confirmed the revisions ("Confirm all"), kept `CN17` in wave 1 ("Keep it in wave 1") and chose the wording of the note for ADR 0021 ("Name C0 and C1 (Recommended)"). Marked SPEC-OK. No criterion, contract row or number changed. |
 
-**With it:** [the plan](../plans/ldatm-console.plan.md), [the task list](../plans/ldatm-console.tasks.md), [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md), [the access rule, not approved](../plans/ldatm-console.access-rule.md) and [the approval sheet](../plans/ldatm-console.approval-sheet.md).
+**With it:** [the plan](../plans/ldatm-console.plan.md), [the task list](../plans/ldatm-console.tasks.md), [ADR 0032, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md), [the access rule, approved 2026-12-20](../plans/ldatm-console.access-rule.md) and [the approval sheet](../plans/ldatm-console.approval-sheet.md).
 
 **Built on:** [the foundation spec](ldatm-author-port.spec.md), §6.1 (the rows of the events file) and §8.3 (what the console reads); [the stage runner's spec](ldatm-stage-runner.spec.md), SPEC-OK 2026-12-20 and not built, DR-SR8 (the command seam) and AC-SR9 (the rows the runner adds); [track A, step 2](ldatm-author-lean-loop.spec.md), item L18; [the console brainstorm](../../research/mobile-test-automation-ldatm-console-frontend-brainstorm.md) with the owner's gate picks of 2026-12-20 under its §9; ADRs [0008](../../architecture/adrs/application/mobile-test-automation/0008-review-ui-clis-auditor-export-no-bff.md), [0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md), [0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md), [0024](../../architecture/adrs/application/mobile-test-automation/0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md), [0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md) and [0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md).
 
@@ -200,7 +201,7 @@ Sizes are estimates. None was measured.
 
 ## 5. Amendments by reference
 
-This spec edits no accepted text and no other unit's document. Each line is an item on the approval sheet, and the owner answered each on 2026-12-20; the sheet holds the answers. None takes effect until the owner confirms the revisions.
+This spec edits no accepted text and no other unit's document. Each line is an item on the approval sheet, and the owner answered each on 2026-12-20; the sheet holds the answers. The owner confirmed the revisions the same day. The notes of A1 and A2 are written into ADR 0021 and ADR 0008, each dated 2026-12-20. A3 to A6 take effect with the step each names.
 
 | Accepted text | What this unit changes | Sheet |
 |---|---|---|
@@ -720,7 +721,7 @@ The console's code has four seams. Each is one small interface with the adapter 
 
 ## 9. The access rule
 
-The console is not an agent, so it has no permission policy in the SDK's sense. What each page and each command may read, write or start, and who may call it, is [the access rule](../plans/ldatm-console.access-rule.md), marked NOT approved. In one line: the console's own code writes nothing in a run folder and starts nothing before C4; an answer is written only by a form helper's own check, on a person's send; a start runs the app's own `run` command and nothing else.
+The console is not an agent, so it has no permission policy in the SDK's sense. What each page and each command may read, write or start, and who may call it, is [the access rule](../plans/ldatm-console.access-rule.md), approved by the owner on 2026-12-20. In one line: the console's own code writes nothing in a run folder and starts nothing before C4; an answer is written only by a form helper's own check, on a person's send; a start runs the app's own `run` command and nothing else.
 
 ## 10. Fitness functions
 
@@ -827,7 +828,7 @@ All run with no key, no device and no browser a person drives. The plan's govern
 
 ## 15. Clarify: the defaults taken
 
-Each had a safe default, so none was asked. `CQ-CN1` to `CQ-CN18` were items on the approval sheet, and the owner accepted each on 2026-12-20. `CQ-CN19` to `CQ-CN25` were taken after the sitting, for the stage runner's accepted text and the owner's answers. They await the owner's confirmation.
+Each had a safe default, so none was asked. `CQ-CN1` to `CQ-CN18` were items on the approval sheet, and the owner accepted each on 2026-12-20. `CQ-CN19` to `CQ-CN25` were taken after the sitting, for the stage runner's accepted text and the owner's answers. The owner confirmed them the same day ("Confirm all").
 
 | Id | Question | Default taken | Why it is safe |
 |---|---|---|---|

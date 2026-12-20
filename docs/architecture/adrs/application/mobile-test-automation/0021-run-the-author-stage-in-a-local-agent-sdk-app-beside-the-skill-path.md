@@ -113,3 +113,4 @@ Last modified / by / what: 2026-12-08 / agent, at the owner's acceptance / statu
 Prior modification: 2026-12-07 / agent / filed Proposed.
 Amendment note: 2026-12-09 / agent, at ADR 0022's acceptance by the owner / dated note linking ADR 0022 (seventh tool, `ask`); decision otherwise unchanged.
 Amendment note: 2026-12-20 / agent, at ADR 0031's acceptance by the owner / dated note linking ADR 0031 (the stage runner; three packages); decision otherwise unchanged.
+Amendment note: 2026-12-20 / agent, at ADR 0032's acceptance by the owner / the hold in Compliance ("before any further LDATm app work (UI, batch runner)") is lifted for steps C0 and C1 of the console of ADR 0032; steps C2 to C4 stay under the hold until the owner says so; decision otherwise unchanged.

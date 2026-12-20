@@ -2,9 +2,9 @@
 type: plan
 title: 'Plan: unit C — the console'
 description: >-
-  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
-  confirmation of the revisions. Built for C0 and C1 only, by the owner's
-  answer. The plan for the spec ldatm-console: the design choices
+  PLAN-OK 2026-12-20, by the owner: accepted as first drafted, revised, and
+  the revisions confirmed the same day. Built for C0 and C1 only, by the
+  owner's answer. The plan for the spec ldatm-console: the design choices
   and what each rejected, the files, the data shapes the spec leaves open, the
   plain words for each reason code, how a page is checked with no person
   watching, twelve build waves in five groups (C0 to C4) for an unattended
@@ -18,11 +18,11 @@ tags: [sdd, plan, mobile-test-automation, ldatm, console, frontend, hitl, ports-
 
 # Plan: unit C — the console
 
-**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the plan (item S2 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the plan". That answer was to the first draft (commit `570e742`). The text was then revised with [the spec](../specs/ldatm-console.spec.md), so it is **not** marked PLAN-OK. The sheet's last section lists every change. No task has been started.
+**Status:** **PLAN-OK — 2026-12-20, by the owner.** Asked whether they accept the plan (item S2 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the plan". That answer was to the first draft (commit `570e742`). The text was then revised with [the spec](../specs/ldatm-console.spec.md), SPEC-OK 2026-12-20, so the revisions went back to the owner once (commit `6f81349`). Asked "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?", the owner answered "Confirm all". Two points were asked apart: on `CN17`, which changes two helpers in wave 1, the owner answered "Keep it in wave 1" (P1); on the wording of the note for ADR 0021, "Name C0 and C1 (Recommended)" (P2). The sheet's last section holds the list, the three questions and the answers. No task has been started.
 
 **What is approved for building.** Steps C0 and C1: waves 1 to 6, then one review session and one fix session. The unattended run stops there (the owner's answer H1). Waves 7 to 10 wait for the owner's decision after a live run. Waves 11 and 12 wait for the stage runner's build and the owner's word.
 
-**With it:** [the task list](ldatm-console.tasks.md), [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md) and [the access rule, not approved](ldatm-console.access-rule.md).
+**With it:** [the task list](ldatm-console.tasks.md), [ADR 0032, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md) and [the access rule, approved 2026-12-20](ldatm-console.access-rule.md).
 
 ## 1. Design choices
 

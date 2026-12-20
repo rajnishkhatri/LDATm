@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: ADR 0032 — Add a local console page beside the run viewer, under one guard, with the run folder still the record
-description: 'Proposed 2026-12-20. The owner answered "Accept ADR 0032" to the first draft the same day; the text was then revised, so it stays Proposed until the owner confirms the revisions. One local page where a person watches an LDATm run and answers it, with a server of its own beside the run viewer. It is LDATm MVP tooling on open-source subjects and sits outside ADR 0008, which keeps the review queue as the only Phase 1 web UI of the product. Its access rule: this Mac only, one guard before every route, a session token on commands, a content policy that loads nothing from off this Mac, one person, no sign-in. The console keeps no record of its own; an answer is written only by the form helper that owns the check; a run starts only through the stage runner''s command seam. No package and no build step. It would amend ADR 0021 on its hold.'
+description: 'Accepted 2026-12-20, by the owner. The owner accepted the first draft ("Accept ADR 0032"); the documents it rests on were revised, and the owner confirmed the revisions the same day ("Confirm all"). Built for its first two steps now. One local page where a person watches an LDATm run and answers it, with a server of its own beside the run viewer. It is LDATm MVP tooling on open-source subjects and sits outside ADR 0008, which keeps the review queue as the only Phase 1 web UI of the product. Its access rule: this Mac only, one guard before every route, a session token on commands, a content policy that loads nothing from off this Mac, one person, no sign-in. The console keeps no record of its own; an answer is written only by the form helper that owns the check; a run starts only through the stage runner''s command seam. No package and no build step. It amends ADR 0021 on its hold, for steps C0 and C1.'
 tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, console, frontend, hitl, local-first, fitness-functions]
 ---
 
@@ -9,13 +9,26 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, console, f
 
 ## Status
 
-**Proposed — 2026-12-20. Accepted as drafted the same day; revised; awaiting the owner's confirmation of the revisions.** Agent-drafted for [the console's spec](../../../../sdd/specs/ldatm-console.spec.md). Asked whether they accept this ADR (item S4 of the approval sheet), the owner answered "Accept ADR 0032". That answer was to the first draft (commit `570e742`). This text differs from it in the Status section and the Notes only: no rule of the Decision changed. The documents it rests on were revised, so the status is not set to Accepted, and neither ADR 0021 nor ADR 0008 is touched, until the owner confirms the list in the sheet's last section.
+**Accepted — 2026-12-20, by the owner.** Agent-drafted for [the console's spec](../../../../sdd/specs/ldatm-console.spec.md) and filed Proposed the same day.
+
+**How it was accepted.** Asked whether they accept this ADR (item S4 of [the approval sheet](../../../../sdd/plans/ldatm-console.approval-sheet.md)), the owner answered "Accept ADR 0032". That answer was to the first draft (commit `570e742`). This text differs from it in the Status section and the Notes only: no rule of the Decision changed. The documents it rests on were revised, so the revisions went back to the owner once. Asked "Do you confirm the rest of the console's revisions: R1 to R10, the seven new defaults N1 to N7, and points P3 (rows 8 to 14 of the access rule are approved but not in force until their step is built) and P4 (the retry page's Host check goes with wave 10)?", the owner answered "Confirm all".
+
+**The owner's answers the rules rest on,** each of 2026-12-20, in the owner's words:
+
+- Rule 1, outside ADR 0008: "Add the scope note" (A2).
+- Rule 2 and the access rule: "Approve the rule" (S5). The device's ports beside it: "I'll turn the firewall on" (G0-1) and "Accept" (G0-2).
+- Rule 4: "Accept, with C2" (A3, A4) and "Accept, with C3" (A5, A6).
+- Rule 8: "Confirm all", to the revisions in which the console passes no engine name.
+- Rule 9: "Confirm: none" (L1).
+- Rule 12, which steps are built: "C0 and C1 now (Recommended)" (H1), and "Keep it in wave 1" for the one helper change in C0 (P1).
+- The hold of ADR 0021: "Add the note" (A1), in the wording "Name C0 and C1 (Recommended)" (P2).
+- Model text on the page: "Whole turns (Recommended)" (W1) and "Not in this unit (Recommended)" (W2).
 
 - **Built for two steps now.** By the owner's answer H1 ("C0 and C1 now"), rule 12's first two steps are approved for building. The other three wait: answers and the forms for the owner's decision after a live run, start and stop for the stage runner's build.
 
-- It carries the owner's gate picks of 2026-12-20 on [the console brainstorm](../../../../research/mobile-test-automation-ldatm-console-frontend-brainstorm.md): G0-b then a, G1-a, G2-a, G3-c then a, G5-a, G6-a with b, G7-a, G8-b. G9, whether to build now, is not picked. G4-a, word by word, is not met by this decision; the Notes say why. On the approval sheet the owner then chose whole turns (W1) and left true word-by-word text out of this unit (W2).
-- **It would amend [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) on one point:** the hold ("before any further LDATm app work (UI, batch runner)"). ADR 0021's text is not edited by this draft. The dated note proposed for it is written out on [the approval sheet](../../../../sdd/plans/ldatm-console.approval-sheet.md), item A1.
-- **It sits beside [ADR 0008](0008-review-ui-clis-auditor-export-no-bff.md) and does not change it.** ADR 0008 keeps the review queue as the only Phase 1 web UI of the product. The console is local LDATm MVP tooling on open-source subjects, as ADR 0021 placed the Author app outside ADR 0001's scope. The dated scope note proposed for ADR 0008 is on the approval sheet, item A2.
+- It carries the owner's gate picks of 2026-12-20 on [the console brainstorm](../../../../research/mobile-test-automation-ldatm-console-frontend-brainstorm.md): G0-b then a, G1-a, G2-a, G3-c then a, G5-a, G6-a with b, G7-a, G8-b. G9, whether to build now, was not picked there; the owner answered it on the approval sheet (H1). G4-a, word by word, is not met by this decision; the Notes say why. On the approval sheet the owner then chose whole turns (W1) and left true word-by-word text out of this unit (W2).
+- **It amends [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) on one point:** the hold ("before any further LDATm app work (UI, batch runner)") is lifted for steps C0 and C1 of the console. Steps C2 to C4 stay under the hold until the owner says so. ADR 0021 carries the dated note of 2026-12-20, in the wording the owner chose ([the approval sheet](../../../../sdd/plans/ldatm-console.approval-sheet.md), items A1 and P2).
+- **It sits beside [ADR 0008](0008-review-ui-clis-auditor-export-no-bff.md) and does not change it.** ADR 0008 keeps the review queue as the only Phase 1 web UI of the product. The console is local LDATm MVP tooling on open-source subjects, as ADR 0021 placed the Author app outside ADR 0001's scope. ADR 0008 carries the dated scope note of 2026-12-20 (the approval sheet, item A2: "Add the scope note").
 - It builds on [ADR 0027](0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md) (the run folder is the record), [ADR 0022](0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md) and [ADR 0024](0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md) (a person's answer is bound by code checks), and, for its last step, on [ADR 0031](0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), Accepted 2026-12-20. Its runner has two engines, and by rule 8 the console names neither.
 - It names no provider and no model, and it is the same for iOS and Android.
 
@@ -115,9 +128,10 @@ Rules 11 and 12 are held by the task list's gates: the viewer's and the helpers'
 ## Notes
 
 Author: agent-drafted (sdd-spec plan pass, 2026-12-20).
-Approved by / date: — / —
+Approved by / date: the owner / 2026-12-20 ("Accept ADR 0032" to the first draft; "Confirm all" after the documents it rests on were revised).
 Superseded date: —
-Last modified / by / what: 2026-12-20 / agent, after the owner's sitting / the owner's answer to S4 and to H1 recorded in Status; ADR 0031's status; the owner's answers W1, W2 and G0-1 noted. No rule, consequence or compliance row changed. Status stays Proposed.
+Last modified / by / what: 2026-12-20 / agent, at the owner's acceptance / status Accepted, with the owner's words and the answers the rules rest on; the dated notes added to ADR 0021 and ADR 0008 and named here. No rule, consequence or compliance row changed.
+Prior modification: 2026-12-20 / agent, after the owner's sitting / the owner's answer to S4 and to H1 recorded in Status; ADR 0031's status; the owner's answers W1, W2 and G0-1 noted. No rule, consequence or compliance row changed. The status stayed Proposed (commit `6f81349`).
 Prior modification: 2026-12-20 / agent / filed Proposed.
 
 **Word by word.** The owner picked G4-a: the page shows the model's text as it is written. No Author loop gives partial text today, and none can without changing ADR 0028's trace sink and either ADR 0027's closed list of row types or a new unsaved carrier, with a clash against the rule that keeps typed text out of the events file. This ADR decides nothing about that. The spec's §3.2 holds the finding. The owner's answers: "Whole turns" (W1) and "Not in this unit" (W2).
