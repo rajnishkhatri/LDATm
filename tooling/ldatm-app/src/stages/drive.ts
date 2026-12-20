@@ -316,7 +316,13 @@ export function drive(input: DriveInput): AdmittedRun {
       const deferred = saw.deferred;
       const stepIndex = deferred?.input.step_index;
       if (deferred === undefined || !Number.isInteger(stepIndex)) return { kind: "runner_error", className: "tool_deferred step_index" };
-      fs.writeFileSync(path.join(runDir, DEFERRED_INPUT_FILE), JSON.stringify(deferred.input));
+      try {
+        fs.writeFileSync(path.join(runDir, DEFERRED_INPUT_FILE), JSON.stringify(deferred.input));
+      } catch (err) {
+        // DR-AP2: the pause's proposal could not be written, so no ask opens. A record write, as the runner records it.
+        log(`${DEFERRED_INPUT_FILE} was not written: ${err instanceof Error ? err.message : "write failed"}`);
+        return { kind: "runner_error", className: "record_write" };
+      }
       const ran = await helper("appium", [
         "ask-open", "--run-dir", runDir, "--step-index", String(stepIndex), "--proposal", DEFERRED_INPUT_FILE,
         "--arm", "C", "--session-id", sessionOf(paused), "--spend-usd", String(total.spentUsd), "--turns", String(total.turns),

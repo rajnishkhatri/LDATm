@@ -52,11 +52,14 @@ export async function runAuthorStage(
   };
 
   let loop: LoopRun | undefined;
+  let threw = false;
   try {
     loop = await input.run(admit, signal);
   } catch {
-    // The runner throws only before its first model call (cli.ts), so this is a refusal: exit 2, as before.
+    // DR-AP2: a throw before `admit` is a refusal, exit 2, as before. A throw after it is a driver fault once the
+    // segment has started: it ends runner_error, exit 1. Its usage is lost with the throw, so the end row says zero.
     loop = undefined;
+    threw = true;
   }
 
   let code: ReasonCode;
@@ -69,6 +72,10 @@ export async function runAuthorStage(
     exit = exitCodeFor(code, "entry");
     checks = refused.ids;
     exitIds = { blocked: refused.ids, warned: [] };
+  } else if (loop === undefined && threw && events !== undefined) {
+    // AC-AP6.10: no exit check, since the loop reported no state for the files to show.
+    code = "runner_error";
+    exit = exitCodeFor(code, "loop");
   } else if (loop === undefined) {
     code = "gate_refused";
     exit = 2;

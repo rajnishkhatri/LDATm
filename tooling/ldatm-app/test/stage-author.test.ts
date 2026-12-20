@@ -485,3 +485,82 @@ test("ADR 0027 FF-27.5: a secret-like string typed in an act call never appears 
   const leaked = written.map((row) => JSON.stringify({ schema: 1, run_id: "run-1", seq: 1, at: "t", stage: "author", segment: 1, ...row })).join("\n");
   assert.ok(redactionProblems(leaked, [TYPED]).some((line) => line.startsWith("the planted string")), "the check catches a copied input");
 });
+
+// --- Fix round 1, APF1: a failed pause write is a runner fault, in both drivers (DR-AP2, AC-AP5.6, AC-AP6.10). ---
+
+/** The run's `author-meta.json` failure reason, or null. */
+function failureReasonOf(run: string): unknown {
+  const file = path.join(run, "author-meta.json");
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { failure_reason?: unknown }).failure_reason ?? null : null;
+}
+
+/** What APF1 asks of a run whose pause write failed: runner_error, exit 1, an end row with the turns that ran, the reason in the meta. */
+function pauseWriteFault(run: string, exit: number): string[] {
+  const out: string[] = [];
+  const end = (eventRows(run) ?? []).at(-1);
+  if (exit !== 1) out.push(`exit ${exit}`);
+  if (end?.type !== "stage_ended") out.push("no end row");
+  if (end?.reason !== "runner_error") out.push(`end reason ${String(end?.reason)}`);
+  if (!(((end?.usage as { turns?: number } | undefined)?.turns ?? 0) >= 1)) out.push(`end usage ${JSON.stringify(end?.usage)}`);
+  const reason = failureReasonOf(run);
+  if (reason !== "no_progress: runner_error record_write") out.push(`meta reason ${String(reason)}`);
+  return out;
+}
+
+test("ADR 0027 FF-27.3: a deferred ask whose pause write fails ends runner_error, exit 1, with the segment's usage in its end row, on the Claude path", async () => {
+  await inWorld(async (box) => {
+    fs.mkdirSync(path.join(box.run, "deferred-tool-use.json"));
+    const out = await stageRun(box, { timer: handTimer().timer, ...stories()[1]!.ports() });
+    assert.deepEqual(pauseWriteFault(box.run, out.exit), []);
+  });
+});
+
+test("ADR 0027 FF-27.3: a deferred ask whose pause write fails ends runner_error, exit 1, with the segment's usage in its end row, through the port", async () => {
+  await inWorld(async (box) => {
+    fs.mkdirSync(path.join(box.run, "deferred-tool-use.json"));
+    const steps: Script["segments"][number]["steps"] = [{ say: "Looking." }, { pause: "ask", input: ASK }];
+    const out = await scriptedSegment(box, { schema: 1, segments: [{ start: "first", steps }] }, { mode: "start", helpers: storyHelpers(box), check: passAll });
+    assert.deepEqual(pauseWriteFault(box.run, out.exit), []);
+  });
+});
+
+// --- Fix round 1, APF2: the stage tells a refusal from a fault (DR-AP2, AC-AP6.10). ---
+
+/** The stage over a run that throws, before or after `admit`, with the sides the contract check was asked for. */
+async function throwingStage(run: string, when: "before" | "after"): Promise<{ exit: number; sides: string[] }> {
+  const sides: string[] = [];
+  const out = await runAuthorStage({ runId: "run-1", runDir: run }, new AbortController().signal, {
+    openEvents: (r) => new EventsWriter({ runDir: r.runDir, runId: r.runId, stage: "author" }),
+    card: () => CARD,
+    run: async (admit) => {
+      if (when === "after" && !(await admit())) return { exit: 2, ending: { kind: "gate_refused" }, usage: ZERO };
+      throw new Error(`the driver threw ${when} admit`);
+    },
+    mode: "start",
+    check: async (request) => {
+      sides.push(request.side);
+      return passAll(request);
+    },
+  });
+  return { exit: out.exit, sides };
+}
+
+test("AP52 (DR-AP2, AC-AP6.10): a run that throws after admit has opened the events file ends runner_error, exit 1, with no exit check; one that throws before admit stays gate_refused, exit 2, with no events file", async () => {
+  await inFolder(async (run) => {
+    fs.mkdirSync(run, { recursive: true });
+    const out = await throwingStage(run, "after");
+    const end = (eventRows(run) ?? []).at(-1);
+    assert.equal(out.exit, 1);
+    assert.equal(end?.type, "stage_ended");
+    assert.equal(end?.reason, "runner_error");
+    assert.equal(end?.outcome, "failed");
+    assert.deepEqual(out.sides, ["entry"]);
+  });
+  await inFolder(async (run) => {
+    fs.mkdirSync(run, { recursive: true });
+    const out = await throwingStage(run, "before");
+    assert.equal(out.exit, 2);
+    assert.equal(eventRows(run), null);
+    assert.deepEqual(out.sides, []);
+  });
+});

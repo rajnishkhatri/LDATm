@@ -194,6 +194,12 @@
     },
     "notes": {
       "type": "string"
+    },
+    "memory_write_failed": {
+      "type": "string"
+    },
+    "memory_skipped": {
+      "type": "string"
     }
   }
 }

@@ -147,6 +147,15 @@ export async function conformance(factory: LoopFactory): Promise<string[]> {
       if (observed !== 1) problems.push(`fault ${cls}: the segment was played ${observed} times; a ${cls} fault is never retried (ADR 0028, rule 8)`);
     }
 
+    // A sink that throws on the second model turn: the fault comes back with the turns that ran (AC-AP7.4, AC-AP7.6).
+    {
+      const ledger: Ledger = { ran: [], rows: 0 };
+      const broken = input(ledger, runDir, "first", FIRST);
+      const throwing: SegmentInput = { ...broken, trace: { modelTurn: () => { ledger.rows += 1; if (ledger.rows === 2) throw new Error("the sink broke"); }, thinking: () => {} } };
+      const out = await settle(problems, "sink fault", () => factory("many_turns").run(throwing));
+      if (out !== undefined && !(out.usage.turns >= 1)) problems.push(`sink fault: reported ${out.usage.turns} turns after a throw on the second model turn (AC-AP7.6)`);
+    }
+
     // Caps: what is left is given, and the adapter stops there (AC-AP7.6).
     {
       const ledger: Ledger = { ran: [], rows: 0 };
