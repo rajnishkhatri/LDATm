@@ -1,0 +1,227 @@
+---
+type: plan
+title: 'Tasks: track A, step 2 — the lean loop, in six waves'
+description: >-
+  DRAFT, not accepted. Atomic tasks for the plan ldatm-author-lean-loop, shaped
+  for an unattended build: one wave per session, at most eight tasks a wave,
+  a gate task at the end of each, and every check runnable with no API key
+  and no device, seen failing first. Owner gates first. Then six waves:
+  readings 1 and 10 of step 1, the shared tool modules and the model client,
+  the loop, pause and resume with the conformance suite, the composition root
+  with the fixture-mode probe and the fitness functions, and the close. After
+  the last wave the track gets one code review session and then one fix
+  session. Includes the Stage-4 analyze record with the baseline gates and
+  their counts.
+tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
+---
+
+# Tasks: track A, step 2 — the lean loop, in six waves
+
+**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 from [the plan](ldatm-author-lean-loop.plan.md) and [the spec](../specs/ldatm-author-lean-loop.spec.md), both drafts. No task has been started. The owner's answers are collected on [the approval sheet](ldatm-author-lean-loop.approval-sheet.md).
+
+**How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
+
+## Hard limits
+
+- **No live run.** No task calls a network address, reads a key, or starts a model, a simulator, an emulator, Appium or the launcher. Every `fetch` in a test is a fake.
+- **No provider and no model is named** in any file a task writes. The profile table ships with no row.
+- **No new package.** `package.json` and the lock file have an empty diff at every gate.
+- **The port doesn't change.** `src/ports/` has an empty diff at every gate. A task that seems to need a change there stops and is parked.
+- **The driver doesn't change.** `src/stages/` has an empty diff at every gate. The same rule applies.
+- **What the eval binding names:** `src/tools.ts`, `src/plan-schema.ts` and `prompts/*` have an empty diff at every gate. `adapters/claude-sdk/tools-sdk.ts` changes only by `LL20` and `LL21`, and the text a model reads from a tool on the Claude path doesn't change: step 1's parity record holds it.
+- **The Python helpers' code doesn't change.** One data file beside them gains one name, by `LL52` only.
+- **No assertion changes in an existing test,** apart from the two in the viewer test that `LL13` names. A test may change an import path that moved.
+- **Nothing from a run enters this repository.** Fixtures, replay files and golden files are written by hand.
+- **No `.env` file is read through a shell,** and no task prints a secret or puts one on a command line. Tests use a made-up marker string for the key.
+- **The owner's files** change only to the exact text the owner accepted on the approval sheet: `.ldatm/model-profiles.json`, the subjects workspace's `.eval/binding.toml`, `.sdd/binding.toml`, the CI workflow, the permission policies and ADR text.
+- **Not touched:** `tooling/ldatm-app/prototype/` and `.claude/launch.json`.
+- **Three strikes.** A task that fails three times is parked with a note, and the wave goes on with what doesn't depend on it (tracks plan, R7).
+- **One commit per session, on the track's branch.** Nothing is pushed or merged by the build.
+
+---
+
+## Checklist (criteria are measurable)
+
+| Criterion | Measurable? | How |
+|---|---|---|
+| AC-LL1.1 to AC-LL1.9 | Yes | `cli-loop.test.ts`: each refusal's exit code, a spawn count of zero and a `fetch` count of zero; the card read back |
+| AC-LL2.1 to AC-LL2.11 | Yes | `lean-faults.test.ts` over DR-LL1 row by row; `lean-client.test.ts` with a fake `fetch`, a fake clock and a fake sleep |
+| AC-LL3.1 to AC-LL3.5 | Yes | `lean-secrets.test.ts` with a marker string; `lean-profiles.test.ts` for the address rules; the request body read back in `lean-client.test.ts` |
+| AC-LL4.1 to AC-LL4.12 | Yes | `lean-loop.test.ts` with a scripted model client; the conformance suite |
+| AC-LL5.1 to AC-LL5.8 | Yes | `lean-loop.test.ts`: the dispatcher's call list, the conversation read back; `lean-tool-defs.test.ts` against the golden file |
+| AC-LL6.1 to AC-LL6.9 | Yes | `lean-pause.test.ts` with a memory store and a file store in a temporary folder |
+| AC-LL7.1 to AC-LL7.6 | Yes | The sink's rows read back in `lean-loop.test.ts`; the events file read back in `e2e-lean.test.ts` |
+| AC-LL8.1 to AC-LL8.4 | Yes | `conformance.test.ts`; `git diff --stat` on `src/ports/`; `import-rules.test.ts` |
+| AC-LL9.1 to AC-LL9.6 | Yes | `e2e-lean.test.ts` |
+| AC-LL10.1 to AC-LL10.3 | Yes | `viewer/test_build_viewer.py` |
+| AC-LL10.4 | Yes | `stage-claude-model-rows.test.ts` |
+| AC-LL11.1, AC-LL11.3, AC-LL11.4 | Yes | `import-rules.test.ts`; `packages.test.ts` |
+| AC-LL11.2 | By reading | No word list can name every provider. The gate tasks read the diff for one |
+| AC-LL11.5 | By reading, and by the gate | The gate runs with no key and a fresh config folder; a test that reached the network would fail there |
+
+---
+
+## Owner gates (no code)
+
+Each is answered at the owner's sitting, on the approval sheet. **A "no" changes these documents before the build starts. The build never picks the other branch of a choice by itself.**
+
+| Id | Gate | Approval sheet |
+|---|---|---|
+| LL01 | The spec is accepted | `S1` |
+| LL02 | The plan is accepted | `S2` |
+| LL03 | This task list is accepted | `S3` |
+| LL04 | ADR 0030 is accepted | `S4` |
+| LL05 | The permission policy is approved | `S5` |
+| LL06 | `tools-sdk.ts` may change, and the eval binding's two lines take the proposed text | `E1`, `F2` |
+| LL07 | The stage contract table gains one name | `E2` |
+| LL08 | `.ldatm/model-profiles.json` is created with the proposed text | `F1` |
+| LL09 | The clarify defaults stand, or the owner's changes are written into the spec | `C1` to `C12` |
+
+---
+
+## Wave 1 — re-grounding, and readings 1 and 10 of step 1
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL10 | **Re-ground and baseline** (tracks plan, R9). On the build's branch: run `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers and the OKF lint. Probe every path and export of the Stage-4 record's grounding table. Read how the driver sets the turn its tool rows carry, and how the pause helper stores `--tool-name`. Append a dated note with the counts and anything that differs | LL01–LL09 | S | AC-LL11.5 | All exit 0. The note names the commit, the counts, and each difference from the Stage-4 record. A difference that breaks a later task is parked with that task named |
+| LL11 | **The viewer's pairing cases.** `viewer/test_build_viewer.py`: (a) a lone events call and a lone transcript call, same segment, part, name and input, show as one call and `unmatched` drops by two; (b) the inputs differ, so both show; (c) two same-name pairs are made in order; (d) the transcript's `act` input holds typed text and the events row holds `[typed]`, and they pair; (e) the calls are in different segments, so both show; (f) a call joined by id is as today | LL10 | S | AC-LL10.1, AC-LL10.2 | **Red first:** (a), (c) and (d) fail on today's code; (b), (e) and (f) pass on it |
+| LL12 | **The second pass.** `viewer/build_viewer.py`, `join_events`: plan §3.7. Update the file's header comment where it describes `unmatched` | LL11 | S | AC-LL10.1, AC-LL10.2 | The six cases pass |
+| LL13 | **The one test that recorded today's double showing.** `test_ca61_with_both_sources_…`: its `act` pair now shows once, and its count and its note's number change with it. No other assertion in the file changes. If the `ldatm-view` skill's text states the old count rule, change that sentence in the bundle and sync the copies | LL12 | S | AC-LL10.3 | The viewer's tests all pass. `git diff` on the test file shows the new cases and those assertions only. `skill_sync.py check` exits 0 |
+| LL14 | **Reading 10.** New `test/stage-claude-model-rows.test.ts`: plan §3.8. A faked `query()` sends text, thinking and a tool use; the run goes through the author stage and the real events writer; the `model_turn` and `thinking` rows are checked against FF-27.2, FF-27.3 and FF-27.5, with their part and turn, and with typed text shown as `[typed]` | LL10 | P | AC-LL10.4 | **Red first:** each check is run against a bad example and fails on it: a row with a field too many, a segment with no end row, a row that holds the typed text. Then the test passes on the real rows. If it fails on the real rows, that is a finding: the assertion stays, marked `todo` with its reason, and the wave's note reports it |
+| LL19 | **Gate.** `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers. `git diff --stat` is empty for `src/`, `package.json` and the lock file. Commit | LL11–LL14 | S | AC-LL1.9 | All exit 0. The note records the counts: app tests 335 plus the new ones, viewer 33 plus the new ones |
+
+## Wave 2 — the shared tool modules and the model client
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL20 | **Move the tool shapes.** New `src/tool-shapes.ts` holds the zod shapes and strict schemas of `adapters/claude-sdk/tools-sdk.ts`, which now imports them. New `test/tool-shapes.test.ts` | LL19, LL06 | S | AC-LL5.2, AC-LL1.9 | **Red first:** the new test imports a module that doesn't exist. Then: it passes; `claude-parity.test.ts`, `tools-sdk.test.ts` and `options.test.ts` pass with import changes only; the new file imports zod and nothing from an adapter |
+| LL21 | **Move the result wording.** New `src/tool-text.ts` holds the function that words a helper result for a model, with the refusal advice, and three fixed wordings the lean loop needs: a paused call, a call not run, a refused input. `tools-sdk.ts` imports the function | LL20 | S | AC-LL5.6 | **Red first:** a test of the three new wordings fails. Then: `claude-parity.test.ts` passes unchanged, which holds every tool-result text the Claude path hands a model |
+| LL22 | **Move the typed-text redaction.** New `src/typed-redaction.ts`; `adapters/claude-sdk/loop.ts` imports it | LL19 | P | AC-LL7.3 | The Claude loop's redaction tests pass with an import change only |
+| LL23 | **The numbers and the profile table.** `src/wire/limits.ts`: DR-LL7's numbers and `DEVICE_WORDS`. New `src/adapters/lean/profiles.ts` and `test/lean-profiles.test.ts`. New `.ldatm/model-profiles.json` with the accepted text | LL19, LL08 | P | AC-LL1.2, AC-LL3.3, DR-LL2 | **Red first:** a bad example of each rule of DR-LL2 is refused with its row and field named: a missing field, a field too many, `http` to a host that isn't loopback, a query in the address, a duplicate name, the name `replay`, a negative price, a non-loopback row with no key variable. The shipped table reads as zero rows |
+| LL24 | **The fault table.** New `src/adapters/lean/faults.ts` and `test/lean-faults.test.ts`: DR-LL1 as data, the retry decision, and the reason line | LL19 | P | AC-LL2.1–AC-LL2.8, AC-LL2.11 | **Red first:** one case per row of DR-LL1. A reason line built from a body that holds a marker string doesn't hold the marker. A code with a space or 65 characters is left out |
+| LL25 | **The HTTP client.** New `src/adapters/lean/client.ts` and `test/lean-client.test.ts`, with a fake `fetch`, clock, sleep and environment | LL23, LL24 | S | AC-LL2.3, AC-LL2.9, AC-LL2.10, AC-LL3.1, AC-LL3.4, AC-LL4.12 | **Red first:** the body holds exactly DR-LL3's fields; the key is in one header and nowhere else; a 503 then a 200 gives one reply after two attempts; three 503s give `retries_exhausted` after exactly three; `Retry-After: 600` waits 60 s, and less when the deadline is nearer; an attempt that never answers ends at the timeout; a redirect isn't followed; a body over the size cap is `bad_response`; `chat` never throws |
+| LL26 | **The replay stand-in.** New `src/adapters/lean/replay.ts`; cases in `test/lean-client.test.ts` | LL25 | S | AC-LL9.1, DR-LL5 | **Red first:** replies come back in order through the real client; a file that isn't schema 1 is refused; a call past the last reply gives a fault with reason `replay_exhausted` |
+| LL29 | **Gate.** As `LL19`, and: `git diff --stat` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. Commit | LL20–LL26 | S | AC-LL8.3, AC-LL11.3 | All exit 0 |
+
+## Wave 3 — the loop
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL30 | **The tool definitions.** New `src/adapters/lean/tool-defs.ts`, `test/lean-tool-defs.test.ts` and `test/fixtures/lean-tool-defs.golden.json` | LL29 | P | AC-LL5.4 | **Red first:** for the eight tools the output equals the golden file; for a read segment's two names it holds two definitions; each description is the one in `TOOL_DESCRIPTIONS`. A changed shape fails the golden comparison |
+| LL31 | **The loop: a start, a finish, and the ways a segment ends by itself.** New `src/adapters/lean/loop.ts` and `test/lean-loop.test.ts` with a scripted model client | LL29 | S | AC-LL4.7–AC-LL4.10, AC-LL8.2 | **Red first:** a reply that calls `finalize` ends `finalized` with one model call; a reply with no tool call ends `ended_without_finalize`; a client that throws gives a fault, and `run` doesn't throw; `capabilities()` is as AC-LL8.2 says |
+| LL32 | **Tool calls.** `loop.ts` | LL31, LL30 | S | AC-LL5.1–AC-LL5.3, AC-LL5.5–AC-LL5.8 | **Red first:** arguments that aren't JSON, and an extra field, are answered without a dispatcher call; a name outside the allowed set reaches the dispatcher once; two calls in one reply run in order; the model's next request holds one result per call, in the shared wording; each call id matches the pattern and no two are equal across two segments; a result with `fault` ends the segment |
+| LL33 | **Caps and cancel.** `loop.ts`, with a fake clock | LL31 | S | AC-LL4.1–AC-LL4.6, AC-LL4.11 | **Red first:** `usd: 0` makes no model call; a turn cap of 2 makes exactly two; a spend cap passed by the second reply stops the third; a deadline passed during a tool call dispatches no later call; cancel twice ends `cancelled` once; a reply with no token counts is a fault with `usdMissing`; the spend equals tokens times prices for a made-up row |
+| LL34 | **Model rows.** `loop.ts` | LL32, LL22 | S | AC-LL7.1–AC-LL7.5 | **Red first:** a reply with text writes one `model_turn` with its part, turn and finish reason; a reply with none writes none, and its tool rows still carry its turn; typed text shows as `[typed]`; a sink that throws on the second row gives a fault with one turn or more; no `thinking` row is written when the reply holds reasoning text |
+| LL35 | **Faults from the client.** `loop.ts` | LL31 | P | AC-LL2.1, AC-LL2.2, AC-LL2.6 | **Red first:** each class the client can return ends the segment with that class and reason, with the turns that ran, and no tool call after it |
+| LL39 | **Gate.** As `LL29`. Commit | LL30–LL35 | S | AC-LL8.3 | All exit 0 |
+
+## Wave 4 — pause, resume, read, and the conformance suite
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL40 | **The state store.** New `src/adapters/lean/state.ts`: the store type, a memory store, a file store, the saved shape and its hash. Cases in new `test/lean-pause.test.ts` | LL39 | S | AC-LL6.7, DR-LL4 | **Red first:** the file store leaves exactly one file, mode `0600`, and no temporary file; a save that fails leaves the earlier file whole; a text that isn't schema 1 doesn't load |
+| LL41 | **Pause.** `loop.ts` | LL40 | S | AC-LL6.3, AC-LL6.4, AC-LL6.9 | **Red first:** a `paused` result saves once and returns the kind and a token whose `opaque` is the name and the hash; a later call of the same reply isn't dispatched and is answered not run; a store that throws gives a fault with reason `state_write`, not a pause; the token holds no conversation text |
+| LL42 | **Resume.** `loop.ts` and new `src/adapters/lean/prompts.ts` | LL41 | S | AC-LL6.1, AC-LL6.2, AC-LL6.5, AC-LL6.8 | **Red first:** a new adapter object with the same store resumes, and its first request ends with the recall prompt holding the paused call's id; a token from another label, a missing conversation and a changed conversation each give a fault with no model call |
+| LL43 | **Read.** `loop.ts` | LL42 | S | AC-LL6.6 | **Red first:** a read start's request ends with the read prompt and offers only the dispatcher's allowed names; a read that ends without a pause leaves the saved text as it was; one that ends paused returns a new `opaque`; its model rows carry the part `read` |
+| LL44 | **The conformance suite.** New `test/support/lean-scenarios.ts` (plan §3.6); `test/conformance.test.ts` gains FF-30.1 | LL43, LL35 | S | AC-LL8.1 | **Red first:** the suite is run over the lean adapter wrapped by each of the three broken wrappers and fails for each. Then it passes for the lean adapter in all eight scenarios |
+| LL49 | **Gate.** As `LL29`. Commit | LL40–LL44 | S | AC-LL8.3 | All exit 0 |
+
+## Wave 5 — the composition root, the fixture-mode probe, and the fitness functions
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL50 | **`--replay`.** `src/args.ts` and its test | LL49 | S | AC-LL1.6 | **Red first:** the flag is read; a missing value is a usage error |
+| LL51 | **The `lean` branch.** `src/cli.ts`: plan §3.5. `src/wire/limits.ts`: `LOOP_NAMES` gains `lean`. Cases in `test/cli-loop.test.ts` | LL50 | S | AC-LL1.1–AC-LL1.9, DR-LL6, FF-30.8 | **Red first:** each refusal of AC-LL1.1 to AC-LL1.6 exits 2 with zero spawns, zero `fetch` calls and no events file; a good `--replay` line reaches the gate; with no `--loop` the loop is `claude-sdk`; the card holds the lean label |
+| LL52 | **The contract table.** `tooling/ldatm-skills-bundle/_ldatm/schemas/stage-contract.json`: the author stage's `files` gains `lean-conversation.json`. Run the helpers' self-tests | LL49, LL07 | P | AC-LL9.4 | `run_selftests.py` passes with the same sixteen helpers. `skill_sync.py check` exits 0. The diff under the helpers bundle is that one line |
+| LL53 | **The fixture-mode probe.** New `test/e2e-lean.test.ts` and `test/fixtures/lean-probe.replay.json`, on the fixture that FF-28.9 uses | LL51, LL52 | S | AC-LL9.1–AC-LL9.5, AC-LL7.6, FF-30.2 | **Red first:** the story without its finalize reply ends `failed` with `exit_check_failed`. Then the full story: a pause, a resume in a new call, a finish, the outcome `done`; the events file passes FF-27.2, FF-27.3 and FF-27.5; the run folder holds no file the table doesn't list; the `fetch` count on the real network is zero |
+| LL54 | **The caps through the stage.** `test/e2e-lean.test.ts`, with a made-up profile row and a fake `fetch` | LL53 | S | AC-LL9.6 | **Red first:** a run of two segments ends on the spend cap only when the two segments' spends are added; a run ends on the turn cap; both leave an end row with the usage |
+| LL55 | **The source-reading rules.** `test/import-rules.test.ts` | LL51 | P | AC-LL2.9, AC-LL8.4, AC-LL11.1, AC-LL11.4, FF-30.3, FF-30.4, FF-30.6, FF-30.7 | **Red first, each with a made-up bad file:** a second file that calls `fetch`; a lean file that imports the vendor SDK or another adapter; a lean file with a word of `DEVICE_WORDS` outside a comment (the same word in a comment passes); a folder one line over the limit |
+| LL56 | **The key never reaches the record.** New `test/lean-secrets.test.ts` | LL53 | P | AC-LL3.1, AC-LL3.5, FF-30.5 | **Red first:** a check that finds the marker when it is planted in a row. Then, across a finish, a pause and each fault class, with the marker as the key's value and inside each error body: the marker is in no file of the run folder and no captured log line |
+| LL59 | **Gate.** As `LL29`, with `src/stages/` and `src/ports/` still empty in the diff. Commit | LL50–LL56 | S | AC-LL8.3, AC-LL11.3 | All exit 0 |
+
+## Wave 6 — close
+
+| Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
+|---|---|---|---|---|---|
+| LL60 | **The README.** `tooling/ldatm-app/README.md`: what the lean loop is, the `--loop lean` and `--replay` lines, how a profile row is filled, and what the loop doesn't do | LL59 | P | AC-LL1 | By reading: each command line in it is one a test runs |
+| LL61 | **The governance table reconciled.** Search the test titles for each of FF-30.1 to FF-30.8. Fill ADR 0030's Compliance section with the test's file and title for each, as a dated note. The ADR's status is not changed by the build | LL59 | P | AC-LL8.1 | Each id is found in exactly one test title |
+| LL62 | **The eval binding's two lines.** The subjects workspace's `.eval/binding.toml`, lines 15 and 16, to the text the owner accepted. No version is cut | LL59, LL06 | S | AC-LL5.6 | The two lines equal the accepted text, character for character. Nothing else in the file changes. If the gate was answered "no" or "later", the task is skipped and the hand-over says so |
+| LL63 | **The live-probe runbook, for the owner.** A short section in the README: add a row, accept the provider's data terms, export the key, run one test with `--fixture-source`, read the events file. No step of it is run | LL60 | S | AC-LL11.5 | By reading. It names no provider |
+| LL64 | **The policy table's record.** In the permission policy, the section "What has and hasn't been verified" gets what the build ran: the checkers, the tests behind each row. The approval line is not changed | LL59 | P | — | By reading |
+| LL65 | **The architecture log and index.** One dated entry each | LL61 | P | — | The OKF lint reports 0 warnings and 0 failures |
+| LL66 | **The hand-over.** A dated note at the end of this file: what was built, parked tasks, choices made in each wave, the open readings carried (spec §11), and what stays unproven | LL60–LL65 | S | — | By reading |
+| LL69 | **The final gate.** As `LL29`, plus the OKF lint. Commit | LL60–LL66 | S | AC-LL1.9 | All exit 0 |
+
+## After wave 6
+
+**One code review session, then one fix session** (tracks plan, R8). The review reads the whole track's diff once, at the level the owner set for the run, and records its findings in this file. The fix session works through them as append-only tasks under a heading "Phase 7 — Convergence", each seen failing first, and ends with the same gate.
+
+**Not in any wave:** a profile row, a key, a call to an endpoint, a device run, cutting the eval version. Each is the owner's, after the run.
+
+---
+
+## Stage-4 analyze (2026-12-20)
+
+Read-only. Run on the branch `claude/spec-a2-lean-loop-a4a3d0`, which is `spec-track-a-claude-loop` at `127996e` with no change.
+
+### Baseline
+
+All run with no key and a fresh config folder. The worktree had no installed packages, so the sibling worktree's `node_modules` was linked in for the run and the link removed after it. The two lock files are equal.
+
+| Gate | Result |
+|---|---|
+| `test_gate`, part 1: `run_selftests.py` | exit 0. `selftests: PASS`, 16 helpers |
+| `test_gate`, part 2: `npm --prefix tooling/ldatm-app test` with both key variables unset | exit 0. 335 of 335 pass; 0 fail, 0 cancelled, 0 skipped, 0 todo |
+| `test_gate`, part 3: `viewer/test_build_viewer.py` | exit 0. 33 tests, OK |
+| `check_gate`: `python3 tooling/skill-sync/skill_sync.py check` | exit 0. 12 families, 0 drifted, 0 shadow |
+| Typecheck: `npm --prefix tooling/ldatm-app run typecheck` | exit 0 |
+| `cas_ap_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app` | 0 findings, 3 info (`loop.ts:250`, `stream.ts:67`, `claude-run.ts:134`), 0 stale rules, 86 files |
+| `cas_guard_check.mjs` on the same folder | 86 files, 0 errors, 0 warnings |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures |
+
+The counts equal the last recorded ones: 16 helpers, 335 app tests, 33 viewer tests.
+
+### Grounding
+
+Every path and export the plan names was probed on the branch.
+
+| Probed | Found |
+|---|---|
+| The 27 existing files of the plan's §2 (ports, driver, dispatcher, root, `args.ts`, `tools.ts`, `prompts.ts`, `limits.ts`, the Claude and scripted adapters, the conformance suite and its broken wrappers, `world.ts`, the parity test and file, the viewer and its tests, the two resume prompts, the README) | All present |
+| The files the plan creates (`src/tool-shapes.ts`, `src/tool-text.ts`, `src/typed-redaction.ts`, `src/adapters/lean/`, `test/e2e-lean.test.ts`, `.ldatm/model-profiles.json`) | None exists, so no name collides |
+| `AuthorLoop`, `SegmentInput`, `SegmentOutcome`, `ResumeToken` in `src/ports/author-loop.ts` | Present. `capabilities().spend` takes `estimated`. `usage.usdMissing` exists. `paused` takes `ask`, `review` and `unavailable` |
+| `ToolResult.helper`, `.paused`, `.fault` in `src/ports/tool-dispatcher.ts` | Present |
+| The driver adds spend for a loop that isn't `reported`; defers an `ask` for a loop with no gate; takes `pauses.recall` | Read in `src/stages/drive.ts` |
+| `LOOP_NAMES` in `limits.ts` (line 39); `LOOP_LABELS`, `portCard` and `callsModel` in `cli.ts` | Present |
+| `TOOL_DESCRIPTIONS` and `REGISTERED_TOOL_NAMES` exported by `src/tools.ts` | Present |
+| `toolShapes` and `authorSchemas` exported by `tools-sdk.ts`; `redactTyped` in the Claude adapter's `loop.ts` (not exported today) | Present |
+| zod 4.6.7 exports `toJSONSchema` | Present in the installed package |
+| The conformance suite's eight scenarios, and its check that the run folder stays empty | Read in `test/support/conformance.ts` |
+| `QueryFn` and the scripted fake in `test/support/world.ts` | Present |
+| The two resume prompts hold no vendor's name and no `mcp__` name | Read. The slot is `{{tool_use_id}}` |
+| The pause helper stores `--tool-use-id`, `--tool-name` and `--session-id` as given | Read in `author_observe_act.py`. No helper change is needed for a lean pause |
+| The contract table's author `files` list; one copy of the file in the repository | Read. No entry for a conversation file |
+| The eval binding's lines 15 and 16 | Read only. They name `tools-sdk.ts` under `adapters/claude-sdk/` |
+| No `fetch` call and no Node network module under `src/` today | Searched. FF-30.3 starts from zero |
+| No new package | None is proposed. FF-28.6 stays as it is |
+| Ids `AC-LL`, `DR-LL`, `CQ-LL`, `FF-30.` | Not used anywhere in `docs/` before this package |
+| ADR numbers | The highest is 0029. 0030 is free |
+
+### Cross-check
+
+**Spec to tasks.** Every criterion group has at least one task: AC-LL1 `LL50`–`LL51`; AC-LL2 `LL24`–`LL25`, `LL35`; AC-LL3 `LL23`, `LL25`, `LL56`; AC-LL4 `LL31`, `LL33`; AC-LL5 `LL30`, `LL32`; AC-LL6 `LL40`–`LL43`; AC-LL7 `LL34`, `LL53`; AC-LL8 `LL44`, `LL55`; AC-LL9 `LL53`–`LL54`; AC-LL10 `LL11`–`LL14`; AC-LL11 `LL55`, the gates. AC-LL11.2 is checked by reading only.
+
+**Plan to tasks.** Each file of the plan's §2 is created or changed by a named task. Each wave has eight tasks or fewer and ends with a gate.
+
+**Constitution.** No invariant is broken at drafting. The one new abstraction, the model client, is argued in the plan's §1.
+
+**Findings.** None is CRITICAL.
+
+| # | Finding | What was done |
+|---|---|---|
+| 1 | The package was drafted against a branch that isn't merged. The build will start from `main` after step 1 lands there | `LL10` re-grounds. Stated in the plan |
+| 2 | One existing viewer test asserts today's double showing, so reading 1 can't be fixed with every existing assertion kept | AC-LL10.3 names the test, and `LL13` changes only those assertions |
+| 3 | `--resume` refuses `--fixture-source`, so a fixture run can't be resumed from the command line | The probe resumes through the stage function, as FF-28.9 does for the scripted loop. No flag rule changes |
+| 4 | The spec's AC-LL7.4 needs the turn on tool rows, which the driver's sink sets. How step 1's fix `CAF3` does it was not read line by line | `LL10` reads it, and `LL34` does the same. If it can't be done without a port change, the task is parked |
+| 5 | The eval binding's version id may change when a path is added to `version_files`, even before any listed file changes | Stated on the approval sheet. The owner cuts the version once, after the run |
+| 6 | `src/tool-text.ts` gains three wordings only the lean loop uses, in a file the Claude arm's version counts | Accepted as the cost of keeping every model-facing word in a named file. Stated on the approval sheet |
