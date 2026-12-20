@@ -177,6 +177,23 @@ const TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})
 /** Numbers under these keys are durations: `active_s` and `duration_s` today. */
 const DURATION_KEY = /(?:^|_)(?:s|ms)$/;
 
+/**
+ * The folders that stand for `<home>`: this machine's home, and the home named by the tracked `.ldatm/binding.toml`.
+ * The binding holds its owner's absolute paths (the helpers' Python among them), so on any other machine (the CI
+ * runner, a second Mac) those paths are not under `os.homedir()`, and the record must not depend on where it runs.
+ * Longest first, so a home inside another is replaced before it.
+ */
+const HOMES = [...new Set([os.homedir(), bindingHome()].filter((home): home is string => home !== undefined && home.length > 1))]
+  .sort((a, b) => b.length - a.length);
+
+/** The home folder (`/Users/<name>` or `/home/<name>`) that the tracked binding's `subjects_root` lies under, if any. */
+function bindingHome(): string | undefined {
+  const file = path.join(REPO_DIR, ".ldatm/binding.toml");
+  if (!fs.existsSync(file)) return undefined;
+  const root = /^\s*subjects_root\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(file, "utf8"))?.[1];
+  return root === undefined ? undefined : /^\/(?:Users|home)\/[^/]+(?=\/|$)/.exec(root)?.[0];
+}
+
 /** Temporary folders, numbered in the order a run first names them, so two folders never collapse into one. */
 class Paths {
   private readonly seen = new Map<string, string>();
@@ -194,7 +211,9 @@ class Paths {
       const at = new RegExp(`${escape(root)}/([^/"'\\s]+)`, "g");
       out = out.replace(at, (_whole, name: string) => this.name(`${root}/${name}`));
     }
-    return out.split(REPO_DIR).join("<repo>").split(os.homedir()).join("<home>").replace(TIME, "<time>");
+    out = out.split(REPO_DIR).join("<repo>");
+    for (const home of HOMES) out = out.split(home).join("<home>");
+    return out.replace(TIME, "<time>");
   }
 
   private name(folder: string): string {
