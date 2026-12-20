@@ -2,12 +2,16 @@
 type: specification
 title: 'Spec: unit B — the stage runner over the five LDATm stages'
 description: >-
-  DRAFT, not accepted. EARS spec for unit B of the tracks plan: a runner that
-  takes one test from intake to report in code. It records the H8 probe of
+  DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers
+  E3, E7 and E10; awaiting the owner's confirmation of the revisions. EARS
+  spec for unit B of the tracks plan: a runner that takes one test from
+  intake to report in code. After the owner's answers it runs four of the
+  five stages (resolve stays with the skill path) and has two engines, with
+  LangGraph the default. It records the H8 probe of
   LangGraph's pause first: the package and what it pulls in, how its tracing
   is switched off, what the probe showed and what it did not. Then the
-  criteria, failure paths first: a graph over the five stages, the stage
-  contract applied to every stage, the next stage as a pure function of the
+  criteria, failure paths first: a graph over the runner's stages, the stage
+  contract applied to every stage it runs, the next stage as a pure function of the
   run folder, one pause for every human step, a file checkpoint of pointers
   behind a port, the Python stages called as stage functions, a run made by
   the skill path, stop and resume across processes, and the command seam the
@@ -18,11 +22,12 @@ tags: [sdd, specification, mobile-test-automation, ldatm, stage-runner, langgrap
 
 # Spec: unit B — the stage runner over the five LDATm stages
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 for the owner's sitting. Nothing here is approved, and no code for it exists. ADR 0021's hold was lifted for writing this spec only; whether unit B is built is item H1 of [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md).
+**Status:** **DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers E3, E7 and E10; awaiting the owner's confirmation of the revisions.** The owner answered all 37 items of [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md) on 2026-12-20. The sheet holds each answer in the owner's words, and its last section lists everything the revisions changed. No sign-off is written here, and no code for the unit exists.
 
 | Date | Change |
 |---|---|
-| 2026-12-20 | First draft, from the code on the branch `claude/spec-b-stage-runner-ebbf07` at `793f23f` (`127996e` plus the drafts of track A, step 2). |
+| 2026-12-20 | First draft, from the code on the branch `claude/spec-b-stage-runner-ebbf07` at `793f23f` (`127996e` plus the drafts of track A, step 2). Commit `322621b`. |
+| 2026-12-20 | Revised after the owner's sitting. **E3:** resolve leaves the runner. **E7:** a helper may ask; `intake_form.py` is not changed. **E10:** both engines are built. **H2:** LangGraph is the owner's choice and the default. |
 
 **With it:** [the plan](../plans/ldatm-stage-runner.plan.md), [the task list](../plans/ldatm-stage-runner.tasks.md), [ADR 0031, Proposed](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), [the permission policy, not approved](../plans/ldatm-stage-runner.permission-policy.md) and [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md).
 
@@ -30,13 +35,17 @@ tags: [sdd, specification, mobile-test-automation, ldatm, stage-runner, langgrap
 
 **Ids.** Criteria `AC-SR`, contracts `DR-SR`, clarify defaults `CQ-SR`, fitness functions `FF-31.n` (ADR 0031), tasks `SR10` to `SR69`.
 
+**The title says five stages.** After the owner's answer E3 the runner runs four of them: intake, author, replay and report. Resolve stays with the skill path. The file's name and title are kept as they were.
+
 ## 1. Problem and goal
 
 **The problem.** A person or a skill agent walks a test through the stages today. The lifecycle skill reads which files a run folder holds and names the next stage. Only the Author stage runs as code with a contract around it. The other four are Python helpers a skill agent calls, and their contract rules are written in the table with `applied: false`. Nothing in code can take one test from intake to report, stop at a human step, and carry on later in a new process.
 
-**The goal.** A stage runner in the app that does that for one run. It asks the run folder which stage is next, checks the stage in and out against the contract table, writes stage rows for all five stages, stops at each human step with the process ended, and resumes from the files. It serves a run the skill path made as well as one it started itself. It holds for iOS and Android because it has no platform branch of its own.
+**The goal.** A stage runner in the app that does that for one run. It asks the run folder which stage is next, checks the stage in and out against the contract table, writes stage rows for each stage it runs, stops at each human step with the process ended, and resumes from the files. It serves a run the skill path made as well as one it started itself. It holds for iOS and Android because it has no platform branch of its own.
 
 **The decision this spec starts from.** The owner picked LangGraph in TypeScript, with a file checkpoint in the run folder behind a port (tracks plan, T3). Hypothesis H8 asked whether LangGraph's pause fits LDATm's human steps, since a resume runs a node again from its first line. §3 records the probe that was run before any criterion was written.
+
+**Resolve is not in the runner.** The owner, on 2026-12-20: "lets not work on resolve stage. current resolve is not intuitive. we will fix in future. keep resolve in backlog for now". When an intake asks for a walkthrough and its trace file is not there, the runner stops as blocked. A person does the walkthrough by the skill path, as today, and resumes the run.
 
 **What stays unproven.** The runner on a device, on Android, with a real Author loop inside it, and the fan-out the graph is meant to allow later (T4, open). The build shows the runner on stand-in helpers and the scripted loop only.
 
@@ -49,11 +58,14 @@ The foundation spec's §2 holds the terms. This spec adds:
 | Stage runner | The code under `src/runner/` that advances one run: it routes, wraps each stage, and ends at done, a pause, a failure or a block |
 | Advance | One call of the runner on one run folder. It runs stages until none can run without a person |
 | Route | The answer of the routing function for a run folder: the next stage, `done` or `blocked`, with the mode (`start` or `resume`) and a reason for `blocked` (DR-SR1) |
-| Engine | What steps the graph. One port, `StageEngine`. Its first form is the LangGraph adapter under `src/adapters/langgraph/` |
+| Engine | What steps the stages. One port, `StageEngine`. Two forms are built: the LangGraph adapter under `src/adapters/langgraph/`, which is the default, and the plain loop |
+| Plain loop | The second engine, under `src/adapters/plain-loop/`: a loop of about forty lines over the routing function. No package, no checkpoint, no file of its own |
+| Shared engine suite | One set of fixture runs that every engine must pass with the same stage calls, rows and endings |
+| The runner's stages | Intake, author, replay and report. Never resolve |
 | Stage node | A graph node that calls one stage function once |
 | Wait node | The one node whose only line is LangGraph's `interrupt()`. Every pause of every stage goes through it |
 | Pause pointer | `{ run_id, stage, segment, pause: { kind, id } }`: the foundation's `CheckpointPointers`. Never an answer, never a file's text |
-| Open pause | The pause the run folder's own files show: an intake form not yet approved, a walkthrough not yet done, an Author ask or review not yet answered (DR-SR2) |
+| Open pause | The pause the run folder's own files show: an intake form not yet approved, or an Author ask or review not yet answered (DR-SR2) |
 | Checkpoint | The engine's own files under `<run_dir>/runner-checkpoint/`. They hold pause pointers and the engine's bookkeeping |
 | Helper runner | The port through which a stage function runs one Python helper command and gets its exit code and output |
 | Stand-in helper | A helper runner for tests that writes fixture files and returns an exit code. No Python, no device |
@@ -147,7 +159,9 @@ else { await saver.deleteThread(runId); await graph.invoke(fresh, config); }
 2. Every node and every edge asks the run folder what is next before it acts.
 3. A resume carries the pause's id and nothing else. Before it resumes, the runner compares what the checkpoint waits on with the open pause in the files, and throws the checkpoint away when they differ.
 
-**What that costs the decision.** Under those rules the checkpoint holds nothing the run folder doesn't. S3a and S3b show a run going on correctly with no checkpoint at all. So LangGraph adds no durability here. What it gives is one graph shape for all stages and a known base for fan-out later. A plain TypeScript runner (the brainstorm's §10.6) would be a loop of about forty lines over the same routing function, with no package and no checkpoint. This spec does not bend toward either: the engine sits behind a port (§8), every criterion in §6 holds for both, and the choice is item H2 of the approval sheet with its trade-off.
+**What that costs the decision.** Under those rules the checkpoint holds nothing the run folder doesn't. S3a and S3b show a run going on correctly with no checkpoint at all. So LangGraph adds no durability here. What it gives is one graph shape for all stages and a known base for fan-out later. A plain TypeScript runner (the brainstorm's §10.6) would be a loop of about forty lines over the same routing function, with no package and no checkpoint. This spec does not bend toward either: the engine sits behind a port (§8), and the choice was item H2 of the approval sheet with its trade-off.
+
+**The owner's answers, 2026-12-20.** H2: "LangGraph 1.8.1". The sheet's recommendation was the plain loop unless fan-out was the next thing built; the owner chose LangGraph. E10: "Build both". So LangGraph is the default engine, and the plain loop is built as a second adapter held to the same suite (AC-SR12).
 
 ### 3.6 What the probe did not show
 
@@ -164,13 +178,13 @@ else { await saver.deleteThread(runId); await graph.invoke(fresh, config); }
 
 | # | Feature or check | Benefit | Cost | Verdict |
 |---|---|---|---|---|
-| F1 | A LangGraph graph steps the stages | The owner's decision T3. One shape for stage, pause and resume; a base for fan-out (T4) | 21 new packages, three of them unused clients. No durability gained (§3.5) | **Add,** behind the engine port. H2 on the approval sheet offers the plain loop |
+| F1 | A LangGraph graph steps the stages | The owner's decision T3. One shape for stage, pause and resume; a base for fan-out (T4) | 21 new packages, three of them unused clients. No durability gained (§3.5) | **Add,** behind the engine port, as the default engine. The owner's answer to H2 |
 | F2 | The engine behind a port, `StageEngine` | LangGraph is imported in one folder. The same test suite runs against any engine. H2 stays a cheap choice | One interface, one adapter folder | **Add** |
-| F3 | `withContract` on every stage | Every stage is checked in and out by one table, and every stage has rows. ADR 0029's unbuilt half | Rules for four stages become applied: eleven new check functions in the Python checker, and an eval version | **Add** |
+| F3 | `withContract` on every stage | Every stage is checked in and out by one table, and every stage has rows. ADR 0029's unbuilt half | Rules for three stages become applied: ten new check functions in the Python checker, and an eval version | **Add** |
 | F4 | The next stage as one pure function of the folder | The folder stays the record. A run made by the skill path routes the same way. Testable by a table | One function and a fixture table | **Add** |
-| F5 | One pause for every human step | S1 shows what the other shape costs: effects run twice, resumes cross | One node; two new pause kinds on the port's type | **Add** |
-| F6 | A file checkpoint of pointers behind a port | LangGraph needs a saver. Ours keeps content out, writes whole or not at all, and deletes only its own files | A saver of about 150 lines and its tests | **Add** (needed only if H2 keeps LangGraph) |
-| F7 | The four Python stages called as `StageFn` through a helper-runner port | The stages run without a skill agent. Tests need no Python and no device | Four small stage functions, one port, stand-in helpers | **Add** |
+| F5 | One pause for every human step | S1 shows what the other shape costs: effects run twice, resumes cross | One node; one new pause kind on the port's type | **Add** |
+| F6 | A file checkpoint of pointers behind a port | LangGraph needs a saver. Ours keeps content out, writes whole or not at all, and deletes only its own files | A saver of about 150 lines and its tests | **Add.** Used by the LangGraph engine only |
+| F7 | Three Python stages (intake, replay, report) called as `StageFn` through a helper-runner port | The stages run without a skill agent. Tests need no Python and no device | Three small stage functions, one port, stand-in helpers | **Add** |
 | F8 | An adopted run is served | The owner's standing rule. Falls out of F4 | A fixture set of skill-path folders | **Add** |
 | F9 | The process ends at a pause; a new process resumes | A paused run holds no process, no lock and no device session. Matches what the Author command does today | The resume path must be the only path (it is: F4) | **Add** |
 | F10 | `--wait`: the command keeps watching an open pause and resumes when it closes, up to a time cap | One command takes a test to its report with a person answering in the browser | A polling loop over the status read, a cap, two tests | **Add,** small |
@@ -185,8 +199,10 @@ else { await saver.deleteThread(runId); await graph.invoke(fresh, config); }
 | F19 | A step bound on one advance | A routing bug can't spin | One number and one test | **Add** |
 | F20 | A golden file of the stage rows of one whole fixture run | A changed row shape or order is seen at once | One hand-written file | **Add** |
 | F21 | A device permit per device, apart from the runner lock | Two devices at once | T4 is open. F11 covers today's one device | **Not now** |
-| F22 | The runner drives the resolve studio itself | Resolve without a skill agent | The studio needs a live Appium session and a screen capture: an agent's job today | **Not now.** The runner pauses for the walkthrough and goes on when its file is there (CQ-SR3) |
+| F22 | Resolve in the runner: a resolve node, a `walkthrough` pause, resolve's rules applied | Resolve without a skill agent | The owner: "current resolve is not intuitive. we will fix in future" | **Not now** (the owner's answer E3). The route answers `blocked` until the skill path leaves the trace file (AC-SR1.9) |
 | F23 | The Author stage sent back through resolve when it stops on `resolve_studio` | The lifecycle table's loop | A cycle in the graph, and a second device stage per run | **Not now.** A failed Author stage goes to report |
+
+| F24 | The plain loop as a second engine | A fallback with no package. The shared suite is proven on an engine before LangGraph is installed | A second engine to keep, about forty lines, and an `--engine` option | **Add** (the owner's answer E10) |
 
 **The ten checks of the brainstorm's §10.18 that the foundation left to this unit.**
 
@@ -213,10 +229,12 @@ This spec edits no accepted text. Each line below is an item on the approval she
 | ADR 0021: the review of the arm-C pilot comes "before any further LDATm app work (UI, batch runner)" | The hold was lifted for writing this spec. Building unit B needs the owner's word | H1 |
 | ADR 0021: "No other runtime dependency" | Three more named packages, each an exact version (DR-SR9) | P1 to P3, A2 |
 | ADR 0027, rule 9 and AC-AP5.5: the card is the first row | In a runner-made run the intake rows come before the card, since the card needs the approved intake. Readers already find the card by type | A3 |
-| ADR 0028, rule 2: the port's types | `StageOutcome`'s pause kind gains `approval` and `walkthrough`. `CheckpointPointers` is used as written | A4 |
-| ADR 0027: the `paused` and `resumed` rows | The same two kinds. No new row type, no new field; the schema number stays 1 | A4 |
-| ADR 0029 and DR-AP3: the closed list of reasons | Six new codes (DR-SR4) | A5 |
-| ADR 0029: the rules of the other four stages | They become applied, with the changes DR-SR3 lists | A6 |
+| ADR 0028, rule 2: the port's types | `StageOutcome`'s pause kind gains `approval`. `CheckpointPointers` is used as written | A4 |
+| ADR 0027: the `paused` and `resumed` rows | The same one kind. No new row type, no new field; the schema number stays 1 | A4 |
+| ADR 0029 and DR-AP3: the closed list of reasons | Five new codes (DR-SR4) | A5 |
+| ADR 0029: the rules of the other four stages | The rules of intake, replay and report become applied, with the changes DR-SR3 lists. Resolve's stay unapplied | A6 |
+
+The first draft had two pause kinds, six codes and four stages here. The owner's answer E3 took resolve out of the runner, and those three numbers followed.
 
 ## 6. Acceptance criteria
 
@@ -227,11 +245,12 @@ Failure paths first in every group. "The runner" means the code under `src/runne
 - **AC-SR1.1** IF the run folder holds Author output, no finished Author state and no open pause, THEN the routing function shall answer `blocked` with the reason `author_interrupted`, and the runner shall run no stage.
 - **AC-SR1.2** IF a file the routing function reads is missing its expected field or is not JSON, THEN the routing function shall answer `blocked` with a reason that names the file, and shall not throw.
 - **AC-SR1.8** IF `intake.json` is there and `intake-approved.sha256` is not, THEN the routing function shall answer `blocked` with the reason `intake_not_approved`, so no stage after intake starts on an intake no person approved through the form.
+- **AC-SR1.9** IF the intake asks for a walkthrough and `navigation-trace.json` is not there, THEN the routing function shall answer `blocked` with the reason `walkthrough_needed`. WHEN the file is there, the route shall go on to the Author stage. The routing function shall never answer `resolve`.
 - **AC-SR1.3** The routing function shall read files only. It shall start no process, write no file, and read no clock.
 - **AC-SR1.4** The routing function shall give the answer DR-SR1 names for each row of its table, for iOS and Android folders alike.
 - **AC-SR1.5** `nextStage(runDir)` shall return the `next` of the routing function and nothing else, with the port's type unchanged.
 - **AC-SR1.6** WHEN the same run folder is routed twice with no file changed between, the two answers shall be equal.
-- **AC-SR1.7** For every fixture folder, the stage the routing function calls reached shall agree with `furthest_stage` of `stage_tally.py`.
+- **AC-SR1.7** For every fixture folder, the stage the routing function calls reached shall agree with `furthest_stage` of `stage_tally.py`, the tally's `resolve` read as `intake`.
 
 ### AC-SR2 The contract around every stage
 
@@ -247,16 +266,18 @@ Failure paths first in every group. "The runner" means the code under `src/runne
 
 ### AC-SR3 The pause
 
-- **AC-SR3.1** IF a resume names a pause other than the one that is open, THEN the runner shall run no stage and shall end `refused` with the reason `pause_mismatch`.
+- **AC-SR3.1** WHERE the engine keeps a checkpoint, IF a resume names a pause other than the one that is open, THEN the runner shall run no stage and shall end `refused` with the reason `pause_mismatch`.
 - **AC-SR3.2** IF a resume is asked for a run whose open pause has not been answered, THEN the stage shall do nothing to a device, the pause shall stay open, and the runner shall end `paused` again.
 - **AC-SR3.3** A stage function shall never call the engine. It reports a pause as its outcome.
 - **AC-SR3.4** WHEN a stage reports `paused`, the wrapper shall write a `paused` row with the kind and the id, and the runner shall end `paused` and its process shall be free to exit.
 - **AC-SR3.5** WHEN a paused stage is resumed and its pause has closed, the wrapper shall write a `resumed` row before the stage function runs.
 - **AC-SR3.6** What a resume hands the engine shall be the pause's id and nothing else. An answer's text shall never pass through the engine.
-- **AC-SR3.7** The pause kinds shall be the closed list of DR-SR2, and every human step of every stage shall use one of them.
-- **AC-SR3.8** The runner shall never let a helper wait on a person inside a stage segment. A helper that would ask is called so that it stops instead, and the stage reports the outcome.
+- **AC-SR3.7** The pause kinds shall be the closed list of DR-SR2, and every human step of every stage the runner runs shall use one of them, with the one exception AC-SR3.8 names.
+- **AC-SR3.8** The runner shall let no helper wait on a person inside a stage segment, with one exception: provisioning's own retry-or-stop page, which the intake helper serves when the approved intake's policy `on_subject_unreachable` is `ask`. The runner passes the helper no flag about asking. WHILE that page waits, the 600-second cap on provisioning applies. IF nobody answers within the cap, THEN the helper's process group shall be ended, the intake stage shall end `failed` with `helper_unavailable`, the runner shall release the lock, and a later resume shall try provisioning again. *(Rewritten on 2026-12-20 for the owner's answer E7. The first draft allowed no exception.)*
 
 ### AC-SR4 The checkpoint
+
+These hold for an engine that keeps a checkpoint: the LangGraph engine. The plain loop keeps none (AC-SR12.5).
 
 - **AC-SR4.1** IF a value handed to the checkpoint store is not a pause pointer or the engine's own bookkeeping, or one file would pass 16 KB, THEN the store shall refuse the write and the advance shall end `failed` with `runner_error`.
 - **AC-SR4.2** IF a checkpoint file is missing, cut short or not JSON, THEN the store shall read it as absent, and the runner shall route by the files.
@@ -272,10 +293,10 @@ Failure paths first in every group. "The runner" means the code under `src/runne
 - **AC-SR5.1** IF a helper can't be started or passes its time cap, THEN the stage shall end `failed` with `helper_unavailable`, and the helper's process group shall be ended.
 - **AC-SR5.2** IF provisioning leaves the intake's provision status `failed`, THEN the intake stage shall end `failed` with `provision_failed`, and a later resume shall try provisioning again.
 - **AC-SR5.3** IF a helper exits non-zero, THEN the stage function shall report what the files show, and the exit check shall decide. No helper's exit code is trusted alone.
-- **AC-SR5.4** Each of the intake, resolve, replay and report stage functions shall run with no engine, given a run folder, a signal and a helper runner.
+- **AC-SR5.4** Each of the intake, replay and report stage functions shall run with no engine, given a run folder, a signal and a helper runner.
 - **AC-SR5.5** WHEN the intake stage runs with no `intake.json`, it shall serve the Glance form by the helper's `start` command and report `paused` with kind `approval`.
 - **AC-SR5.6** WHEN the intake stage runs with an approved `intake.json` and no ready provision, it shall run the helper's `provision` command.
-- **AC-SR5.7** WHEN the resolve stage runs with no `navigation-trace.json`, it shall report `paused` with kind `walkthrough`. WHEN the file is there, it shall report `done`.
+- **AC-SR5.7** *Dropped on 2026-12-20 by the owner's answer E3.* It asked for a resolve stage function. AC-SR1.9 says what the runner does instead.
 - **AC-SR5.8** WHEN the replay stage runs, it shall run the authored script once, with the run count the intake's `run_profile` names and the ledger the binding names.
 - **AC-SR5.12** The replay stage shall run only a file inside the run folder. It takes `script_path` from the Author's meta and uses its base name. The entry rule `replay.entry.sealed` is what says the file is the one the Author stage sealed.
 - **AC-SR5.9** WHEN the report stage runs, it shall run the report builder and then the verdict's schema check.
@@ -315,7 +336,7 @@ Failure paths first in every group. "The runner" means the code under `src/runne
 ### AC-SR9 The rows the runner adds
 
 - **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that is written.
-- **AC-SR9.2** The runner shall add no row type and no field. It writes `stage_started`, `stage_ended`, `paused` and `resumed` for intake, resolve, replay and report.
+- **AC-SR9.2** The runner shall add no row type and no field. It writes `stage_started`, `stage_ended`, `paused` and `resumed` for intake, replay and report.
 - **AC-SR9.3** A `stage_ended` row of a stage with no model shall carry usage of zero turns, zero dollars and zero tool calls.
 - **AC-SR9.4** A `resumed` row of a stage with no model shall carry agent `ldatm-app/runner`, loop `none` and model `none`.
 - **AC-SR9.5** The stage rows of one whole fixture run shall equal a hand-written golden file, times and order numbers apart.
@@ -336,6 +357,19 @@ Failure paths first in every group. "The runner" means the code under `src/runne
 - **AC-SR11.2** The Author stage the runner calls shall be the one the composition root builds from the command's flags, whichever loop they name.
 - **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's entry check shall block as it does today, and the runner shall end `failed` with `entry_check_failed`.
 
+### AC-SR12 The two engines
+
+Added on 2026-12-20 for the owner's answer E10.
+
+- **AC-SR12.1** IF the command names an engine that is not `langgraph` or `plain`, THEN it shall end `refused` with `bad_input` before any stage.
+- **AC-SR12.2** IF, within one advance, the route names a stage that has already run in that advance, THEN the engine shall not run it again and shall end the advance with that stage's outcome. A stage that ended `done` and is named again ends the advance `failed` with `runner_error`.
+- **AC-SR12.3** WHEN the command names no engine, the runner shall use `langgraph`.
+- **AC-SR12.4** Both engines shall pass the shared engine suite: the same fixture runs, with the same stage calls, the same rows and the same endings.
+- **AC-SR12.5** The plain loop shall keep no checkpoint and write no file. It ends `paused` when a stage reports a pause, and a later advance routes by the files.
+- **AC-SR12.6** WHEN a run paused under one engine is resumed under the other, in either direction, the stages that run and their effects shall be the same as with one engine throughout.
+- **AC-SR12.7** WHERE the engine is `plain`, the composition root shall load no file under `src/adapters/langgraph/`. It imports that adapter only inside the `langgraph` branch.
+- **AC-SR12.8** A result shall name the engine that ran.
+
 ## 7. Contracts
 
 ### DR-SR1 The routing table
@@ -348,13 +382,15 @@ The function reads, at most: whether `intake.json`, `intake-approved.sha256`, `s
 | 2 | No `intake.json`, a form served | intake | resume (pause `approval` open) |
 | 3 | `intake.json` and no `intake-approved.sha256` | `blocked` | `intake_not_approved` |
 | 3a | `intake.json`, provision not `ready` and not `deferred_android` | intake | resume |
-| 4 | Intake ready, a walkthrough wanted, no `navigation-trace.json` | resolve | start, or resume when a `paused` row of resolve is the stage's last |
+| 4 | Intake ready, a walkthrough wanted, no `navigation-trace.json` | `blocked` | `walkthrough_needed` |
 | 5 | No Author file | author | start |
 | 6 | `pause-state.json`, or the Author's status `awaiting_review` | author | resume |
 | 7 | Author files, status not `authored` and not `attempted_and_failed`, no open pause | `blocked` | `author_interrupted` |
 | 8 | Author `authored`, no `replay-log.jsonl` | replay | start |
 | 9 | Author `attempted_and_failed`, or a `replay-log.jsonl`, and no valid pair `verdict.json` and `verdict.html` | report | start |
 | 10 | Both verdict files | `done` | |
+
+The function never answers `resolve`. With a walkthrough wanted and the trace file there, row 4 doesn't match and rows 5 to 10 decide.
 
 A replay log cut short by a crash routes to report by row 9, and the report's entry rule refuses it with the check's id. That is the contract doing the job, so the routing function doesn't count rows.
 
@@ -363,25 +399,25 @@ A replay log cut short by a crash routes to report by row 9, and the report's en
 | Kind | Stage | Open while | Id |
 |---|---|---|---|
 | `approval` | intake | The Glance form is served and `intake.json` is not there | `glance` |
-| `walkthrough` | resolve | A walkthrough is wanted and `navigation-trace.json` is not there | `walkthrough` |
 | `ask` | author | As today | The ask's id |
 | `review` | author | As today | The review's id |
 | `unavailable` | author | As today | As today |
 
-### DR-SR3 The four stages' rules, as applied
+The first draft had a fifth kind, `walkthrough`, for resolve. It went with the resolve stage (E3). A missing walkthrough is a `blocked` route, not a pause.
 
-The table's rules for the four stages become `applied: true`, with these changes to the first cut:
+### DR-SR3 The three stages' rules, as applied
+
+The table's rules for intake, replay and report become `applied: true`, with these five changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
 
 | Rule | Change | Why |
 |---|---|---|
 | `intake.entry.not_approved` | Mode `start` only | A resumed intake is approved already |
 | `intake.exit.*` | Checked for a claimed `done` only | A paused intake has no `intake.json` yet |
 | `intake.exit.device_ready` | `ready` or `deferred_android` passes | The helper defers Android provisioning today |
-| `resolve.exit.*` | Checked for a claimed `done` only | |
 | `report.entry.replay_ended` and `report.entry.or_author_failed` | One passing is enough: a rule group, `any_of` | The first cut wrote two blocking rules for an either-or |
 | `author.entry.fresh` and its check `no_author_output` | The events file and `helper-calls.jsonl` are not Author output | The runner writes intake rows before the Author stage starts |
 
-The checks the rules name and the checker doesn't have yet: `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `run_id_is_intakes`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`.
+The ten checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the eleventh, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`.
 
 ### DR-SR4 New reason codes
 
@@ -389,10 +425,11 @@ The checks the rules name and the checker doesn't have yet: `file_absent`, `file
 |---|---|---|---|
 | `stage_done` | done | | A stage with no model finished |
 | `awaiting_approval` | paused | | Intake waits on the Glance form |
-| `awaiting_walkthrough` | paused | | Resolve waits on the walkthrough |
 | `provision_failed` | failed | infra | Provisioning left the status `failed` |
 | `helper_unavailable` | failed | infra | A helper couldn't start or passed its time cap |
 | `run_stopped` | failed | person | A stop request or a signal ended the stage |
+
+Five codes, so the closed list goes from 26 to 31. The first draft had a sixth, `awaiting_walkthrough`, the paused code of the resolve stage. It went with that stage (E3).
 
 Both lists get them: `src/wire/reasons.ts` and the contract table, which FF-29.5 keeps equal. Exit codes: `provision_failed` and `helper_unavailable` 4, `run_stopped` 3.
 
@@ -420,16 +457,20 @@ Both lists get them: `src/wire/reasons.ts` and the contract table, which FF-29.5
 4. After a `paused` row and before the interrupt's checkpoint write.
 5. In the middle of a checkpoint write: a temporary file left, a target cut short.
 
-Each is run after intake, author, replay and report where it applies. Two more: the checkpoint folder deleted at each pause, and the events file made unwritable for a whole run.
+Each is run after intake, author, replay and report where it applies. Points 1 to 3 are run for both engines; for the plain loop, 2 and 3 are one point. Points 4 and 5 are the LangGraph engine's. Two more: the checkpoint folder deleted at each pause, and the events file made unwritable for a whole run.
 
 ### DR-SR8 The command seam
 
 ```ts
 /** src/ports/run-commands.ts. Types only. */
-export type PauseKind = "approval" | "walkthrough" | "ask" | "review" | "unavailable";
+export type PauseKind = "approval" | "ask" | "review" | "unavailable";
+export type EngineName = "langgraph" | "plain";
+export type RunnerStage = Exclude<StageName, "resolve">;
 
 export interface RunOptions {
   subjectsRoot: string;
+  /** Absent: "langgraph". */
+  engine?: EngineName;
   /** The Author flags the app's command takes today: the loop, the model asked for, the caps. Nothing is defaulted to a provider. */
   author: AuthorFlags;
   /** Seconds to keep watching an open pause. Absent: end at the first pause. */
@@ -446,18 +487,18 @@ export interface StartInput {
 }
 
 export type RunResult =
-  | { ending: "done"; run_id: string; run_dir: string }
-  | { ending: "paused"; run_id: string; run_dir: string; pause: { stage: StageName; kind: PauseKind; id: string; url: string | null } }
-  | { ending: "failed"; run_id: string; run_dir: string; stage: StageName; reason: ReasonCode; class: ReasonClass; checks: string[]; stopped: boolean }
-  | { ending: "blocked"; run_id: string; run_dir: string; why: string }
+  | { ending: "done"; run_id: string; run_dir: string; engine: EngineName }
+  | { ending: "paused"; run_id: string; run_dir: string; engine: EngineName; pause: { stage: RunnerStage; kind: PauseKind; id: string; url: string | null } }
+  | { ending: "failed"; run_id: string; run_dir: string; engine: EngineName; stage: RunnerStage; reason: ReasonCode; class: ReasonClass; checks: string[]; stopped: boolean }
+  | { ending: "blocked"; run_id: string; run_dir: string; engine: EngineName; why: string }
   | { ending: "refused"; why: "lock_held" | "bad_input" | "pause_mismatch"; detail: string };
 
 export interface RunStatus {
   run_id: string;
   run_dir: string;
-  next: StageName | "done" | "blocked";
+  next: RunnerStage | "done" | "blocked";
   why: string | null;
-  pause: { stage: StageName; kind: PauseKind; id: string; answered: boolean | null } | null;
+  pause: { stage: RunnerStage; kind: PauseKind; id: string; answered: boolean | null } | null;
   live: { lock_id: string; pid: number; since: string } | null;
   stop_requested: boolean;
 }
@@ -472,11 +513,15 @@ export interface RunCommands {
 }
 ```
 
-**The command line.** `node dist/src/cli.js run start|resume|stop|status …`. Each prints one JSON line on standard output. Progress is not on this seam: a caller follows `run-events.jsonl`.
+**The command line.** `node dist/src/cli.js run start|resume|stop|status …`. Each prints one JSON line on standard output. `start` and `resume` take `--engine langgraph|plain`. Progress is not on this seam: a caller follows `run-events.jsonl`.
+
+**The `blocked` reasons a caller will see:** `intake_not_approved`, `walkthrough_needed`, `author_interrupted`, and one that names an unreadable file.
+
+**A wait that is not a pause.** While provisioning's retry page waits (AC-SR3.8), `status` shows a live runner and no pause. The helper writes the page's address to `unreachable-choice.json` in the run folder.
 
 ### DR-SR9 The app's runtime packages
 
-`@anthropic-ai/claude-agent-sdk` 0.3.337, `zod` 4.6.7, and three new: `@langchain/langgraph` 1.8.1, `@langchain/core` 1.5.6, `@langchain/langgraph-checkpoint` 1.2.3. The other 18 come by the lock file.
+`@anthropic-ai/claude-agent-sdk` 0.3.337, `zod` 4.6.7, and three new: `@langchain/langgraph` 1.8.1, `@langchain/core` 1.5.6, `@langchain/langgraph-checkpoint` 1.2.3. The other 18 come by the lock file. The plain loop needs none of the three.
 
 ## 8. The ports
 
@@ -498,12 +543,13 @@ export interface CheckpointFiles {
 export type HelperRunner = (call: { helper: string; args: string[]; capMs: number }, signal: AbortSignal) => Promise<{ exit: number | null; stdout: string; stderr: string; fault?: "spawn" | "timeout" | "aborted" }>;
 
 /** src/ports/engine.ts */
-export interface Route { next: StageName | "done" | "blocked"; mode?: "start" | "resume"; why?: string }
+export interface Route { next: RunnerStage | "done" | "blocked"; mode?: "start" | "resume"; why?: string }
 export interface EngineInput {
   run: { runId: string; runDir: string };
-  stages: Record<StageName, StageFn>;
+  stages: Record<RunnerStage, StageFn>;
   route: (runDir: string) => Route;
-  openPause: (runDir: string) => { stage: StageName; kind: PauseKind; id: string } | null;
+  openPause: (runDir: string) => { stage: RunnerStage; kind: PauseKind; id: string } | null;
+  /** The plain loop ignores it. */
   checkpoints: CheckpointFiles;
   signal: AbortSignal;
   maxSteps: number;
@@ -519,9 +565,17 @@ export interface StageEngine { advance(input: EngineInput): Promise<EngineEnding
 
 **What an engine may not do.** Decide an order (it calls `route`), read a run's files itself, or hold a stage's result beyond the pause pointer.
 
+**What every engine does, in these steps.**
+
+1. Ask the route. `done` ends the advance done; `blocked` ends it blocked.
+2. If the stage named has already run in this advance, end with its outcome (AC-SR12.2).
+3. Run the stage. `paused` ends the advance paused. Anything else goes back to step 1.
+
+The LangGraph engine does this as a graph with a checkpoint. The plain loop does it as a loop with none.
+
 ## 9. Permissions
 
-The runner can start the Author stage's agent run with no person at the keyboard. The table that follows from that is [the permission policy](../plans/ldatm-stage-runner.permission-policy.md), marked NOT approved. In one line: the runner adds no tool and no permission to any Author loop, it starts the Author stage only on an intake a person approved, and it makes no approval itself.
+The runner can start the Author stage's agent run with no person at the keyboard. The table that follows from that is [the permission policy](../plans/ldatm-stage-runner.permission-policy.md), marked NOT approved. In one line: the runner adds no tool and no permission to any Author loop, it starts the Author stage only on an intake a person approved, and it makes no approval itself. One helper may wait on a person inside a stage, for at most 600 seconds (the policy's row 15).
 
 ## 10. Fitness functions
 
@@ -529,7 +583,7 @@ All run in the no-key tier, with no device. The plan's governance table names th
 
 | Id | Rule | Kind |
 |---|---|---|
-| FF-31.1 | Only `src/adapters/langgraph/` imports `@langchain/*`. `src/runner/` and `src/ports/` import no adapter | Reads source |
+| FF-31.1 | Only `src/adapters/langgraph/` imports `@langchain/*`. `src/runner/` and `src/ports/` import no adapter. The composition root imports the LangGraph adapter only inside its own branch | Reads source |
 | FF-31.2 | Each stage function is called directly in a test, with no engine. Every stage the engine gets is wrapped | Fixture |
 | FF-31.3 | The routing table test: every row of DR-SR1, twice, and agreement with `stage_tally.py` | Fixture |
 | FF-31.4 | Through a fixture run with two pauses, every checkpoint file has only DR-SR5's keys and is under 16 KB. A write is whole or absent. `discard` touches only its folder | Fixture |
@@ -541,26 +595,33 @@ All run in the no-key tier, with no device. The plan's governance table names th
 | FF-31.10 | `dependencies` is exactly DR-SR9's list (FF-28.6, with the list changed) | Reads source |
 | FF-31.11 | The chaos fixtures of DR-SR7 | Fixture |
 | FF-31.12 | The golden file of stage rows | Fixture |
+| FF-31.13 | Both engines pass the shared engine suite. A run that changes engine at a pause has the same effects | Fixture |
+
+FF-31.4, FF-31.6, FF-31.7 and FF-31.9 are about the LangGraph engine. The others hold for both.
 
 ## 11. Risks, and where this unit touches track A, step 2
 
 | Risk | Reading |
 |---|---|
-| The checkpoint is dead weight | True by design (§3.5). It is kept small and safe to lose. H2 lets the owner drop it |
+| The checkpoint is dead weight | True by design (§3.5). It is kept small and safe to lose. The owner kept LangGraph (H2) and had the plain loop built beside it (E10) |
+| Two engines drift apart | One shared suite (FF-31.13). A behaviour only one engine has is a failed test |
+| A helper waits on a person while the runner holds the lock | Bounded at 600 seconds (AC-SR3.8). No other run can start in that runs folder meanwhile |
+| A run that wants a walkthrough can't finish without the skill path | By the owner's answer E3. The blocked reason names the walkthrough |
 | A LangGraph bump changes the saver's interface or what a resume runs | Exact versions. FF-31.4 to FF-31.6 run on every change |
 | 21 packages for one loop | The unused clients are never imported (FF-31.1) and tracing is off (FF-31.7). The cost is supply-chain surface, stated on the sheet |
-| The first-cut rules of four stages meet real folders for the first time | DR-SR3 lists six changes found by reading. More may show; the first wave checks them against fixture folders of real shape |
+| The first-cut rules of three stages meet real folders for the first time | DR-SR3 lists five changes found by reading. More may show; the first wave checks them against fixture folders of real shape |
 | A stop in the Author stage reads as a runner error | Stated in DR-SR4. Deferred |
 | Two runs at once by the skill path | The skill path takes no lock. The lock stops two runners, not a runner and a skill agent |
 
-**Where this unit and track A, step 2 touch the same files.** `src/cli.ts` (A2 adds the `lean` branch; this unit adds the `run` argument), `src/wire/limits.ts` (A2 adds a loop name; this unit changes `RUNTIME_PACKAGES`), `schemas/stage-contract.json` (A2 adds one Author file name; this unit applies four stages' rules and adds six reasons). A2 says "no new package" and "the contract table gains one name": both are true of A2 alone and stop being true when this unit lands after it. The branches are stacked (tracks plan, R2), so this is an ordering note, not a conflict. It is item X1 of the approval sheet.
+**Where this unit and track A, step 2 touch the same files.** `src/cli.ts` (A2 adds the `lean` branch; this unit adds the `run` argument), `src/wire/limits.ts` (A2 adds a loop name; this unit changes `RUNTIME_PACKAGES`), `schemas/stage-contract.json` (A2 adds one Author file name; this unit applies three stages' rules and adds five reasons). A2 says "no new package" and "the contract table gains one name": both are true of A2 alone and stop being true when this unit lands after it. The branches are stacked (tracks plan, R2), so this is an ordering note, not a conflict. It is item X1 of the approval sheet.
 
 ## 12. Deferred, with what brings each back
 
 | Item | Brings it back |
 |---|---|
 | Fan-out: many tests, many devices (T4), and a device permit (F21) | The owner settling T4 |
-| The runner driving the resolve studio (F22), and the Author-to-resolve loop (F23) | A resolve stage that needs no skill agent |
+| **Resolve in the runner** (F22): a resolve node, a resolve stage function, the `walkthrough` pause kind, the code `awaiting_walkthrough`, resolve's three contract rules applied. And the Author-to-resolve loop (F23) | The owner, 2026-12-20: "lets not work on resolve stage. current resolve is not intuitive. we will fix in future. keep resolve in backlog for now". It comes back when resolve is reworked |
+| A pause kind for provisioning's retry page, so that no helper waits inside a segment | The console needing to show that wait as a pause |
 | LangGraph's validation package (F15) | A saver bug our own tests missed |
 | Pruning the checkpoint (F16) | Checkpoint folders that matter on disk |
 | `run_stopped` for the Author stage | A tally that needs stops apart from runner errors |
@@ -571,7 +632,8 @@ All run in the no-key tier, with no device. The plan's governance table names th
 
 | Asked for | Criteria | Contract | Check |
 |---|---|---|---|
-| The graph over five stages | AC-SR1, AC-SR7.8 | DR-SR1 | FF-31.3 |
+| The graph over the runner's four stages | AC-SR1, AC-SR7.8 | DR-SR1 | FF-31.3 |
+| Two engines (E10) | AC-SR12 | §8 | FF-31.13 |
 | `withContract` on every stage | AC-SR2 | DR-SR3, DR-SR4 | FF-31.2 |
 | `nextStage` pure | AC-SR1.3 to 1.7 | DR-SR1 | FF-31.3 |
 | One pause kind | AC-SR3 | DR-SR2 | FF-31.5 |
@@ -587,6 +649,7 @@ All run in the no-key tier, with no device. The plan's governance table names th
 
 - No live run, and no claim about a device, a model or Android.
 - No console and no user interface.
+- No resolve stage in the runner, and no change to the resolve helper or its skill.
 - No batch of tests, no schedule, no parallel run.
 - No change to the Author loops, the dispatcher, the tools or the prompts.
 - No new row type in the events file, and no change to the viewer.
@@ -594,17 +657,24 @@ All run in the no-key tier, with no device. The plan's governance table names th
 
 ## 15. Clarify: the defaults taken
 
-Each had a safe default, so none was asked. Each is an item on the approval sheet.
+Each had a safe default, so none was asked. Each was an item on the approval sheet (E1 to E10). **The owner answered them on 2026-12-20: seven stand, and three were changed** (CQ-SR3, CQ-SR7, CQ-SR10). Seven more defaults were taken while revising (CQ-SR11 to CQ-SR17). They are new, and they wait for the owner's confirmation.
 
 | Id | Question | Default taken | Why it is safe |
 |---|---|---|---|
 | CQ-SR1 | Does the process stay up across a pause? | No. It ends, and a new process resumes. `--wait` is the opt-in | The Author command already works this way, and a paused run then holds nothing |
 | CQ-SR2 | May the runner delete its own stale checkpoint, given that nothing deletes a run folder? | Yes, files under `runner-checkpoint/` only | They are the runner's working files and hold nothing the folder lacks |
-| CQ-SR3 | Does the runner drive the resolve studio? | No. It pauses with kind `walkthrough` until the skill path leaves the trace file | It adds no device work to this unit |
+| CQ-SR3 | Does the runner drive the resolve studio? | **Changed by the owner (E3):** "Leave resolve out". No resolve node and no `walkthrough` pause. The route answers `blocked` (AC-SR1.9). The first draft paused instead | The owner's answer |
 | CQ-SR4 | Where does a failed Author stage go? | To report, as the table's report entry rule says | No loop is added |
 | CQ-SR5 | How many runners at once? | One for the runs folder | The brainstorm's check 15. T4 is open |
 | CQ-SR6 | What does a stop write for the Author stage? | Today's `runner_error` row; the driver isn't changed | No accepted behaviour changes |
-| CQ-SR7 | Does a helper ever ask a person inside a segment? | No. Provisioning is called so that it stops instead of asking, and a resume is the retry | One pause shape for every human step |
+| CQ-SR7 | Does a helper ever ask a person inside a segment? | **Changed by the owner (E7):** "Let helpers ask", and "Keep the 600 s cap". One exception, bounded (AC-SR3.8). The first draft said no | The owner's answer |
 | CQ-SR8 | Where do the Author flags of a resumed run come from? | From the command, each time. No options file is written | The Author command does the same, and no model is pinned in a file |
 | CQ-SR9 | One composition root or two? | One. `cli.ts` gains the first argument `run` | FF-28's import rule stays as written |
-| CQ-SR10 | Is the plain loop built beside LangGraph? | No. One engine is built; the port lets the other be written later | Half the code |
+| CQ-SR10 | Is the plain loop built beside LangGraph? | **Changed by the owner (E10):** "Build both". The first draft built one | The owner's answer |
+| CQ-SR11 | Which engine runs when the command names none, and how does a caller pick? | `langgraph`. `--engine langgraph\|plain` on `start` and `resume`, `engine` in `RunOptions`. A result names the engine that ran | LangGraph was the owner's H2 answer. A closed list of two |
+| CQ-SR12 | Where do the plain loop's tasks go? | In wave 3, with the shared engine suite, before any package is installed. LangGraph's engine then has to pass a suite that already exists | The suite is proven on the simpler engine first |
+| CQ-SR13 | May a run change engine between advances? | Yes, in either direction (AC-SR12.6). With `plain`, the LangGraph adapter is not loaded (AC-SR12.7) | Both route by the files. A stale checkpoint is thrown away. It is what makes the plain loop a fallback |
+| CQ-SR14 | May a stage run twice in one advance? | No (AC-SR12.2). A failed stage the route names again ends the advance | Two engines need one stated rule here. It was implied before |
+| CQ-SR15 | What does an unanswered retry page write? | `helper_unavailable`, class infra, exit 4, as any helper past its cap. No `paused` row; `status` shows a live runner | The owner's option said failed, helper stopped, lock freed. No new code is added for it |
+| CQ-SR16 | What is the blocked reason for a missing walkthrough? | `walkthrough_needed`, exit 2. The route never answers `resolve`. Resolve's three rules in the table stay as they are | The owner's option said "blocked with a reason that names the walkthrough" |
+| CQ-SR17 | Does the eval cut point move, now the last helper change is in wave 2? | No. It stays "after wave 3", as the owner answered C1 | The owner's words. Wave 3 changes no helper |
