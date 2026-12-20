@@ -96,6 +96,30 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** A letter or a digit: what a whole typed value may not touch on a side where it starts or ends with one. */
+const WORDLIKE = /[\p{L}\p{N}]/u;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * AC-CA5.1: each typed value in `text` becomes `[typed]` (review finding 5). One pass over the text, the longest value
+ * first, so a value is never matched inside a marker already placed. A value matches only as a whole: on a side where
+ * it starts or ends with a letter or digit, no letter or digit may touch it there, so a typed `e` is not found inside
+ * "the".
+ */
+function redactTyped(text: string, typed: ReadonlySet<string>): string {
+  const values = [...typed].filter((value) => value !== "").sort((a, b) => b.length - a.length);
+  if (values.length === 0) return text;
+  const whole = values.map((value) => {
+    const before = WORDLIKE.test(value.slice(0, 1)) ? "(?<![\\p{L}\\p{N}])" : "";
+    const after = WORDLIKE.test(value.slice(-1)) ? "(?![\\p{L}\\p{N}])" : "";
+    return `${before}${escapeRegExp(value)}${after}`;
+  });
+  return text.replace(new RegExp(whole.join("|"), "gu"), "[typed]");
+}
+
 function errorClass(err: unknown): string {
   return err instanceof Error ? err.constructor.name : "Error";
 }
@@ -108,7 +132,7 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
   const running = new Map<string, Stopping>();
   /** Every text this adapter's segments typed through `act`, written as `[typed]` in any later model row (AC-CA5.1). */
   const typed = new Set<string>();
-  const redact = (text: string): string => [...typed].sort((a, b) => b.length - a.length).reduce((out, value) => out.split(value).join("[typed]"), text);
+  const redact = (text: string): string => redactTyped(text, typed);
   /**
    * A read segment's session, by the session it resumed: a later resume of that session in this process resumes the
    * read's own, as the runner's device segment did (AC-FA5.3). Kept here, since only the adapter reads the token's opaque part.
@@ -145,6 +169,19 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
     if (!(segment.caps.ms > 0)) return stopped("stop_loss_minutes");
     if (stop.signal.aborted) return stopped("cancelled");
 
+    const part: Part = start.kind === "read" ? "read" : "author";
+    // AC-CA5.1, AC-CA5.2: a turn's rows are held until its first tool call, its next step, its result or the stream's
+    // end, since the SDK streams a turn's text before the act call that types it, and then each is written with typed
+    // text as `[typed]`: one row per text or thinking block, with the part, the turn and the message's stop reason.
+    const held: Array<{ kind: "text" | "thinking"; text: string; turn: number; stopReason: string | null }> = [];
+    const flush = (): void => {
+      for (const row of held.splice(0)) {
+        const text = redact(row.text);
+        if (row.kind === "thinking") segment.trace.thinking({ part, turn: row.turn, text });
+        else segment.trace.modelTurn({ part, turn: row.turn, text, ...(row.stopReason !== null ? { stopReason: row.stopReason } : {}) });
+      }
+    };
+
     // --- Tools through the dispatcher. An ask the gate read runs under the gate's id, so its reading is taken once. ---
     const asks = new Map<string, string>();
     let finalized = false;
@@ -164,6 +201,9 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
       call: async (name, args): Promise<HelperResult> => {
         const callId = idFor(name, args);
         if (name === "act" && typeof args.text === "string" && args.text !== "") typed.add(args.text);
+        // The turn's words go to the sink before its first call reaches the dispatcher, so the driver's tool rows carry
+        // this turn (review finding 3, part a). The call's typed text is known by now, so it is already `[typed]`.
+        flush();
         const got = await segment.tools.call(name, args, callId, stop.signal);
         if (name === "finalize" && got.ok) finalized = true;
         if (got.paused !== undefined && stopping.paused === undefined) {
@@ -179,9 +219,11 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
         throw new Error(got.fault ?? got.text);
       },
       stopped: () => stop.signal.aborted,
-      // A call after the segment ended is not run here; it goes through the dispatcher, which lists it (plan §3.2).
+      // A call after the segment ended is not run here; it goes through the dispatcher, which lists it (plan §3.2). It
+      // carries the loop's stop, already aborted, so the driver answers it without running a helper, whatever ended
+      // the segment: the time cap and a cancel included (review finding 1).
       onRefused: async (name, args = {}) => {
-        await segment.tools.call(name, args, idFor(name, args));
+        await segment.tools.call(name, args, idFor(name, args), stop.signal);
       },
     };
     const askGate: HookCallback = (input, toolUseID, options) => {
@@ -206,7 +248,6 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
     const resume = resumed !== undefined ? { sessionId: resumed, spentUsd: 0, turns: 0 } : undefined;
     const built = start.kind === "read" && resume !== undefined ? readOptions({ ...shared, resume }) : authorOptions({ ...shared, ...(resume !== undefined ? { resume } : {}) });
     const options = { ...built, maxTurns: turnCap, maxBudgetUsd: segment.caps.usd } satisfies Options;
-    const part: Part = start.kind === "read" ? "read" : "author";
     const prompt = start.kind === "first" ? start.message : start.kind === "resume" ? recallPrompt(pausedCall ?? "") : readPrompt(pausedCall ?? "");
 
     // --- The query. The first ending wins: an abort before the result, or the result's own (DR-CA1). ---
@@ -214,17 +255,6 @@ export function claudeLoop(deps: ClaudeLoopDeps = {}): AuthorLoop {
       stopping.cause ??= "time";
       stop.abort();
     }, Math.min(segment.caps.ms, MAX_TIMER_MS));
-    // AC-CA5.1, AC-CA5.2: a turn's rows are held until the turn ends (its next step, its result, or the stream's end),
-    // since the SDK streams a turn's text before the act call that types it, and then each is written with typed text
-    // as `[typed]`: one row per text or thinking block, with the part, the turn and the message's stop reason.
-    const held: Array<{ kind: "text" | "thinking"; text: string; turn: number; stopReason: string | null }> = [];
-    const flush = (): void => {
-      for (const row of held.splice(0)) {
-        const text = redact(row.text);
-        if (row.kind === "thinking") segment.trace.thinking({ part, turn: row.turn, text });
-        else segment.trace.modelTurn({ part, turn: row.turn, text, ...(row.stopReason !== null ? { stopReason: row.stopReason } : {}) });
-      }
-    };
     let seenSession = "";
     let last: Result | undefined;
     let verdict: Verdict | undefined;

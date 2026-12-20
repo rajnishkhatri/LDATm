@@ -425,3 +425,51 @@ A live run of the Claude adapter is the owner's to start; no task in this step s
 10. **No FF-27 title runs the Claude adapter's model rows through the events file** (`CA72`, above). The rows are checked at the sink and the writer is checked on its own.
 11. **The eval binding names a path that exists only on this branch** until the merge (wave 5, reading 2), which is `CA09`'s question.
 12. **AC-CA2.5:** the change's description must name lines 15 and 16 of the subjects workspace's `.eval/binding.toml` (`CA05`), when the owner asks for a commit or a pull request.
+
+---
+
+## Phase 8 — Convergence (Stage-7 review fixes, 2026-12-20)
+
+Lane `C`. **Source:** the [review hand-over](ldatm-author-claude-adapter-review.handoff.md), Stage 7 of `c90ab87` at level `high`, fourteen findings. Findings 1 to 5 are the bugs this change adds; each gets one fix task below, red first, inside the signed spec. The rest go to the owner's list at the end of this section and are not fixed here. Iteration 1 of the converge loop. The hard limits above hold, and `test/fixtures/claude-parity.json` stays byte-for-byte unchanged: the new tests run through `claudeRun` directly, not the parity recorder.
+
+| Id | Task / file-level touchpoint | source-ref | gap-type | Depends | EARS | Pass/fail |
+|----|------------------------------|------------|----------|---------|------|-----------|
+| CAF1 | **A call after the loop's own stop runs no helper, and the first ending wins.** `src/adapters/claude-sdk/loop.ts` (the host's `onRefused` hands the dispatcher the loop's stop signal, as the port's accepted `signal` field allows); `src/stages/drive.ts` (the handler answers `late` when that signal has aborted; a result that lands after it ends nothing, except a finalize that exited 0, which made the run `authored` in the runner too). | Finding 1 | partial | – | AC-CA1.1, AC-CA1.3 | **Red first:** `test/review-fixes.test.ts`, the two `CAF1` tests: calls after the time cap spawn no helper and are listed with exit 2; a terminal result in flight when the cap fires doesn't replace `stop_loss_minutes` **Done 2026-12-20:** red at `a69a2c0`: `observe` and `finalize` spawned after the cap, and the in-flight terminal result ended the run `resolve_studio`. Now the host's `onRefused` passes the aborted `stop.signal`, the handler answers `late` on it, and a result that comes back after it ends nothing (a `WeakSet` of such results, checked in `onResult` after the `finalized` line). Both green |
+| CAF2 | **The device segment recalls the paused call after a read segment that ended on a deferred ask.** `src/stages/drive.ts` (`readSegment` keeps the paused token's `open` and takes only the read's opaque part). | Finding 2 | partial | – | AC-CA3.9 | **Red first:** the `CAF2` test: the device prompt is `recallPrompt("toolu_01")`, and the pause after a lost call passes `--tool-use-id toolu_01` **Done 2026-12-20:** red at `a69a2c0`: the device prompt named `toolu_09`. Now `next` is the paused token with the read's opaque part. Green |
+| CAF3 | **Tool rows carry the turn their call came in (part a only).** `src/adapters/claude-sdk/loop.ts` (the host flushes the turn's held rows before the call reaches the dispatcher, after adding the call's typed text). Part (b), the turn through the port, is the owner's. | Finding 3 (a) | partial | – | AC-CA1.5, AC-CA5.2 | **Red first:** the `CAF3` test: model row, then `tool_call` and `tool_result` with the same turn, for two turns; `CA35`'s two tests pass unchanged **Done 2026-12-20:** red at `a69a2c0`: the tool rows said turn 0, then 1, and each turn's words came after its calls. Now `host.call` adds the call's typed text, then flushes the held rows, before the dispatcher; `held`, `flush` and `part` moved above the host so it can. Green; `CA35`'s two tests pass unchanged. A turn with no words still doesn't move the driver's count (part b, the owner's) |
+| CAF4 | **The intake agent writes model rows with the part `intake_agent`.** `src/adapters/claude-sdk/intake-agent.ts` (`runIntake` takes an optional sink and hands it each `words` event's blocks); `src/adapters/claude-sdk/intake.ts` (the seam passes `input.trace`); `src/stages/drive.ts` (the seam gets a sink that writes the run's rows). | Finding 4 | missing | – | AC-CA5.2 | **Red first:** the two `CAF4` tests: the seam hands the sink a `thinking` and a `model_turn` row with part `intake_agent`; the driver's rows hold them **Done 2026-12-20:** red at `a69a2c0`: no row from either. Now `IntakeInput.trace?` takes the sink and `runIntake` writes a row per `words` block, numbered by its steps; the seam passes `input.trace`; the driver builds its sinks with one `modelRows` function, so the intake gets the run's rows. Both green. No port type changed: `IntakeAgentInput.trace` was already there |
+| CAF5 | **Typed text is redacted as whole values only.** `src/adapters/claude-sdk/loop.ts` (`redact`: one pass, longest value first, a value that starts or ends with a letter or digit is matched only where no letter or digit touches it). | Finding 5 | partial | – | AC-CA5.1 | **Red first:** the `CAF5` test with the values `e` and `hello`; `CA35`'s two tests pass unchanged **Done 2026-12-20:** red at `a69a2c0`: `I typ[typed]d [typed] and [typ[typed]d], … th[typed] r[typed]sult.` Now `redactTyped` makes one regular-expression pass, the longest value first, with a letter-or-digit look-around on each word-like edge. Green; `CA35`'s two tests pass unchanged |
+| CAF6 | **The gate, and a commit of this round.** | CAF1–CAF5 | – | CAF1–CAF5 | AC-CA9.3 | `test_gate`, the typecheck, both `cas` checkers, `skill_sync.py check` and `okf_lint` exit 0; the parity file's sha256 is unchanged **Done 2026-12-20:** see "The gate" below |
+
+### The gate (`CAF6`)
+
+Run from the worktree root with no key and a fresh config folder, after `CAF5`:
+
+- `test_gate` from `.sdd/binding.toml`: exit 0. Sixteen helpers' selftests PASS; 335 of 335 app tests (328 and the seven of `test/review-fixes.test.ts`), 0 skipped, 0 todo; the viewer's 33 tests, `OK`.
+- `npm --prefix tooling/ldatm-app run typecheck`: exit 0.
+- `cas_ap_check` with `--mirror docs/reference/claude-agent-sdk tooling/ldatm-app`: exit 0, 0 findings, the same 3 info as `CA73` (`loop.ts:250`, moved from 208 by the new function above it; `stream.ts:67`; `claude-run.ts:134`), 86 files. `cas_guard_check`: exit 0, 0 errors, 0 warnings, 86 files.
+- `python3 tooling/skill-sync/skill_sync.py check`: exit 0, 12 families, 0 drifted.
+- `okf_lint.py`: exit 0, 2 bundles, 0 warnings, 0 failures.
+- The parity file's sha256 is `d1276bb…c9d540`, unchanged. `git diff --stat` is empty on `src/tools.ts`, `src/plan-schema.ts`, `src/adapters/claude-sdk/tools-sdk.ts`, `prompts/`, `tooling/ldatm-skills-bundle/`, `package.json`, the lock file, `prototype/` and `.claude/launch.json`. No existing assertion changed; the seven new tests are in a new file.
+
+### What this round changes beside its findings
+
+- **Wave 7's open reading 3** (on an events-only page a Claude turn's words come after its calls) mostly no longer holds: since `CAF3` a turn's words reach the file before its first call's rows, when the adapter has read them by then. The viewer's tests are unchanged and pass. The reading's text above is not edited (append-only).
+- **A result after the loop's stop** (`CAF1`): a `terminal` or `paused_review` result that comes back after the adapter stopped itself ends nothing, as in the runner. A `finalize` that exited 0 still makes the run `authored`, as it did in the runner, since the helper has already written `status: authored`.
+
+### For the owner: not fixed in this round
+
+Each is in the [review hand-over](ldatm-author-claude-adapter-review.handoff.md) with its scenario and fix. None was touched.
+
+1. **Finding 3 (b): a turn with no text or thinking doesn't move the tool rows' turn.** Giving the driver the turn another way changes the port, which is out of draft: an amendment to ADR 0028.
+2. **Finding 6: the intake agent's spend is lost from the caps when its report can't be written.** It predates this change (the runner did the same).
+3. **Finding 7 (nit):** a read segment's `tool_deferred` result with no deferred call, or a `success` whose API error is a usage limit, now leaves the run paused, where the runner counted it sent.
+4. **Finding 8 (nit):** the adapter checks a resume token's shape after the helper's `resume` has removed the pause.
+5. **Finding 9 (nit):** FF-28.10 looks for the type's name, not for a call of `run`.
+6. **Finding 10 (nit):** FA42 doesn't scan `loop.ts` or `stages/dispatcher.ts`. Its file list is part of its assertion (AC-CA1.2).
+7. **Finding 11 (nit):** `stop_loss_minutes`'s minutes are read when the loop returns, not when the cap fired.
+8. **Finding 12 (nit):** the parity recorder doesn't hold the query's prompt, its options or the events file. Recording them means re-recording `test/fixtures/claude-parity.json`, which only the owner may approve.
+9. **Finding 13 (nit):** the driver keeps its own exit-code table beside `exitCodeFor`.
+10. **Finding 14 (nit):** typed text named in a turn before the one that types it stays in clear in that turn's row. It depends on a reading of AC-CA5.1. `CAF3`'s earlier flush doesn't change it.
+
+Wave 7's open readings 1 and 10 stay as they are: they are the owner's next piece of work.

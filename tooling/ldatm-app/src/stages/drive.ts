@@ -242,20 +242,16 @@ export function drive(input: DriveInput): AdmittedRun {
       };
       abort.signal.addEventListener("abort", () => stop.abort(), { once: true });
       let turn = 0;
-      const trace: TraceSink = {
-        modelTurn: (row) => {
-          turn = row.turn;
-          input.rows({ type: "model_turn", part: row.part, turn: row.turn, text: row.text, cut: false, stop_reason: row.stopReason ?? null });
-        },
-        thinking: (row) => {
-          turn = row.turn;
-          input.rows({ type: "thinking", part: row.part, turn: row.turn, text: row.text, cut: false });
-        },
-      };
+      const trace = modelRows(input.rows, (at) => {
+        turn = at;
+      });
       const late = { exit_code: 2, stdout: "", late: true } as const;
+      /** Results that came back after the loop's own stop: the first ending stands, as in the runner (review finding 1). */
+      const afterStop = new WeakSet<Handled>();
       const handler = async (name: string, toolInput: unknown, callId: string, asked?: AskReading, loopStop?: AbortSignal): Promise<Handled & { late?: true }> => {
-        // A call made after the segment ended is listed with exit 2 and not run, as the runner's tool host did.
-        if (seen.ended !== undefined || stop.signal.aborted) return late;
+        // A call made after the segment ended is listed with exit 2 and not run, as the runner's tool host did: ended by
+        // the driver, or by the loop itself (its time cap, a cancel), which the loop's stop signal says.
+        if (seen.ended !== undefined || stop.signal.aborted || loopStop?.aborted === true) return late;
         if (name === "ask" && rules.gated !== true && typeof toolInput === "object" && toolInput !== null && !Array.isArray(toolInput)) {
           // As the Claude path's ask gate decides: no bound answer for this exact input defers the call and pauses.
           // A loop whose own gate read the state already (askState) hands that reading here, so it is read once.
@@ -272,8 +268,10 @@ export function drive(input: DriveInput): AdmittedRun {
           if (loopStop?.aborted === true) seen.loopStopped = true;
           throw err;
         });
-        if (part === "author" && name === "finalize" && result.exit_code === PAUSED_EXIT && helperResult(result.stdout) === "awaiting_review") return { ...result, paused: "review" };
-        return result;
+        const handled: Handled = part === "author" && name === "finalize" && result.exit_code === PAUSED_EXIT && helperResult(result.stdout) === "awaiting_review" ? { ...result, paused: "review" } : result;
+        // Read again after the await: the loop may have stopped while the helper ran.
+        if (loopStopped(loopStop)) afterStop.add(handled);
+        return handled;
       };
       const tools = tracedDispatcher(
         toolDispatcher(allowed, handler, {
@@ -287,6 +285,9 @@ export function drive(input: DriveInput): AdmittedRun {
             if (result.fixtureAct) seen.fixtureActs.push(result.fixtureAct);
             if (result.fixturePlan) seen.fixturePlans.push(result.fixturePlan);
             if (name === "finalize" && result.exit_code === 0) seen.finalized = true;
+            // The loop stopped before this result came back: its ending was first, so the result ends nothing. A
+            // finalize that exited 0 has still set `status: authored`, as it had in the runner.
+            if (afterStop.has(result)) return;
             // AC-IB6.7: the run ends paused for review; the helper serves and applies the decision, never the model.
             if (result.paused === "review") {
               log(`paused for a person's review: ${String(parseObject(result.stdout)?.url)}`);
@@ -344,7 +345,8 @@ export function drive(input: DriveInput): AdmittedRun {
         appId: typeof intake.target?.build?.bundle_id === "string" ? intake.target.build.bundle_id : null,
         modelId: args.model,
         caps: { usd: cap, ms: limitMs },
-        trace: { modelTurn: () => {}, thinking: () => {} },
+        // AC-CA5.2: the intake agent's words are the run's model rows too, with the part `intake_agent` (review finding 4).
+        trace: modelRows(input.rows),
         signal: abort.signal,
       });
       earlier = ran.report as IntakeReport;
@@ -548,7 +550,9 @@ export function drive(input: DriveInput): AdmittedRun {
         usd: cap - before.spentUsd,
         ms: limitMs - before.activeMs,
       });
-      const next = read.out.kind === "paused" ? read.out.token : token;
+      // The read segment's session goes on (its token's opaque part), but the call to recall stays the one the run paused
+      // on: an ask the read segment deferred opens no form, so its call is not the proposal's (review finding 2).
+      const next: ResumeToken = read.out.kind === "paused" ? { ...token, opaque: read.out.token.opaque } : token;
       // AC-FA5.6: a read segment the loop could not cost still started a model turn: it counts as one, as today.
       if (read.out.usage.usdMissing === true) log("the read segment gave no result event: it is counted as one turn, and its cost is unknown");
       const after: Prior = {
@@ -642,6 +646,25 @@ export function drive(input: DriveInput): AdmittedRun {
     } finally {
       abort.abort();
     }
+  };
+}
+
+/** Whether a loop's stop signal has aborted, read at the moment of the call (not narrowed across an await). */
+function loopStopped(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/** The sink a loop or the intake seam writes its model rows to: the run's rows, with the turn each row names. */
+function modelRows(rows: (row: RowBody) => void, onTurn: (turn: number) => void = () => {}): TraceSink {
+  return {
+    modelTurn: (row) => {
+      onTurn(row.turn);
+      rows({ type: "model_turn", part: row.part, turn: row.turn, text: row.text, cut: false, stop_reason: row.stopReason ?? null });
+    },
+    thinking: (row) => {
+      onTurn(row.turn);
+      rows({ type: "thinking", part: row.part, turn: row.turn, text: row.text, cut: false });
+    },
   };
 }
 

@@ -19,6 +19,7 @@ import { apiErrorLine, classifyApiError } from "../../api-error.js";
 import { pickEarlierRuns, type EarlierRun, type PickInput } from "../../intake-runs.js";
 import { decideClosedSet, REMOVED_BUILTINS } from "./options.js";
 import type { LoopEvent, QueryFn, TimerFn } from "./stream.js";
+import type { TraceSink } from "../../ports/trace-sink.js";
 
 /** In-process server name. Its tool ids are `mcp__ldatm_intake__<tool>` (mirror:mcp.md#tool-naming-convention). */
 export const INTAKE_SERVER = "ldatm_intake";
@@ -208,6 +209,11 @@ export interface IntakeInput extends PickInput {
   /** The session's cost from its transcript, when the loop gave no result event. */
   transcriptSpend?: (sessionId: string, floor: number) => Promise<number | null>;
   systemPrompt?: string;
+  /**
+   * Where the agent's words go (spec ldatm-author-claude-adapter, AC-CA5.2): one `thinking` or `model_turn` row per
+   * block, with the part `intake_agent`. Absent for the validation command, which writes no events file.
+   */
+  trace?: TraceSink;
 }
 
 /** AC-AP2.2: an intake loop that ended on a usage-limit or auth fault (DR-AP1), with the SDK's code and the API's line. */
@@ -299,6 +305,14 @@ export async function runIntake(input: IntakeInput): Promise<IntakeRun> {
       if (event.session_id !== "") sessionId = event.session_id;
       if (event.type === "step") steps += 1;
       if (event.type === "result") result = event;
+      // AC-CA5.2: a row per text and thinking block, numbered by the steps counted so far, as the author's rows are.
+      // The intake agent types nothing, so no text is redacted here.
+      if (event.type === "words" && input.trace !== undefined) {
+        for (const block of event.blocks) {
+          if (block.kind === "thinking") input.trace.thinking({ part: "intake_agent", turn: steps, text: block.text });
+          else input.trace.modelTurn({ part: "intake_agent", turn: steps, text: block.text, ...(event.stop_reason !== null ? { stopReason: event.stop_reason } : {}) });
+        }
+      }
     }
   } catch (err) {
     // A single-shot query() throws after an error result, and after an abort (mirror:agent-loop.md#handle-the-result).

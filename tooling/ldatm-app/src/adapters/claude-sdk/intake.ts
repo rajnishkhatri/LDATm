@@ -10,9 +10,10 @@ import { liveQuery, type QueryFn, type TimerFn } from "./stream.js";
  * intake agent of ADR 0026 as the driver calls it. It runs today's `runIntake` with the run's model and returns the
  * report, its usage and its fault class. It writes no file: the driver writes the report (AC-CA7.3).
  *
- * The caps, the sink and the signal of the seam's input are not read yet. Today's intake agent has its own caps
- * (`INTAKE_BUDGET_USD`, `INTAKE_TIME_MS`, `INTAKE_TURN_CAP`) and its own abort, and writes no model row; the driver
- * takes its usage off the run's stop-loss afterwards (AC-26.7), as the runner did.
+ * The caps and the signal of the seam's input are not read yet. Today's intake agent has its own caps
+ * (`INTAKE_BUDGET_USD`, `INTAKE_TIME_MS`, `INTAKE_TURN_CAP`) and its own abort; the driver takes its usage off the
+ * run's stop-loss afterwards (AC-26.7), as the runner did. Its words go to the seam's sink, with the part
+ * `intake_agent` (AC-CA5.2; review finding 4).
  */
 
 export interface ClaudeIntakeDeps {
@@ -38,6 +39,7 @@ export function claudeIntake(deps: ClaudeIntakeDeps = {}): IntakeAgent {
       ...(deps.now !== undefined ? { now: deps.now } : {}),
       ...(deps.timer !== undefined ? { timer: deps.timer } : {}),
       transcriptSpend: deps.transcriptSpend ?? readTranscriptSpend,
+      trace: input.trace,
       ...(deps.log !== undefined ? { log: deps.log } : {}),
     });
     const usd = typeof report.cost_usd === "number" && report.cost_usd >= 0 ? report.cost_usd : 0;
