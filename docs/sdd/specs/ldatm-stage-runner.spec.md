@@ -2,8 +2,9 @@
 type: specification
 title: 'Spec: unit B — the stage runner over the five LDATm stages'
 description: >-
-  DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers
-  E3, E7 and E10; awaiting the owner's confirmation of the revisions. EARS
+  SPEC-OK 2026-12-20. The owner accepted it as drafted; it was revised for
+  the owner's answers E3, E7 and E10, and the owner confirmed the revisions
+  the same day. EARS
   spec for unit B of the tracks plan: a runner that takes one test from
   intake to report in code. After the owner's answers it runs four of the
   five stages (resolve stays with the skill path) and has two engines, with
@@ -22,14 +23,15 @@ tags: [sdd, specification, mobile-test-automation, ldatm, stage-runner, langgrap
 
 # Spec: unit B — the stage runner over the five LDATm stages
 
-**Status:** **DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers E3, E7 and E10; awaiting the owner's confirmation of the revisions.** The owner answered all 37 items of [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md) on 2026-12-20. The sheet holds each answer in the owner's words, and its last section lists everything the revisions changed. No sign-off is written here, and no code for the unit exists.
+**Status:** **SPEC-OK — 2026-12-20, by the owner.** Asked whether they accept the spec (item S1 of [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the spec". Three other answers of the same sitting changed the text (E3, E7 and E10), so the revisions and the seven new defaults went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". The owner answered all 37 items of the sheet the same day; the sheet holds each answer in the owner's words, and its last section lists everything the revisions changed. The text is as it was when the owner confirmed it (commit `c6a25bf`). No code for the unit exists, and the build has not started: by the owner's answer X1 ("Yes, that order") it comes after the build, review and fixes of track A, step 2.
 
 | Date | Change |
 |---|---|
 | 2026-12-20 | First draft, from the code on the branch `claude/spec-b-stage-runner-ebbf07` at `793f23f` (`127996e` plus the drafts of track A, step 2). Commit `322621b`. |
-| 2026-12-20 | Revised after the owner's sitting. **E3:** resolve leaves the runner. **E7:** a helper may ask; `intake_form.py` is not changed. **E10:** both engines are built. **H2:** LangGraph is the owner's choice and the default. |
+| 2026-12-20 | Revised after the owner's sitting. **E3:** resolve leaves the runner. **E7:** a helper may ask; `intake_form.py` is not changed. **E10:** both engines are built. **H2:** LangGraph is the owner's choice and the default. Commit `c6a25bf`. |
+| 2026-12-20 | **SPEC-OK.** The owner confirmed the revisions and the seven new defaults: "Confirm all". No criterion, contract or number changed with the confirmation; only this status, the line below this table, two lines of §5, §9's first paragraph and §15's first paragraph record it. |
 
-**With it:** [the plan](../plans/ldatm-stage-runner.plan.md), [the task list](../plans/ldatm-stage-runner.tasks.md), [ADR 0031, Proposed](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), [the permission policy, not approved](../plans/ldatm-stage-runner.permission-policy.md) and [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md).
+**With it:** [the plan](../plans/ldatm-stage-runner.plan.md), [the task list](../plans/ldatm-stage-runner.tasks.md), [ADR 0031, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), [the permission policy, approved 2026-12-20](../plans/ldatm-stage-runner.permission-policy.md) and [the approval sheet](../plans/ldatm-stage-runner.approval-sheet.md).
 
 **Built on:** [the foundation spec](ldatm-author-port.spec.md) (§8.2 names the seams this unit fills), [track A, step 1](ldatm-author-claude-adapter.spec.md), ADRs [0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md), [0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md), [0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) and [0029](../../architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md), and [the brainstorm](../../research/mobile-test-automation-ldatm-model-neutral-orchestrator-brainstorm.md) (D5, H8, §10.6 to §10.10, §10.18 to §10.21, §11.3). [Track A, step 2](ldatm-author-lean-loop.spec.md) is a draft beside this one; §11 says where the two touch.
 
@@ -222,11 +224,11 @@ else { await saver.deleteThread(runId); await graph.invoke(fresh, config); }
 
 ## 5. Amendments by reference
 
-This spec edits no accepted text. Each line below is an item on the approval sheet.
+This spec edits no accepted text. Each line below is an item on the approval sheet, and the owner accepted each on 2026-12-20. Since ADR 0031's acceptance that day, ADR 0021 carries the dated note the sheet proposed (A1, A2).
 
 | Accepted text | What this unit changes | Sheet |
 |---|---|---|
-| ADR 0021: the review of the arm-C pilot comes "before any further LDATm app work (UI, batch runner)" | The hold was lifted for writing this spec. Building unit B needs the owner's word | H1 |
+| ADR 0021: the review of the arm-C pilot comes "before any further LDATm app work (UI, batch runner)" | The hold was lifted for writing this spec. Building unit B needs the owner's word, given on 2026-12-20: "Yes, build it now (Recommended)" | H1 |
 | ADR 0021: "No other runtime dependency" | Three more named packages, each an exact version (DR-SR9) | P1 to P3, A2 |
 | ADR 0027, rule 9 and AC-AP5.5: the card is the first row | In a runner-made run the intake rows come before the card, since the card needs the approved intake. Readers already find the card by type | A3 |
 | ADR 0028, rule 2: the port's types | `StageOutcome`'s pause kind gains `approval`. `CheckpointPointers` is used as written | A4 |
@@ -575,7 +577,7 @@ The LangGraph engine does this as a graph with a checkpoint. The plain loop does
 
 ## 9. Permissions
 
-The runner can start the Author stage's agent run with no person at the keyboard. The table that follows from that is [the permission policy](../plans/ldatm-stage-runner.permission-policy.md), marked NOT approved. In one line: the runner adds no tool and no permission to any Author loop, it starts the Author stage only on an intake a person approved, and it makes no approval itself. One helper may wait on a person inside a stage, for at most 600 seconds (the policy's row 15).
+The runner can start the Author stage's agent run with no person at the keyboard. The table that follows from that is [the permission policy](../plans/ldatm-stage-runner.permission-policy.md), approved by the owner on 2026-12-20. In one line: the runner adds no tool and no permission to any Author loop, it starts the Author stage only on an intake a person approved, and it makes no approval itself. One helper may wait on a person inside a stage, for at most 600 seconds (the policy's row 15).
 
 ## 10. Fitness functions
 
@@ -657,7 +659,7 @@ FF-31.4, FF-31.6, FF-31.7 and FF-31.9 are about the LangGraph engine. The others
 
 ## 15. Clarify: the defaults taken
 
-Each had a safe default, so none was asked. Each was an item on the approval sheet (E1 to E10). **The owner answered them on 2026-12-20: seven stand, and three were changed** (CQ-SR3, CQ-SR7, CQ-SR10). Seven more defaults were taken while revising (CQ-SR11 to CQ-SR17). They are new, and they wait for the owner's confirmation.
+Each had a safe default, so none was asked. Each was an item on the approval sheet (E1 to E10). **The owner answered them on 2026-12-20: seven stand, and three were changed** (CQ-SR3, CQ-SR7, CQ-SR10). Seven more defaults were taken while revising (CQ-SR11 to CQ-SR17). **The owner confirmed all seven on 2026-12-20:** asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all".
 
 | Id | Question | Default taken | Why it is safe |
 |---|---|---|---|

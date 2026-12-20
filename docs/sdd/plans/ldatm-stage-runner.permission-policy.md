@@ -2,9 +2,10 @@
 type: plan
 title: 'Permission policy: the stage runner'
 description: >-
-  NOT approved. The owner approved the first draft on 2026-12-20; rows 4, 5,
-  6 and 10 were then revised and rows 15 and 16 added for the owner's answers
-  E3, E7 and E10, so the table awaits the owner's confirmation. The draft
+  Approved by the owner on 2026-12-20. The owner approved the first draft;
+  rows 4, 5, 6 and 10 were then revised and rows 15 and 16 added for the
+  owner's answers E3, E7 and E10, and the owner confirmed the revised table
+  the same day. Nothing it describes is built. The
   permission policy table for the stage runner, which
   can start the Author stage's agent run with no person at the keyboard. One
   row per capability, with the mechanism, what it guarantees and its gap,
@@ -17,11 +18,11 @@ tags: [sdd, plan, mobile-test-automation, ldatm, stage-runner, permissions]
 
 # Permission policy: the stage runner
 
-**Approval: NOT approved.** The owner answered "Approve the policy" to the first draft on 2026-12-20 ([the approval sheet](ldatm-stage-runner.approval-sheet.md), S5). Three other answers of the same sitting changed the table: E7 lets a helper wait on a person inside a stage, E3 takes resolve out of the runner, and E10 adds a second engine. So the revised table goes back to the owner once, and it is not approved until then. No code for it exists, so nothing here has been run.
+**Approval: approved by the owner on 2026-12-20,** by two answers. To the first draft the owner answered "Approve the policy" ([the approval sheet](ldatm-stage-runner.approval-sheet.md), S5). Three other answers of the same sitting changed the table: E7 lets a helper wait on a person inside a stage, E3 takes resolve out of the runner, and E10 adds a second engine. So the revised table went back to the owner once, with its two gaps named (a made-up trace file lifts the walkthrough block; no other run can start in that runs folder while the retry page waits). Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". The table is as it was when the owner confirmed it (commit `c6a25bf`). No code for it exists, so nothing here has been run.
 
 **What changed after the sitting:** rows 4, 5, 6 and 10 are revised, rows 15 and 16 are new, and the injection table has one new line (the walkthrough block). Rows 1 to 3, 7 to 9 and 11 to 14 are as the owner approved them.
 
-**Scope.** The runner of [ADR 0031, Proposed](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md): the code under `src/runner/`, its four adapters (the helper runner, the checkpoint files, the LangGraph engine, the plain loop), and the `run` argument of the composition root. It runs intake, author, replay and report. It does not run resolve.
+**Scope.** The runner of [ADR 0031, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md): the code under `src/runner/`, its four adapters (the helper runner, the checkpoint files, the LangGraph engine, the plain loop), and the `run` argument of the composition root. It runs intake, author, replay and report. It does not run resolve.
 
 **The Author loops are not in this table.** What a model may do inside the Author stage is set by [the approved table of 2026-12-08](ldatm-author-agent.permission-policy.md) with the rows later specs added, [the scripted loop's approved table](ldatm-author-port.permission-policy.md), and [the lean loop's draft table](ldatm-author-lean-loop.permission-policy.md). The runner changes none of them. It calls no option of the Claude Agent SDK, so this table cites no SDK page.
 
@@ -78,13 +79,13 @@ This is the workspace's method, one line per untrusted channel. It is not an SDK
 **What was run, on today's code, to tell what is already there from what this unit will add:**
 
 ```
-Policy table: NOT approved (the first draft was approved by the owner on 2026-12-20; rows 4, 5, 6, 10, 15 and 16 await the owner's confirmation)
+Policy table: approved by the owner, 2026-12-20 ("Approve the policy" to the first draft; "Confirm all" to the revised rows 4, 5, 6, 10, 15 and 16)
 Typecheck: npm --prefix tooling/ldatm-app run typecheck → exit 0 (today's code; no runner code exists)
 Anti-patterns: cas_ap_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 0 findings, 3 info, 86 files; in my code: none written; pre-existing: 3 info lines (loop.ts:250, stream.ts:67, claude-run.ts:134)
 Guard checker: cas_guard_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 86 files, 0 errors, 0 warnings; in my code: none written; suppressed: none
 Version gates hit: none. The runner uses no SDK feature. Installed SDK: 0.3.337
 Probe: not written (task SR65); live run: not run: this unit makes no live run
-Status: NOT complete: the revised table is not approved, and nothing it describes is built
+Status: NOT complete: the table is approved, and nothing it describes is built, so no probe and no run exist
 ```
 
 **What stays unverified after the build, by design:** the runner starting a real Author loop on a device, and row 15's real page. The build uses the scripted loop and stand-in helpers.

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: ADR 0031 — Run the five stages from a LangGraph graph, with the run folder deciding what is next and a file checkpoint that holds only pointers
-description: 'Proposed 2026-12-20. The owner accepted the first draft on 2026-12-20; it was then revised for the owner''s answers E3, E7 and E10 and awaits the owner''s confirmation, so it is not Accepted. After those answers the runner runs four of the five stages (resolve stays with the skill path), one helper may wait on a person for at most 600 seconds, and two engines are built, LangGraph the default and the owner''s choice. A stage runner in the app takes one test from intake to report. The run folder decides what is next through one pure function; every stage runs through the contract wrapper; every human step is one pause held by one wait node; the engine sits behind a port and its first form is LangGraph 1.8.1 with a file checkpoint of pointers that is safe to lose. It would amend ADR 0021 on two points: the hold on further app work, and the list of runtime packages, which gains three exact versions. A probe showed the pause fits in one shape under three rules, and that the checkpoint then adds no durability; the plain loop is recorded as the other way.'
+description: 'Accepted 2026-12-20, by the owner. The owner accepted the first draft; it was then revised for the owner''s answers E3, E7 and E10, and the owner confirmed the revised text the same day. After those answers the runner runs four of the five stages (resolve stays with the skill path), one helper may wait on a person for at most 600 seconds, and two engines are built, LangGraph the default and the owner''s choice. A stage runner in the app takes one test from intake to report. The run folder decides what is next through one pure function; every stage runs through the contract wrapper; every human step is one pause held by one wait node; the engine sits behind a port and its first form is LangGraph 1.8.1 with a file checkpoint of pointers that is safe to lose. It would amend ADR 0021 on two points: the hold on further app work, and the list of runtime packages, which gains three exact versions. A probe showed the pause fits in one shape under three rules, and that the checkpoint then adds no durability; the plain loop is recorded as the other way.'
 tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, stage-runner, langgraph, ports-and-adapters, fitness-functions]
 ---
 
@@ -9,17 +9,29 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, stage-runn
 
 ## Status
 
-**Proposed — 2026-12-20. Not accepted.** Agent-drafted for [the stage runner's spec](../../../../sdd/specs/ldatm-stage-runner.spec.md). Only the owner accepts it.
+**Accepted — 2026-12-20, by the owner.** Agent-drafted for [the stage runner's spec](../../../../sdd/specs/ldatm-stage-runner.spec.md) and filed Proposed the same day.
 
-**Where it stands.** On 2026-12-20 the owner asked for a walk-through of the stage nodes, the wait node and the route, and then answered "Accept ADR 0031" to the first draft. Three other answers of the same sitting changed that text (E3, E7 and E10 of [the approval sheet](../../../../sdd/plans/ldatm-stage-runner.approval-sheet.md)). So the revised text goes back to the owner once, and the status stays Proposed until it is confirmed.
+**How it was accepted.** Asked whether they accept ADR 0031 (item S4 of [the approval sheet](../../../../sdd/plans/ldatm-stage-runner.approval-sheet.md)), the owner first answered "walk me through proposed nodes, conditional nodes, full graph of langgraph stage runner". After a walk-through of the five stage nodes, the wait node and the route, the owner answered "Accept ADR 0031". Three other answers of the same sitting changed that text (E3, E7 and E10), so the revised text went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". The rules below are as they were when the owner confirmed them (commit `c6a25bf`); no rule changed between that and Accepted.
+
+**The owner's answers the rules rest on,** each of 2026-12-20, in the owner's words:
+
+- Rules 2 and 9, and four stages instead of five: "lets not work on resolve stage. current resolve is not intuitive. we will fix in future. keep resolve in backlog for now", and then "Leave resolve out (Recommended)". The other three stages' rules: "Apply them".
+- Rule 3's exception: "Let helpers ask", and then "Keep the 600 s cap (Recommended)".
+- Rule 4: "LangGraph 1.8.1", and "Build both".
+- Rule 5, deleting a stale checkpoint: "Keep: it may delete them".
+- Rule 6: "Accept 1.8.1", "Accept 1.5.6", "Accept 1.2.3", "Accept the 18", and "Leave it out (Recommended)" for the validation package.
+- Rule 8: "Keep: the process ends", and "Keep: one at a time".
+- Rule 10: "Keep: from the command", and "Keep: one root".
+- Building the unit while ADR 0021's hold stands for the rest: "Yes, build it now (Recommended)". The note on ADR 0021: "Add the note", and "Accept the change".
+- What stays unproven (the runner on a device, on Android, with a real Author loop inside it, and the rest of the sheet's item U1): "Acknowledged".
 
 **The title says five stages.** After the owner's answer E3 the runner runs four: intake, author, replay and report. The file's name and title are kept as they were.
 
 **The engine is the owner's choice.** Item H2 offered LangGraph 1.8.1 or a plain loop. The sheet's recommendation was the plain loop unless fan-out was the next thing built on it. The owner answered "LangGraph 1.8.1". To item E10 the owner answered "Build both": the plain loop is built too, as a second adapter held to the same suite.
 
 - It carries the owner's decision T3 of 2026-12-19: LangGraph is the stage runner, in TypeScript, with a file checkpoint in the run folder behind a port.
-- **It would amend [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) on two points:** the hold ("before any further LDATm app work (UI, batch runner)") and the package rule ("No other runtime dependency"). ADR 0021's text is not edited by this draft. The dated note proposed for it is written out on [the approval sheet](../../../../sdd/plans/ldatm-stage-runner.approval-sheet.md), item A1.
-- It builds on [ADR 0027](0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md), [ADR 0028](0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) and [ADR 0029](0029-check-each-stage-in-and-out-from-one-contract-table.md), and would amend each by reference on one point: the card's place in the events file, one more pause kind on the port's type, and five more reason codes with three stages' rules applied. The spec's §5 lists them.
+- **It amends [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md) on two points:** the hold ("before any further LDATm app work (UI, batch runner)") and the package rule ("No other runtime dependency"). ADR 0021's decision text is not edited. It carries a dated note of 2026-12-20 that links here, word for word as [the approval sheet](../../../../sdd/plans/ldatm-stage-runner.approval-sheet.md) proposed it under A1 and A2.
+- It builds on [ADR 0027](0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md), [ADR 0028](0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) and [ADR 0029](0029-check-each-stage-in-and-out-from-one-contract-table.md), and amends each by reference on one point: the card's place in the events file, one more pause kind on the port's type, and five more reason codes with three stages' rules applied. The spec's §5 lists them.
 - It names no provider and no model, and it is the same for iOS and Android.
 
 ## Context
@@ -130,6 +142,6 @@ Rule 10 is held by the command tests of the task list, not by a fitness function
 ## Notes
 
 Author: agent-drafted, 2026-12-20, for the owner's sitting.
-Approved by / date: not approved.
+Approved by / date: the owner, 2026-12-20 ("Accept ADR 0031" to the first draft; "Confirm all" to the revised text).
 Superseded date: —
-Last modified / by / what: 2026-12-20, first draft (commit `322621b`). 2026-12-20, agent, revised for the owner's answers H2, E3, E7 and E10; the status is unchanged.
+Last modified / by / what: 2026-12-20, first draft (commit `322621b`). 2026-12-20, agent, revised for the owner's answers H2, E3, E7 and E10; the status was unchanged (commit `c6a25bf`). 2026-12-20, agent: the status set to Accepted with the owner's words. No rule changed.

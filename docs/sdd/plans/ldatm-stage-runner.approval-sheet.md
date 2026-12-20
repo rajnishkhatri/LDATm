@@ -7,16 +7,19 @@ description: >-
   answers changed the drafts (E3: resolve leaves the runner; E7: a helper may
   ask; E10: both engines are built), so the last section, "Revisions after
   the sitting", lists every criterion, rule, task and number that changed and
-  the seven new defaults taken. That section awaits the owner's confirmation.
-  Until then nothing is marked accepted.
+  the seven new defaults taken. The owner confirmed that section and the
+  seven defaults the same day: "Confirm all". The documents are accepted as
+  revised. The build has not started.
 tags: [sdd, plan, approval, mobile-test-automation, ldatm, stage-runner, langgraph]
 ---
 
 # Approval sheet: unit B — the stage runner
 
-**Where this stands.** The owner answered all 37 items on 2026-12-20, each on screen. The documents were **accepted as drafted on 2026-12-20; revised for the owner's answers E3, E7 and E10; awaiting the owner's confirmation of the revisions.** Until that confirmation, the spec, plan and tasks stay drafts, ADR 0031 stays Proposed, the permission policy stays not approved, and no note is added to ADR 0021.
+**Where this stands.** All 37 items are answered, and the revisions are confirmed. The owner answered the 37 items on 2026-12-20, each on screen. Three answers changed the drafts (E3, E7 and E10), so the revisions and the seven new defaults went back to the owner once, the same day. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered **"Confirm all"**.
 
-**What the owner is asked to confirm:** the last section, "Revisions after the sitting". It is the only open thing on this sheet.
+**What that settles.** The spec is SPEC-OK, the plan is PLAN-OK and the task list is TASKS-OK. ADR 0031 is Accepted. The permission policy is approved. ADR 0021 carries the dated note of A1 and A2. Each is dated 2026-12-20 and is as revised in commit `c6a25bf`. Nothing on this sheet is open.
+
+**What it doesn't start.** The build. By the owner's answer X1 it comes after the build, review and fixes of track A, step 2.
 
 **How to read the tables.** The first four columns are the items as the owner saw them. They are not changed, so that each answer stands beside the text it answered. Where an answer changed an item, the last column says so.
 
@@ -33,11 +36,11 @@ tags: [sdd, plan, approval, mobile-test-automation, ldatm, stage-runner, langgra
 
 | Id | Item | Recommendation | Trade-off | The owner's answer, 2026-12-20 |
 |---|---|---|---|---|
-| S1 | [The spec](../specs/ldatm-stage-runner.spec.md) | Accept | 11 criteria groups, failure paths first; the probe's record; 23 features and checks, 7 of them declined | "Accept the spec". **Revised since** for E3, E7 and E10 |
-| S2 | [The plan](ldatm-stage-runner.plan.md) | Accept | One new folder, four port files, three adapter folders. One new abstraction, the engine port | "Accept the plan". **Revised since** |
-| S3 | [The task list](ldatm-stage-runner.tasks.md) | Accept | Six waves, 47 tasks, then one review session and one fix session | "Accept the tasks". **Revised since** |
-| S4 | [ADR 0031](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), Proposed | Accept, with H2's answer written into it | Ten rules. It records that the checkpoint is dead weight by design | First: "walk me through proposed nodes, conditional nodes, full graph of langgraph stage runner". After a walk-through of the five stage nodes, the wait node and the route: "Accept ADR 0031". **Revised since; still Proposed** |
-| S5 | [The permission policy](ldatm-stage-runner.permission-policy.md), not approved | Approve | The Author stage starts by itself after a person's approval. Weakest row: an adopted run's edited intake is a warning, as today | "Approve the policy". **Revised since; not approved until confirmed** |
+| S1 | [The spec](../specs/ldatm-stage-runner.spec.md) | Accept | 11 criteria groups, failure paths first; the probe's record; 23 features and checks, 7 of them declined | "Accept the spec". **Revised since** for E3, E7 and E10; **the revisions confirmed ("Confirm all"); SPEC-OK 2026-12-20** |
+| S2 | [The plan](ldatm-stage-runner.plan.md) | Accept | One new folder, four port files, three adapter folders. One new abstraction, the engine port | "Accept the plan". **Revised since; the revisions confirmed ("Confirm all"); PLAN-OK 2026-12-20** |
+| S3 | [The task list](ldatm-stage-runner.tasks.md) | Accept | Six waves, 47 tasks, then one review session and one fix session | "Accept the tasks". **Revised since; the revisions confirmed ("Confirm all"); TASKS-OK 2026-12-20** |
+| S4 | [ADR 0031](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md), Proposed | Accept, with H2's answer written into it | Ten rules. It records that the checkpoint is dead weight by design | First: "walk me through proposed nodes, conditional nodes, full graph of langgraph stage runner". After a walk-through of the five stage nodes, the wait node and the route: "Accept ADR 0031". **Revised since; the revisions confirmed ("Confirm all"); Accepted 2026-12-20** |
+| S5 | [The permission policy](ldatm-stage-runner.permission-policy.md), not approved | Approve | The Author stage starts by itself after a person's approval. Weakest row: an adopted run's edited intake is a warning, as today | "Approve the policy". **Revised since; the revised rows confirmed ("Confirm all"); approved 2026-12-20** |
 
 ## A. Amendments by reference
 
@@ -45,14 +48,14 @@ No accepted text is edited by these drafts.
 
 | Id | Accepted text | Recommendation | Trade-off | The owner's answer, 2026-12-20 |
 |---|---|---|---|---|
-| A1 | ADR 0021's hold, for the stage runner | Add the dated note below when ADR 0031 is accepted | The hold stays for the console | "Add the note". Not added yet: ADR 0031 is not Accepted |
+| A1 | ADR 0021's hold, for the stage runner | Add the dated note below when ADR 0031 is accepted | The hold stays for the console | "Add the note". Added to ADR 0021 on 2026-12-20, at ADR 0031's acceptance, as written below with the dates filled in |
 | A2 | ADR 0021: "No other runtime dependency" | The same note | Five packages named instead of two. Not needed if H2 is (b) | "Accept the change" |
 | A3 | ADR 0027, rule 9, and AC-AP5.5: the card is the first row | Accept | In a runner-made run the intake's rows come first, because the card needs the approved intake. Readers find the card by type already | "Accept" |
 | A4 | ADR 0028, rule 2, and ADR 0027's `paused` and `resumed` rows: the pause kinds | Accept two more, `approval` and `walkthrough` | The port's type changes for the first time since it left draft. The schema number stays 1 | "Accept the two kinds". **Changed by E3: one kind, `approval`** |
 | A5 | ADR 0029 and DR-AP3: the closed list of reasons | Accept six more (spec DR-SR4) | 32 codes instead of 26. A stop in the Author stage still writes `runner_error` (E6) | "Accept the six codes". **Changed by E3: five codes, 31 in all** |
 | A6 | ADR 0029: the other four stages' rules | Apply them, with the six changes of spec DR-SR3 | Eleven new check functions. The first cut had six faults found by reading; real folders may show more | "Apply them". **Changed by E3: three stages, five changes, ten check functions** |
 
-**A1 and A2, the note proposed for ADR 0021** (the dates are the owner's to fill). Its text is not changed by the revisions:
+**A1 and A2, the note proposed for ADR 0021** (the dates were the owner's to fill). Its text was not changed by the revisions. It is in ADR 0021 since 2026-12-20, with each `DATE` below set to 2026-12-20 and no other word changed:
 
 ```markdown
 **Amendment note — DATE.** Amended by [ADR 0031](0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md) (Accepted DATE) on two points. (1) The review of the arm-C pilot no longer comes before the stage runner: the owner allowed that unit to be built on DATE. It still comes before the console and any other further app work. (2) "No other runtime dependency" becomes: exactly five runtime packages, each an exact version: the two above, `@langchain/langgraph` 1.8.1, `@langchain/core` 1.5.6 and `@langchain/langgraph-checkpoint` 1.2.3. LangChain's tracing is switched off in code and no hosted tracing platform is used. The decision is otherwise unchanged.
@@ -141,7 +144,9 @@ None was asked before the sitting; each had a safe default. The spec's §15 has 
 
 ## Revisions after the sitting
 
-**This section is what the owner is asked to confirm.** It lists everything that differs between the text the owner answered (commit `322621b`) and the text as it is now. Nothing else changed.
+**The owner confirmed this section on 2026-12-20.** Shown the three groups of revisions (R1, R2, R3), the totals (89 criteria, 46 tasks, six waves), the seven new defaults one by one (N1 to N7) and the two gaps (a made-up trace file lifts the walkthrough block; no other run can start in that runs folder while the retry page waits), and asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered **"Confirm all"**.
+
+It lists everything that differs between the text the owner first answered (commit `322621b`) and the text the owner confirmed (commit `c6a25bf`). Nothing else changed.
 
 ### R1. From E3: resolve leaves the runner
 
@@ -222,17 +227,17 @@ None was asked before the sitting; each had a safe default. The spec's §15 has 
 
 ### R5. New defaults taken while revising
 
-The owner has not answered these. Each follows from an answer above.
+Each follows from an answer above. The owner was shown the seven one by one and confirmed them with one answer.
 
-| Id | Question | Default taken | Why |
-|---|---|---|---|
-| N1 (`CQ-SR11`) | Which engine runs when the command names none, and how does a caller pick one? | `langgraph`. A caller picks with `--engine`, or with `engine` in the seam's options. A result names the engine that ran | LangGraph was the owner's H2 answer |
-| N2 (`CQ-SR12`) | Where do the plain loop's tasks go? | Wave 3, as `SR37`, with the shared suite, before any package is installed | The suite is proven on the simpler engine, and LangGraph's engine starts against a suite that exists |
-| N3 (`CQ-SR13`) | May a run change engine between advances? Is LangGraph loaded when `plain` is asked for? | Yes, both ways. No, it isn't loaded | Both engines route by the files, and a stale checkpoint is thrown away. Not loading it is what makes the plain loop a fallback |
-| N4 (`CQ-SR14`) | May a stage run twice in one advance? | No. A failed stage the route names again ends the advance | With two engines this needs to be one stated rule. It was implied before |
-| N5 (`CQ-SR15`) | What does a retry page nobody answers write? | `helper_unavailable`, class infra, exit 4, as for any helper past its cap. No `paused` row. `status` shows a live runner | The owner's option said failed, helper stopped, lock freed. No new code is added for it |
-| N6 (`CQ-SR16`) | What is the blocked reason for a missing walkthrough? | `walkthrough_needed`, exit 2 | The owner's option said "blocked with a reason that names the walkthrough" |
-| N7 (`CQ-SR17`) | Does the eval cut point move, now that the last helper change is in wave 2? | No. It stays "after wave 3" | Those were the owner's words on C1. Wave 3 changes no helper |
+| Id | Question | Default taken | Why | The owner's answer, 2026-12-20 |
+|---|---|---|---|---|
+| N1 (`CQ-SR11`) | Which engine runs when the command names none, and how does a caller pick one? | `langgraph`. A caller picks with `--engine`, or with `engine` in the seam's options. A result names the engine that ran | LangGraph was the owner's H2 answer | "Confirm all" |
+| N2 (`CQ-SR12`) | Where do the plain loop's tasks go? | Wave 3, as `SR37`, with the shared suite, before any package is installed | The suite is proven on the simpler engine, and LangGraph's engine starts against a suite that exists | "Confirm all" |
+| N3 (`CQ-SR13`) | May a run change engine between advances? Is LangGraph loaded when `plain` is asked for? | Yes, both ways. No, it isn't loaded | Both engines route by the files, and a stale checkpoint is thrown away. Not loading it is what makes the plain loop a fallback | "Confirm all" |
+| N4 (`CQ-SR14`) | May a stage run twice in one advance? | No. A failed stage the route names again ends the advance | With two engines this needs to be one stated rule. It was implied before | "Confirm all" |
+| N5 (`CQ-SR15`) | What does a retry page nobody answers write? | `helper_unavailable`, class infra, exit 4, as for any helper past its cap. No `paused` row. `status` shows a live runner | The owner's option said failed, helper stopped, lock freed. No new code is added for it | "Confirm all" |
+| N6 (`CQ-SR16`) | What is the blocked reason for a missing walkthrough? | `walkthrough_needed`, exit 2 | The owner's option said "blocked with a reason that names the walkthrough" | "Confirm all" |
+| N7 (`CQ-SR17`) | Does the eval cut point move, now that the last helper change is in wave 2? | No. It stays "after wave 3" | Those were the owner's words on C1. Wave 3 changes no helper | "Confirm all" |
 
 ### R6. What the revisions did not change
 

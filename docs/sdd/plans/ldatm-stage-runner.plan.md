@@ -2,8 +2,9 @@
 type: plan
 title: 'Plan: unit B — the stage runner'
 description: >-
-  DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers
-  E3, E7 and E10; awaiting the owner's confirmation of the revisions. The
+  PLAN-OK 2026-12-20. The owner accepted it as drafted; it was revised for
+  the owner's answers E3, E7 and E10, and the owner confirmed the revisions
+  the same day. The
   plan for the spec ldatm-stage-runner: the design choices and what each
   rejected, the files, the data shapes the spec leaves open, six build waves
   for an unattended build, the governance table of fitness functions FF-31.1
@@ -17,9 +18,9 @@ tags: [sdd, plan, mobile-test-automation, ldatm, stage-runner, langgraph, ports-
 
 # Plan: unit B — the stage runner
 
-**Status:** **DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers E3, E7 and E10; awaiting the owner's confirmation of the revisions.** From [the spec](../specs/ldatm-stage-runner.spec.md), in the same state. No task has been started. [The approval sheet](ldatm-stage-runner.approval-sheet.md) holds every answer in the owner's words and lists what the revisions changed.
+**Status:** **PLAN-OK — 2026-12-20, by the owner.** Asked whether they accept the plan (item S2 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the plan". Three other answers of the same sitting changed the text (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK 2026-12-20 by the same two answers. The text is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**With it:** [the task list](ldatm-stage-runner.tasks.md), [ADR 0031, Proposed](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md) and [the permission policy, not approved](ldatm-stage-runner.permission-policy.md).
+**With it:** [the task list](ldatm-stage-runner.tasks.md), [ADR 0031, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md) and [the permission policy, approved 2026-12-20](ldatm-stage-runner.permission-policy.md).
 
 ## 1. Design choices
 
@@ -185,7 +186,7 @@ One wave per session, at most eight tasks, a gate task last. Every check runs wi
 
 A wave that reaches one of these without the owner's answer stops and parks the task.
 
-**All seven were answered on 2026-12-20.** Three answers changed the drafts, so one more gate comes first: the owner's confirmation of the revisions (gate G0 of the task list).
+**All seven were answered on 2026-12-20.** Three answers changed the drafts, so one more gate came first: the owner's confirmation of the revisions (gate G0 of the task list). The owner gave it the same day: "Confirm all". The task list's gates table holds each answer.
 
 ## 8. Risks to the build
 

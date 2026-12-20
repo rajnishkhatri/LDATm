@@ -2,8 +2,9 @@
 type: plan
 title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
-  DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers
-  E3, E7 and E10; awaiting the owner's confirmation of the revisions. Two
+  TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
+  the owner's answers E3, E7 and E10, and the owner confirmed the revisions
+  the same day. No task has been started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -19,7 +20,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 # Tasks: unit B — the stage runner, in six waves
 
-**Status:** **DRAFT. Accepted as drafted on 2026-12-20; revised for the owner's answers E3, E7 and E10; awaiting the owner's confirmation of the revisions.** From [the plan](ldatm-stage-runner.plan.md) and [the spec](../specs/ldatm-stage-runner.spec.md), in the same state. No task has been started. [The approval sheet](ldatm-stage-runner.approval-sheet.md) holds every answer in the owner's words and lists what the revisions changed.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -66,17 +67,19 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 ## Owner gates (no code)
 
-| Gate | Needs | Blocks |
-|---|---|---|
-| G0 | **The owner's confirmation of the revisions** listed on the approval sheet. Not given yet | Everything |
-| G1 | H1: unit B is built now | Everything |
-| G2 | S1 to S3: spec, plan, tasks accepted | Everything |
-| G3 | S4, A1 to A6: ADR 0031 accepted, the note on ADR 0021, the amendments by reference | Wave 1 |
-| G4 | H2, P1 to P3, D1: the engine choice, the packages, the `package.json` text | Wave 4 |
-| G5 | C1: the eval version the helpers' change starts | Wave 2 |
-| G6 | S5: the permission policy approved | Wave 5 |
+**All seven were answered by the owner on 2026-12-20.** The last column holds the option the owner chose, word for word. G1 to G6 were answered on the first draft. Three answers of that sitting changed the drafts, and G0 is the owner's answer to the revised text. No gate is open. The build never picks the other branch of a choice by itself.
 
-The owner answered G1 to G6 on 2026-12-20, on the first draft. G0 is what remains.
+| Gate | Needs | Blocks | The owner's answer, 2026-12-20 |
+|---|---|---|---|
+| G0 | **The owner's confirmation of the revisions** listed on the approval sheet, and of the seven new defaults (N1 to N7) | Everything | Asked "Do you confirm the stage runner's revisions and its seven new defaults?": "Confirm all" |
+| G1 | H1: unit B is built now | Everything | "Yes, build it now (Recommended)" |
+| G2 | S1 to S3: spec, plan, tasks accepted | Everything | S1: "Accept the spec". S2: "Accept the plan". S3: "Accept the tasks" |
+| G3 | S4, A1 to A6: ADR 0031 accepted, the note on ADR 0021, the amendments by reference | Wave 1 | S4: first "walk me through proposed nodes, conditional nodes, full graph of langgraph stage runner"; after the walk-through, "Accept ADR 0031". A1: "Add the note". A2: "Accept the change". A3: "Accept". A4: "Accept the two kinds". A5: "Accept the six codes". A6: "Apply them". A4 to A6 were changed by the owner's answer E3 to one kind, five codes and three stages, and confirmed so by G0 |
+| G4 | H2, P1 to P3, D1: the engine choice, the packages, the `package.json` text | Wave 4 | H2: "LangGraph 1.8.1". P1: "Accept 1.8.1". P2: "Accept 1.5.6". P3: "Accept 1.2.3". D1: "Accept that text". With E10, "Build both" |
+| G5 | C1: the eval version the helpers' change starts | Wave 2 | "Accept, one version after wave 3" |
+| G6 | S5: the permission policy approved | Wave 5 | "Approve the policy", and G0 for the revised rows |
+
+**When the build starts.** Not now. By the owner's answer X1 ("Yes, that order") it comes after the build, review and fixes of track A, step 2.
 
 ---
 
@@ -223,6 +226,7 @@ The owner answered all 37 items. Three answers changed the drafts (E3, E7, E10),
 - **Spec to tasks.** 89 live criteria, each named by at least one live task's `EARS` column. AC-SR5.7 is dropped and no task names it.
 - **Tasks.** 46 live, 2 dropped with their rows kept. Wave sizes: 8, 7, 7, 8, 8, 8.
 - **Gates run again on the revised documents:** the docs lint, 0 warnings and 0 failures; `skill_sync.py check`, exit 0. No code changed, so `test_gate` was not run again: the baseline above stands.
+- **The owner's confirmation, 2026-12-20:** "Confirm all", to the revisions and the seven new defaults. Nothing in the documents changed with it but their status lines, so the cross-check above stands.
 - **Grounded for the revisions:** `furthest_stage` answers `resolve` when only the trace file is there (`stage_tally.py:103`), so AC-SR1.7 reads it as `intake`. The retry page is served inside `provision` and writes `unreachable-choice.json` (`intake_form.py:1342`, `:1405`).
 
 ### Findings
@@ -233,7 +237,7 @@ The owner answered all 37 items. Three answers changed the drafts (E3, E7, E10),
 | HIGH | The probe shows the checkpoint adds no durability. The owner decided on LangGraph before that was known | Sheet H2. **Answered:** "LangGraph 1.8.1", and E10 "Build both" |
 | HIGH | Applying three stages' rules changes the helpers' folder, which the eval binding names, so an eval version starts | Sheet C1; gate G5. **Answered:** "Accept, one version after wave 3" |
 | MEDIUM | `provision` waits on a person when the intake's policy says `ask` | **Answered by E7:** "Let helpers ask", with the 600-second cap kept. `SR32` is dropped; AC-SR3.8 states the exception |
-| MEDIUM | New after the sitting: with two engines, what a failed stage does when the route names it again had to be one stated rule | AC-SR12.2; CQ-SR14, awaiting confirmation |
+| MEDIUM | New after the sitting: with two engines, what a failed stage does when the route names it again had to be one stated rule | AC-SR12.2; CQ-SR14, confirmed by the owner on 2026-12-20 ("Confirm all") |
 | MEDIUM | New after the sitting: a made-up `navigation-trace.json` lifts the walkthrough block, since resolve's rules are not applied | The policy's injection table; stated as a gap |
 | MEDIUM | A stop during the Author stage writes `runner_error` | CQ-SR6; deferred in the spec's §12 |
 | MEDIUM | The first-cut rules of the three stages had five faults found by reading (DR-SR3). Real folders may show more | `SR14`, `SR21` |
