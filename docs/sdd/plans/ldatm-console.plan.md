@@ -2,7 +2,9 @@
 type: plan
 title: 'Plan: unit C — the console'
 description: >-
-  DRAFT, not accepted. The plan for the spec ldatm-console: the design choices
+  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
+  confirmation of the revisions. Built for C0 and C1 only, by the owner's
+  answer. The plan for the spec ldatm-console: the design choices
   and what each rejected, the files, the data shapes the spec leaves open, the
   plain words for each reason code, how a page is checked with no person
   watching, twelve build waves in five groups (C0 to C4) for an unattended
@@ -16,7 +18,9 @@ tags: [sdd, plan, mobile-test-automation, ldatm, console, frontend, hitl, ports-
 
 # Plan: unit C — the console
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 from [the spec](../specs/ldatm-console.spec.md), itself a draft. No task has been started. The owner's answers are collected on [the approval sheet](ldatm-console.approval-sheet.md).
+**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the plan (item S2 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the plan". That answer was to the first draft (commit `570e742`). The text was then revised with [the spec](../specs/ldatm-console.spec.md), so it is **not** marked PLAN-OK. The sheet's last section lists every change. No task has been started.
+
+**What is approved for building.** Steps C0 and C1: waves 1 to 6, then one review session and one fix session. The unattended run stops there (the owner's answer H1). Waves 7 to 10 wait for the owner's decision after a live run. Waves 11 and 12 wait for the stage runner's build and the owner's word.
 
 **With it:** [the task list](ldatm-console.tasks.md), [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md) and [the access rule, not approved](ldatm-console.access-rule.md).
 
@@ -78,10 +82,10 @@ Each names what it buys and the simpler thing it was chosen over.
 | `tooling/ldatm-skills-bundle/_ldatm/author_forms.py` | `open_form`, `form_model`, `accept_submit`; the handler calls `accept_submit`; the server ends when its form is answered elsewhere | C2 and C3. The eval binding names this folder (sheet C1) |
 | `tooling/ldatm-skills-bundle/_ldatm/intake_form.py` | `glance_model`, `accept_approval` with the first-answer-wins rule; the handler calls it; the server ends when approved elsewhere | C3 (sheet C1) |
 | `tooling/ldatm-skills-bundle/_ldatm/schemas/intake.schema.json` | The approval's `channel` list gains `console_post`. The list is closed today: `http_post`, `chat_json_paste`, `resume` | C3 (sheet A6). `CN100` reads it first |
-| `intake_form.py`, `author_observe_act.py` | `wdaBindingIP` in the session capabilities | C0, **only if the owner accepts G0-2** |
+| `intake_form.py`, `author_observe_act.py` | `wdaBindingIP` in the session capabilities | C0, task `CN17`. The owner accepted G0-2 |
 | `tooling/ldatm-app/README.md` | A section for the console | C1, C4 |
 
-**The owner's files,** changed only to the text on the approval sheet: `.claude/launch.json` (an entry for the console), `.sdd/binding.toml` (one more command in `test_gate`), the CI workflow (one step).
+**The owner's files,** changed only to the text on the approval sheet, which the owner accepted (D1 to D3): `.sdd/binding.toml` (one more command in `test_gate`) and the CI workflow (one step), both by wave 1's gate task; `.claude/launch.json` (an entry for the console), by wave 6's gate task (`CQ-CN24`).
 
 **Not touched:** everything under `tooling/ldatm-app/src/`, `test/` and `prompts/`; `package.json` and the lock file; `viewer/`; `prototype/`; `resolve_studio.py`; the skills' own text.
 
@@ -141,7 +145,9 @@ A row that replaces an earlier one has the same `key` and a later id. The page f
 | `android-author-running` | As the first, with the platform, device and locators an Android run's files hold |
 | `intake-waiting` | No `intake.json`; a Glance form's state file |
 | `damaged` | A cut last line, an unknown row type, a schema number of 2, a missing screen |
-| `runner-made` | A run with the stage runner's rows for all five stages and both of its pause kinds, from the foundation spec's §6.1 and the runner spec's AC-SR9 |
+| `runner-made` | A run with the stage runner's rows for intake, author, replay and report, its one new pause kind (`approval`), the run card after the intake's rows, and no resolve row, from the foundation spec's §6.1 and the runner spec's AC-SR9 |
+| `walkthrough-needed` | The intake approved and ready, a walkthrough wanted, no `navigation-trace.json`, and the resolve studio's state file |
+| `retry-waiting` | The intake approved, provisioning not ready, and `unreachable-choice.json`. The test points its address at a stand-in listener |
 
 Pictures in a fixture are one-colour PNG files of a phone's and a tablet's proportions, a few hundred bytes each, made by a script in the test's setup. No screen from a real run is in the repository.
 
@@ -177,7 +183,18 @@ The ending's sentence is "[Word] in [stage]: [these words]." (DR-CN5).
 | `unmapped` | the stage ended with a reason the pipeline doesn't know |
 | `run_stopped` | (the sentence of the `stopped` kind is used) |
 | `authored`, `stage_done` | Not endings. A finished stage's fact |
-| `ask_open`, `awaiting_review`, `ask_unavailable`, `awaiting_approval`, `awaiting_walkthrough` | Not endings. A wait. For `ask_unavailable` the wait says the form couldn't be shown |
+| `ask_open`, `awaiting_review`, `ask_unavailable`, `awaiting_approval` | Not endings. A wait. For `ask_unavailable` the wait says the form couldn't be shown |
+
+**The runner's `blocked` reasons** (the spec's AC-CN4.2). The page says "The run can't go on: [these words]."
+
+| Reason | Plain words |
+|---|---|
+| `intake_not_approved` | the intake isn't approved |
+| `walkthrough_needed` | a walkthrough is needed first. It is done by the skill path, not here |
+| `author_interrupted` | the Author stage stopped part-way, and the runner can't pick it up |
+| The name of a file | this file of the run can't be read |
+
+**The two waits read from the files** (the spec's DR-CN4). `walkthrough_needed`: "A walkthrough is needed before the Author stage. It is done by the skill path." `retry_choice`: "The device couldn't be reached. Choose retry or stop on the intake's page."
 
 `CN25` reads the reasons list as it stands in `src/wire/reasons.ts` and the contract table. A code there that this table lacks gets the fallback sentence of DR-CN5 and a line in the wave's hand-over.
 
@@ -198,7 +215,7 @@ One wave per session, at most about eight tasks, a gate task last. Every check r
 
 | Group | Wave | What it builds | Changes a helper | Ends with |
 |---|---|---|---|---|
-| C0 | 1 | Re-grounding; the limits; the guard; the server's shell; the ports notice | Only if G0-2 is accepted | Every refusal tested |
+| C0 | 1 | Re-grounding; the limits; the guard; the server's shell; the ports notice; the capability | **Yes,** `CN17` | Every refusal tested |
 | C1 | 2 | The fixture folders; the projection; stage states; endings; the golden rows | No | FF-32.9 green |
 | C1 | 3 | The rows route, the stream, screens, the run list; the write-nothing check | No | FF-32.4 green |
 | C1 | 4 | The page's shell: structure, tokens, layout; the reducer; the stream client; the strip and "Running now" | No | FF-32.10 to FF-32.13 green |
@@ -213,12 +230,13 @@ One wave per session, at most about eight tasks, a gate task last. Every check r
 
 **Order and parking.**
 
-- C0 and C1 need no answer but H1, the specs and the ADR.
-- Wave 7 needs the owner's answer on the eval version (sheet C1). Without it, waves 7 to 10 are parked and wave 11 goes on.
-- Waves 11 and 12 need unit B built. `CN110` looks for the `run` command in the app. If it isn't there, both waves are parked with one line, and the unit closes at wave 10.
+- **Approved now: waves 1 to 6** (the owner's answer H1). They need the owner's confirmation of the revisions and nothing else. The unattended run stops after wave 6's gate.
+- **Waves 7 to 10 wait for the owner's decision** after watching one live run in the read-only page. By the owner's answer X2, a replan of waves 7 and 10 then adds the Host check to `author_forms.py` and `intake_form.py`, one task in each.
+- **Waves 11 and 12 wait for the stage runner's build and the owner's word** (`CQ-CN22`). `CN110` looks for the `run` command in the app. If it isn't there, both waves are parked with one line.
 - A group can be the unit's last. Each group's last gate leaves a console that works.
+- **The eval version is cut twice,** by the owner (the answer C1): once after waves 1 to 6 are built and before the live run, for `CN17`'s change; once more after wave 10, if C2 and C3 are built.
 
-**Sessions.** Twelve build sessions, then one code review session and one fix session (tracks plan, R8): fourteen. The tracks plan estimated about twelve for this unit.
+**Sessions.** For the part approved now: six build sessions, one code review session and one fix session, eight in all. If the rest is built: four build sessions and a review and a fix session for C2 and C3, and two build sessions and a review and a fix session for C4 (`CQ-CN23`). That is eighteen at most, where the first draft had fourteen with one review at the end. The tracks plan estimated about twelve for this unit.
 
 ## 7. The governance table
 

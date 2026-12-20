@@ -2,7 +2,9 @@
 type: plan
 title: 'Access rule: the console'
 description: >-
-  NOT approved. The draft access rule for the console: one row for each page
+  Approved as drafted on 2026-12-20; the documents it rests on were revised;
+  awaiting the owner's confirmation of the revisions, so not marked approved.
+  The access rule for the console: one row for each page
   and each command, with what it may read, what it may write, what it may
   start and who may call it, then the mechanism that holds each row and its
   gap, and what an instruction hidden in untrusted run text could make the
@@ -14,11 +16,15 @@ tags: [sdd, plan, mobile-test-automation, ldatm, console, permissions, access]
 
 # Access rule: the console
 
-**Approval: NOT approved.** Agent-drafted on 2026-12-20 with [the console's spec](../specs/ldatm-console.spec.md). No person has answered. No code for it exists, so nothing here has been run.
+**Approval: approved as drafted on 2026-12-20; awaiting the owner's confirmation of the revisions.** Asked about this rule (item S5 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Approve the rule": the whole rule, not the rows of C0 and C1 alone. That answer was to the first draft (commit `570e742`). No row of the tables below changed since. The spec the rows point to was revised, so the rule is **not** marked approved until the owner confirms the sheet's revisions list. No code for it exists, so nothing here has been run.
+
+**What is in force when.** By the owner's answer H1, only C0 and C1 are built now. Rows 1 to 7 describe what that build may do. Rows 8 to 14 describe steps that are not approved for building yet.
+
+**Two readings the revision made explicit, inside rows 3 and 4.** The run files now name `navigation-trace.json` and `unreachable-choice.json` (the spec's AC-CN1.6). And from C4 the start and the resume of rows 11 and 12 pass no engine name.
 
 **Scope.** The console of [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md): the server and the page under `tooling/ldatm-app/console/`, and the functions two form helpers gain for it.
 
-**Why a table of its own.** The console is not an agent. It calls no model and no option of the Claude Agent SDK, so the permission policies of the Author loops and [the stage runner's draft policy](ldatm-stage-runner.permission-policy.md) don't cover it, and it changes none of them. The question here is not what a model may do. It is what a browser page, and whoever can reach it, may read, write or start.
+**Why a table of its own.** The console is not an agent. It calls no model and no option of the Claude Agent SDK, so the permission policies of the Author loops and [the stage runner's policy, approved 2026-12-20](ldatm-stage-runner.permission-policy.md) don't cover it, and it changes none of them. The question here is not what a model may do. It is what a browser page, and whoever can reach it, may read, write or start.
 
 **Who the caller is.** "The person" means a browser on this Mac, showing the console's own page, with a person at it. The guard can tell the page from another site. It can't tell the person from a program that runs as them.
 

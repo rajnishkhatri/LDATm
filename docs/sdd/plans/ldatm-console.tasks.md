@@ -2,21 +2,25 @@
 type: plan
 title: 'Tasks: unit C — the console, in twelve waves'
 description: >-
-  DRAFT, not accepted. Atomic tasks for the plan ldatm-console, shaped for an
+  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
+  confirmation of the revisions. Waves 1 to 6 are approved for building;
+  the rest wait. Atomic tasks for the plan ldatm-console, shaped for an
   unattended build: a wave group for each step C0 to C4, one wave per session,
   at most about eight tasks a wave, a gate task at the end of each, and every
   check runnable with no API key, no device and no browser a person must
   drive, seen failing first. Owner gates first. Then twelve waves: the guard;
   five for the read-only console; two for answering an ask and a review; two
-  for the forms that move in; two for start and stop. After the last wave the
-  unit gets one code review session and then one fix session. Includes the
+  for the forms that move in; two for start and stop. After each part that
+  is built comes one code review session and then one fix session. Includes the
   Stage-4 analyze record with the baseline gates and their counts.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, console, frontend, hitl, ports-and-adapters]
 ---
 
 # Tasks: unit C — the console, in twelve waves
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 from [the plan](ldatm-console.plan.md) and [the spec](../specs/ldatm-console.spec.md), both drafts. No task has been started. The owner's answers are collected on [the approval sheet](ldatm-console.approval-sheet.md).
+**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-console.approval-sheet.md)), the owner answered "Accept the tasks". That answer was to the first draft (commit `570e742`). The list was then revised with [the plan](ldatm-console.plan.md) and [the spec](../specs/ldatm-console.spec.md), so it is **not** marked TASKS-OK. The sheet's last section lists every change. No task has been started, and no build starts now: by the order the owner accepted, the console is built after the stage runner.
+
+**What is approved for building.** Waves 1 to 6 (C0 and C1), then one review session and one fix session. The unattended run stops there. No task id changed in the revision: none was added and none dropped. Twelve rows were reworded, and the sheet lists them.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written. File names are under `tooling/ldatm-app/console/` unless a row says otherwise.
 
@@ -26,12 +30,13 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, console, frontend, hitl,
 - **No provider and no model is named** in any file a task writes.
 - **No package.** `tooling/ldatm-app/package.json` and the lock file have an empty diff at every gate. No file is fetched from outside, and nothing is vendored.
 - **The app's source doesn't change.** `tooling/ldatm-app/src/`, `test/` and `prompts/` have an empty diff at every gate. So does `viewer/`.
-- **The helpers' folder changes by named tasks only:** `CN17` (if accepted), `CN70` to `CN73`, `CN91`, `CN100` to `CN103`. At every other gate its diff is empty. `resolve_studio.py` and the skills' own text never change.
+- **The helpers' folder changes by named tasks only:** `CN17`, `CN70` to `CN73`, `CN91`, `CN100` to `CN103`. At every other gate its diff is empty. `resolve_studio.py` and the skills' own text never change.
 - **The console's own code writes nothing under the runs root.** Tests work on copies of the fixture folders in temporary folders.
 - **Nothing from a run enters this repository.** Fixture folders, golden rows, sample command outputs and pictures are written by hand or made by a script.
 - **No task moves, renames or deletes a run folder.**
 - **No `.env` file is read through a shell,** and no task prints a secret. No task writes a secret's value into a fixture.
-- **The owner's files** change only to the exact text accepted on the approval sheet: `.claude/launch.json`, `.sdd/binding.toml`, the CI workflow, the subjects workspace's `.eval/binding.toml`, the access rule and ADR text.
+- **The owner's files** change only to the exact text accepted on the approval sheet. `.sdd/binding.toml` and the CI workflow change in `CN19`, and `.claude/launch.json` in `CN69`, each to the text of items D2, D3 and D1. The subjects workspace's `.eval/binding.toml`, the access rule and ADR text don't change in the build.
+- **The build stops after wave 6.** Waves 7 to 12 are not started by the unattended run.
 - **Not touched:** `tooling/ldatm-app/prototype/`, the design folder and the design hand-off.
 - **Three strikes.** A task that fails three times is parked with a note, and the wave goes on with what doesn't depend on it (tracks plan, R7).
 - **One commit per session, on the unit's branch.** Nothing is pushed or merged by the build.
@@ -60,28 +65,31 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, console, frontend, hitl,
 | AC-CN5.13 to 5.18 | Yes | Arithmetic over the tokens; a literal-value rule; a rule that every animation is inside a motion query |
 | AC-CN5.19 to 5.25 | In part | Order, names, keys and the announcement queue are in the gate. What a screen reader says is the owner's |
 | AC-CN5.26 to 5.29 | Yes | Word rules; the skill-path fixtures through the same routes |
-| AC-CN5.30 to 5.33 | Yes | The timeline's tree; the reveal's steps with a handed-in timer |
+| AC-CN5.30, 5.31, 5.33 | Yes | The timeline's tree. AC-CN5.32 is withdrawn |
 | AC-CN5.34 to 5.36 | Yes | A test over the tests' titles; an import rule |
 
 **Three groups are measurable only in part,** and the table says which part. The rest is on the approval sheet as the owner's own check (items K1, U2 and U4).
 
 ## Owner gates (no code)
 
-The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's gate picks `G0` to `G9`.
+The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's gate picks `G0` to `G9`. The last column is where each stood after the owner's sitting of 2026-12-20. `OG12` to `OG14` are new since the sitting.
 
-| Gate | Needs | Blocks |
-|---|---|---|
-| OG1 | H1: the console is built now | Everything |
-| OG2 | S1 to S3: spec, plan, tasks accepted | Everything |
-| OG3 | S4, A1 to A3: ADR 0032 accepted; the notes on ADR 0021 and ADR 0008; the amendment to the foundation spec's §8.3 | Wave 1 |
-| OG4 | S5: the access rule approved | Wave 1 |
-| OG5 | K1 to K3: the look signed off | Wave 4 |
-| OG6 | W1: whole turns, or the reveal | `CN52` |
-| OG7 | C1, A4: the eval version the forms' change starts | Wave 7 |
-| OG8 | A5, A6: the intake's first-answer-wins rule and its channel | Wave 10 |
-| OG9 | H2: unit B is built, and its commands are in the app | Wave 11 |
-| OG10 | G0-2: the capability change | `CN17` only |
-| OG11 | D1 to D3: the owner's files | Nothing. Until then each gate task runs the console's tests by their own command |
+| Gate | Needs | Blocks | After the sitting |
+|---|---|---|---|
+| OG1 | H1: the console is built now | Everything | Answered: "C0 and C1 now". Open for waves 1 to 6 only |
+| OG2 | S1 to S3: spec, plan, tasks accepted | Everything | Accepted as drafted. The revisions wait on `OG14` |
+| OG3 | S4, A1 to A3: ADR 0032 accepted; the notes on ADR 0021 and ADR 0008; the amendment to the foundation spec's §8.3 | Wave 1 | Answered. The ADR stays Proposed and no note is written until `OG14` |
+| OG4 | S5: the access rule approved | Wave 1 | Answered: "Approve the rule". Waits on `OG14` |
+| OG5 | K1 to K3: the look signed off | Wave 4 | Answered: "Sign off", "Commit them for me", "Accept" |
+| OG6 | W1: whole turns, or the reveal | `CN52` | Answered: "Whole turns". `CN52` no longer waits on it |
+| OG7 | C1, A4: the eval version the forms' change starts | Wave 7 | Answered: two cuts; "Accept, with C2". Wave 7 waits on `OG12` |
+| OG8 | A5, A6: the intake's first-answer-wins rule and its channel | Wave 10 | Answered: "Accept, with C3". Wave 10 waits on `OG12` |
+| OG9 | The stage runner is built, and its `run` command is in the app | Wave 11 | Unit B's documents are accepted. Its code is not built |
+| OG10 | G0-2: the capability change | `CN17` only | Answered: "Accept". `CN17` is built |
+| OG11 | D1 to D3: the owner's files | Nothing | Answered: the text is accepted. `CN19` and `CN69` apply it |
+| OG12 | The owner's decision on C2 and C3, after watching one live run in the read-only page | Waves 7 to 10 | Open |
+| OG13 | The owner's word for C4, once the stage runner is built (`CQ-CN22`) | Waves 11 and 12 | Open |
+| OG14 | The owner's confirmation of the revisions after the sitting | Everything | Open |
 
 ---
 
@@ -98,8 +106,8 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 | CN14 | The session token; `GET /` with the token in a `meta` tag; `GET /static/<name>` from a list made at start | CN13 | S | AC-CN0.3, 0.12, 0.13 | Red first: a POST with a wrong token gets 200 on a stand-in route. Then 403; the token is in the page and in no file or log line; a static name outside the list gets 404 |
 | CN15 | `tests/test_source_rules.py`: one listening socket, no outbound address but loopback, imports from the standard library and the viewer only; every fitness function's test title names its id and ADR 0032 | CN13 | P | AC-CN0.16, AC-CN5.34, 5.36 | Each rule fails on its committed bad example and passes on the code |
 | CN16 | `ports_notice.py`: the two readings through a handed-in command runner, with sample outputs under `fixtures/samples/`; the line in `/api/health` | CN13 | P | AC-CN0.14 | Red first on a sample where both ports listen on every interface. Then the line is given; a failed reading gives "not known"; the commands' arguments are fixed lists |
-| CN17 | **Only if OG10.** `wdaBindingIP` with `127.0.0.1` in the capabilities `intake_form.py` and `author_observe_act.py` build; one case in each helper's selftest | CN10, OG10 | P | AC-CN0.15 | Red first: the selftest case fails. Then it passes and `run_selftests.py` passes. Skipped with one line if OG10 is "no" |
-| CN19 | **Gate.** The baseline `test_gate` and `check_gate`, `run_tests.py`, the typecheck, the docs lint | All | S | | All green, counts recorded; the hard limits' empty diffs hold |
+| CN17 | `wdaBindingIP` with `127.0.0.1` in the capabilities `intake_form.py` and `author_observe_act.py` build; one case in each helper's selftest. The owner accepted G0-2 | CN10 | P | AC-CN0.15 | Red first: the selftest case fails. Then it passes and `run_selftests.py` passes |
+| CN19 | **Gate.** The baseline `test_gate` and `check_gate`, `run_tests.py`, the typecheck, the docs lint. Then line 9 of `.sdd/binding.toml` and the CI workflow's new step are set to the exact text of sheet items D2 and D3, and `test_gate` is run once more as changed | All | S | | All green, counts recorded; the hard limits' empty diffs hold; the two files differ from before by the sheet's text and nothing else |
 
 ---
 
@@ -109,11 +117,11 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN20 | The sixteen fixture run folders of the plan's §3 under `fixtures/runs/`, and the script that makes their pictures | CN19 | S | AC-CN5.28 | `schema_check.py` accepts each fixture's intake, meta and verdict files; `validateRow`'s rules, read from `src/wire/events.ts`, hold for every events row but the damaged folder's |
+| CN20 | The eighteen fixture run folders of the plan's §3 under `fixtures/runs/`, and the script that makes their pictures | CN19 | S | AC-CN5.28 | `schema_check.py` accepts each fixture's intake, meta and verdict files; `validateRow`'s rules, read from `src/wire/events.ts`, hold for every events row but the damaged folder's |
 | CN21 | `project.py`: the readers (the viewer's `read_events` and `read_lines`), the `run` row, the `note` rows, the order key | CN20 | S | AC-CN1.1 to 1.3, 1.5 to 1.7 | Red first: the damaged folder raises. Then it gives rows and one note with counts; the same folder projected twice gives equal rows |
-| CN22 | `stage_state.py`: DR-CN3 from rows, and from files where a stage has no row; the one fact | CN21 | S | AC-CN1.16, 1.19, 1.20 | Red first: a table test over all sixteen folders fails on an empty function. Then every row passes, the skill-path folders included |
+| CN22 | `stage_state.py`: DR-CN3 from rows, and from files where a stage has no row; the one fact | CN21 | S | AC-CN1.16, 1.19, 1.20 | Red first: a table test over all eighteen folders fails on an empty function. Then every row passes, the skill-path folders included |
 | CN23 | The `turn`, `thinking`, `step`, `refusal` and `file` rows; a step joined to its tool rows by call id | CN21 | P | AC-CN1.22, AC-CN5.30 | Red first on `app-author-running`. Then its rows match; a refused call shows field names and no value |
-| CN24 | The `wait` and `answer` rows from the pause files and the forms' files; the old form's address checked against the loopback pattern | CN21 | P | AC-CN1.26, 1.37, AC-CN5.12 | Red first on `app-ask-answered`. Then one wait, the answer marked "asked again", the next form's wait; an address on another host gives no link |
+| CN24 | The `wait` and `answer` rows from the pause files and the forms' files, and the two waits read from the files alone (`walkthrough_needed`, `retry_choice`); a page's address checked against the loopback pattern | CN21 | P | AC-CN1.26, 1.37, AC-CN5.12 | Red first on `app-ask-answered`. Then one wait, the answer marked "asked again", the next form's wait; an address on another host gives no link; `walkthrough-needed` gives one wait and `retry-waiting` gives one only while its page answers |
 | CN25 | `words.py`: DR-CN5's map and the plan's §4; the `replay` and `ending` rows | CN22 | P | AC-CN1.18, AC-CN5.9 to 5.11 | Red first: a code outside the map gives "unknown". Then it gives the code; each ending fixture gives its kind and sentence |
 | CN26 | The golden rows under `fixtures/golden/`, one file for each folder; the rule for what a row never holds | CN23 to CN25 | S | AC-CN1.7 | FF-32.9 passes; a row with a `token` key or a value over 64 KB fails the rule on its bad example |
 | CN29 | **Gate.** As `CN19` | All | S | | All green, counts recorded |
@@ -150,7 +158,7 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 |---|---|---|---|---|---|
 | CN50 | `static/view-timeline.mjs`: a tree for each row kind of DR-CN4 | CN49 | S | AC-CN1.22, 1.23, 1.26, AC-CN5.30, 5.33 | Red first: the tree test fails on `app-ask-answered`. Then each kind's tree matches; no tree says the model is writing |
 | CN51 | `static/follow.mjs`: following, the 48 px rule, the count, the jump | CN50 | P | AC-CN1.24, 1.25 | Red first: a row arriving while scrolled up moves the position. Then it doesn't, and the count is one |
-| CN52 | Thinking folded with its sentence count; "The model is working". **If W1 is the reveal:** its steps with a handed-in timer | CN50, OG6 | P | AC-CN5.31, 5.32 | Red first on a folder whose newest row is a device step. Then the line shows, and goes when a turn lands. The reveal ends within 1.2 s and is whole at once under reduced motion |
+| CN52 | Thinking folded with its sentence count; "The model is working". No reveal: the owner chose whole turns (W1) | CN50 | P | AC-CN5.31 | Red first on a folder whose newest row is a device step. Then the line shows, and goes when a turn lands |
 | CN53 | `static/view-device.mjs`: the saved screen, Before and After, the caption, the empty boxes, the markers | CN50 | S | AC-CN1.27, 1.29 to 1.32 | Red first: a missing screen shows the last one. Then the empty box; an observe step has no After; the frame's ratio is the picture's |
 | CN54 | Picking a step: the row, the header, "Follow newest", Escape, Live | CN53 | P | AC-CN1.36 | Red first: a new row replaces the picked screen. Then the pick holds until cleared |
 | CN55 | `static/keys.mjs` and the labels of DR-CN12 for chips, rows, markers and controls | CN54 | P | AC-CN5.20, 5.22, 5.25 | Red first: `End` in a text box jumps the timeline. Then it doesn't; each label matches DR-CN12 on a fixture |
@@ -168,12 +176,14 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 | CN64 | `static/attention.mjs`: the title, the tone, the notification, once for each wait | CN62 | P | AC-CN1.48 to 1.53 | Red first: a reload signals again. Then once; a notification's text holds no question; no permission is asked without a click |
 | CN65 | `static/announce.mjs`: the queue, the rate, the focus rule when a wait opens | CN62 | P | AC-CN5.19, 5.23, 5.24 | Red first: three waits in a second make three announcements. Then one; the focus stays in a text box |
 | CN66 | `selfcheck.py` and the page's `?selfcheck=1` block | CN62, CN63 | S | AC-CN5.4 to 5.6 | With a Chrome: the three widths pass, and a stylesheet with the wide rule removed fails. Without: "no Chrome found", exit 0 |
-| CN67 | The console's section in `tooling/ldatm-app/README.md`; the hand-over of C1 | All above | S | | The docs lint passes; the hand-over lists what the self-check did |
-| CN69 | **Gate.** As `CN19`, and the self-check's result | All | S | | All green, counts recorded; FF-32.4 and FF-32.13 pass again |
+| CN67 | The console's section in `tooling/ldatm-app/README.md`; the hand-over of C0 and C1 for the review session, with what was parked | All above | S | | The docs lint passes; the hand-over lists what the self-check did and names every parked task or "none" |
+| CN69 | **Gate.** The gates of `CN19`, and the self-check's result. Then the console's entry is added to `.claude/launch.json`, to the exact text of sheet item D1. **The unattended run stops here** | All | S | | All green, counts recorded; FF-32.4 and FF-32.13 pass again; the launch file differs from before by the sheet's entry and nothing else |
 
 ---
 
 ## C2 — answering an ask and a review
+
+**Not approved for building yet.** C2 and C3 wait for the owner's decision after a live run (`OG12`). By the owner's answer X2 ("In waves 7 and 10"), a replan of wave 7 then adds one task: the Host name check in `author_forms.py`. It is not a task yet.
 
 ### Wave 7 — the forms seam and its routes
 
@@ -203,6 +213,8 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 
 ## C3 — the forms move in
 
+**Not approved for building yet** (`OG12`). By the owner's answer X2, a replan of wave 10 then adds one task: the Host name check in `intake_form.py`. It is not a task yet.
+
 ### Wave 9 — the whole review
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
@@ -210,7 +222,7 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 | CN90 | Re-ground the review's item fields in `author_forms.py`; pin the old handler's replies for item choices | CN89 | S | | The pinning tests pass on the helper as wave 7 left it |
 | CN91 | The form model gains each item's choices, picture name and reason | CN90 | S | AC-CN3.8 | Red first: FF-32.15 fails for a review with items. Then it passes |
 | CN92 | `view-form-review.mjs`: a choice for each item; the link of AC-CN2.13 goes | CN91 | S | AC-CN3.8, 3.9 | Red first: the submit holds the default for an item the person changed. Then the choice |
-| CN93 | Two answers in each order for a review; the walkthrough and "unreachable" waits keep their links | CN92 | P | AC-CN3.10 | FF-32.14 for the review; a walkthrough wait's tree has a link and no form |
+| CN93 | Two answers in each order for a review; the two waits read from the files (`walkthrough_needed`, `retry_choice`) keep their links | CN92 | P | AC-CN3.10 | FF-32.14 for the review; the tree for `walkthrough-needed` has a link and no form |
 | CN99 | **Gate.** As `CN69` | All | S | | All green, counts recorded |
 
 ### Wave 10 — the intake approval
@@ -230,13 +242,15 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 
 ## C4 — start and stop
 
+**Not approved for building yet.** C4 waits for the stage runner's build (`OG9`) and the owner's word (`OG13`).
+
 ### Wave 11 — the run commands on the server
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
 | CN110 | Re-ground on the runner as built: its argument names, its JSON lines, its exit codes. **If `run` isn't in the app, park waves 11 and 12 with one line and go to the close (`CN126`)** | CN109, OG9 | S | AC-CN4.1 | The differences from DR-CN8 are listed or "none" |
 | CN111 | `fixtures/stand_in_runner.py`: prints the runner's JSON lines and writes a fixture folder's files step by step | CN110 | S | | It gives each result kind on request and exits with the runner's codes |
-| CN112 | `run_commands.py`: the port and the adapter, with a handed-in spawn; argument lists; a process group | CN111 | S | AC-CN4.6, 4.7 | Red first: a test's recorded call holds a shell string. Then a list; the child is alive after the server stops (FF-32.18) |
+| CN112 | `run_commands.py`: the port and the adapter, with a handed-in spawn; argument lists; no engine argument; a process group | CN111 | S | AC-CN4.6, 4.7, 4.16 | Red first: a test's recorded call holds a shell string. Then a list with no `--engine`; a result's `engine` field changes nothing; the child is alive after the server stops (FF-32.18) |
 | CN113 | The four routes; the input check; the command id; `runner_absent` | CN112 | S | AC-CN4.1 to 4.3, 4.5 | Red first: two posts with one id start two children. Then one; a start with no model named gets 400 and starts nothing |
 | CN114 | A command's output in the console's own folder, owner-only | CN112 | P | AC-CN4.13 | The file's mode is owner-only and its path is outside every run folder; FF-32.4 still passes |
 | CN115 | "Stopped by you" in the projection; `run status` in the "Running now" state | CN113 | P | AC-CN4.4, 4.12 | Red first: a fixture with a stop request and a runner error reads "Crashed". Then "Stopped by you" |
@@ -248,18 +262,19 @@ The gates are numbered `OG1` to `OG11`, so they aren't read as the brainstorm's 
 |---|---|---|---|---|---|
 | CN120 | `static/view-start.mjs`: the start's fields, none with a default; what the local store keeps | CN119 | S | AC-CN4.5, 4.15, AC-CN5.27 | Red first: the tree has a model filled in. Then empty until the person's last entry exists in the store |
 | CN121 | `static/view-stop.mjs`: two steps, "Stopping", "nothing to stop", no Stop for a run the runner never ran | CN119 | P | AC-CN4.4, 4.10, 4.11 | Red first: one click sends a stop. Then two within five seconds |
-| CN122 | Resume when the wait time has passed; the words for `refused` and `blocked` | CN120 | P | AC-CN4.2, 4.8 | Red first: a `lock_held` result shows nothing. Then the reason in plain words |
+| CN122 | Resume when the wait time has passed; the words for `refused` and for each `blocked` reason of the plan's §4 | CN120 | P | AC-CN4.2, 4.8 | Red first: a `lock_held` result shows nothing. Then the reason in plain words; a `walkthrough_needed` block shows its words and no Resume |
 | CN123 | The engine-word rule and the no-checkpoint rule over every console file | CN120 | P | AC-CN4.14 | FF-32.8 fails on a committed bad example and passes |
 | CN124 | A whole run on the stand-in: a start, a wait, an answer through the console, the run's end, folded by the page's reducer | CN121, CN122 | S | AC-CN4.9 | The reducer's last state is the pass ending; the page read nothing but rows, one JSON line and `run status` |
-| CN125 | DR-CN3 against the runner's routing: each of the runner's fixture folders gives the same next stage and wait from both | CN119 | P | AC-CN1.19 | Agreement on every folder, or each difference listed in the hand-over |
+| CN125 | DR-CN3 against the runner's routing: each of the runner's fixture folders gives the same next stage, wait or block from both, with the runner's `walkthrough_needed` block read as the console's wait of that name | CN119 | P | AC-CN1.19 | Agreement on every folder, or each difference listed in the hand-over |
 | CN126 | The close: the README, the unit's hand-over for the review session, what was parked | All above | S | | The hand-over names every parked task or "none"; the docs lint passes |
 | CN129 | **Gate.** As `CN69` | All | S | | All green, counts recorded against the baseline below |
 
-## After wave 12
+## After each part that is built
 
-1. **One code review session** on the unit's whole diff. It changes no code and records its findings, most severe first.
-2. **One fix session** for those findings.
-3. The owner's own steps, none of them the build's: the look against the boards, the first live run watched in the console, the first answer sent from it, the page in Cursor's browser, the probe of the control port with `wdaBindingIP`, and the first Android run.
+1. **After wave 6, the part approved now:** one code review session on the whole diff of waves 1 to 6, which changes no code and records its findings, most severe first; then one fix session. Then the owner cuts an eval version (the answer C1, first cut), watches one live run in the read-only page, and decides C2 and C3 (`OG12`).
+2. **After wave 10, if C2 and C3 are built:** one review session and one fix session for waves 7 to 10. Then the owner cuts the second eval version.
+3. **After wave 12, if C4 is built:** one review session and one fix session for waves 11 and 12.
+4. The owner's own steps, none of them the build's: the look against the boards, the first live run watched in the console, the first answer sent from it, the page in Cursor's browser, the probe of the control port with `wdaBindingIP`, and the first Android run.
 
 ---
 
@@ -319,6 +334,17 @@ The two `cas` checkers were not run. This unit writes no Agent SDK code and chan
 - **Plan to constitution.** The plan's §10. The one new abstraction, the view tree, is argued in §1, choice 4.
 - **New dependencies.** None.
 - **Other units' documents.** None is edited. Six accepted texts are amended by reference, each as a sheet item (the spec's §5).
+
+### Re-check after the sitting (2026-12-20)
+
+Read-only. The branch now holds the stage runner's accepted documents, merged from `claude/spec-b-stage-runner-ebbf07` at `6e3cb2b` (merge commit `71dbc1e`).
+
+- **The merge changed documents only:** nine files under `docs/`. No code, test, helper or package file differs from `322621b`, so the baseline counts above still stand and the app's tests were not run again.
+- **Gates after the revision:** the docs lint, 2 bundles, 0 warnings, 0 failures; `check_gate`, exit 0, 12 families, 0 drifted.
+- **Grounding rows that changed.** The reasons list: the runner adds five codes, not six, so 31 in all, and DR-CN5 names every failure among them. The runner's seam: accepted and not built; `cli.ts` still has no `run` argument. The seam now has `--engine` and an `engine` field, and the console passes and uses neither (AC-CN4.16). The pause kinds are four; the console's waits are six, two of them read from files (DR-CN4).
+- **Cross-check, run again by script:** every live criterion has a task. AC-CN4.16 is new and is `CN112`'s. AC-CN5.32 is withdrawn and has none. 151 criterion ids, 150 live. 92 tasks, as before.
+- **A finding closed:** "C4 is specified against a draft" is now "against accepted documents whose code is not built". `CN110` still reads the code first.
+- **A finding added, MEDIUM:** the owner's answer H1 was given to words that said C0 and C1 change no helper. With G0-2 accepted, `CN17` changes two helpers in wave 1. It is on the sheet's revisions list for the owner to confirm.
 
 ### Findings
 

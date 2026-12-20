@@ -2,7 +2,9 @@
 type: specification
 title: 'Spec: unit C — the console, one local page to watch a run and answer it'
 description: >-
-  DRAFT, not accepted. EARS spec for unit C of the tracks plan, steps C0 to
+  Accepted as drafted on 2026-12-20; revised; awaiting the owner's
+  confirmation of the revisions. Built for C0 and C1 only, by the owner's
+  answer. EARS spec for unit C of the tracks plan, steps C0 to
   C4: one guard for every new page; a read-only console with the stage strip,
   the run timeline, the device panel, a pause shown with a link to today's
   form, the run list and attention; answering a pause through the forms' own
@@ -19,17 +21,20 @@ tags: [sdd, specification, mobile-test-automation, ldatm, console, frontend, hit
 
 # Spec: unit C — the console, one local page to watch a run and answer it
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 for the owner's sitting. Nothing here is approved, and no code for it exists. ADR 0021's hold was lifted for writing this spec only (the tracks plan, Q1-b); whether the console is built is item H1 of [the approval sheet](../plans/ldatm-console.approval-sheet.md).
+**Status:** **Accepted as drafted on 2026-12-20; revised; awaiting the owner's confirmation of the revisions.** Asked whether they accept the spec (item S1 of [the approval sheet](../plans/ldatm-console.approval-sheet.md)), the owner answered "Accept the spec". That answer was to the first draft (commit `570e742`). The text was then revised, for the stage runner's accepted documents and for the owner's answers H1, C1, W1, G0-2 and D1 to D3. So it is **not** marked SPEC-OK. The sheet's last section, "Revisions after the sitting", lists every change, old against new, and every new default. No code for it exists.
+
+**What is approved for building.** By the owner's answer H1 ("C0 and C1 now"), the build is approved for steps C0 and C1 only. The unattended run stops after C1's last wave. C2 and C3 wait for the owner's decision after watching one live run in the read-only page. C4 comes after the stage runner is built. This spec still covers all five steps.
 
 | Date | Change |
 |---|---|
-| 2026-12-20 | First draft, from the code on the branch `claude/spec-c-console-6cd0ed` at `322621b` (the drafts of unit B on top of the drafts of track A, step 2). |
+| 2026-12-20 | First draft, from the code on the branch `claude/spec-c-console-6cd0ed` at `322621b` (the drafts of unit B on top of the drafts of track A, step 2). Commit `570e742`. |
+| 2026-12-20 | Revised after the owner's sitting, on top of the stage runner's accepted documents (`6e3cb2b`, merged). **From the stage runner:** resolve is not one of its stages, so a needed walkthrough is no pause; there are two engines; provisioning's retry page is a wait that is not a pause; five new reason codes, not six. **From the answers:** H1 (C0 and C1 are built now), C1 (two eval cuts), W1 (whole turns, no reveal), G0-2 (the capability is set), D1 to D3 (the owner's files change at two gates). One criterion is new (AC-CN4.16) and one is withdrawn (AC-CN5.32). |
 
 **With it:** [the plan](../plans/ldatm-console.plan.md), [the task list](../plans/ldatm-console.tasks.md), [ADR 0032, Proposed](../../architecture/adrs/application/mobile-test-automation/0032-add-a-local-console-page-beside-the-run-viewer-under-one-guard.md), [the access rule, not approved](../plans/ldatm-console.access-rule.md) and [the approval sheet](../plans/ldatm-console.approval-sheet.md).
 
-**Built on:** [the foundation spec](ldatm-author-port.spec.md), §6.1 (the rows of the events file) and §8.3 (what the console reads); [the stage runner's spec](ldatm-stage-runner.spec.md), a draft, DR-SR8 (the command seam) and AC-SR9 (the rows the runner adds); [track A, step 2](ldatm-author-lean-loop.spec.md), item L18; [the console brainstorm](../../research/mobile-test-automation-ldatm-console-frontend-brainstorm.md) with the owner's gate picks of 2026-12-20 under its §9; ADRs [0008](../../architecture/adrs/application/mobile-test-automation/0008-review-ui-clis-auditor-export-no-bff.md), [0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md), [0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md), [0024](../../architecture/adrs/application/mobile-test-automation/0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md), [0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md) and [0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md).
+**Built on:** [the foundation spec](ldatm-author-port.spec.md), §6.1 (the rows of the events file) and §8.3 (what the console reads); [the stage runner's spec](ldatm-stage-runner.spec.md), SPEC-OK 2026-12-20 and not built, DR-SR8 (the command seam) and AC-SR9 (the rows the runner adds); [track A, step 2](ldatm-author-lean-loop.spec.md), item L18; [the console brainstorm](../../research/mobile-test-automation-ldatm-console-frontend-brainstorm.md) with the owner's gate picks of 2026-12-20 under its §9; ADRs [0008](../../architecture/adrs/application/mobile-test-automation/0008-review-ui-clis-auditor-export-no-bff.md), [0021](../../architecture/adrs/application/mobile-test-automation/0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md), [0022](../../architecture/adrs/application/mobile-test-automation/0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md), [0024](../../architecture/adrs/application/mobile-test-automation/0024-let-the-runs-agent-read-a-free-text-answer-and-bind-it-through-code-checks.md), [0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md) and [0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md).
 
-**The design.** The owner approved the layout on 2026-12-19. A design agent answered the design hand-off on 2026-12-20 with 39 boards and a token list. Those files are in the main checkout and are not committed: `docs/sdd/plans/ldatm-console-design.handoff.md` and the folder `docs/sdd/plans/ldatm-console-design/`. This spec copies in what the build needs from them (§7, DR-CN9 to DR-CN12), so the build doesn't depend on files outside Git. The owner signs the look off on the approval sheet, by board name.
+**The design.** The owner approved the layout on 2026-12-19. A design agent answered the design hand-off on 2026-12-20 with 39 boards and a token list. Those files were in the main checkout and not committed when this was drafted: `docs/sdd/plans/ldatm-console-design.handoff.md` and the folder `docs/sdd/plans/ldatm-console-design/`. The owner asked for them to be committed (item K2, "Commit them for me"); that commit is made by the driver session, not on this branch. This spec copies in what the build needs from them (§7, DR-CN9 to DR-CN12), so the build doesn't depend on them. The owner signed the look off on the approval sheet, by board name (item K1, "Sign off").
 
 **Ids.** Criteria `AC-CN`, contracts `DR-CN`, clarify defaults `CQ-CN`, fitness functions `FF-32.n` (ADR 0032), tasks `CN10` to `CN99` and `CN100` on.
 
@@ -70,7 +75,7 @@ The foundation spec's §2 and the stage runner spec's §2 hold the shared terms.
 | Cursor | Where a page is in a run's published rows: the server's start mark and a count |
 | App run | A run whose Author stage ran in the app. It has `run-events.jsonl` |
 | Skill-path run | A run a coding agent drove through the skills. It may have no events file |
-| Wait | A run stopped for a person: an approval, a walkthrough, an ask, a review, or an ask whose form couldn't be shown (the stage runner's five pause kinds, DR-SR8) |
+| Wait | A run stopped for a person. Six kinds. Four are the stage runner's pause kinds (DR-SR8): an approval, an ask, a review, and an ask whose form couldn't be shown. Two are read from the run's files and are not pauses of the runner: a needed walkthrough, and provisioning's retry-or-stop page (DR-CN4) |
 | Old form | The page a form helper serves today on its own port |
 | Form model | What a form shows, as data, made by the form helper (DR-CN7) |
 | Device view | What the Device panel may show for a run's device now: a stream, or nothing with a reason (DR-CN6) |
@@ -92,7 +97,7 @@ The owner's pick was "b, then a": first look for a setting, then turn the macOS 
 
 **What this means.**
 
-- The control port can be closed by one capability in the session the helpers open. That is a change to `intake_form.py` and `author_observe_act.py`, so it starts an eval version, and it can't be proven without a live session. It is item G0-2 of the approval sheet, and task `CN17` is written to be skipped if the owner says no.
+- The control port can be closed by one capability in the session the helpers open. That is a change to `intake_form.py` and `author_observe_act.py`, so it starts an eval version, and it can't be proven without a live session. It was item G0-2 of the approval sheet. The owner answered "Accept", so task `CN17` is built in wave 1.
 - The screen port can't be closed by a setting in this version. The macOS firewall is still needed for it, and that is the owner's own action (G0-a).
 - The helpers send no capability for either port today (`intake_form.py:1414`).
 - Android was not looked at: nothing Android is installed.
@@ -121,7 +126,7 @@ The owner's pick was G4-a: "The console shows the model's text as it is written"
 
 **What it would cost [estimate].** A unit of its own of two or three waves: an amendment to ADR 0028 and to either ADR 0027 or a new unsaved carrier, a change to the accepted spec of track A, step 2 (its item L18 names this thread for the question), new conformance cases for every adapter, and many times the model rows by count. It would work only for runs the console started, never for a skill-path run.
 
-**The finding.** G4-a can't be met for any loop without changing an accepted document. This spec changes none. What C1 can do inside the accepted documents is one of two things: show whole turns as they land, or show them with a short reveal, word by word, of text that is already complete. The prototype the owner judged by eye did the second: its demo server held each whole turn and sent its words one at a time. The choice is items W1 and W2 of the approval sheet. AC-CN5.30 to AC-CN5.33 cover both answers.
+**The finding.** G4-a can't be met for any loop without changing an accepted document. This spec changes none. What C1 can do inside the accepted documents is one of two things: show whole turns as they land, or show them with a short reveal, word by word, of text that is already complete. The prototype the owner judged by eye did the second: its demo server held each whole turn and sent its words one at a time. The choice was items W1 and W2 of the approval sheet. The owner answered "Whole turns" to W1 and "Not in this unit" to W2. So C1 shows whole turns as they land, the reveal is not built (AC-CN5.32 is withdrawn), and true word-by-word text stays deferred.
 
 ### 3.3 How today's pages are guarded
 
@@ -139,7 +144,7 @@ Two things follow. The three form helpers don't check the Host name, so a page o
 | What | App run | Skill-path run |
 |---|---|---|
 | The run card, the Author stage's rows, model rows, tool rows | `run-events.jsonl` | None. The skill path's card is designed in the foundation spec's §8.4 and not built |
-| The other four stages' rows | None until unit B is built | None |
+| The other stages' rows | For intake, replay and report: none until the stage runner is built. For resolve: never, because the runner doesn't run it | None |
 | Device steps, asks, pauses and resumes | `author-steps.jsonl`, `helper-calls.jsonl` | `author-steps.jsonl` |
 | The intake, the approval, the Author's state, the replay, the verdict | `intake.json`, `intake-approved.sha256`, `author-meta.json`, `pause-state.json`, `replay-log.jsonl`, `verdict.json` | The same files |
 
@@ -158,7 +163,7 @@ Sizes are estimates. None was measured.
 | F1 | One guard function in front of every route: this Mac only, the Host name, the origin, a session token and a JSON content type on commands | The page can approve a result and, later, start a paid run. One place to test every refusal | About 120 lines and one test per refusal | **Add** |
 | F2 | A content security policy that allows only the page's own files | Run text is untrusted. With the policy, markup that slipped through can't run a script, and nothing can be fetched from off this Mac | One header. It rules out inline script and style, so the page's files are separate | **Add** |
 | F3 | A line that says how the device's ports listen and whether the firewall is on | The owner sees the open-port risk each time, with no helper change | Two read-only commands at start and when Live opens; macOS only | **Add,** small |
-| F4 | `appium:wdaBindingIP` set to `127.0.0.1` in the session capabilities | Closes the control port whatever the firewall does | Two helper files change, an eval version starts, and it is unproven until a live session | **Add if the owner says so** (sheet G0-2). Not relied on until the owner's probe |
+| F4 | `appium:wdaBindingIP` set to `127.0.0.1` in the session capabilities | Closes the control port whatever the firewall does | Two helper files change, an eval version starts, and it is unproven until a live session | **Add.** The owner accepted G0-2. Not relied on until the owner's probe |
 | F5 | A projection from the run folder to console rows, as one pure function, reusing the viewer's readers | The page works today, before unit B, for app runs and skill-path runs. Tested with no browser | About 400 lines of Python and a set of hand-written run folders | **Add** |
 | F6 | A pushed stream (server-sent events) with a cursor, and a plain request as the fallback | An update in under a second. Reload, resume and joining in the middle are the same code | About 150 lines; a heartbeat; a cap on open streams | **Add** |
 | F7 | The stage strip for all five stages, from files where there are no rows | The owner's first ask: see where the run is. Works for a skill-path run | A table of file facts to stage states (DR-CN3), kept in step with the runner's routing table by reading | **Add** |
@@ -178,7 +183,7 @@ Sizes are estimates. None was measured.
 | F21 | The intake approval in the console, with no secret-value field | The last everyday human step on one page. The console never carries a secret | `intake_form.py` changes: a form model, one accept function, and a first-answer-wins write. An eval version | **Add** (C3) |
 | F22 | The resolve studio inside the console | One page fewer | It takes taps on the device, and the owner's G6 keeps the console view only | **No.** The console links to it |
 | F23 | Showing the old forms inside the console in a frame (the gate's G3-b) | No form is drawn twice | The owner didn't pick it. It needs the old pages' inline scripts, which F2 forbids | **No** |
-| F24 | Start, resume and stop through the stage runner's command line | The console's last step. The same seam for either engine | About 200 lines and stand-in commands for tests. Parked if unit B isn't built | **Add** (C4) |
+| F24 | Start, resume and stop through the stage runner's command line | The console's last step. The same seam for both engines, and the console names neither | About 200 lines and stand-in commands for tests. Waits until the stage runner is built | **Add** (C4) |
 | F25 | Moving the console's server into the TypeScript app when commands arrive (a strict reading of G8-b) | One runtime for the server and the runner | A rewrite of the Python server and its tests for no new behaviour; the forms' checks are Python and would be spawned | **Not now** (`CQ-CN1`, sheet E1). The commands themselves are the TypeScript app's |
 | F26 | A two-step Stop | A mis-click doesn't end a paid stage | One more click | **Add** |
 | F27 | One cost figure for a run in the page (the design's proposal P1) | A cost-limit ending makes sense at a glance | The owner declined a cost graph, and a figure is close to it | **Not now** (sheet K4). The reason and the limit are in the ending's words |
@@ -187,15 +192,15 @@ Sizes are estimates. None was measured.
 | F30 | A structure test of the served page: landmarks, names, live regions, source order | Keyboard and screen-reader rules are checked with no browser | An HTML parse in the Python tests | **Add** |
 | F31 | A page self-check read through a headless Chrome, where one is installed | The only check that the page boots and lays out at the three widths with no person watching | About 100 lines. It needs a Chrome on the machine, so it stays outside `test_gate` and its absence is recorded, not failed | **Add,** outside the gate |
 | F32 | A browser-driving test package | Full interaction tests | A new package and its browser download | **No** |
-| F33 | A word rule: no platform name and no engine name in the page's code | Android and either engine of unit B cost the page nothing | One source check | **Add** |
+| F33 | A word rule: no platform name and no engine name in the page's code | Android and both engines of unit B cost the page nothing | One source check | **Add** |
 | F34 | A golden file of console rows for each fixture run | A changed row shape or order is seen at once | Hand-written files | **Add** |
-| F35 | A reveal of a finished turn's text, word by word | The look the owner picked from the prototype | It isn't live text, and the spec says so. About 30 lines and a still version | **Owner's call** (sheet W1) |
-| F36 | True word-by-word text from the model | G4-a as picked | §3.2: three accepted documents change | **Not in this unit** (sheet W2) |
+| F35 | A reveal of a finished turn's text, word by word | The look the owner picked from the prototype | It isn't live text, and the spec says so. About 30 lines and a still version | **No.** The owner chose whole turns (W1) |
+| F36 | True word-by-word text from the model | G4-a as picked | §3.2: three accepted documents change | **Not in this unit.** The owner confirmed (W2) |
 | F37 | A test that fails when a helper opens a server of its own (the brainstorm's class-level fix) | No new page escapes the guard | The skill path still opens each form by its own server, and that must keep working | **Not now.** FF-32.1 covers the console's own code |
 
 ## 5. Amendments by reference
 
-This spec edits no accepted text and no other unit's draft. Each line is an item on the approval sheet.
+This spec edits no accepted text and no other unit's document. Each line is an item on the approval sheet, and the owner answered each on 2026-12-20; the sheet holds the answers. None takes effect until the owner confirms the revisions.
 
 | Accepted text | What this unit changes | Sheet |
 |---|---|---|
@@ -229,7 +234,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN0.12** The session token shall be made new at each server start, with at least 32 bytes from the system's random source, and shall appear in the served page and nowhere else: not in a file, a log line or an address.
 - **AC-CN0.13** The server shall write no line that holds a request's body, a token, or text from a run. Its log lines hold a time, a route name and a status.
 - **AC-CN0.14** WHEN the server starts, and WHEN a person turns Live on, the server shall read how ports 8100 and 9100 listen and whether the macOS firewall is on, by commands with fixed arguments, and the page shall show one line when either port listens on every interface with the firewall off: "The device's ports answer on the network. Turn the macOS firewall on." IF either reading fails, THEN the line shall say the state is not known.
-- **AC-CN0.15** WHERE the owner accepts item G0-2, the session capabilities the helpers send shall hold `wdaBindingIP` with the value `127.0.0.1`, and the helper's selftest shall check it with no device.
+- **AC-CN0.15** The session capabilities the helpers send shall hold `wdaBindingIP` with the value `127.0.0.1`, and the helper's selftest shall check it with no device. *(Revised: the owner accepted item G0-2, so the condition "WHERE the owner accepts" is gone.)*
 - **AC-CN0.16** The console's code shall open no listening socket but the server's one, and shall make no outbound connection but to `127.0.0.1`.
 
 ### AC-CN1 — Step C1: the read-only console
@@ -241,7 +246,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN1.3** IF a run folder holds no events file, THEN the run shall still be listed and drawn from its other files, and one note row shall say that this run's agent wrote no model rows.
 - **AC-CN1.4** The server shall write nothing under the runs root: no file is made, changed, moved, renamed or deleted, and no file's times change beyond what reading does.
 - **AC-CN1.5** The projection shall be one pure function of a run folder's files: the same files give the same rows, keys and order.
-- **AC-CN1.6** The projection shall read the events file as the foundation spec's §6.1 has it, with the stage runner's two pause kinds and six reason codes where they appear, and the files of §3.4. It shall read nothing under `runner-checkpoint/`, no `.env` file and nothing under a `secrets` folder.
+- **AC-CN1.6** The projection shall read the events file as the foundation spec's §6.1 has it, with the stage runner's one new pause kind (`approval`) and five new reason codes where they appear, and the files of §3.4, `navigation-trace.json` and `unreachable-choice.json`. It shall read nothing under `runner-checkpoint/`, no `.env` file and nothing under a `secrets` folder.
 - **AC-CN1.7** Every console row shall have the fields of DR-CN4, and its kind shall be one of that list.
 
 **The stream, reload, resume and joining in the middle.**
@@ -343,16 +348,16 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN3.7** WHEN an approval is accepted through the console, the old Glance form's server shall stop within five seconds.
 - **AC-CN3.8** The review shall move in whole: each item a person can decide shall have its own choice in the console, with the picture and the reason the old form shows, and the link of AC-CN2.13 shall go.
 - **AC-CN3.9** The forms shall move one at a time, in this order: the whole review, then the intake approval. Each shall have its own gate, and a form that isn't moved shall keep the link of C1.
-- **AC-CN3.10** A walkthrough wait and the intake's "subject unreachable" choice shall keep a link to their own pages and shall get no form in the console.
+- **AC-CN3.10** A needed walkthrough and provisioning's retry-or-stop page, the two waits read from the run's files (DR-CN4), shall keep a link to their own pages where those are served, and shall get no form in the console. *(Revised: the stage runner has no `walkthrough` pause.)*
 - **AC-CN3.11** Every form helper shall keep its own `serve` and `start` commands working as they do today, so the skill path needs no change.
 - **AC-CN3.12** The console shall add no package and no outside file in this step.
 
 ### AC-CN4 — Step C4: start and stop a run
 
-"The runner" is unit B's stage runner, with whichever engine is behind its port. This group is built only if the owner approves unit B (sheet H2).
+"The runner" is unit B's stage runner, with either of its two engines. Unit B's documents are accepted and its code is not built. This group is built only after the runner is built and the owner says so (item H1, and `CQ-CN22`).
 
 - **AC-CN4.1** IF the runner's command isn't there to call, THEN the page shall show no Start and no Stop, and the server shall answer every run command 503 with `runner_absent`.
-- **AC-CN4.2** IF a start or a resume ends `refused` or `blocked`, THEN the page shall show the runner's own reason (`lock_held`, `bad_input`, `pause_mismatch`, or the block's reason) in plain words and start nothing else.
+- **AC-CN4.2** IF a start or a resume ends `refused` or `blocked`, THEN the page shall show the runner's own reason in plain words and start nothing else. The reasons: `lock_held`, `bad_input`, `pause_mismatch`; and for a block `intake_not_approved`, `walkthrough_needed`, `author_interrupted`, or the name of a file that can't be read.
 - **AC-CN4.3** IF a command with the same command id arrives twice, THEN the server shall start one process and give the second request the first one's answer.
 - **AC-CN4.4** IF a stop is asked for a run with no live runner, THEN the page shall say there is nothing to stop. For a run the runner never ran, the page shall show no Stop and say where to stop it.
 - **AC-CN4.5** IF a start's input lacks the test, the platform, the loop, the model or a cap, THEN the server shall refuse it with 400 before any process is started. The page shall offer no default model and no default loop of its own.
@@ -365,6 +370,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN4.12** WHEN a run's Author stage ended on a runner error and the run folder's stop request is older than that end, the page shall show "Stopped by you" and not a crash.
 - **AC-CN4.13** A command's output shall be kept in the console's own folder under the subjects root, outside every run folder, readable by its owner only.
 - **AC-CN4.14** No file of the console shall name an engine of the runner, import the runner's code, or read the runner's checkpoint.
+- **AC-CN4.16** *(New.)* The server shall pass no engine argument to a start or a resume, so the runner's default applies, and shall not act on the `engine` field of a result.
 - **AC-CN4.15** A paused run with no live runner shall show Resume, which asks for the loop, the model and the caps again. The console shall keep them for a run only in the page's own memory and the browser's local store, never in a file of the repository or the run folder.
 
 ### AC-CN5 — Across all steps
@@ -420,7 +426,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 
 - **AC-CN5.30** A model turn shall appear when its row lands, with its part and turn number, and its thinking folded with the number of sentences.
 - **AC-CN5.31** WHILE the Author stage is open and its newest row is not a model turn of the turn in progress, the timeline shall show one line, "The model is working", and remove it when the next row lands.
-- **AC-CN5.32** WHERE the owner's answer to W1 is the reveal, a turn's text shall be revealed word by word in at most 1.2 seconds, shall be complete at once WHERE the system asks for reduced motion, and shall be whole from the start for a screen reader.
+- **AC-CN5.32** *(Withdrawn. The owner chose whole turns, item W1. The id is kept. It read: WHERE the owner's answer to W1 is the reveal, a turn's text shall be revealed word by word in at most 1.2 seconds.)*
 - **AC-CN5.33** The page shall never show a turn's text as being written by the model at that moment.
 
 **The checks themselves.**
@@ -479,11 +485,13 @@ The state comes from the stage's own rows when the run has them, and from the fi
 |---|---|---|
 | `waiting` | No row of the stage, and no later stage has started | As the stage runner's DR-SR1 routes: the stage is next or later |
 | `running` | The last row of the stage is `stage_started` or `resumed` | Intake: `intake.json` is approved and its provision is not ready. Author: Author files, a status of `draft`, no open wait. Replay: `replay-log.jsonl` with fewer rows than the profile asks and no verdict |
-| `needs_you` | The last row of the stage is `paused` | Intake: a Glance form is served and there is no `intake.json`. Resolve: a walkthrough is wanted and there is no `navigation-trace.json`. Author: `pause-state.json`, or a status of `awaiting_review` |
+| `needs_you` | The last row of the stage is `paused` | Intake: a Glance form is served and there is no `intake.json`; or `unreachable-choice.json` is there and its page answers. Resolve: a walkthrough is wanted and there is no `navigation-trace.json`. Author: `pause-state.json`, or a status of `awaiting_review` |
 | `done` | `stage_ended` with outcome `done` | Intake: approved and provisioned. Resolve: the trace file is there. Author: status `authored`. Replay: the log is complete. Report: both verdict files |
 | `skipped` | — | Resolve: the intake doesn't ask for a walkthrough. Replay: the Author stage failed |
 | An ending kind of DR-CN5 | `stage_ended` with outcome `failed`, by its reason and class | Author: status `attempted_and_failed`, by its `failure_code`, else by the code the contract table maps its `failure_reason` to |
 | `not_reached` | An earlier stage has an ending kind | The same |
+
+**Resolve never has rows.** The stage runner doesn't run resolve, and writes no row for it. The Resolve chip's state always comes from the files. A run the runner made shows the chip as `skipped`, `done` or `needs_you` like any other run.
 
 **The one fact of a finished stage.** Intake: "approved by a person". Resolve: the number of steps in the trace. Author: the counts of model turns, device steps and questions asked. Replay: "N of M steps passed". Report: the verdict.
 
@@ -495,18 +503,26 @@ Every row: `key`, `order` (the time, a source rank, a line number), `kind`, `at`
 
 | Kind | Its fields | Read from | Maps to (AG-UI) |
 |---|---|---|---|
-| `run` | The run id, the app, the platform and device as text, the agent, the loop, the model asked for, whether it is a fixture run, when it started | The run card; else `intake.json` and `author-meta.json` | `RUN_STARTED` |
+| `run` | The run id, the app, the platform and device as text, the agent, the loop, the model asked for, whether it is a fixture run, when it started | The run card, found by its type wherever it is in the file (in a runner-made run the intake's rows come before it); else `intake.json` and `author-meta.json` | `RUN_STARTED` |
 | `stage` | The stage, the state of DR-CN3, the fact or the reason code and class, the time taken | Stage rows; else the files | `STEP_STARTED`, `STEP_FINISHED` |
 | `turn` | The part, the turn number, the text, whether it was cut, the stop reason | `model_turn` | `TEXT_MESSAGE_*` |
 | `thinking` | The part, the turn number, the text, whether it was cut | `thinking` | `THINKING_*` |
 | `step` | The step number, the verb, the detail, the result, the settle time, the screens before and after by name, the target's box in percent | `author-steps.jsonl`, joined to `tool_call` and `tool_result` by call id where both exist | `TOOL_CALL_*` and a custom event |
 | `refusal` | The tool, the refusal, the names of the input's fields | `tool_refused` | `TOOL_CALL_END` and a custom event |
-| `wait` | The kind (one of the five pause kinds), the id, the turn, when it opened, what is asked in one line, the old form's address, open or answered, when answered | `paused` and `resumed` rows; `pause-state.json`, the form's request and answer files, the helpers' state files | `RUN_FINISHED` with an interrupt |
+| `wait` | The kind (one of the six below), the id, the turn, when it opened, what is asked in one line, the page's address, open or answered, when answered | `paused` and `resumed` rows; `pause-state.json`, the form's request and answer files, the helpers' state files, `navigation-trace.json`, `unreachable-choice.json` | `RUN_FINISHED` with an interrupt |
 | `answer` | The wait's id, the kind of answer, the person's words or choice, whether it was asked again | The form's answer file | A custom event |
 | `file` | The script's name and its number of steps | `author-meta.json` | A custom event |
 | `replay` | The step number of how many, the step's words, pass or fail, the cause, the screen by name | `replay-log.jsonl` | A custom event |
 | `ending` | The ending kind, the stage, the reason code, the sentence's parts | The last stage row; else `verdict.json` and `author-meta.json` | `RUN_FINISHED`, `RUN_ERROR` |
 | `note` | What the reader couldn't show, and counts | The reader itself | A custom event |
+
+**The six kinds of wait.**
+
+| Kind | Read from | Open while | Its page |
+|---|---|---|---|
+| `approval`, `ask`, `review`, `unavailable` | A `paused` row where the run has one; else the files | The stage runner's DR-SR2 says | The form helper's own page |
+| `walkthrough_needed` | The files only. It is not a pause of the runner, which ends `blocked` with this reason | The approved intake wants a walkthrough and `navigation-trace.json` is not there | The resolve studio, if it is served. The console says the walkthrough is done by the skill path |
+| `retry_choice` | The files only. The runner shows it as a live runner with no pause | `unreachable-choice.json` is there and its page answers | The intake helper's retry-or-stop page. Under the runner it waits at most 600 seconds |
 
 **What a row never holds.** A screen's bytes or a page source (a screen is named, and fetched by its name). A credential. A typed value (it is `[typed]` in the row it came from). A form token (that is in the form model only).
 
@@ -569,15 +585,17 @@ def accept_approval(run_dir, sub: dict, channel: str) -> tuple[int, dict]: ...
 
 | The page's action | The command the server runs | What the page shows from its JSON line |
 |---|---|---|
-| Start | `node dist/src/cli.js run start …` with the fields of the stage runner's `StartInput` and a wait of 3600 seconds | `refused` and `blocked` at once, with the reason. Otherwise "Started", and then the run's own rows |
-| Resume | `… run resume --run-dir …` with the Author flags and the same wait | The same |
+| Start | `node dist/src/cli.js run start …` with the fields of the stage runner's `StartInput`, a wait of 3600 seconds, and no `--engine` | `refused` and `blocked` at once, with the reason. Otherwise "Started", and then the run's own rows |
+| Resume | `… run resume --run-dir …` with the Author flags, the same wait, and no `--engine` | The same |
 | Stop | `… run stop --run-dir …` | `requested`: "Stopping". `not_running`: "Nothing to stop" |
-| (each refresh of an open run) | `… run status --run-dir …` | Whether a runner is live, and whether a wait is answered |
+| (each refresh of an open run) | `… run status --run-dir …` | Whether a runner is live; whether a wait is answered; and, when the next step is `blocked`, why |
 
 - The server waits three seconds for a command to end. A command that ended has its answer shown. One that is still running is a started run.
 - What a start can choose from (the platforms, the replay profiles) comes to the page as data from the server, with a label for each. The page's code holds none of those words (AC-CN5.26).
 - A start carries a command id the page makes. The server keeps the ids it has seen while it runs (AC-CN4.3). The runner's own lock is what stops two runs.
-- The argument names are the runner's, and unit B is a draft. The first session of C4 reads them from the code as built (the tracks plan, R9).
+- The argument names are the runner's. Unit B's documents are accepted and its code is not built. The first session of C4 reads the names from the code as built (the tracks plan, R9).
+- **The engine.** The runner has two engines and takes `--engine` on a start and a resume. The console passes none, so the runner's default applies, and a run resumed from the console may change engine, which the runner allows. A result's `engine` field is read and not used (AC-CN4.16, `CQ-CN19`).
+- **A live runner with no pause.** While provisioning's retry page waits, `run status` shows a live runner and no pause. The page then shows the `retry_choice` wait from the files, and no Resume.
 
 ### DR-CN9 The design tokens
 
@@ -680,7 +698,6 @@ One module, `console/limits.py`, and for the page `static/limits.mjs`, kept equa
 | Live viewers | 2 |
 | The follow threshold | 48 px |
 | Announcements | One every 2 s |
-| The reveal | At most 1.2 s |
 | A command's first answer | 3 s |
 | The wait a start and a resume pass | 3600 s |
 | "Really stop?" | 5 s |
@@ -739,9 +756,10 @@ All run with no key, no device and no browser a person drives. The plan's govern
 | A page that can approve and start is a bigger target than a page that reads | F1 and F2 from C0, before any command exists. The session token and the origin check are tested by refusal. The same-host limit is stated (DR-CN2) |
 | Text from a run reaches a page that can send commands | AC-CN5.1, F2, FF-32.7. A model's text can't become markup, and markup can't run script |
 | Two ways to answer one wait | One function for both pages (F19), first answer wins by the file (FF-32.14). The intake needs a new first-wins rule (AC-CN3.2), and that changes how a helper writes `intake.json` |
-| The helpers change twice (C2, C3), and with G0-2 three times | Each is an eval version. The sheet proposes that the owner cuts one version after the last (item C1) |
+| The helpers change in C0 (`CN17`), C2 and C3 | Each is an eval version. By the owner's answer C1 there are two cuts: one after C0 and C1 are built, before the live run; one more after wave 10, if C2 and C3 are built |
 | The projection's file facts drift from the stage runner's routing table | DR-CN3 names the runner's table as its source. Once unit B is built, a test compares the two on the same fixture folders (task `CN125`) |
 | The console is specified before unit B is built | C0 to C3 need nothing of unit B. C4 reads the command line as built (R9) and is parked if the runner isn't there |
+| A needed walkthrough and the retry page are not pauses of the runner | The console reads both from the files (DR-CN4), so they show for a skill-path run and a runner-made run alike. The retry page's file can be left behind, so the wait shows only while its page answers |
 | "Quiet" is a guess | Said as a guess on the page. `run status` replaces it for runner-made runs at C4 |
 | The live stream slows a run | Unmeasured. Live is off until picked and closes when the tab is hidden |
 | The design files are outside Git | The spec carries the tokens, the states and the words. The boards are for the owner's eye only |
@@ -752,7 +770,10 @@ All run with no key, no device and no browser a person drives. The plan's govern
 
 | Item | Brings it back |
 |---|---|
-| True word-by-word text (F36) | The owner's answer to W2, as a unit of its own |
+| True word-by-word text (F36) | Live runs in C1 showing that waiting for a whole turn is a problem. The owner deferred it (W2). It would be a unit of its own |
+| The reveal of a finished turn (F35) | The owner asking for it. The owner chose whole turns (W1) |
+| Choosing the runner's engine from the console | The owner asking for it. It needs the engine names to reach the page as data, and a change to AC-CN4.14 |
+| Anything for the resolve stage beyond its chip, its wait and a link | The owner taking resolve out of the backlog ("keep resolve in backlog for now") |
 | The Android device view (F12) | An emulator installed on this Mac |
 | Fresh screenshots as a device view (G6-b) | A platform with no stream, and a measured cost to a run |
 | Touch on the device from the console | The owner changing G6 |
@@ -806,7 +827,7 @@ All run with no key, no device and no browser a person drives. The plan's govern
 
 ## 15. Clarify: the defaults taken
 
-Each had a safe default, so none was asked. Each is an item on the approval sheet.
+Each had a safe default, so none was asked. `CQ-CN1` to `CQ-CN18` were items on the approval sheet, and the owner accepted each on 2026-12-20. `CQ-CN19` to `CQ-CN25` were taken after the sitting, for the stage runner's accepted text and the owner's answers. They await the owner's confirmation.
 
 | Id | Question | Default taken | Why it is safe |
 |---|---|---|---|
@@ -827,4 +848,11 @@ Each had a safe default, so none was asked. Each is an item on the approval shee
 | CQ-CN15 | A pinned "Needs you" bar on narrow screens (P3)? | No | It changes what stays put, which the layout's approval didn't cover |
 | CQ-CN16 | How is a run's start time shown? | As a clock time | The design's own choice |
 | CQ-CN17 | The made-up app's screens keep their own colours in dark mode. And a real screenshot? | A screenshot is never recoloured | It is the record |
-| CQ-CN18 | Is the reveal built if the owner gives no answer to W1? | No. Whole turns | The reveal is an extra; whole turns are what the events file gives |
+| CQ-CN18 | Is the reveal built if the owner gives no answer to W1? | No. Whole turns | The reveal is an extra; whole turns are what the events file gives. Settled by the owner's answer W1 |
+| CQ-CN19 | The runner now takes `--engine`. Does the console pass one? | No. It passes none, so the runner's default applies | The console then names no engine, as AC-CN4.14 says. A person who wants the other engine uses the command line |
+| CQ-CN20 | The runner has no `walkthrough` pause. How does the console show a needed walkthrough? | As a wait read from the files, with the "needs you" look and the attention signals, a link to the resolve studio if it is served, and the words that it is done by the skill path | It is what the first draft showed, read from the files. Nothing is built for resolve itself |
+| CQ-CN21 | Provisioning's retry page is a wait that is not a pause. Does the console show it? | Yes, as a wait read from `unreachable-choice.json`, only while its page answers, with a link and no form | A person otherwise sees a live run that does nothing for up to ten minutes |
+| CQ-CN22 | H1 says C4 comes after the stage runner. Does C4 then start by itself? | No. C4's build needs the owner's word once the runner is built | The note for ADR 0021 lifts the hold for the steps approved on the day, and C4 was not one of them |
+| CQ-CN23 | The build now stops after C1. When are the review and fix sessions? | After each part that is built: one review session and one fix session after wave 6; again after wave 10; again after wave 12 | Each part is reviewed before the owner relies on it. It costs up to four more sessions than one review at the end |
+| CQ-CN24 | The owner accepted the text for three of the owner's files. Who applies it? | The build, with the exact text of the sheet: D2 and D3 by wave 1's gate task, D1 by wave 6's | The text is the owner's. Nothing is changed before the file it names exists |
+| CQ-CN25 | Which fixture shows a needed walkthrough and the retry page? | Two more folders, `walkthrough-needed` and `retry-waiting`: eighteen in all | The first draft named no fixture for either |
