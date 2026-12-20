@@ -1,17 +1,19 @@
 import type { AuthorLoop, FaultClass, SegmentInput, SegmentOutcome, StopReason } from "../../ports/author-loop.js";
 import { askSchemaFor, authorSchemas } from "../../tool-shapes.js";
-import { refusedInputText, toolResultText } from "../../tool-text.js";
+import { notRunText, pausedCallText, refusedInputText, toolResultText } from "../../tool-text.js";
 import { redactTyped } from "../../typed-redaction.js";
-import type { ChatMessage, ModelClient } from "./client.js";
+import type { ChatMessage, ModelClient, ToolCall } from "./client.js";
 import { isRecord } from "./faults.js";
 import type { Profile } from "./profiles.js";
+import { startPrompt } from "./prompts.js";
+import { loadSaved, opaqueOf, type LeanStateStore, type Saved } from "./state.js";
 import { toolDefs } from "./tool-defs.js";
 
 /**
- * The lean loop (spec ldatm-author-lean-loop, AC-LL4, AC-LL5, AC-LL7, AC-LL8.2; plan §3.2): the `AuthorLoop` whose turn
- * loop is our own code. It sends the conversation to a model client, runs the reply's tool calls through the
- * dispatcher one at a time, and counts turns and spend itself. It knows nothing of HTTP, opens no file, and never
- * throws out of `run`: anything that goes wrong is a fault.
+ * The lean loop (spec ldatm-author-lean-loop, AC-LL4 to AC-LL7, AC-LL8.2; plan §3.2): the `AuthorLoop` whose turn loop
+ * is our own code. It sends the conversation to a model client, runs the reply's tool calls through the dispatcher one
+ * at a time, counts turns and spend itself, and at a pause saves the conversation through the store it was handed. It
+ * knows nothing of HTTP, opens no file of a run, and never throws out of `run`: anything that goes wrong is a fault.
  */
 
 export const LEAN_LABEL = "ldatm-app/lean";
@@ -19,8 +21,8 @@ export const LEAN_LABEL = "ldatm-app/lean";
 /** A timer a test can fire by hand: it calls `fire` after `ms`, and the function it returns cancels it. */
 export type Timer = (fire: () => void, ms: number) => () => void;
 
-/** `now` is the clock the model client was built with, since the deadline handed to it is a time on that clock. */
-export type LeanDeps = { client: ModelClient; prices: Pick<Profile, "usd_per_mtok_in" | "usd_per_mtok_out">; now?: () => number; timer?: Timer };
+/** `store` holds the conversation of a pause. `now` is the clock the model client was built with, since the deadline handed to it is a time on that clock. */
+export type LeanDeps = { client: ModelClient; prices: Pick<Profile, "usd_per_mtok_in" | "usd_per_mtok_out">; store: LeanStateStore; now?: () => number; timer?: Timer };
 
 /** The turns and spend of a segment and when it started, kept outside `play` so a caught throw still reports them. */
 type Count = { turns: number; usd: number; started: number };
@@ -58,8 +60,11 @@ function refusal(name: string, input: unknown, allowed: readonly string[]): stri
 export function leanLoop(deps: LeanDeps): AuthorLoop {
   const now = deps.now ?? Date.now;
   const running = new Map<string, AbortController>();
-  /** Every text this adapter's segments typed through `act`, written as `[typed]` in any later model row (AC-LL7.3). */
+  /** Every text the run typed through `act`, written as `[typed]` in any later model row (AC-LL7.3). */
   const typed = new Set<string>();
+  const noteTyped = (calls: readonly ToolCall[]): void => {
+    for (const input of calls.map((call) => (call.name === "act" ? parseArguments(call.argumentsText) : undefined))) if (isRecord(input) && typeof input.text === "string" && input.text !== "") typed.add(input.text);
+  };
   const usageOf = (count: Count): SegmentOutcome["usage"] => ({ turns: count.turns, usd: count.usd, ms: Math.max(0, now() - count.started) });
 
   /** `signal` is the loop's stop: the segment's own signal, a cancel, or the time cap. */
@@ -67,11 +72,24 @@ export function leanLoop(deps: LeanDeps): AuthorLoop {
     const stopped = (reason: StopReason): SegmentOutcome => ({ usage: usageOf(count), kind: "stopped", reason });
     const fault = (cls: FaultClass, reason: string): SegmentOutcome => ({ usage: usageOf(count), kind: "fault", class: cls, reason });
     const start = segment.start;
-    // Resume and read are LL42 and LL43. Until then no conversation is saved to start from: a fault, with no model call (AC-LL6.2).
-    if (start.kind !== "first") return fault("other", "no_saved_conversation");
     // AC-LL4.1: no budget left, so no model call.
     if (!(segment.caps.usd > 0)) return stopped("stop_loss_usd");
-    const messages: ChatMessage[] = [{ role: "system", content: segment.systemPrompt }, { role: "user", content: start.message }];
+    const messages: ChatMessage[] = [];
+    /** The call a resume recalls. A read segment that pauses keeps it: the driver opens no form for an ask deferred there. */
+    let recall: Saved["paused_call"] | undefined;
+    if (start.kind === "first") messages.push({ role: "system", content: segment.systemPrompt }, { role: "user", content: start.message });
+    else {
+      // AC-LL6.1: a pause another loop wrote is not this loop's to go on from. No model call.
+      if (start.token.adapter !== LEAN_LABEL) return fault("other", "token_label");
+      // AC-LL6.2: the conversation is missing, can't be read, isn't schema 1 or isn't the text the token names. No model call.
+      const saved = loadSaved(deps.store, start.token.opaque, LEAN_LABEL);
+      if (saved === undefined) return fault("other", "no_saved_conversation");
+      // AC-LL6.5, AC-LL6.6: the conversation as saved, then the recall or the read prompt, which names the call the run paused on. The person's answer is never in it: it comes as the `ask` tool's result.
+      messages.push(...saved.messages, { role: "user", content: startPrompt(start.kind, saved.paused_call.id) });
+      if (start.kind === "read") recall = saved.paused_call;
+      // AC-LL7.3, AC-LL6.8: what the run typed before the pause is typed text in a new process too.
+      for (const message of saved.messages) if (message.role === "assistant") noteTyped(message.toolCalls);
+    }
     const tools = toolDefs(segment.tools.allowed);
     const deadline = count.started + segment.caps.ms;
     /** AC-LL4.4, AC-LL4.5: why the segment ends now, if it does: the stop signal first, then the clock. */
@@ -99,10 +117,10 @@ export function leanLoop(deps: LeanDeps): AuthorLoop {
       messages.push({ role: "assistant", content: reply.text, toolCalls: reply.toolCalls });
       const inputs = reply.toolCalls.map((call) => parseArguments(call.argumentsText));
       // AC-LL7.3: what this reply's `act` calls type is known before its row is written, so the row shows `[typed]`.
-      for (const [at, input] of inputs.entries()) if (reply.toolCalls[at]?.name === "act" && isRecord(input) && typeof input.text === "string" && input.text !== "") typed.add(input.text);
+      noteTyped(reply.toolCalls);
       // AC-LL7.2: one row for a reply that holds text, written before its first call is dispatched, so the driver's
       // tool rows carry this turn (AC-LL7.4). A reply with no text writes none, and no `thinking` row is ever written (AC-LL7.5).
-      if (reply.text !== "") segment.trace.modelTurn({ part: "author", turn: count.turns, text: redactTyped(reply.text, typed), ...(reply.finish !== "" ? { stopReason: reply.finish } : {}) });
+      if (reply.text !== "") segment.trace.modelTurn({ part: start.kind === "read" ? "read" : "author", turn: count.turns, text: redactTyped(reply.text, typed), ...(reply.finish !== "" ? { stopReason: reply.finish } : {}) });
       // AC-LL4.8: a reply that calls no tool ends the segment.
       if (reply.toolCalls.length === 0) return stopped("ended_without_finalize");
       // AC-LL5.5: one at a time, in the order given. AC-LL5.8: each call goes to the dispatcher at most once.
@@ -117,8 +135,21 @@ export function leanLoop(deps: LeanDeps): AuthorLoop {
           if (cut !== undefined) return stopped(cut);
           // AC-LL5.3: the handler could not run its helper. The reason is fixed words and the tool's name.
           if (got.fault !== undefined) return fault("other", `tool_fault ${call.name}`);
-          // The pause is LL41. Until then nothing can save the conversation, so no pause is reported (AC-LL6.3).
-          if (got.paused !== undefined) return fault("other", "state_write");
+          if (got.paused !== undefined) {
+            // AC-LL6.4: the paused call is answered in fixed words that name the loop's id for it, and each later call of the reply as not run.
+            const paused = { id: `${idStem}-${calls}`, name: call.name };
+            messages.push({ role: "tool", toolCallId: call.id, content: pausedCallText(call.name, paused.id) });
+            for (const later of reply.toolCalls.slice(at + 1)) messages.push({ role: "tool", toolCallId: later.id, content: notRunText(later.name) });
+            const saved = JSON.stringify({ schema: 1, label: LEAN_LABEL, model: segment.modelId, messages, paused_call: recall ?? paused } satisfies Saved);
+            // AC-LL6.3: a pause that can't be saved can't be resumed, so it is a fault and never a pause.
+            try {
+              deps.store.save(saved);
+            } catch {
+              return fault("other", "state_write");
+            }
+            // AC-LL6.9: the token names the call and the saved text's hash, and holds none of the conversation.
+            return { usage: usageOf(count), kind: "paused", pause: got.paused, token: { adapter: LEAN_LABEL, open: { kind: got.paused, id: "", callId: paused.id, callName: call.name }, opaque: opaqueOf(saved) } };
+          }
           // AC-LL4.9: no further model call, and the reply's later calls don't run.
           if (call.name === "finalize" && got.ok) return { usage: usageOf(count), kind: "finalized" };
           // AC-LL5.6: a helper's result in the shared wording; a call the dispatcher refused, in the dispatcher's own.

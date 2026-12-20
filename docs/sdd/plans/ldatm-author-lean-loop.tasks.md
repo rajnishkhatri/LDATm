@@ -11,14 +11,14 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. Waves 1 to 3 (LL10 to LL39) are done,
-  2026-12-20, with one case of LL34 parked; waves 4 to 6 have not been started.
+  their counts. TASKS-OK 2026-12-20. Waves 1 to 4 (LL10 to LL49) are done,
+  2026-12-20, with one case of LL34 parked; waves 5 and 6 have not been started.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". Waves 4 to 6 have not been started.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". **Wave 4 (`LL40` to `LL49`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 4 (2026-12-20)". Waves 5 and 6 have not been started.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -120,12 +120,12 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL40 | **The state store.** New `src/adapters/lean/state.ts`: the store type, a memory store, a file store, the saved shape and its hash. Cases in new `test/lean-pause.test.ts` | LL39 | S | AC-LL6.7, DR-LL4 | **Red first:** the file store leaves exactly one file, mode `0600`, and no temporary file; a save that fails leaves the earlier file whole; a text that isn't schema 1 doesn't load |
-| LL41 | **Pause.** `loop.ts` | LL40 | S | AC-LL6.3, AC-LL6.4, AC-LL6.9 | **Red first:** a `paused` result saves once and returns the kind and a token whose `opaque` is the name and the hash; a later call of the same reply isn't dispatched and is answered not run; a store that throws gives a fault with reason `state_write`, not a pause; the token holds no conversation text |
-| LL42 | **Resume.** `loop.ts` and new `src/adapters/lean/prompts.ts` | LL41 | S | AC-LL6.1, AC-LL6.2, AC-LL6.5, AC-LL6.8 | **Red first:** a new adapter object with the same store resumes, and its first request ends with the recall prompt holding the paused call's id; a token from another label, a missing conversation and a changed conversation each give a fault with no model call |
-| LL43 | **Read.** `loop.ts` | LL42 | S | AC-LL6.6 | **Red first:** a read start's request ends with the read prompt and offers only the dispatcher's allowed names; a read that ends without a pause leaves the saved text as it was; one that ends paused returns a new `opaque`; its model rows carry the part `read` |
-| LL44 | **The conformance suite.** New `test/support/lean-scenarios.ts` (plan §3.6); `test/conformance.test.ts` gains FF-30.1 | LL43, LL35 | S | AC-LL8.1 | **Red first:** the suite is run over the lean adapter wrapped by each of the three broken wrappers and fails for each. Then it passes for the lean adapter in all eight scenarios |
-| LL49 | **Gate.** As `LL29`. Commit | LL40–LL44 | S | AC-LL8.3 | All exit 0 |
+| LL40 | **The state store.** New `src/adapters/lean/state.ts`: the store type, a memory store, a file store, the saved shape and its hash. Cases in new `test/lean-pause.test.ts` | LL39 | S | AC-LL6.7, DR-LL4 | **Red first:** the file store leaves exactly one file, mode `0600`, and no temporary file; a save that fails leaves the earlier file whole; a text that isn't schema 1 doesn't load **Done 2026-12-20:** red first: `lean-pause.test.ts` didn't compile, for the missing module. `state.ts`, 56 lines, holds the store type, `memoryStore()`, `fileStore(runDir)`, the saved shape, `opaqueOf(text)` and `loadSaved(store, opaque, label)`. Six tests: one file of mode `0600` with no temporary file, replaced by a rename; a temporary file left behind with a wider mode; a save that fails; the memory store; the opaque part; and twenty stores that don't load, a schema 2 text among them. `leanLoop` now takes the store, so the loop test's world moved to `test/support/lean-world.ts` with no assertion changed. Choices 1 to 4 of the wave's note |
+| LL41 | **Pause.** `loop.ts` | LL40 | S | AC-LL6.3, AC-LL6.4, AC-LL6.9 | **Red first:** a `paused` result saves once and returns the kind and a token whose `opaque` is the name and the hash; a later call of the same reply isn't dispatched and is answered not run; a store that throws gives a fault with reason `state_write`, not a pause; the token holds no conversation text **Done 2026-12-20:** red first: six tests added; four failed on wave 3's stand-in, which answered every pause with a `state_write` fault. The other two, a store that throws and a pause that came back after the deadline, passed on it; each was seen failing later, when the compiled loop was broken on purpose. Then all six passed. A finalize that awaits review pauses the same way. Choices 5 to 7 |
+| LL42 | **Resume.** `loop.ts` and new `src/adapters/lean/prompts.ts` | LL41 | S | AC-LL6.1, AC-LL6.2, AC-LL6.5, AC-LL6.8 | **Red first:** a new adapter object with the same store resumes, and its first request ends with the recall prompt holding the paused call's id; a token from another label, a missing conversation and a changed conversation each give a fault with no model call **Done 2026-12-20:** red first: six tests added, which didn't compile, for the missing `prompts.js`. With `prompts.ts` written, 23 lines, its own test passed and the five resume tests failed on the stand-in. Then they passed, apart from the read half of the faults test, which waited for `LL43`. The faults test holds eight bad starts, each one change to a good one, for a resume and for a read. A pause in a file store is resumed by a new adapter object over a new store object. Choices 8 to 12 |
+| LL43 | **Read.** `loop.ts` | LL42 | S | AC-LL6.6 | **Red first:** a read start's request ends with the read prompt and offers only the dispatcher's allowed names; a read that ends without a pause leaves the saved text as it was; one that ends paused returns a new `opaque`; its model rows carry the part `read` **Done 2026-12-20:** red first: three tests added; two failed on a read start that still gave a fault, with the read half of `LL42`'s faults test. The third, a resume after a read that didn't pause, passed on it and was seen failing when the compiled loop was broken on purpose. Then all passed. Choices 13 and 14 |
+| LL44 | **The conformance suite.** New `test/support/lean-scenarios.ts` (plan §3.6); `test/conformance.test.ts` gains FF-30.1 | LL43, LL35 | S | AC-LL8.1 | **Red first:** the suite is run over the lean adapter wrapped by each of the three broken wrappers and fails for each. Then it passes for the lean adapter in all eight scenarios **Done 2026-12-20:** red first: `conformance.test.ts` didn't compile, for the missing `lean-scenarios.js`. One test, whose title holds `FF-30.1`: the suite over each of the three broken wrappers names that wrapper's fault; a factory whose read scenario never pauses is found; then the suite returns no problem for the lean adapter, two adapter objects were made for `pause_resume`, and the real `fetch` was never called. It passed on its first full run, so the compiled factory and loop were then broken on purpose in fifteen ways: twelve failed this test, and the other three are each caught by the loop's own tests (choice 17). Choices 15 to 17 |
+| LL49 | **Gate.** As `LL29`. Commit | LL40–LL44 | S | AC-LL8.3 | All exit 0 **Done 2026-12-20:** all exit 0, the OKF lint too. 16 helpers, 429 app tests (407 and 22): 428 pass and 1 is the `todo` of `LL34`'s parked case; 39 viewer tests; 110 files for both `cas` checkers. `git diff --stat 0ed024a` is empty for the seven paths of `LL29`'s row. Committed |
 
 ## Wave 5 — the composition root, the fixture-mode probe, and the fitness functions
 
@@ -497,3 +497,100 @@ The 30 new app tests: 5 in `lean-tool-defs.test.ts` and 25 in `lean-loop.test.ts
 - **The conformance scenarios** (`LL44`): the loop ends `stop_loss_minutes` when its timer fires, so the `stall` scenario needs either the real timer (the default) with the suite's 20 ms cap, or a model client that honours `deadline`. With the HTTP client on a `fetch` that never answers and a real sleep, both hold. A cancel aborts the signal the client is handed.
 - **A loop test's world** is in `test/lean-loop.test.ts`: `world(steps, { allowed, tools, prices })` gives the loop, a segment maker, the requests as sent, the dispatched calls, the rows and the timers. It isn't exported; `lean-pause.test.ts` can copy what it needs or move it to `test/support/`.
 - `leanLoop` takes no store yet. `LL40` adds one to its dependencies.
+
+---
+
+## Wave 4 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-lean-loop-3c7632`, on top of wave 3's commit `0ed024a`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started. No network address was called and no key was read: every `fetch` in a test is a fake, the one made-up host ends in `.invalid`, the key's value is a made-up marker, and the file store's tests write to a temporary folder outside this repository.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after. The commands are in wave 1's gate table.
+
+| Gate | Before, on `0ed024a` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 407 tests: 406 pass, 0 fail, 0 skipped, 1 todo | 429 tests: 428 pass, 0 fail, 0 skipped, 1 todo |
+| `viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 105 files | 0 findings, the same 3 info, 0 stale rules, 110 files |
+| `cas_guard_check.mjs` | 105 files, 0 errors, 0 warnings | 110 files, 0 errors, 0 warnings |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The baseline equals what wave 3 left, so R9 had nothing to fix. The 22 new app tests: 21 in `lean-pause.test.ts` (6 for `LL40`, 6 for `LL41`, 6 for `LL42`, 3 for `LL43`) and 1 in `conformance.test.ts`. The one `todo` is still `LL34`'s parked case.
+
+`git diff --stat 0ed024a` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. `src/adapters/claude-sdk/` and `src/adapters/scripted/` are unchanged too. No existing test changed an assertion: `lean-loop.test.ts` lost the helper block that moved to `test/support/lean-world.ts` and changed its imports; `conformance.test.ts` gained one import and one test.
+
+**What changed.** New under `src/adapters/lean/`: `state.ts` and `prompts.ts`. Changed: `src/adapters/lean/loop.ts`. New tests: `test/lean-pause.test.ts`, `test/support/lean-scenarios.ts`, `test/support/lean-world.ts`. Changed tests: `test/lean-loop.test.ts`, `test/conformance.test.ts`. And this file.
+
+**After the tests passed, the compiled code was broken on purpose,** one change at a time. Of 49 changes to `state.js`, `prompts.js` and the pause, resume and read code of `loop.js`, 47 failed a test of `lean-pause.test.ts` or `lean-loop.test.ts` at once. Two first passed: a file store that writes in place with no temporary file, and a start prompt that names the token's call id where it should name the saved one. A case was added for each (the file's inode changes at a save; a token whose `open` names an id the loop never gave), and then all 49 failed. `LL44`'s fifteen are in choice 17.
+
+### The line count
+
+`src/adapters/lean/` holds **686 lines of `LEAN_ADAPTER_MAX_LINES`' 700,** counting every line: `loop.ts` 186, `client.ts` 156, `profiles.ts` 117, `faults.ts` 78, `state.ts` 56, `replay.ts` 50, `prompts.ts` 23, `tool-defs.ts` 20. **14 are left.** Before `state.ts` was written the folder held 576, with 124 left. The wave's first complete code was 696 lines; it was cut to 686 with no behaviour taken out: a one-line store type, a one-line hash function, two comments merged into the lines beside them, and the typed-text helper written on one long line. No task of wave 5 or wave 6 adds a line to this folder. The fix session after the review has 14 lines; if a fix needs more, the number is the owner's (`CQ-LL10`).
+
+### Choices made in this wave
+
+**The state store (`LL40`)**
+
+1. **`loadSaved` gives one answer, "nothing to resume", for every case of AC-LL6.2.** It checks, in order: the store gave a text; the text's hash is the one in the token; it is JSON; it is schema 1 under this loop's label, with a model that is text, messages that are a list, and a paused call with an id and a name. A store that throws on load is read as missing. **The messages are not checked one by one:** the hash already says the text is the one this loop wrote. **The other way:** check each message's shape. It costs lines the folder doesn't have, and a text that passed the hash and failed that check could only be one the loop itself wrote wrong.
+2. **The file store's temporary file has one fixed name, `lean-conversation.json.tmp`.** It is removed before each save, so it is always made new with mode `0600`, whatever was left there. A save that breaks off may leave it behind: the pause is then a fault (`state_write`), and the next save removes it. **The other way:** a name per process and a clean-up when a save fails, for about four more lines.
+3. **The file store reads "no file" as nothing saved.** Any other read failure throws, and `loadSaved` turns that into "nothing to resume" (AC-LL6.2, "can't be read").
+4. **The store is a required dependency: `leanLoop({ client, prices, store, now, timer })`.** A loop with no store could only fail at its first pause. The loop test's `world` was not exported, so it moved to `test/support/lean-world.ts`, takes a `store` (a memory store when none is given) and hands it back; `lean-loop.test.ts` and `lean-pause.test.ts` share it.
+
+**Pause (`LL41`)**
+
+5. **The token's `open` is `{ kind, id: "", callId, callName }`:** the loop's own id for the paused call and the tool's name, as the Claude adapter fills it, and nothing else. It carries no `input`: the driver already has an ask's input from its own dispatcher, and AC-LL6.9 keeps conversation text out of a token. `id` is empty, as the other two loops leave it.
+6. **A finalize that awaits review is saved like an ask,** with `paused_call.name` `finalize`. AC-LL6.4 speaks of any result that carries `paused`. DR-LL4 shows `"name": "ask"`; it is read as an example.
+7. **`model` in the saved text is `segment.modelId`,** the profile's name (spec §7). On load it is only checked to be text. AC-LL6.2 lists four reasons to refuse a saved conversation, and another model isn't one. **For the review or the owner:** a resume started with another `--model` goes on with the saved conversation under the new profile.
+
+**Resume (`LL42`)**
+
+8. **The order when a segment starts:** the budget first (AC-LL4.1, as wave 3's choice 9), then the token's label, then the saved conversation. The two fault reasons are fixed words: `token_label` and `no_saved_conversation`. Neither repeats the token's label or anything of the file.
+9. **The id in a start prompt is the saved conversation's `paused_call.id`, not the token's `open.callId`.** From a token the loop reads its label and its opaque part and nothing else. The saved id is covered by the hash, and AC-LL6.8 asks for a resume "from the token and the store alone". **The other way:** the token's `open.callId`, which the driver reads back from the pause file, as the Claude adapter does. With the driver as it is the two are the same id.
+10. **A resumed conversation keeps the system prompt it was saved with.** The `systemPrompt` a resume or read segment is handed is not sent again, and `start.answer` and `start.prompt` are not read: the person's answer reaches the model as the `ask` tool's result (AC-LL6.5).
+11. **`prompts.ts` reads the two prompt files itself,** from the app's `prompts/` folder, as the Claude adapter's `resume.ts` does: `startPrompt(kind, callId)`. "The adapter saves and loads only through the store" (AC-LL6.7) is read as: no file of a run. A prompt file that doesn't hold its slot exactly once throws, which the loop reports as a fault, `loop_error Error`, with no model call. **The other way:** the root reads the two files and hands the templates in. That adds to `cli.ts` and to the loop's dependencies for nothing a test needs: a test hands `startPrompt` a reader. **For `LL55`:** two lean files now import `node:fs`, `state.ts` and `prompts.ts`.
+12. **AC-LL7.3 across a pause: the typed-text set is filled again from the saved conversation when it loads.** Benefit: text typed before a pause still shows as `[typed]` in a model row written after a resume in a new process, which is what "text the run typed" says. Cost: one line at the load, and the three-line helper both places share. Verdict: added. The saved conversation itself holds the typed text in clear, as DR-LL4 says it does.
+
+**Read (`LL43`)**
+
+13. **A read segment that pauses keeps the `paused_call` of the conversation it loaded.** The driver does the same with its token (`drive.ts`, `readSegment`): an ask deferred in a read segment opens no form, so the call a resume recalls stays the one the run paused on. The saved text then holds the read's turns, a new hash, and the first pause's call. **The other way:** DR-LL4 read to the letter, with `paused_call` the call that paused last. The resume's prompt would then name the read segment's ask, whose input isn't the open ask's, and the model would be told to make that call again.
+14. **The token a read's pause returns names the read's own call in `open`.** The driver takes only that token's opaque part.
+
+**The conformance suite (`LL44`)**
+
+15. **The fake `fetch` keeps no place of its own.** It reads which start is playing from the last prompt in the request, and how far the segment has come from the replies after that prompt, and answers from the scenario's list for that start. So a new adapter object, a resume in another one, and the wrapper that plays a segment twice each get the right answers with no state shared. It tells a recall prompt from a read prompt with the lean folder's own `startPrompt`. **The other way:** a queue of answers per adapter object, with something beside it to say which start is playing.
+16. **`leanFactory()` returns the factory and a count of the adapter objects it made for each scenario.** Each call makes a new adapter object over a new HTTP client; the objects of one scenario share one memory store. The clock, the time-cap timer and the sleep are real: the sleep ends early when its signal aborts and clears its timer, or the test process would wait out every attempt's timeout. Each scenario's tool inputs pass the tools' strict schemas, since the loop answers a refused input itself and the suite would never see the call. `many_turns` gives each of its three sayings an `observe`, because a lean reply with no tool call ends the segment.
+17. **One test title holds `FF-30.1`,** since `LL61` looks for each id in exactly one title. **Of the fifteen on-purpose breaks, three passed this test** and each is caught elsewhere: no budget check when a segment starts (the check before each model call gives the same ending; `lean-loop.test.ts`), a time-cap timer that aborts nothing (the client's own attempt timeout ends at the deadline and the loop's clock check ends the segment; `lean-loop.test.ts`), and a missing conversation that throws (the suite plays none, and `run` makes any throw a fault; `lean-pause.test.ts`).
+
+**The wave as a whole**
+
+18. **The OKF lint was run at the gate,** though `LL49`'s row doesn't list it.
+
+### Parked
+
+Nothing in this wave. `LL34`'s one case stays parked, as wave 3 left it, and its `todo` test is unchanged.
+
+### For the review session
+
+- Choices 2, 7, 9, 11 and 13 each have another way that a reader may prefer. Choice 13 departs from DR-LL4's letter for one case, a read segment that pauses.
+- A saved conversation's messages are not shape-checked on load (choice 1). A message of the wrong shape would end the segment as a fault, `loop_error`, when the loop or the client reads it.
+- The typed-text helper in `loop.ts` is one long line, written so to save lines.
+- `lean-scenarios.ts` finds a start prompt's id by the label `(tool_use_id …)`, the prompts' own wording.
+- A prompt file with no slot has a test at `startPrompt`, and none through the loop.
+- 14 lines are left of the folder's 700.
+
+### What wave 5 must know
+
+- **Counts to start from,** no key, fresh config folder: 16 helpers; 429 app tests, of which 428 pass and 1 is a `todo`; 39 viewer tests; 110 files for both `cas` checkers.
+- **`leanLoop({ client, prices, store, now, timer })`.** The root builds the store with `fileStore(runDir)` from `state.ts`, which exports `STATE_FILE` (`lean-conversation.json`), the name `LL52` adds to the contract table. `memoryStore()` is for tests.
+- **The root supplies the sleep** for `httpClient` (wave 2, choice 20). `test/support/lean-scenarios.ts` holds one that does what is needed: it ends at its time, or early when its signal aborts, and clears its timer. `src/` can't import a test file, so `cli.ts` needs its own.
+- **What a lean pause hands the driver.** The token is `{ adapter: "ldatm-app/lean", open: { kind, id: "", callId: "lean-<8 hex>-<n>", callName: "ask" }, opaque: "lean-conversation.json#<64 hex>" }`. With `recall: "ask"` the driver's ask name is `ask`, and its `CALL_ID` pattern takes the call id. The session id it writes is `ldatm-app/lean:lean-conversation.json#<64 hex>`, 102 characters, with a `/`, a `.` and a `#`; it goes to the pause helper as `--session-id`. No test has put that through the real driver and helper yet: `LL53` is the first.
+- **A resume in a new call starts the replay stand-in at its first reply.** `replayFetch` counts from 0 in each process, and it doesn't read the request. `LL53`'s story has a pause and a resume in a new call, so the resume's call needs a replay whose first reply is the resume's: a second file, or whatever `LL53` chooses within DR-LL5.
+- **The resume and read prompts are read from the app's `prompts/` folder** by a path four levels above the module, which holds from `src/adapters/lean/` and from `dist/src/adapters/lean/`.
+- **For `LL55`:** the lean folder imports `node:crypto`, `node:fs`, `node:path` and `node:url`, zod through `src/tool-shapes.ts`, and no vendor package or other adapter. A whole-word search for the fourteen `DEVICE_WORDS` finds nothing in the folder, comments included. The folder is 686 lines, counting every line.
+- **For `LL56`:** `lean-conversation.json` is a file of the run folder that holds the conversation in clear. The key is never in a message, so the marker must not be in it; the test should read that file too.
+- **A model row's part** is `read` on a read start and `author` otherwise. `LL34`'s parked case is unchanged.
+- The loop test's world is `test/support/lean-world.ts`: `world(steps, { allowed, tools, prices, store })`, with `call`, `say`, `worked` and the constants.

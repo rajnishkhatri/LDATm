@@ -1,100 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ChatInput, ChatMessage, ChatReply, ModelClient, ToolCall } from "../src/adapters/lean/client.js";
-import { LEAN_LABEL, leanLoop, type Timer } from "../src/adapters/lean/loop.js";
-import type { SegmentInput, SegmentOutcome, ToolResult, TraceSink } from "../src/ports/author-loop.js";
+import type { ChatMessage, ChatReply, ToolCall } from "../src/adapters/lean/client.js";
+import { LEAN_LABEL } from "../src/adapters/lean/loop.js";
+import type { SegmentInput, SegmentOutcome, TraceSink } from "../src/ports/author-loop.js";
 import { toolDispatcher, tracedDispatcher } from "../src/stages/dispatcher.js";
 import { refusedInputText, toolResultText } from "../src/tool-text.js";
 import type { RowBody } from "../src/wire/events.js";
+import { ALL, CAPS, START, USAGE, call, say, usageOk, worked, world, type Step } from "./support/lean-world.js";
 
 // LL31 to LL35 (spec ldatm-author-lean-loop, AC-LL4, AC-LL5, AC-LL7, AC-LL8.2, and AC-LL2's classes as the loop hands
 // them on; plan §3.2): the lean loop without pause, resume or read, which are wave 4's. The model client is a script
 // of replies, so there is no HTTP here; the clock and the time-cap timer are fakes; the dispatcher is a list. No model
-// is called, no address is reached and no key is read.
-
-const ALL = ["observe", "act", "write_plan", "stamp", "lint", "ask", "read_answer", "finalize"];
-/** A made-up row's prices, in US dollars per million tokens. */
-const PRICES = { usd_per_mtok_in: 3, usd_per_mtok_out: 15 };
-const START = 5_000_000;
-const CAPS = { turns: 40, usd: 5, ms: 60_000 };
-const USAGE = { input: 1000, output: 100 };
-
-/** One scripted answer of the model client: a reply, or a function that makes one from the request (it may throw or wait). */
-type Step = ChatReply | ((input: ChatInput) => ChatReply | Promise<ChatReply>);
-
-let endpointIds = 0;
-/** A tool call as an endpoint sends one. `args` that is text is sent as it is, so a test can send arguments that aren't JSON. */
-function call(name: string, args: unknown = {}): ToolCall {
-  endpointIds += 1;
-  return { id: `endpoint-call-${endpointIds}`, name, argumentsText: typeof args === "string" ? args : JSON.stringify(args) };
-}
-
-/** A reply with usable token counts. */
-function say(text: string, toolCalls: ToolCall[] = [], finish = toolCalls.length > 0 ? "tool_calls" : "stop"): ChatReply {
-  return { ok: true, text, toolCalls, finish, usage: USAGE };
-}
-
-type Dispatched = { name: string; input: unknown; callId: string; signal?: AbortSignal };
-type Row = { kind: "model_turn" | "thinking"; part: string; turn: number; text: string; stopReason?: string };
-type Tools = (name: string, input: unknown, callId: string) => ToolResult | Promise<ToolResult>;
-
-/** A helper result that worked, as the dispatcher hands one on. */
-const worked = (stdout = "{}"): ToolResult => ({ ok: true, text: stdout, helper: { exit_code: 0, stdout } });
-
-function world(steps: Step[], options: { allowed?: readonly string[]; tools?: Tools; prices?: typeof PRICES } = {}) {
-  let now = START;
-  const requests: Array<{ messages: ChatMessage[]; tools: string[]; deadline: number; signal: AbortSignal }> = [];
-  const client: ModelClient = {
-    chat: async (input) => {
-      // The loop hands the same list each time and adds to it, so each request is copied as it was sent.
-      requests.push({ messages: structuredClone(input.messages), tools: input.tools.map((item) => item.name), deadline: input.deadline, signal: input.signal });
-      const next = steps.shift();
-      if (next === undefined) throw new Error("the scripted client has no reply left");
-      return typeof next === "function" ? next(input) : next;
-    },
-  };
-  const dispatched: Dispatched[] = [];
-  const rows: Row[] = [];
-  const timers: Array<{ fire: () => void; ms: number; cleared: boolean }> = [];
-  const timer: Timer = (fire, ms) => {
-    const made = { fire, ms, cleared: false };
-    timers.push(made);
-    return () => {
-      made.cleared = true;
-    };
-  };
-  const allowed = options.allowed ?? ALL;
-  const loop = leanLoop({ client, prices: options.prices ?? PRICES, now: () => now, timer });
-  const segment = (over: Partial<SegmentInput> = {}): SegmentInput => ({
-    runId: "run-1",
-    runDir: "/nowhere/run-1",
-    modelId: "made-up-model",
-    systemPrompt: "SYSTEM",
-    start: { kind: "first", message: "FIRST" },
-    caps: CAPS,
-    tools: {
-      allowed,
-      askState: async () => Promise.reject(new Error("the lean loop reads no ask state")),
-      call: async (name, input, callId, signal) => {
-        dispatched.push({ name, input, callId, ...(signal !== undefined ? { signal } : {}) });
-        if (!allowed.includes(name)) return { ok: false, text: `${name} refused: not one of the tools this segment may call` };
-        return options.tools !== undefined ? options.tools(name, input, callId) : worked();
-      },
-    },
-    trace: {
-      modelTurn: (row) => rows.push({ kind: "model_turn", ...row }),
-      thinking: (row) => rows.push({ kind: "thinking", ...row }),
-    },
-    signal: new AbortController().signal,
-    ...over,
-  });
-  return { loop, segment, requests, dispatched, rows, timers, advance: (ms: number) => { now += ms; } };
-}
-
-function usageOk(out: SegmentOutcome): void {
-  for (const value of [out.usage.turns, out.usage.usd, out.usage.ms]) assert.ok(Number.isFinite(value) && value >= 0, JSON.stringify(out.usage));
-}
+// is called, no address is reached and no key is read. The world a test runs in is `test/support/lean-world.ts`.
 
 // --- LL31: a start, a finish, and the ways a segment ends by itself ---
 
