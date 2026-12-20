@@ -36,7 +36,7 @@ export const VENDOR_WORD_READERS: ReadonlyArray<{ file: string; fn: string }> = 
 export const PARITY_FILE = "test/fixtures/claude-parity.json";
 
 /** The loops the composition root can build (ADR 0028, rule 6). The first is the default. */
-export const LOOP_NAMES: readonly string[] = ["claude-sdk", "scripted"];
+export const LOOP_NAMES: readonly string[] = ["claude-sdk", "scripted", "lean"];
 
 /** AC-AP5.9: a text in an events row longer than this is cut and marked as cut. */
 export const ROW_TEXT_CHARS = 16_000;

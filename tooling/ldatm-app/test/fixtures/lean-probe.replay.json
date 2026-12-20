@@ -1,0 +1,211 @@
+{
+  "schema": 1,
+  "replies": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "I look at the screen first.",
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "type": "function",
+                  "function": {
+                    "name": "observe",
+                    "arguments": "{\"step_index\":1}"
+                  }
+                },
+                {
+                  "id": "call_2",
+                  "type": "function",
+                  "function": {
+                    "name": "open_shell",
+                    "arguments": "{\"command\":\"made-up\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 1200,
+          "completion_tokens": 30
+        }
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "No row on this screen says My Site, so I ask the person.",
+              "tool_calls": [
+                {
+                  "id": "call_3",
+                  "type": "function",
+                  "function": {
+                    "name": "ask",
+                    "arguments": "{\"step_index\":1,\"trigger\":\"T1\",\"prose_step\":\"E\",\"proposal\":\"The site title row shows the My Site screen.\",\"reason\":\"No row says My Site.\",\"rows\":[\"site-title-button\"],\"observe_path\":\"sources/observe-0001.xml\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 1500,
+          "completion_tokens": 60
+        }
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "I make the same ask again, to read the person's answer.",
+              "tool_calls": [
+                {
+                  "id": "call_4",
+                  "type": "function",
+                  "function": {
+                    "name": "ask",
+                    "arguments": "{\"step_index\":1,\"trigger\":\"T1\",\"prose_step\":\"E\",\"proposal\":\"The site title row shows the My Site screen.\",\"reason\":\"No row says My Site.\",\"rows\":[\"site-title-button\"],\"observe_path\":\"sources/observe-0001.xml\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 1700,
+          "completion_tokens": 40
+        }
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "The person answered. I type made-up title 4417 into the title field.",
+              "tool_calls": [
+                {
+                  "id": "call_5",
+                  "type": "function",
+                  "function": {
+                    "name": "act",
+                    "arguments": "{\"step_index\":2,\"candidate_id\":\"post-title\",\"rung\":\"id\",\"gesture\":\"type\",\"text\":\"made-up title 4417\",\"prose_ref\":2,\"expect\":\"stay\",\"confidence\":0.9,\"reason\":\"The title field takes the text.\"}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 1900,
+          "completion_tokens": 50
+        }
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "The field holds made-up title 4417. I stamp the plan.",
+              "tool_calls": [
+                {
+                  "id": "call_6",
+                  "type": "function",
+                  "function": {
+                    "name": "stamp",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "tool_calls": [
+                {
+                  "id": "call_7",
+                  "type": "function",
+                  "function": {
+                    "name": "finalize",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2200,
+          "completion_tokens": 10
+        }
+      }
+    }
+  ]
+}

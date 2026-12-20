@@ -63,8 +63,8 @@ test("LL23 DR-LL7: the lean loop's numbers are the ones the owner accepted, and 
   assert.ok(DEVICE_WORDS.every((word) => /^[a-z0-9]+$/.test(word)));
   // `device` itself is not a word of the list: a profile row's `device_runs` field is the spec's own name.
   assert.equal(DEVICE_WORDS.includes("device"), false);
-  // LL51 adds `lean` to the list of loops, in wave 5, with the composition root's branch.
-  assert.deepEqual(LOOP_NAMES, ["claude-sdk", "scripted"]);
+  // LL51 added `lean` to the list of loops, in wave 5, with the composition root's branch. The first is still the default.
+  assert.deepEqual(LOOP_NAMES, ["claude-sdk", "scripted", "lean"]);
 });
 
 test("LL23 DR-LL2: the table the repository ships is the accepted text, character for character, and reads as zero rows", () => {

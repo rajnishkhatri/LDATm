@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 
-import { VENDOR_IMPORT_EXCEPTIONS, VENDOR_PACKAGES, VENDOR_WORD_READERS, VENDOR_WORDS } from "../src/wire/limits.js";
+import { DEVICE_WORDS, LEAN_ADAPTER_MAX_LINES, VENDOR_IMPORT_EXCEPTIONS, VENDOR_PACKAGES, VENDOR_WORD_READERS, VENDOR_WORDS } from "../src/wire/limits.js";
 
 // The import rules of ADR 0028 (FF-28.1 to FF-28.3), read with the TypeScript compiler the app already has, so
 // `import type`, re-exports, `import x = require()` and dynamic `import()` are all seen. Each rule is a pure function
@@ -289,4 +289,171 @@ test("ADR 0028 FF-28.10: one driver: runner.ts and legacy-run.ts are gone, and o
   // The rule finds a second driver, and a flat file that drives a loop.
   assert.deepEqual(oneDriverRule([...tree, { file: "runner.ts", imports: [], text: "" }]), ["runner.ts is a second driver: one driver drives every loop"]);
   assert.deepEqual(oneDriverRule([...tree, { file: "stages/other.ts", imports: [], text: "const loop: AuthorLoop = made;" }]), ["stages/other.ts names an AuthorLoop; only stages/drive.ts drives one"]);
+});
+
+// --- ADR 0030 (spec ldatm-author-lean-loop, §9; task LL55): the source-reading rules of the lean loop. ---
+
+const LEAN = "adapters/lean";
+
+/** Node's own modules that open a connection. A file that imports one could call an address with no `fetch`. */
+const NETWORK_MODULES: readonly string[] = ["http", "https", "http2", "net", "tls", "dgram"];
+
+/**
+ * FF-30.3: the source files that call `fetch`, by any way of writing the call, or import one of Node's network
+ * modules. Handing the name on as a value is not a call: the composition root does that, and the client calls it.
+ */
+export function networkRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  for (const source of files) {
+    for (const spec of source.imports) if (NETWORK_MODULES.includes(spec.replace(/^node:/, ""))) out.push(`${source.file} imports ${spec}`);
+    if (source.text === undefined) continue;
+    const sf = ts.createSourceFile(source.file, source.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    let calls = false;
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) ? callee.argumentExpression.text : "";
+        if (name === "fetch") calls = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    if (calls) out.push(`${source.file} calls fetch`);
+  }
+  return out;
+}
+
+/** FF-30.4: a file under `adapters/lean/` imports no vendor package and nothing from another adapter's folder. */
+export function leanImportsRule(files: readonly Source[], vendors: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const source of files) {
+    if (!under(source.file, LEAN)) continue;
+    for (const spec of source.imports) {
+      const to = target(source.file, spec);
+      if (to === null && isVendor(spec, vendors)) out.push(`${source.file} imports the vendor package ${spec}`);
+      if (to !== null && under(to, "adapters") && !under(to, LEAN)) out.push(`${source.file} imports the adapter ${spec}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * The words in a piece of code, in lower case: each run of letters whole, and each part of it that a capital letter
+ * starts. So `iosDevice` holds `ios`, `IOS_ONLY` holds `ios`, and `scenarios` holds neither `ios` nor `scenario`.
+ */
+function wordsIn(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const run of text.match(/[A-Za-z]+/g) ?? []) {
+    out.add(run.toLowerCase());
+    for (const part of run.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? []) out.add(part.toLowerCase());
+  }
+  return out;
+}
+
+/** FF-30.6: no word of the list in a file under `adapters/lean/` outside a comment. A whole word, never a part of one. */
+export function deviceWordsRule(files: readonly Source[], words: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const source of files) {
+    if (!under(source.file, LEAN) || source.text === undefined) continue;
+    const sf = ts.createSourceFile(source.file, source.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    for (const token of codeTokens(sf)) {
+      const held = wordsIn(token.getText(sf));
+      for (const word of words) if (held.has(word)) out.add(`${source.file} holds ${word} outside a comment`);
+    }
+  }
+  return [...out];
+}
+
+/** A text's lines, as `wc -l` counts them, with a last line that has no line break counted too. */
+export function lineCount(text: string): number {
+  if (text === "") return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+/** FF-30.7: every line of every file under `adapters/lean/`, together, against the limit. */
+export function leanSizeRule(files: readonly Source[], max: number): string[] {
+  const total = files.filter((source) => under(source.file, LEAN)).reduce((sum, source) => sum + lineCount(source.text ?? ""), 0);
+  return total > max ? [`src/adapters/lean/ holds ${total} lines, over the limit of ${max}`] : [];
+}
+
+const madeUp = (file: string, text: string): Source => ({ file, imports: importsOf(file, text), text });
+
+test("ADR 0030 FF-30.3: exactly one source file under src/ calls fetch, and it is src/adapters/lean/client.ts; none imports one of Node's network modules", () => {
+  const tree = readTree();
+  assert.deepEqual(networkRule(tree), ["adapters/lean/client.ts calls fetch"]);
+
+  // Bad examples: a made-up second file that calls fetch, in each form a call takes, or imports a network module.
+  for (const text of ["const res = await fetch(url, { method: \"POST\" });\n", "const res = await globalThis.fetch(url);\n", "const res = await deps.fetch(url);\n", "const res = await ports[\"fetch\"](url);\n", "const res = await fetch?.(url);\n"]) {
+    assert.deepEqual(networkRule([...tree, madeUp("stages/made-up.ts", text)]), ["adapters/lean/client.ts calls fetch", "stages/made-up.ts calls fetch"], text);
+  }
+  // A second file inside the lean folder is found too: the one place is one file, not one folder.
+  assert.deepEqual(networkRule([...tree, madeUp("adapters/lean/made-up.ts", "await fetch(url);\n")]), ["adapters/lean/client.ts calls fetch", "adapters/lean/made-up.ts calls fetch"]);
+  for (const spec of ["node:https", "node:http", "http2", "node:net", "tls", "node:dgram"]) {
+    assert.deepEqual(networkRule([madeUp("stages/made-up.ts", `import net from "${spec}";\n`)]), [`stages/made-up.ts imports ${spec}`], spec);
+  }
+  // What passes: the name handed on as a value and never called, as the composition root does; the word in a comment
+  // or a text; another function whose name only holds it; and a module of Node's that opens no connection.
+  const fine = ["const start = { fetch: ports.fetch ?? fetch };\n", "// calls fetch(url) once\n/** fetch( */\nconst note = \"fetch(url)\";\n", "const rows = prefetch(url);\nconst more = replayFetch(replies);\n", "import fs from \"node:fs\";\nimport { createHash } from \"node:crypto\";\n"];
+  for (const text of fine) assert.deepEqual(networkRule([madeUp("stages/made-up.ts", text)]), [], text);
+});
+
+test("ADR 0030 FF-30.4: no file under src/adapters/lean/ imports a vendor package or another adapter", () => {
+  const tree = readTree();
+  assert.ok(tree.filter((item) => under(item.file, LEAN)).length >= 8, "the lean folder was read");
+  assert.deepEqual(leanImportsRule(tree, VENDOR_PACKAGES), []);
+
+  // Bad examples: a made-up lean file that imports the vendor SDK, in each form the compiler sees, or another adapter.
+  for (const text of [`import { query } from "${SDK}";`, `import type { Options } from "${SDK}";`, `export * from "${SDK}/sdk-tools";`, `const m = await import("${SDK}");`, `type T = import("${SDK}").Options;`]) {
+    assert.deepEqual(leanImportsRule([...tree, madeUp("adapters/lean/made-up.ts", text)], VENDOR_PACKAGES).length, 1, text);
+  }
+  assert.deepEqual(leanImportsRule([madeUp("adapters/lean/made-up.ts", `import { query } from "${SDK}";`)], VENDOR_PACKAGES), [`adapters/lean/made-up.ts imports the vendor package ${SDK}`]);
+  assert.deepEqual(leanImportsRule([madeUp("adapters/lean/made-up.ts", 'import { TURN_CAP } from "../claude-sdk/options.js";')], VENDOR_PACKAGES), ["adapters/lean/made-up.ts imports the adapter ../claude-sdk/options.js"]);
+  assert.deepEqual(leanImportsRule([madeUp("adapters/lean/made-up.ts", 'import { scriptedLoop } from "../scripted/loop.js";')], VENDOR_PACKAGES), ["adapters/lean/made-up.ts imports the adapter ../scripted/loop.js"]);
+  // What passes: its own folder, the ports, the neutral modules and Node's own. The same SDK import in the Claude
+  // adapter's folder is that adapter's, and this rule doesn't look there.
+  assert.deepEqual(leanImportsRule([madeUp("adapters/lean/made-up.ts", 'import { httpClient } from "./client.js";\nimport type { AuthorLoop } from "../../ports/author-loop.js";\nimport { toolShapes } from "../../tool-shapes.js";\nimport fs from "node:fs";')], VENDOR_PACKAGES), []);
+  assert.deepEqual(leanImportsRule([madeUp("adapters/claude-sdk/made-up.ts", `import { query } from "${SDK}";`)], VENDOR_PACKAGES), []);
+});
+
+test("ADR 0030 FF-30.6: no file under src/adapters/lean/ holds a word of DEVICE_WORDS outside a comment", () => {
+  const tree = readTree();
+  assert.deepEqual(deviceWordsRule(tree, DEVICE_WORDS), []);
+
+  const one = (text: string, file = "adapters/lean/made-up.ts"): string[] => deviceWordsRule([{ file, imports: [], text }], DEVICE_WORDS);
+  // Bad examples: a made-up lean file that names a platform, a device or a device driver in code: as a text, as a
+  // name, as part of a name written in camel case or with underscores, and in a template.
+  assert.deepEqual(one('const platform = "android";\n'), ["adapters/lean/made-up.ts holds android outside a comment"]);
+  assert.deepEqual(one("if (isSimulator) wait();\n"), ["adapters/lean/made-up.ts holds simulator outside a comment"]);
+  assert.deepEqual(one("const IOS_ONLY = 1;\nconst iosDevice = 2;\nconst iOS = 3;\n"), ["adapters/lean/made-up.ts holds ios outside a comment"]);
+  assert.deepEqual(one("const cmd = `adb -s ${serial} shell`;\n"), ["adapters/lean/made-up.ts holds adb outside a comment"]);
+  assert.deepEqual(one('type Driver = "XCUITest" | "UiAutomator2";\nconst kind: Driver = pick(session.appium);\n'), [
+    "adapters/lean/made-up.ts holds xcuitest outside a comment",
+    "adapters/lean/made-up.ts holds uiautomator outside a comment",
+    "adapters/lean/made-up.ts holds appium outside a comment",
+  ]);
+  // Every word of the list is found.
+  for (const word of DEVICE_WORDS) assert.deepEqual(one(`const made = { ${word}: 1 };\n`), [`adapters/lean/made-up.ts holds ${word} outside a comment`], word);
+  // The same words in comments pass, and so does a word that only holds one of them: `scenarios` holds `ios`,
+  // `radbx` holds `adb`, and `device_runs` is the spec's own field.
+  assert.deepEqual(one("// android and ios, on a simulator\n/** appium, through adb */\nconst scenarios = radbx(studios); /* espresso */\nconst row = { device_runs: true };\n"), []);
+  // Outside the lean folder the rule doesn't look.
+  assert.deepEqual(one('const platform = "android";\n', "stages/made-up.ts"), []);
+});
+
+test("ADR 0030 FF-30.7: the source files under src/adapters/lean/ hold no more than LEAN_ADAPTER_MAX_LINES lines together", () => {
+  const tree = readTree();
+  const lean = tree.filter((item) => under(item.file, LEAN));
+  const total = lean.reduce((sum, item) => sum + lineCount(item.text ?? ""), 0);
+  // Every line counts: code, comments and blank lines, as `wc -l` counts them.
+  assert.deepEqual(["", "a\n", "a\nb\n", "a\nb", "\n\n"].map(lineCount), [0, 1, 2, 2, 2]);
+  assert.ok(total > 500 && total <= LEAN_ADAPTER_MAX_LINES, `the folder holds ${total} lines`);
+  assert.deepEqual(leanSizeRule(tree, LEAN_ADAPTER_MAX_LINES), []);
+
+  // Bad example: a made-up file that takes the folder one line over the limit. One line fewer, and it passes.
+  const lines = (count: number): Source => ({ file: "adapters/lean/made-up.ts", imports: [], text: "// made up\n".repeat(count) });
+  const room = LEAN_ADAPTER_MAX_LINES - total;
+  assert.deepEqual(leanSizeRule([...tree, lines(room + 1)], LEAN_ADAPTER_MAX_LINES), [`src/adapters/lean/ holds ${LEAN_ADAPTER_MAX_LINES + 1} lines, over the limit of ${LEAN_ADAPTER_MAX_LINES}`]);
+  assert.deepEqual(leanSizeRule([...tree, lines(room)], LEAN_ADAPTER_MAX_LINES), []);
+  // A file outside the folder doesn't count.
+  assert.deepEqual(leanSizeRule([...tree, { ...lines(room + 1), file: "adapters/scripted/made-up.ts" }], LEAN_ADAPTER_MAX_LINES), []);
 });

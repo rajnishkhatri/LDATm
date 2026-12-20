@@ -11,15 +11,15 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. Waves 1 to 4 (LL10 to LL49) are done,
-  2026-12-20, with one case of LL34 parked; waves 5 and 6 have not been started.
+  their counts. TASKS-OK 2026-12-20. Waves 1 to 5 (LL10 to LL59) are done,
+  2026-12-20, with one case of LL34 parked; wave 6 has not been started.
   The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". **Wave 4 (`LL40` to `LL49`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 4 (2026-12-20)". **The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20, during wave 4:** the question and the answer are in that record. Waves 5 and 6 have not been started.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". **Wave 4 (`LL40` to `LL49`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 4 (2026-12-20)". **The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20, during wave 4:** the question and the answer are in that record. **Wave 5 (`LL50` to `LL59`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 5 (2026-12-20)". Wave 6 has not been started.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -132,14 +132,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL50 | **`--replay`.** `src/args.ts` and its test | LL49 | S | AC-LL1.6 | **Red first:** the flag is read; a missing value is a usage error |
-| LL51 | **The `lean` branch.** `src/cli.ts`: plan §3.5. `src/wire/limits.ts`: `LOOP_NAMES` gains `lean`. Cases in `test/cli-loop.test.ts` | LL50 | S | AC-LL1.1–AC-LL1.9, DR-LL6, FF-30.8 | **Red first:** each refusal of AC-LL1.1 to AC-LL1.6 exits 2 with zero spawns, zero `fetch` calls and no events file; a good `--replay` line reaches the gate; with no `--loop` the loop is `claude-sdk`; the card holds the lean label |
-| LL52 | **The contract table.** `tooling/ldatm-skills-bundle/_ldatm/schemas/stage-contract.json`: the author stage's `files` gains `lean-conversation.json`. Run the helpers' self-tests | LL49, LL07 | P | AC-LL9.4 | `run_selftests.py` passes with the same sixteen helpers. `skill_sync.py check` exits 0. The diff under the helpers bundle is that one line |
-| LL53 | **The fixture-mode probe.** New `test/e2e-lean.test.ts` and `test/fixtures/lean-probe.replay.json`, on the fixture that FF-28.9 uses | LL51, LL52 | S | AC-LL9.1–AC-LL9.5, AC-LL7.6, FF-30.2 | **Red first:** the story without its finalize reply ends `failed` with `exit_check_failed`. Then the full story: a pause, a resume in a new call, a finish, the outcome `done`; the events file passes FF-27.2, FF-27.3 and FF-27.5; the run folder holds no file the table doesn't list; the `fetch` count on the real network is zero |
-| LL54 | **The caps through the stage.** `test/e2e-lean.test.ts`, with a made-up profile row and a fake `fetch` | LL53 | S | AC-LL9.6 | **Red first:** a run of two segments ends on the spend cap only when the two segments' spends are added; a run ends on the turn cap; both leave an end row with the usage |
-| LL55 | **The source-reading rules.** `test/import-rules.test.ts` | LL51 | P | AC-LL2.9, AC-LL8.4, AC-LL11.1, AC-LL11.4, FF-30.3, FF-30.4, FF-30.6, FF-30.7 | **Red first, each with a made-up bad file:** a second file that calls `fetch`; a lean file that imports the vendor SDK or another adapter; a lean file with a word of `DEVICE_WORDS` outside a comment (the same word in a comment passes); a folder one line over the limit |
-| LL56 | **The key never reaches the record.** New `test/lean-secrets.test.ts` | LL53 | P | AC-LL3.1, AC-LL3.5, FF-30.5 | **Red first:** a check that finds the marker when it is planted in a row. Then, across a finish, a pause and each fault class, with the marker as the key's value and inside each error body: the marker is in no file of the run folder and no captured log line |
-| LL59 | **Gate.** As `LL29`, with `src/stages/` and `src/ports/` still empty in the diff. Commit | LL50–LL56 | S | AC-LL8.3, AC-LL11.3 | All exit 0 |
+| LL50 | **`--replay`.** `src/args.ts` and its test | LL49 | S | AC-LL1.6 | **Red first:** the flag is read; a missing value is a usage error **Done 2026-12-20:** red first: `cli-loop.test.ts` didn't compile, for the missing `replay` of `AuthorArgs`. `args.ts` reads `--replay <file>` and the usage line names it. One test: the path is read, the field is left out when the flag is, and the flag with no value is a usage error that exits 2 with zero spawns |
+| LL51 | **The `lean` branch.** `src/cli.ts`: plan §3.5. `src/wire/limits.ts`: `LOOP_NAMES` gains `lean`. Cases in `test/cli-loop.test.ts` | LL50 | S | AC-LL1.1–AC-LL1.9, DR-LL6, FF-30.8 | **Red first:** each refusal of AC-LL1.1 to AC-LL1.6 exits 2 with zero spawns, zero `fetch` calls and no events file; a good `--replay` line reaches the gate; with no `--loop` the loop is `claude-sdk`; the card holds the lean label **Done 2026-12-20:** red first: four new tests failed at run time, the first lines being `--loop lean: no such loop; the loops are claude-sdk, scripted`. `cli.ts` has the `lean` branch of plan §3.5 and `LOOP_NAMES` holds `lean`. Twenty refused starts, each with exit 2, zero spawns, zero `fetch` calls, no events file and no key value in a log line (the title holds `FF-30.8`); a good `--replay` line and three good live-mode lines reach the gate; the card. The one existing assertion that names the list, in `lean-profiles.test.ts`, changed with it. Choices 1 to 8 of the wave's note |
+| LL52 | **The contract table.** `tooling/ldatm-skills-bundle/_ldatm/schemas/stage-contract.json`: the author stage's `files` gains `lean-conversation.json`. Run the helpers' self-tests | LL49, LL07 | P | AC-LL9.4 | `run_selftests.py` passes with the same sixteen helpers. `skill_sync.py check` exits 0. The diff under the helpers bundle is that one line **Done 2026-12-20:** red first: the probe's folder check failed on `lean-conversation.json`, a file the table didn't list. One line was added to the author stage's `files`, after `deferred-tool-use.json`. `run_selftests.py` passes with the same sixteen helpers, `skill_sync.py check` exits 0, and `git diff --stat` for the helpers bundle is 1 file, 1 insertion |
+| LL53 | **The fixture-mode probe.** New `test/e2e-lean.test.ts` and `test/fixtures/lean-probe.replay.json`, on the fixture that FF-28.9 uses | LL51, LL52 | S | AC-LL9.1–AC-LL9.5, AC-LL7.6, FF-30.2 | **Red first:** the story without its finalize reply ends `failed` with `exit_check_failed`. Then the full story: a pause, a resume in a new call, a finish, the outcome `done`; the events file passes FF-27.2, FF-27.3 and FF-27.5; the run folder holds no file the table doesn't list; the `fetch` count on the real network is zero **Done 2026-12-20:** three tests in `e2e-lean.test.ts`; the first's title holds `FF-30.2`. **The red of this row is not as the row words it:** the story without its finalize reply ends `failed` with `runner_error`, not `exit_check_failed`, and the story whose finalize leaves the script out ends with `exit_check_failed`. Both are tests; choice 11 of the wave's note says why. The full story: exit 5 at the ask, a resume in a new call, exit 0 and `done`; FF-27.2, FF-27.3 and FF-27.5 pass and each fails on a bad example; the run folder holds nothing the table doesn't list, and a planted `notes.txt` is found; no variable of the environment is read; the real `fetch` is called zero times. Choices 9 to 13 |
+| LL54 | **The caps through the stage.** `test/e2e-lean.test.ts`, with a made-up profile row and a fake `fetch` | LL53 | S | AC-LL9.6 | **Red first:** a run of two segments ends on the spend cap only when the two segments' spends are added; a run ends on the turn cap; both leave an end row with the usage **Done 2026-12-20:** red first: both new tests failed, on the class name the test expected (`budget`; the reason table's class is `cap`). Two tests: a run whose two segments spend 10 and 15 dollars under a cap of 24 ends `stop_loss_usd` before its fourth call of the second segment, and the same second segment after a first one of 2 dollars ends `done`; a run on an endpoint that never stops ends `max_turns` after exactly `TURN_CAP` model calls. Each end row holds the usage. Choices 14 and 15 |
+| LL55 | **The source-reading rules.** `test/import-rules.test.ts` | LL51 | P | AC-LL2.9, AC-LL8.4, AC-LL11.1, AC-LL11.4, FF-30.3, FF-30.4, FF-30.6, FF-30.7 | **Red first, each with a made-up bad file:** a second file that calls `fetch`; a lean file that imports the vendor SDK or another adapter; a lean file with a word of `DEVICE_WORDS` outside a comment (the same word in a comment passes); a folder one line over the limit **Done 2026-12-20:** red first: four new tests over rules that found nothing failed, each on its first bad example. Four rules and four tests in `import-rules.test.ts`, one title each for `FF-30.3`, `FF-30.4`, `FF-30.6` and `FF-30.7`. No line was added under `src/adapters/lean/`. Choices 16 to 19 |
+| LL56 | **The key never reaches the record.** New `test/lean-secrets.test.ts` | LL53 | P | AC-LL3.1, AC-LL3.5, FF-30.5 | **Red first:** a check that finds the marker when it is planted in a row. Then, across a finish, a pause and each fault class, with the marker as the key's value and inside each error body: the marker is in no file of the run folder and no captured log line **Done 2026-12-20:** one test in `lean-secrets.test.ts`; its title holds `FF-30.5`. The check finds the marker planted in an events row, in a file of a sub-folder and in a log line. Then twelve runs from the command line: a finish, a pause, and ten faults over the five classes. In each, every request carried the marker as the key, to the row's host only, and no file, no log line and no helper argument held it. With the client's guard against an echoed key taken out of the compiled code, the test fails. Choices 20 to 22 |
+| LL59 | **Gate.** As `LL29`, with `src/stages/` and `src/ports/` still empty in the diff. Commit | LL50–LL56 | S | AC-LL8.3, AC-LL11.3 | All exit 0 **Done 2026-12-20:** all exit 0, the OKF lint too. 16 helpers, 444 app tests (429 and 15): 443 pass and 1 is the `todo` of `LL34`'s parked case; 39 viewer tests; 113 files for both `cas` checkers. `git diff --stat 1a572e7` is empty for the seven paths of `LL29`'s row. Committed on the branch `claude/track-a2-wave5-f968e9`; the commit's id is in the hand-over note, since a commit can't hold its own |
 
 ## Wave 6 — close
 
@@ -616,3 +616,111 @@ Nothing in this wave. `LL34`'s one case stays parked, as wave 3 left it, and its
 - **For `LL56`:** `lean-conversation.json` is a file of the run folder that holds the conversation in clear. The key is never in a message, so the marker must not be in it; the test should read that file too.
 - **A model row's part** is `read` on a read start and `author` otherwise. `LL34`'s parked case is unchanged.
 - The loop test's world is `test/support/lean-world.ts`: `world(steps, { allowed, tools, prices, store })`, with `call`, `say`, `worked` and the constants.
+
+## Wave 5 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-wave5-f968e9`, cut from wave 4's tip `1a572e7`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started. The one network call was `npm ci` in `tooling/ldatm-app/`, since the new worktree had no installed packages; it left `package.json` and the lock file unchanged. No key was read: every `fetch` in a test is a fake, the one made-up host ends in `.invalid`, each key value is a made-up marker, and each test mocks Node's own `fetch` and counts zero calls of it.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after. The commands are in wave 1's gate table.
+
+| Gate | Before, on `1a572e7` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 429 tests: 428 pass, 0 fail, 0 skipped, 1 todo | 444 tests: 443 pass, 0 fail, 0 skipped, 1 todo |
+| `viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 110 files | 0 findings, the same 3 info, 0 stale rules, 113 files |
+| `cas_guard_check.mjs` | 110 files, 0 errors, 0 warnings | 113 files, 0 errors, 0 warnings |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The baseline equals what wave 4 left, so R9 had nothing to fix. The 15 new app tests: 5 in `cli-loop.test.ts` (1 for `LL50`, 4 for `LL51`), 5 in `e2e-lean.test.ts` (3 for `LL53`, 2 for `LL54`), 4 in `import-rules.test.ts` (`LL55`) and 1 in `lean-secrets.test.ts` (`LL56`). The one `todo` is still `LL34`'s parked case.
+
+`git diff --stat 1a572e7` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. It is empty too for `src/adapters/`, all three folders. **One assertion changed in an existing test,** the one `LL51` names: `lean-profiles.test.ts` expected the list of loops to be `claude-sdk` and `scripted`, and now expects `lean` after them. `cli-loop.test.ts` and `import-rules.test.ts` gained tests and imports, and no assertion of theirs changed.
+
+**What changed.** In `src/`: `args.ts` (5 lines added), `wire/limits.ts` (one line) and `cli.ts` (174 lines added and 9 removed; it holds 406). In the helpers bundle: one line of `schemas/stage-contract.json`. New tests: `test/e2e-lean.test.ts`, `test/lean-secrets.test.ts`, `test/support/lean-run.ts` and the replay file `test/fixtures/lean-probe.replay.json`. Changed tests: `test/cli-loop.test.ts`, `test/import-rules.test.ts`, `test/lean-profiles.test.ts`. And this file.
+
+**After the tests passed, the compiled code was broken on purpose,** one change at a time, and the matching test file run. All eight failed a test at once: the `--script` refusal dropped, the key check of AC-LL1.3 dropped, the fixtures-only check of AC-LL1.4 dropped, the data-terms check of AC-LL1.5 dropped, `--replay` let through with another loop (these five fail the test of `FF-30.8`), `callsModel` always true (the gate-line test), the lean branch's turn cap one higher (`LL54`'s turn-cap test), and the client keeping an echoed key as its error code (the test of `FF-30.5`). The four rules of `LL55` carry their own bad examples.
+
+### The line count
+
+`src/adapters/lean/` holds **710 lines of `LEAN_ADAPTER_MAX_LINES`' 900,** as wave 4 left it: this wave changed no file of the folder. **190 are left.** The composition root, `src/cli.ts`, is outside the folder and went from 241 lines to 406.
+
+### Choices made in this wave
+
+**The command line and the composition root (`LL50`, `LL51`)**
+
+1. **The root exports `leanRun` and the type `LeanStart`, as it exports `claudeRun`.** `leanRun(args, start, ports, rows)` builds the HTTP client, the file store, the adapter and the call of `drive`, and returns the run and its card. A test of the stage can then use the root's own composition with its own `fetch`. The refusal checks are in a private `leanStart`, which builds no client, so a refused start can't reach `fetch` (FF-30.8). **The other way:** keep both private and reach them only through `main`. The probe's resume could not then run (choice 9).
+2. **`RunPorts` gained three optional fields for tests:** `fetch`, `env` and `profilesPath`. With none given the root hands the client Node's own `fetch` and `process.env`, and reads `.ldatm/model-profiles.json` at the repository's root. The root names `fetch` and never calls it; FF-30.3's rule tells the two apart. The owner's table file is only read.
+3. **The order of the refusals.** `--script` first. With `--replay`: `--resume`, then no `--fixture-source`, then a `--model` other than `replay`, then the file (outside the subjects root, missing, unreadable, not a replay file). Without `--replay`: the table is read and checked whole (AC-LL1.2), then the row is looked up (AC-LL1.1), then the key variable (AC-LL1.3), then fixtures-only (AC-LL1.4), then the data terms (AC-LL1.5). The table comes before the row because a table that doesn't parse has no rows to look in. Each message names the flag, the row or the variable, and never a value.
+4. **`--replay` with any other loop is refused in `main`,** before the loops branch: `--replay goes with --loop lean, not --loop <name>`. Without this the Claude and scripted branches would take the flag and ignore it.
+5. **`callsModel` is true for a live-mode start and false for a replayed one** (plan §3.5). So the gate's refusal line reads "before any model call" for a live-mode run and "before any loop call" for a replayed one.
+6. **The sleep the root hands the client is `abortableSleep`, in `cli.ts`, exported for one direct test.** It ends at its time, or at once when its signal aborts, and clears its timer. Benefit: the wait that ends early and leaves no timer behind is tested where it lives, and a finished run doesn't wait out an attempt's timeout of two minutes. Cost: one export. Verdict: added.
+7. **`readScript` and the replay reader share a new `underRoot`,** which resolves a path and checks it is under the subjects root. `readScript`'s messages are word for word what they were, and its tests are unchanged.
+8. **The lean branch starts no intake agent** and passes `unlabelled: false` and `recall: "ask"`, as plan §3.5 says. The card's model is the profile row's name, `replay` for a replayed run, never the wire id.
+
+**The probe (`LL53`)**
+
+9. **The first call goes through `main` on the real command line; the resume goes through the stage function with the root's `leanRun`.** The command line can't resume this run: `--resume` refuses `--fixture-source`, and `--replay` refuses `--resume` (Stage-4 finding 3). So the resume is a new call of `runAuthorStage` over a new adapter object and a new file store, built by `leanRun`, in `test/support/lean-run.ts` (`leanSegment`), as the scripted loop's tests resume. **One replay file holds the whole story in order.** The test hands the first call a copy under the subjects root and hands the resume the replies after the first two. **The other way:** two replay files. One file reads as one story.
+10. **The story holds three things FF-28.9's doesn't:** a tool name outside the allowed set (`open_shell`), so there is a refusal row; the same `ask` made again after the resume; and an `act` that types `made-up title 4417`, so FF-27.5 has a typed text to look for. Six replies in all.
+11. **AC-LL9.3, and the red this task's row asks for.** The row says: "the story without its finalize reply ends `failed` with `exit_check_failed`". Run that way, the story ends `failed` with `runner_error` and exit 1 (`no_progress: runner_error replay_exhausted`): the replay runs out, the loop never claims the run was authored, and the exit check has no claim to refuse. `exit_check_failed` needs a claim the files don't back. So the criterion's own wording, "the probe can fail", is met the way FF-28.9 meets it: the fake finalize leaves the script out, and the real checker refuses the run with `author.exit.authored_has_script` and exit 3. **Both are kept as tests.** Nothing in the spec was changed.
+12. **The replay file's story was written by hand and laid out as JSON by a few lines of script.** It holds no text of any run, no provider's name and no model's name; its token counts are round made-up numbers.
+13. **"A replayed run reads no key" (AC-LL9.5) is checked on the whole environment:** the first call is handed an environment that records every read, and the list stays empty. The saved conversation's mode is `0600`. The pause file's session id is `ldatm-app/lean:lean-conversation.json#` and the SHA-256 of the saved file.
+
+**The caps through the stage (`LL54`)**
+
+14. **The spend-cap test's numbers.** The world's intake sets a stop-loss of 25 dollars, so the cap is 24 (`spendCap`). A made-up row prices a million tokens at 1000 dollars, so 5000 tokens are 5 dollars and every sum is whole. The first segment spends 10 and pauses. The second spends 15 in three calls and is stopped before its fourth: neither is over 24 alone, and together they are 25. The same second segment after a first one of 2 dollars makes its fourth call and ends `done`. The record's `spend_usd` is the sum, 25.
+15. **The turn-cap test makes exactly `TURN_CAP` model calls,** 150, each with one `observe`, through the real driver and the fake helpers. It takes about a second.
+
+**The source-reading rules (`LL55`)**
+
+16. **FF-30.3 reads calls from the syntax tree, and also refuses an import of a Node network module.** A call is found as `fetch(…)`, `x.fetch(…)`, `x["fetch"](…)` or any of these with `?.`. A file that only hands the name on, as `cli.ts` does, is not a caller. **The import part goes past the rule's letter.** Benefit: "one file reaches the network" doesn't hold if another file can open a socket through `node:https`, and the rule now says so. Cost: one list of six module names and one line. Verdict: added. **What it doesn't find:** a call through another name, such as `const f = fetch; f(url)`.
+17. **FF-30.4 refuses two things in a lean file:** an import of a package in `VENDOR_PACKAGES`, in any of the five forms the compiler reads, and an import that resolves under `src/adapters/` outside `src/adapters/lean/`.
+18. **FF-30.6 looks for whole words in code, in any letter case, and splits a name at capitals, digits and underscores.** So `iosDevice`, `IOS_ONLY` and `"android"` in a text are found, and `scenarios`, which only holds `ios`, is not. Texts and templates count as code; comments don't.
+19. **FF-30.7 counts every line, as `wc -l` does,** and its bad example is built from the constant: a made-up file that takes the folder to `LEAN_ADAPTER_MAX_LINES` plus one fails, and one line fewer passes.
+
+**The key (`LL56`)**
+
+20. **Every run goes through `main` in live mode on a page fixture,** with a made-up table, a made-up key variable and a fake `fetch`. Twelve runs: a finish, a pause, and ten faults: `auth` (401, and 403 on the first call), `usage_limit` (402, and 429 with a quota code), `retries_exhausted` (500, 500, 503, and a connection error whose text holds the key), `other` (400, a redirect to an address that holds the key, a 200 that is no chat reply) and `refusal`. The marker is in the error body's `code`, `type`, `message` and `param` and in a field beside `error`.
+21. **What is read for the marker:** every file under the test's subjects root, which is the run folder with its sub-folders, the ledger and the made-up table; every captured log line; and every argument handed to a helper. The test first checks that each request did carry the marker as its `Authorization` header, to the row's address, so a run that never used the key can't pass.
+22. **The marker has the shape an error code may have** (AC-LL2.11). So what keeps it out of a reason line is the client's own check, written in wave 2, that drops a code holding the key. The test fails when that check is removed.
+
+**The wave as a whole**
+
+23. **The OKF lint was run at the gate,** though `LL59`'s row doesn't list it.
+
+### Parked
+
+Nothing in this wave. `LL34`'s one case stays parked, as wave 3 left it, and its `todo` test is unchanged.
+
+### For the review session
+
+- **Choice 11:** `LL53`'s row and the code disagree on which story ends `exit_check_failed`. The tests hold what the code does.
+- **A replayed run that pauses can't be resumed from the command line** (choice 9). The probe's resume is proven through the stage function and the root's `leanRun`, not through `main`. A live-mode run on a device row can be resumed with `--resume`; that line is tested only as far as the gate.
+- **The spend-cap reason line** of a run that ends in its second segment reads `stop_loss_usd: 15 of 24`: the last segment's own spend against the run's cap. The wording is the driver's, in `src/stages/`, which this track doesn't change. The record's `spend_usd` holds the sum.
+- **FF-30.3 doesn't find a call through another name** (choice 16).
+- **The session id of a lean pause has gone through the real driver and a fake pause helper.** The real Python helper has not been run with it. By reading, its `--session-id` argument takes any text, and no schema limits it.
+- **What a model itself says is not searched for the key,** since no request body holds the key. A model row and the saved conversation hold the model's words in clear, as the spec says.
+- Wave 4's notes for the review stand.
+
+### What stays unproven
+
+No request has gone to a real endpoint: live mode has run only against a fake `fetch`. The first live run is the owner's, by the runbook `LL63` writes.
+
+### What wave 6 must know
+
+- **Counts to start from,** no key, fresh config folder: 16 helpers; 444 app tests, of which 443 pass and 1 is a `todo`; 39 viewer tests; 113 files for both `cas` checkers. The lean folder holds 710 lines of 900.
+- **For `LL61`:** each of `FF-30.1` to `FF-30.8` is in exactly one test title today. `FF-30.1` is in `conformance.test.ts`, `FF-30.2` in `e2e-lean.test.ts`, `FF-30.3`, `FF-30.4`, `FF-30.6` and `FF-30.7` in `import-rules.test.ts`, `FF-30.5` in `lean-secrets.test.ts` and `FF-30.8` in `cli-loop.test.ts`. A new test title must not repeat one.
+- **For `LL60` and `LL63`, the command lines a test runs through `main`:**
+  - `--run-dir <run> --subjects-root <root> --loop lean --model replay --replay <file> --fixture-source <file>`: the probe's first call, to a pause with exit 5.
+  - `--run-dir <run> --subjects-root <root> --loop lean --model <row name> --fixture-source <file>`: live mode on a fixture, to a finish, a pause and each fault (`lean-secrets.test.ts`).
+  - `--loop lean --model <row name>` for a row with `device_runs: true`, alone and with `--resume`: only as far as the gate (`cli-loop.test.ts`).
+- **What the lean loop doesn't do, for the README:** it starts no intake agent; a replayed run can't be resumed from the command line; `--replay` needs `--fixture-source` and `--model replay`, and the replay file must be under the subjects root; `--script` is refused; a row runs on fixtures only unless it says `device_runs: true`; a row whose host is off this machine needs a `data_terms_accepted` date.
+- **The refusal messages,** for the README's wording: they are in `leanStart` in `src/cli.ts`, and `cli-loop.test.ts` lists one case for each.
+- **Exit codes of a lean run,** as this wave's tests see them: 0 done, 5 paused, 4 for an `auth` or `usage_limit` fault, 1 for the other faults, 3 for a cap or a failed exit check, 2 for a refused start.
+- **The saved conversation is written only at a pause.** A run that finishes or faults with no pause leaves no `lean-conversation.json`.
+- **The table file `.ldatm/model-profiles.json` holds no row,** as the owner left it. No task of this wave wrote to it.
+- **`test/support/lean-run.ts`** has what a later test of the stage needs: `endpoint(answers)`, `reply`, `toolCall`, `failure`, `leanSegment(box, start, options)`, `listed(run)` and `filesUnder(dir)`.
+- `LL34`'s parked case is unchanged.
