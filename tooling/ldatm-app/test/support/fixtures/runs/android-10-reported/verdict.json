@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "run_id": "android-10-reported",
+  "test_id": "tests/sample-flow.md",
+  "run_profile": "single",
+  "started_at": "2026-12-20T09:20:00Z",
+  "finished_at": "2026-12-20T09:20:01Z",
+  "duration_s": 1.0,
+  "verdict": "PASS",
+  "runs_executed": 1,
+  "pass_count": 1,
+  "amber_count": 0,
+  "fail_count": 0,
+  "pass_rate_pct": 100.0,
+  "amber_rate_pct": 0.0,
+  "fail_rate_pct": 0.0,
+  "three_consecutive_green": false,
+  "cause_breakdown": {
+    "runner": 0,
+    "test": 0,
+    "data": 0,
+    "environment": 0,
+    "infra": 0,
+    "app": 0,
+    "session_crash": 0
+  },
+  "evidence_gaps": [],
+  "wait_timeouts": {
+    "arrival_timeout": 0,
+    "finished_timeout": 0
+  },
+  "assists_fired": 0,
+  "assists_never_fired": [],
+  "rung_breakdown": {
+    "id": 1,
+    "text": 0,
+    "structural": 0,
+    "offset+under-tap": 0,
+    "vision_crop": 0
+  },
+  "stage_durations_s": {
+    "intake": 20.0,
+    "resolve": null,
+    "author": 45.0,
+    "replay_total": 10.0,
+    "replay_avg_per_run": 10.0,
+    "report": 1.0,
+    "pipeline_total": 76.0
+  },
+  "provenance": {
+    "agent": "ldatm-app",
+    "model": "model-x",
+    "skill_commit": "abc1234",
+    "script_name": "flow.py",
+    "script_sha256": "2d5c8156f998f794b47ce301b67112d7dd64bdd327416b94432a0789719b0752",
+    "runtime_sha256": null,
+    "runtime_matches_author": null,
+    "skill_head": "abc1234",
+    "skill_tree_dirty": false,
+    "script_portable": null,
+    "seal": "unsealed",
+    "manifest_sha256": null,
+    "build": {
+      "bundle_id": "org.example.sample",
+      "version": "1.0",
+      "build_number": "1",
+      "tree_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "authoring_window": {
+    "status": "ok",
+    "start": "2026-12-20T09:00:00Z",
+    "end": "2026-12-20T09:10:00Z",
+    "end_source": "author_meta_mtime",
+    "seconds": 600,
+    "reason": null,
+    "resolve_s": null,
+    "script_modified_after_end": null
+  }
+}

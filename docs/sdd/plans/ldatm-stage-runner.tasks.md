@@ -4,7 +4,8 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. No task has been started. Two
+  the same day. Wave 1 (SR10 to SR19) is done, 2026-12-20; waves 2 to 6
+  are not started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -21,6 +22,8 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 # Tasks: unit B — the stage runner, in six waves
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
+
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`) was built on 2026-12-20, and its record is [at the end of this file](#wave-1-2026-12-20). The build added a dated "Done" note to each finished row and that record. No task's own text was changed, and waves 2 to 6 are not started.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -87,14 +90,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR10 | Re-ground (tracks plan, R9). Run the baseline gates and record the counts. Read what track A, step 2 left in `cli.ts`, `limits.ts` and the contract table. Check each helper command of the plan's §3 against the helper's own `--help`. Write what differs into the wave's hand-over | G1 to G3 | S | | The counts are recorded; every difference is listed or "none" |
-| SR11 | Five reason codes in `src/wire/reasons.ts` and in `schemas/stage-contract.json`, with their exit codes (DR-SR4). *(Six in the first draft; `awaiting_walkthrough` went with E3)* | SR10 | S | AC-SR5.1, 5.2, 7.3 | Red first: the parity test (FF-29.5) fails with one list changed. Then both lists equal; `exitCodeFor` gives 4, 4 and 3 |
-| SR12 | Pause kind `approval` in `src/ports/stage.ts` and `src/wire/events.ts`. *(Two kinds in the first draft; `walkthrough` went with E3)* | SR10 | P | AC-SR3.7 | Red first: a test that writes a `paused` row of kind `approval` doesn't compile. Then it does, and the events schema test still passes with schema 1 |
-| SR13 | The four port files, types only: `checkpoint.ts`, `helper-runner.ts`, `engine.ts`, `run-commands.ts`, with `RunnerStage` and `EngineName` | SR12 | P | AC-SR8.4 | The typecheck passes; the files import only ports and wire |
-| SR14 | Fixture run folders under `test/support/fixtures/runs/`: one for each row of DR-SR1, for iOS and for Android, in the shape the helpers' schemas give, the walkthrough-wanted folder with and without its trace file among them; three in the shape the skill path leaves | SR10 | P | AC-SR1.4, 1.9, 6.2 | `schema_check.py` accepts each fixture's intake, meta and verdict files |
-| SR15 | `src/runner/route.ts`: `routeOf`, `nextStage`, and the table test, each folder routed twice | SR13, SR14 | S | AC-SR1.1 to 1.6, 1.8, 1.9 | Red first: the table test fails on an empty function. Then every row passes; a source rule finds no `child_process`, no write and no `Date` in the file |
-| SR16 | `openPause(runDir)` in the same file, and the agreement test with `stage_tally.py`'s `furthest_stage` | SR15 | S | AC-SR1.7, 3.1 | Red first on one folder. Then each fixture's open pause is as DR-SR2 says, and both functions agree on every folder |
-| SR19 | **Gate.** The baseline `test_gate` and `check_gate`, the typecheck, the docs lint | All | S | | All green, counts recorded; the hard limits' empty diffs hold |
+| SR10 | Re-ground (tracks plan, R9). Run the baseline gates and record the counts. Read what track A, step 2 left in `cli.ts`, `limits.ts` and the contract table. Check each helper command of the plan's §3 against the helper's own `--help`. Write what differs into the wave's hand-over | G1 to G3 | S | | The counts are recorded; every difference is listed or "none" **Done 2026-12-20:** the baseline was run on the merge commit `32298ce` and its counts are in [the wave's record](#wave-1-2026-12-20). Ten differences are listed there; none needed a change to the plan or to a task |
+| SR11 | Five reason codes in `src/wire/reasons.ts` and in `schemas/stage-contract.json`, with their exit codes (DR-SR4). *(Six in the first draft; `awaiting_walkthrough` went with E3)* | SR10 | S | AC-SR5.1, 5.2, 7.3 | Red first: the parity test (FF-29.5) fails with one list changed. Then both lists equal; `exitCodeFor` gives 4, 4 and 3 **Done 2026-12-20:** red first, FF-29.5 named each of the five codes as "only in the app". Then both lists hold 31 codes, the five with no stored-reason prefix, and `exitCodeFor` gives 0, 5, 4, 4 and 3 on the three loops. With the new exit-code line taken out, the new test fails. `test/runner-wire.test.ts` |
+| SR12 | Pause kind `approval` in `src/ports/stage.ts` and `src/wire/events.ts`. *(Two kinds in the first draft; `walkthrough` went with E3)* | SR10 | P | AC-SR3.7 | Red first: a test that writes a `paused` row of kind `approval` doesn't compile. Then it does, and the events schema test still passes with schema 1 **Done 2026-12-20:** red first, three lines with `approval` failed to compile (`TS2322`). `PAUSE_KINDS` and `PauseKind` are in `src/wire/events.ts`; the `paused` and `resumed` rows and `StageOutcome` use them. The schema is still 1, with ten row types and the same row fields |
+| SR13 | The four port files, types only: `checkpoint.ts`, `helper-runner.ts`, `engine.ts`, `run-commands.ts`, with `RunnerStage` and `EngineName` | SR12 | P | AC-SR8.4 | The typecheck passes; the files import only ports and wire **Done 2026-12-20:** red first, the four modules were not found. Five tests in `test/runner-ports.test.ts`: the files hold types only, they import only ports and wire, and the closed lists refuse a fifth value at compile time. `CheckpointPointers` is in `checkpoint.ts` |
+| SR14 | Fixture run folders under `test/support/fixtures/runs/`: one for each row of DR-SR1, for iOS and for Android, in the shape the helpers' schemas give, the walkthrough-wanted folder with and without its trace file among them; three in the shape the skill path leaves | SR10 | P | AC-SR1.4, 1.9, 6.2 | `schema_check.py` accepts each fixture's intake, meta and verdict files **Done 2026-12-20:** 35 folders and a README: 16 states for each platform and 3 in the skill path's shape. `schema_check.py check` accepted all 31 intake, 18 meta, 4 verdict and 2 trace files, run by hand. Two tests in `test/runner-fixtures.test.ts` hold the set and put each folder with an intake through the real `stage_contract.py` |
+| SR15 | `src/runner/route.ts`: `routeOf`, `nextStage`, and the table test, each folder routed twice | SR13, SR14 | S | AC-SR1.1 to 1.6, 1.8, 1.9 | Red first: the table test fails on an empty function. Then every row passes; a source rule finds no `child_process`, no write and no `Date` in the file **Done 2026-12-20:** red first, every routing test failed on an empty function. `routeOf`, `nextStage` and `routeFacts` are in `route.ts`, 181 lines. Seven tests; the table test routes each of the 35 folders twice and checks the row it matched. Eight faults put into the function on purpose each fail a test |
+| SR16 | `openPause(runDir)` in the same file, and the agreement test with `stage_tally.py`'s `furthest_stage` | SR15 | S | AC-SR1.7, 3.1 | Red first on one folder. Then each fixture's open pause is as DR-SR2 says, and both functions agree on every folder **Done 2026-12-20:** red first with the rest of the file. `openPause` gives `approval` with id `glance`, the open ask, or `review`, and nothing for the other rows. On each of the 35 folders the stage the route reached is the stage the real `stage_tally.py` prints. Two tests. Where the two differ outside the set is in the wave's record |
+| SR19 | **Gate.** The baseline `test_gate` and `check_gate`, the typecheck, the docs lint | All | S | | All green, counts recorded; the hard limits' empty diffs hold **Done 2026-12-20:** all exit 0 with no key. 16 helpers; app tests 472 (454 and 18), 471 pass, 0 fail, 1 todo as before; viewer 39; typecheck; both `cas` checkers over 123 files; skill sync; the docs lint. Every empty diff of the hard limits holds |
 
 ## Wave 2 — the contract for three stages
 
@@ -243,3 +246,104 @@ The owner answered all 37 items. Three answers changed the drafts (E3, E7, E10),
 | MEDIUM | The first-cut rules of the three stages had five faults found by reading (DR-SR3). Real folders may show more | `SR14`, `SR21` |
 | LOW | The helper time caps of the plan's §3 are proposals | `SR10` |
 | LOW | The skill path takes no lock | The spec's §11; ungoverned, and said so |
+
+---
+
+## Wave 1 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave1-5868c1`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started, no key was read, and no network address was called apart from one `npm ci`.
+
+### Where the build started
+
+The branch was at `e1b11f3`, the last commit of track A, step 2, with a clean worktree. The accepted documents of this unit were on `claude/spec-b-stage-runner-ebbf07` at `6e3cb2b`. That branch was merged in as `32298ce`, an ordinary merge commit. Two files conflicted, as expected, and no other:
+
+- **`docs/architecture/index.md`.** Both sides are kept: this branch's line for ADR 0030 (Accepted, built) and the spec branch's new line for ADR 0031. The spec branch's own line for ADR 0030 was the older text, unchanged since the two branches parted, so nothing of that branch was dropped.
+- **`docs/architecture/log.md`.** All five entries are kept, newest first by the time of their commits: track A, step 2 built; the owner confirms this unit's revisions; the owner answers the 37 items; this unit's drafts; the owner accepts the lean loop's documents.
+
+The lean loop's spec, plan, task list, permission policy, approval sheet and ADR 0030 are byte-for-byte as at `e1b11f3`. `npm ci` was then run once in `tooling/ldatm-app/`; it changed neither `package.json` nor the lock file.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after.
+
+| Gate | Before, on `32298ce` | After |
+|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 454 tests: 453 pass, 0 fail, 0 skipped, 1 todo | 472 tests: 471 pass, 0 fail, 0 skipped, 1 todo |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | 0 findings, 3 info, 0 stale rules, 113 files | 0 findings, the same 3 info, 0 stale rules, 123 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | 113 files, 0 errors, 0 warnings | 123 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The one todo test is the parked case of track A, step 2. It was left alone.
+
+**The 18 new tests:** 2 in `test/runner-wire.test.ts`, 5 in `test/runner-ports.test.ts`, 2 in `test/runner-fixtures.test.ts`, 9 in `test/runner-route.test.ts`.
+
+**What changed.** Four files that existed: `src/wire/reasons.ts`, `src/wire/events.ts`, `src/ports/stage.ts` and `schemas/stage-contract.json`, 59 lines added and 6 removed. New: four port files (`checkpoint.ts`, `helper-runner.ts`, `engine.ts`, `run-commands.ts`), `src/runner/route.ts`, the four test files above, `test/support/run-fixtures.ts`, and 35 fixture folders with a README under `test/support/fixtures/runs/`. And this file.
+
+**The empty diffs of the hard limits hold.** `git diff` against `32298ce` is empty for `package.json`, the lock file, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/`, `src/cli.ts`, `src/args.ts`, the viewer, `prototype/`, both binding files, the CI workflow, every ADR and every test file that existed. Under the helpers' folder only `schemas/stage-contract.json` changed.
+
+### What the re-grounding found (`SR10`)
+
+The Stage-4 grounding table was probed again on `32298ce`. It holds, with these differences. None needed a change to the plan or to a task's text, so `sdd-replan` was not used.
+
+1. **Line numbers moved with track A, step 2.** `src/cli.ts` is 410 lines and has three loop branches. The Author stage is called with a new `AbortController().signal` at lines 124, 167 and 311, where the table says 110 and 153. `drive.ts:688`, `limits.ts:13`, `stage_tally.py:103` and `intake_form.py:1405` are as recorded. The lists are as recorded: 26 reasons before this wave, 12 check functions with none of the eleven, two runtime packages, no LangChain package.
+2. **The helper commands of the plan's §3 match the helpers' own parsers.** `intake_form.py preflight` takes `--subjects-root --test --platform --app --env --profile`, and also `--runs-dir --run-dir --run-id --appium-url`. `start` takes `--run-dir --subjects-root --open-os-browser`. `provision` takes `--skip-boot` and nothing else. `report_build.py build` and `schema_check.py check <kind> <path>` are as the plan says.
+3. **`intake_form.py` has no `status` command.** AC-SR8.2 lets `status` run "the helpers' read-only status commands". For intake there is none to run. The helper does have `wait`, with a default timeout of 900 seconds, and `serve`. Wave 5's `status` reads the files instead (`SR53`).
+4. **The helpers' own waits fit inside the plan's caps.** `start` waits 5 seconds for its server, against a cap of 10. Provisioning's boot probe has a 240 second timeout and its readiness checks have their own, against a cap of 600. The caps stay proposals.
+5. **`preflight` deletes an `intake.json` and a `glance-csrf.token` already in the run folder.** A second preflight on a run folder wipes an approval. Wave 5's `start` must not call it on a folder that holds an intake (`SR53`).
+6. **"A form was served" is the file `server-state.json`.** `start` deletes and rewrites it, and it stays after the approval. Provisioning refuses an intake that is not bound to `glance-csrf.token`.
+7. **The tally and the route differ outside the fixture set, in three known ways.**
+   - `run-events.jsonl` and `helper-calls.jsonl` are in the contract table's Author file list. So `furthest_stage` calls a folder that holds only the runner's own intake rows `author`, and the route calls it `intake`. The route leaves those two names out by DR-SR1. No fixture folder is of that kind, since the runner writes no events before wave 3.
+   - A folder with `verdict.json` and no `verdict.html`: the tally says `report`, the route says the report is still to build (row 9).
+   - An intake with no approval file and later files beside it: the tally reads the later files, the route stops at row 3.
+
+   AC-SR1.7 is held on the fixture set, as its text says. The tally is not changed in this unit. `SR21`'s fresh-folder change makes the rule `no_author_output` leave the events file and `helper-calls.jsonl` out, and that is the place to decide whether the table's list changes with it.
+8. **Row 3 blocks most older runs.** Of 338 run folders in the subjects workspace, 17 hold `intake-approved.sha256`. An older skill-path run routes to `blocked: intake_not_approved`, as the accepted table says. This matters to `SR63`, the adopted runs.
+9. **The contract table is not mirrored by skill sync,** so `check_gate` doesn't see `SR11`'s change. The eval binding names the helpers' folder, so the folder's content changed in this wave. No binding file was edited, and the plan's "one eval version after wave 3" stands.
+10. **`CheckpointPointers`, `nextStage` and `withContract` were in no source file,** as the Stage-4 record says. The first two exist now. `withContract` is `SR23`'s.
+
+### Choices made in this wave
+
+1. **The route takes the Author file list as an argument.** The foundation's AC-AP6.12 says the list lives in the contract table only and the app keeps no copy. So `route.ts` has `authorFilesOf(tablePath)`, which reads the list from the table and throws naming the file when it can't, and `routing(list)`, which returns `routeOf(runDir)` and `nextStage(runDir)` with the port's types. The other reading, a constant in `src/wire/`, would be the copy AC-AP6.12 removed.
+2. **`pause-state.json` and `author-meta.json` count as Author output by name,** whatever the list says, because rows 6 to 9 read them. `run-events.jsonl` and `helper-calls.jsonl` never count, by DR-SR1.
+3. **`routeFacts` returns two things the `Route` type doesn't carry:** the row that matched and the stage the run reached. The table test checks the row, and AC-SR1.7 is tested on the stage reached. `routeOf` returns the port's `Route` and nothing more.
+4. **A file the route can't read blocks with `file_unreadable: <file name>`,** and `file_unreadable: .` when the run folder itself can't be listed (AC-SR1.2). The spec fixes the reason's first word only.
+5. **A field is checked only when its row is reached.** A missing `want_resolve_walkthrough` means no walkthrough is wanted, since the intake schema doesn't require the field; a value that is not true or false is unreadable. A pause state routes before the meta file is read. A meta status the table doesn't name is `author_interrupted`.
+6. **The row order is DR-SR1's, so one verdict file is not a report.** The run is done only with both `verdict.json` and `verdict.html`.
+7. **`openPause` reads the kind from the pause state** when it is `ask`, `review` or `unavailable`, and says `ask` otherwise, with the id `ask` when the file can't be read. A review with no pause state has the id `review`, the name the Author stage uses today. The files alone can't tell `unavailable` from `ask` unless the pause state says so.
+8. **`PauseKind` is defined once,** as `PAUSE_KINDS` in `src/wire/events.ts`. `ports/stage.ts` and `ports/run-commands.ts` re-export it. The header of `ports/stage.ts` gained a dated note for amendment A4.
+9. **`AuthorFlags` is written out in the port,** since a port can't import `src/args.ts`. A compile-time test keeps it equal to `AuthorArgs` less `runDir`, `subjectsRoot` and `resume`. It has no caps field, because the `author` command takes none today.
+10. **The new reason codes have no stored-reason prefix,** and their exit codes are set by name. They can't be set by class: `device_lost` is of class `infra` and exits 3.
+11. **`ENGINE_NAMES` and the two new runtime packages are left to `SR54` and `SR40`,** as their rows say. This wave adds the `EngineName` type only.
+12. **The fixtures are flat, and a folder's name is its run id.** 16 states for each platform: rows 3a, 6, 9 and 10 have two each, and row 4 has a second folder with its trace file. Three more are in the skill path's shape. Every value is made up from the helpers' own good examples. Nothing came from a run folder.
+13. **No authored fixture is sealed.** A seal binds the prose file by its absolute path and a copy of `replay_runtime.py`, so it can't be a file in a repository.
+14. **`schema_check.py` was run by hand over the fixtures, not from a test.** The hard limits name the two helpers a test may run for real: `stage_contract.py` and `stage_tally.py`. So the lasting check is `stage_contract.py check author entry` on each folder with an intake. If a later change to a fixture breaks a schema, only `SR21`'s rules or a hand run will show it.
+15. **Port comments avoid two phrases** that an existing test (AC-CA4.3) scans the ports for.
+
+### Parked
+
+Nothing.
+
+### For the review session
+
+1. Choice 1 gives `routeOf` a second shape, `routing(list).routeOf(runDir)`, beside the two-argument function. The spec's §8 writes `routeOf(runDir)`.
+2. Choice 14: `SR14`'s pass/fail line is met by a hand run, and no test repeats it.
+3. Finding 7: three kinds of folder where the tally and the route differ. AC-SR1.7's words cover the fixture set only.
+4. The fixtures were written by a script that is not in the repository. A changed fixture is edited by hand, and an approved intake then needs its hash file rewritten.
+5. `route.ts` reads `intake.json` and `author-meta.json` whole on every call. No test measures its time.
+
+### What wave 2 must know
+
+- The worktree has `node_modules` from `npm ci`. It is not committed.
+- The counts to start from: 16 helpers, 472 app tests with 1 todo, 39 viewer tests, 123 files for both `cas` checkers.
+- **The fixtures.** `test/support/run-fixtures.ts` exports `RUN_FIXTURES` (name, platform, row, route, pause, stage reached, skill path or not), `ROUTING_ROWS`, `fixtureDir`, `runFixture` and `copyFixture(name, into)`. A test that changes a folder copies it into a temporary folder first. `runner-fixtures.test.ts` fails when a folder is added without a line in that list.
+- **A sealed run** is built in a temporary folder with `stage_contract.py example authored --run-dir <empty folder>`. The fixtures' README says why none is in the repository. `SR21`'s replay rules that need a seal use that.
+- **What the real checker says about the fixtures today.** On Android folders `author.entry.platform_supported` blocks. On the two `03-not-approved` folders `author.entry.intake_approved` warns. `author.entry.intake_valid` passes on all 31 folders with an intake. `SR21`'s new rules are held against these.
+- **`SR22`, `SR23` and the route.** `route.ts` doesn't call the checker and doesn't know `contract.ts`. `authorFilesOf` reads the table's file directly, by a path its caller gives; `src/gate.ts` already finds that path from the binding.
+- **`SR21`'s fresh-folder change.** Finding 7 above. If the table's Author list loses the two files, `route.ts` needs no change, and the route test "the Author's files are the contract table's list" still holds.
+- **The exit codes.** `exitCodeFor` has one new line for `provision_failed` and `helper_unavailable`. The other three new codes take the path that was already there.
+- **`SR25`** records that the helpers' folder changed. It already changed in this wave, by `SR11`'s five reasons in the table (finding 9).
+- **Findings 3, 5 and 8** are for waves 5 and 6: no intake `status` command, `preflight` wipes an approval, and most older runs have no approval file.

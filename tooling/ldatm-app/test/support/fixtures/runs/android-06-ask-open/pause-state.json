@@ -1,0 +1,12 @@
+{
+  "open": {
+    "kind": "ask",
+    "id": "ask-1"
+  },
+  "arm": "C",
+  "session_id": "session-1",
+  "committed_steps": 1,
+  "paused_at": "2026-12-20T09:05:00Z",
+  "spend_usd": 0.5,
+  "turns": 4
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "run_id": "ios-04-walkthrough-done",
+  "started_at": "2026-12-20T09:01:00Z",
+  "finished_at": "2026-12-20T09:01:25Z",
+  "duration_s": 25.0,
+  "steps": [
+    {
+      "index": 1,
+      "action": "tap",
+      "tap_xy": [
+        349.0,
+        774.0
+      ],
+      "text_input_redacted": null,
+      "intent_note": "open create sheet",
+      "resolved_rung": "id",
+      "locator": {
+        "id": "floatingCreateButton"
+      },
+      "crop_path": null,
+      "page_source_path": "/subjects/runs/ios-04-walkthrough-done/resolve-frames/step-01.xml",
+      "screenshot_path": "/subjects/runs/ios-04-walkthrough-done/resolve-frames/step-01.png"
+    }
+  ]
+}

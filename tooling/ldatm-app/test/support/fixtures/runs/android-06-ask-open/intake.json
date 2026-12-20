@@ -1,0 +1,53 @@
+{
+  "schema_version": "1.0",
+  "run_id": "android-06-ask-open",
+  "started_at": "2026-12-20T09:00:00Z",
+  "finished_at": "2026-12-20T09:00:12Z",
+  "duration_s": 12.0,
+  "test_source": {
+    "kind": "prose",
+    "path": "/subjects/tests/sample-flow.md",
+    "title": "Sample flow"
+  },
+  "target": {
+    "platform": "android",
+    "app_path": "/subjects/apps/sample.apk",
+    "device_name": "Android Emulator",
+    "udid": "emulator-5554",
+    "platform_version": "15",
+    "appium_url": "http://127.0.0.1:4723",
+    "reset_script": null
+  },
+  "credentials": {
+    "env_path": "/subjects/sample.env",
+    "keys_present": [
+      "SAMPLE_USER",
+      "SAMPLE_PASS"
+    ]
+  },
+  "run_profile": "single",
+  "want_resolve_walkthrough": false,
+  "policies": {
+    "on_subject_unreachable": "stop",
+    "on_unlocated_step": "resolve_studio",
+    "on_weaker_rung": "amber_continue",
+    "stop_loss_minutes": 60,
+    "stop_loss_usd": 25
+  },
+  "approval": {
+    "approved_by": "hitl",
+    "approved_at": "2026-12-20T09:00:05Z",
+    "channel": "http_post",
+    "gate_token_sha256": "637ca1b12cc990faee9b4d0dc8d12c90d43f13ce468e7de406b2a99398d1a7ff"
+  },
+  "provision": {
+    "status": "deferred_android",
+    "pins_verified": false,
+    "pin_deviations": [
+      "appium-uiautomator2-driver deferred in Phase 1"
+    ],
+    "session_boot_s": null,
+    "session_id": null,
+    "notes": "Android schema validated. iOS pin check and XCUITest were not run. appium-uiautomator2-driver is not installed."
+  }
+}

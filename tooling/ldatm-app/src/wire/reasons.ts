@@ -7,17 +7,25 @@
 export type Outcome = "done" | "paused" | "failed";
 export type ReasonClass = "infra" | "cap" | "agent" | "person" | "data" | "contract" | "runner" | "unknown";
 
-/** DR-AP3: the closed list. A paused or done code has no class. */
+/**
+ * DR-AP3: the closed list. A paused or done code has no class. The stage runner added five (spec ldatm-stage-runner,
+ * DR-SR4; the owner's answer A5 of 2026-12-20): `stage_done`, `awaiting_approval`, `provision_failed`,
+ * `helper_unavailable` and `run_stopped`. None has a stored-reason prefix: a stage with no model writes no meta file.
+ */
 export const REASONS = {
   authored: { outcome: "done", class: null },
+  stage_done: { outcome: "done", class: null },
   ask_open: { outcome: "paused", class: null },
   awaiting_review: { outcome: "paused", class: null },
   ask_unavailable: { outcome: "paused", class: null },
+  awaiting_approval: { outcome: "paused", class: null },
   api_usage_limit: { outcome: "failed", class: "infra" },
   api_auth: { outcome: "failed", class: "infra" },
   device_lost: { outcome: "failed", class: "infra" },
   start_record_unavailable: { outcome: "failed", class: "infra" },
   check_unavailable: { outcome: "failed", class: "infra" },
+  provision_failed: { outcome: "failed", class: "infra" },
+  helper_unavailable: { outcome: "failed", class: "infra" },
   max_turns: { outcome: "failed", class: "cap" },
   stop_loss_usd: { outcome: "failed", class: "cap" },
   stop_loss_minutes: { outcome: "failed", class: "cap" },
@@ -28,6 +36,7 @@ export const REASONS = {
   ask_stopped: { outcome: "failed", class: "person" },
   review_rejected: { outcome: "failed", class: "person" },
   review_returned: { outcome: "failed", class: "person" },
+  run_stopped: { outcome: "failed", class: "person" },
   prose_changed: { outcome: "failed", class: "data" },
   login_profile_miss: { outcome: "failed", class: "data" },
   gate_refused: { outcome: "failed", class: "contract" },
@@ -146,5 +155,7 @@ export function exitCodeFor(code: ReasonCode, side: Side): number {
   if (code === "gate_refused" || code === "entry_check_failed") return 2;
   if (code === "check_unavailable") return side === "entry" ? 2 : 4;
   if (code === "api_usage_limit" || code === "api_auth") return 4;
+  // DR-SR4: a helper that left the device unprovisioned, or couldn't start or passed its cap, is an infra stop.
+  if (code === "provision_failed" || code === "helper_unavailable") return 4;
   return 3;
 }

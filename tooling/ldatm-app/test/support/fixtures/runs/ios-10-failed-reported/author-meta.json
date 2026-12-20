@@ -1,0 +1,8 @@
+{
+  "agent": "ldatm-app",
+  "model": "model-x",
+  "run_id": "ios-10-failed-reported",
+  "status": "attempted_and_failed",
+  "failure_reason": "no_progress: device_lost",
+  "failure_code": "device_lost"
+}

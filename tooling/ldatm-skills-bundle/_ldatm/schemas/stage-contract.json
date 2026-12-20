@@ -18,6 +18,12 @@
       "prefixes": []
     },
     {
+      "code": "stage_done",
+      "class": null,
+      "outcome": "done",
+      "prefixes": []
+    },
+    {
       "code": "ask_open",
       "class": null,
       "outcome": "paused",
@@ -31,6 +37,12 @@
     },
     {
       "code": "ask_unavailable",
+      "class": null,
+      "outcome": "paused",
+      "prefixes": []
+    },
+    {
+      "code": "awaiting_approval",
       "class": null,
       "outcome": "paused",
       "prefixes": []
@@ -74,6 +86,18 @@
       "prefixes": [
         "check_unavailable"
       ]
+    },
+    {
+      "code": "provision_failed",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": []
+    },
+    {
+      "code": "helper_unavailable",
+      "class": "infra",
+      "outcome": "failed",
+      "prefixes": []
     },
     {
       "code": "max_turns",
@@ -154,6 +178,12 @@
       "prefixes": [
         "review_returned:"
       ]
+    },
+    {
+      "code": "run_stopped",
+      "class": "person",
+      "outcome": "failed",
+      "prefixes": []
     },
     {
       "code": "prose_changed",

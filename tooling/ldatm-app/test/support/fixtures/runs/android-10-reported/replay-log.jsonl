@@ -1,0 +1,1 @@
+{"run": 1, "replay": true, "duration_s": 10.0, "result": "pass", "cause_class": null, "terminal_signal_defined": true, "success_signal_observed": true, "steps": [{"name": "s1", "authored_rung": "id", "resolving_rung": "id", "amber": false}]}

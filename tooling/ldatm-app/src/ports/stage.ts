@@ -3,16 +3,20 @@
  * is (AC-AP8.3), and what a stage writes its own rows through. Types only. The loop's ports sit beside it:
  * `author-loop.ts`, `tool-dispatcher.ts` and `trace-sink.ts`. Out of draft since track A, step 1 (AC-CA4.3): a change
  * to these shapes is an amendment to ADR 0028 (rule 2).
+ *
+ * Amended on 2026-12-20 for the stage runner (spec ldatm-stage-runner §5; the owner's answer A4, "Accept the two
+ * kinds", confirmed as one kind after the answer E3): a paused outcome's kind gains `approval`, the intake's Glance
+ * form. Nothing else here changed.
  */
 
-import type { RowBody, StageName } from "../wire/events.js";
+import type { PauseKind, RowBody, StageName } from "../wire/events.js";
 import type { ReasonClass, ReasonCode } from "../wire/reasons.js";
 
-export type { StageName } from "../wire/events.js";
+export type { PauseKind, StageName } from "../wire/events.js";
 
 export type StageOutcome =
   | { stage: StageName; outcome: "done" }
-  | { stage: StageName; outcome: "paused"; pause: { kind: "ask" | "review" | "unavailable"; id: string } }
+  | { stage: StageName; outcome: "paused"; pause: { kind: PauseKind; id: string } }
   | { stage: StageName; outcome: "failed"; reason: ReasonCode; class: ReasonClass; checks: string[] };
 
 export type StageFn = (run: { runId: string; runDir: string }, signal: AbortSignal) => Promise<StageOutcome>;

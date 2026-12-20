@@ -1,0 +1,43 @@
+{
+  "run_id": "android-10-failed-reported",
+  "run_dir": "/subjects/runs/android-10-failed-reported",
+  "subjects_root": "/subjects",
+  "started_at": "2026-12-20T09:00:00Z",
+  "discovered": {
+    "subjects_root": "/subjects",
+    "tests": [
+      "/subjects/tests/sample-flow.md"
+    ],
+    "ios_apps": [],
+    "android_apks": [
+      "/subjects/apps/sample.apk"
+    ],
+    "env_files": [
+      "/subjects/sample.env"
+    ],
+    "simulators": [],
+    "reset_script": null
+  },
+  "defaults": {
+    "test_path": "/subjects/tests/sample-flow.md",
+    "platform": "android",
+    "app_path": "/subjects/apps/sample.apk",
+    "device_name": "iPhone 16",
+    "udid": "",
+    "platform_version": "18.0",
+    "appium_url": "http://127.0.0.1:4723",
+    "reset_script": null,
+    "env_path": "/subjects/sample.env",
+    "env_keys": [
+      "SAMPLE_USER",
+      "SAMPLE_PASS"
+    ],
+    "run_profile": "single",
+    "want_resolve_walkthrough": false,
+    "on_subject_unreachable": "stop",
+    "on_unlocated_step": "resolve_studio",
+    "on_weaker_rung": "amber_continue",
+    "stop_loss_minutes": 60,
+    "stop_loss_usd": 25
+  }
+}
