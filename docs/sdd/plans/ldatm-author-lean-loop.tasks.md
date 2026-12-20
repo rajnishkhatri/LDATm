@@ -11,14 +11,14 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. Wave 1 (LL10 to LL19) is done, 2026-12-20;
-  waves 2 to 6 have not been started.
+  their counts. TASKS-OK 2026-12-20. Waves 1 and 2 (LL10 to LL29) are done,
+  2026-12-20; waves 3 to 6 have not been started.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. Waves 2 to 6 have not been started.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". Waves 3 to 6 have not been started.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -95,14 +95,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL20 | **Move the tool shapes.** New `src/tool-shapes.ts` holds the zod shapes and strict schemas of `adapters/claude-sdk/tools-sdk.ts`, which now imports them. New `test/tool-shapes.test.ts` | LL19, LL06 | S | AC-LL5.2, AC-LL1.9 | **Red first:** the new test imports a module that doesn't exist. Then: it passes; `claude-parity.test.ts`, `tools-sdk.test.ts` and `options.test.ts` pass with import changes only; the new file imports zod and nothing from an adapter |
-| LL21 | **Move the result wording.** New `src/tool-text.ts` holds the function that words a helper result for a model, with the refusal advice, and three fixed wordings the lean loop needs: a paused call, a call not run, a refused input. `tools-sdk.ts` imports the function | LL20 | S | AC-LL5.6 | **Red first:** a test of the three new wordings fails. Then: `claude-parity.test.ts` passes unchanged, which holds every tool-result text the Claude path hands a model |
-| LL22 | **Move the typed-text redaction.** New `src/typed-redaction.ts`; `adapters/claude-sdk/loop.ts` imports it | LL19 | P | AC-LL7.3 | The Claude loop's redaction tests pass with an import change only |
-| LL23 | **The numbers and the profile table.** `src/wire/limits.ts`: DR-LL7's numbers and `DEVICE_WORDS`. New `src/adapters/lean/profiles.ts` and `test/lean-profiles.test.ts`. New `.ldatm/model-profiles.json` with the accepted text | LL19, LL08 | P | AC-LL1.2, AC-LL3.3, DR-LL2 | **Red first:** a bad example of each rule of DR-LL2 is refused with its row and field named: a missing field, a field too many, `http` to a host that isn't loopback, a query in the address, a duplicate name, the name `replay`, a negative price, a non-loopback row with no key variable. The shipped table reads as zero rows |
-| LL24 | **The fault table.** New `src/adapters/lean/faults.ts` and `test/lean-faults.test.ts`: DR-LL1 as data, the retry decision, and the reason line | LL19 | P | AC-LL2.1–AC-LL2.8, AC-LL2.11 | **Red first:** one case per row of DR-LL1. A reason line built from a body that holds a marker string doesn't hold the marker. A code with a space or 65 characters is left out |
-| LL25 | **The HTTP client.** New `src/adapters/lean/client.ts` and `test/lean-client.test.ts`, with a fake `fetch`, clock, sleep and environment | LL23, LL24 | S | AC-LL2.3, AC-LL2.9, AC-LL2.10, AC-LL3.1, AC-LL3.4, AC-LL4.12 | **Red first:** the body holds exactly DR-LL3's fields; the key is in one header and nowhere else; a 503 then a 200 gives one reply after two attempts; three 503s give `retries_exhausted` after exactly three; `Retry-After: 600` waits 60 s, and less when the deadline is nearer; an attempt that never answers ends at the timeout; a redirect isn't followed; a body over the size cap is `bad_response`; `chat` never throws |
-| LL26 | **The replay stand-in.** New `src/adapters/lean/replay.ts`; cases in `test/lean-client.test.ts` | LL25 | S | AC-LL9.1, DR-LL5 | **Red first:** replies come back in order through the real client; a file that isn't schema 1 is refused; a call past the last reply gives a fault with reason `replay_exhausted` |
-| LL29 | **Gate.** As `LL19`, and: `git diff --stat` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. Commit | LL20–LL26 | S | AC-LL8.3, AC-LL11.3 | All exit 0 |
+| LL20 | **Move the tool shapes.** New `src/tool-shapes.ts` holds the zod shapes and strict schemas of `adapters/claude-sdk/tools-sdk.ts`, which now imports them. New `test/tool-shapes.test.ts` | LL19, LL06 | S | AC-LL5.2, AC-LL1.9 | **Red first:** the new test imports a module that doesn't exist. Then: it passes; `claude-parity.test.ts`, `tools-sdk.test.ts` and `options.test.ts` pass with import changes only; the new file imports zod and nothing from an adapter **Done 2026-12-20:** red first: `tool-shapes.test.ts` didn't compile, for the missing module. `src/tool-shapes.ts` holds the shapes, the strict schemas and `askSchemaFor`, and imports zod only. `tools-sdk.ts`, `defer-probe.ts`, `read.test.ts` and `tools-sdk.test.ts` each changed one import; `claude-parity.test.ts` and `options.test.ts` needed no change. 340 app tests pass (336 and 4). Choices 1 to 3 of the wave's note |
+| LL21 | **Move the result wording.** New `src/tool-text.ts` holds the function that words a helper result for a model, with the refusal advice, and three fixed wordings the lean loop needs: a paused call, a call not run, a refused input. `tools-sdk.ts` imports the function | LL20 | S | AC-LL5.6 | **Red first:** a test of the three new wordings fails. Then: `claude-parity.test.ts` passes unchanged, which holds every tool-result text the Claude path hands a model **Done 2026-12-20:** red first: `tool-text.test.ts` didn't compile, for the missing module. `src/tool-text.ts` holds `toolResultText` and the three wordings. `claude-parity.test.ts` and the parity file have an empty diff, and every test file's own parity comparison passes. 345 pass. Choices 4 and 5 |
+| LL22 | **Move the typed-text redaction.** New `src/typed-redaction.ts`; `adapters/claude-sdk/loop.ts` imports it | LL19 | P | AC-LL7.3 | The Claude loop's redaction tests pass with an import change only **Done 2026-12-20:** red first: a new `typed-redaction.test.ts` didn't compile, for the missing module. `redactTyped` is in `src/typed-redaction.ts` and `loop.ts` imports it. `claude-loop.test.ts` and `review-fixes.test.ts` reach it through the adapter, so they needed no change at all. 348 pass |
+| LL23 | **The numbers and the profile table.** `src/wire/limits.ts`: DR-LL7's numbers and `DEVICE_WORDS`. New `src/adapters/lean/profiles.ts` and `test/lean-profiles.test.ts`. New `.ldatm/model-profiles.json` with the accepted text | LL19, LL08 | P | AC-LL1.2, AC-LL3.3, DR-LL2 | **Red first:** a bad example of each rule of DR-LL2 is refused with its row and field named: a missing field, a field too many, `http` to a host that isn't loopback, a query in the address, a duplicate name, the name `replay`, a negative price, a non-loopback row with no key variable. The shipped table reads as zero rows **Done 2026-12-20:** red first: `lean-profiles.test.ts` didn't compile, for the missing module and the missing numbers. Thirty bad rows are each refused with the row and field named, the eight of this row among them. `.ldatm/model-profiles.json` is the accepted text, 30 bytes with its newline, and reads as zero rows. `LOOP_NAMES` is not changed: that is `LL51`. 354 pass. Choices 6 to 10 |
+| LL24 | **The fault table.** New `src/adapters/lean/faults.ts` and `test/lean-faults.test.ts`: DR-LL1 as data, the retry decision, and the reason line | LL19 | P | AC-LL2.1–AC-LL2.8, AC-LL2.11 | **Red first:** one case per row of DR-LL1. A reason line built from a body that holds a marker string doesn't hold the marker. A code with a space or 65 characters is left out **Done 2026-12-20:** red first: `lean-faults.test.ts` didn't compile, for the missing module. One case or more for each row of DR-LL1; a marker in an error body is in no reason line; a code with a space, a line break or 65 characters is left out. 358 pass. Choices 11 to 13 |
+| LL25 | **The HTTP client.** New `src/adapters/lean/client.ts` and `test/lean-client.test.ts`, with a fake `fetch`, clock, sleep and environment | LL23, LL24 | S | AC-LL2.3, AC-LL2.9, AC-LL2.10, AC-LL3.1, AC-LL3.4, AC-LL4.12 | **Red first:** the body holds exactly DR-LL3's fields; the key is in one header and nowhere else; a 503 then a 200 gives one reply after two attempts; three 503s give `retries_exhausted` after exactly three; `Retry-After: 600` waits 60 s, and less when the deadline is nearer; an attempt that never answers ends at the timeout; a redirect isn't followed; a body over the size cap is `bad_response`; `chat` never throws **Done 2026-12-20:** red first: `lean-client.test.ts` didn't compile, for the missing module. Fifteen tests, each case of this row among them. Then the compiled client was broken on purpose in sixteen ways: fifteen failed a test, and the sixteenth showed a redirect check written twice, which was cut to one. 377 pass with `LL26`. Choices 14 to 20 |
+| LL26 | **The replay stand-in.** New `src/adapters/lean/replay.ts`; cases in `test/lean-client.test.ts` | LL25 | S | AC-LL9.1, DR-LL5 | **Red first:** replies come back in order through the real client; a file that isn't schema 1 is refused; a call past the last reply gives a fault with reason `replay_exhausted` **Done 2026-12-20:** red first: the same file didn't compile, for the missing `replay.js`. Four tests: replies in order through the real client, a 503 in the file retried by it, `replay_exhausted` after one attempt, and fifteen bad files refused. 377 pass. Choices 21 and 22 |
+| LL29 | **Gate.** As `LL19`, and: `git diff --stat` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. Commit | LL20–LL26 | S | AC-LL8.3, AC-LL11.3 | All exit 0 **Done 2026-12-20:** all exit 0, the OKF lint too. 16 helpers, 377 app tests (336 and 41), 39 viewer tests, 101 files for both `cas` checkers. `git diff --stat 527eea6` is empty for the seven paths of this row. Committed |
 
 ## Wave 3 — the loop
 
@@ -309,3 +309,102 @@ The second pass is proven on hand-written fixtures only. The subjects workspace 
 - `redactTyped` is at `src/adapters/claude-sdk/loop.ts`, not exported. `toolShapes` and `authorSchemas` are exported by `tools-sdk.ts`. Both are as the Stage-4 record says.
 - `test/support/events-rules.ts` exists: `fileProblems`, `unended`, `redactionProblems`.
 - The checkers' full commands are in the gate table above.
+
+---
+
+## Wave 2 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-lean-loop-3c7632`, on top of wave 1's commit `527eea6`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started. No network address was called and no key was read: every `fetch` in a test is a fake, the key's value is a made-up marker, and every made-up host ends in `.invalid`.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after. The commands are in wave 1's gate table.
+
+| Gate | Before, on `527eea6` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 336 of 336; 0 fail, 0 skipped, 0 todo | 377 of 377; 0 fail, 0 skipped, 0 todo |
+| `viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 88 files | 0 findings, the same 3 info, 0 stale rules, 101 files |
+| `cas_guard_check.mjs` | 88 files, 0 errors, 0 warnings | 101 files, 0 errors, 0 warnings |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The 41 new app tests: 4 in `tool-shapes.test.ts`, 5 in `tool-text.test.ts`, 3 in `typed-redaction.test.ts`, 6 in `lean-profiles.test.ts`, 4 in `lean-faults.test.ts`, 19 in `lean-client.test.ts`. One of the three info lines moved with its code, from `loop.ts:250` to `loop.ts:227`.
+
+`git diff --stat 527eea6` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. `test/claude-parity.test.ts` and `test/fixtures/claude-parity.json` are unchanged too. No existing test changed an assertion: `read.test.ts` and `tools-sdk.test.ts` each changed one import.
+
+**What changed.** New under `src/`: `tool-shapes.ts`, `tool-text.ts`, `typed-redaction.ts`, and `adapters/lean/` with `profiles.ts`, `faults.ts`, `client.ts` and `replay.ts`. Changed under `src/`: `adapters/claude-sdk/tools-sdk.ts`, `adapters/claude-sdk/loop.ts`, one import in `adapters/claude-sdk/defer-probe.ts`, and `wire/limits.ts`. New tests: the six files above. New owner's file: `.ldatm/model-profiles.json`, with the accepted text. And this file.
+
+### Choices made in this wave
+
+**The shared tool modules (`LL20` to `LL22`)**
+
+1. **`src/tool-shapes.ts` imports zod and nothing else,** as the plan's file list says. The table of shapes was checked against `RegisteredToolName`, a type of `tools.ts`; in the new file it is checked as a table of shapes only. That there is one shape per registered tool is still checked: `tools-sdk.ts` indexes the table by each registered name, which doesn't compile if one is missing, and `tool-shapes.test.ts` compares the keys with `REGISTERED_TOOL_NAMES`. **The other way:** a type-only import of `tools.ts` in the new file, which keeps the old check and breaks "imports zod only".
+2. **`askSchemaFor` moved with the shapes, and is exported.** No task names it. It picks which of the two ask forms an input is read against, so a refusal names that form's field. The lean loop needs it for AC-LL5.2; left in `tools-sdk.ts` it would have needed a second copy.
+3. **`tools-sdk.ts` doesn't hand the shapes on.** The three files that took them from it now import `src/tool-shapes.ts`: `read.test.ts`, `tools-sdk.test.ts`, and `src/adapters/claude-sdk/defer-probe.ts`, a source file the plan's file list doesn't name. **The other way:** `tools-sdk.ts` exports them again, and no importer changes.
+4. **`toolResultText(name, result)` gives the text and whether the call failed,** so the rule for "failed" has one copy too. The two other fixed texts of the Claude path's tool server ("was not run: the run already ended" and "failed: … the helper could not run") stay in `tools-sdk.ts`: only the Claude path sends them, and the eval binding still names that file.
+5. **The three wordings,** which a test holds word for word:
+   - a paused call: `<name> has no result yet: the run paused at this call (tool_use_id <call id>) to wait for a person.`
+   - a call not run: `<name> was not run: the run paused at an earlier call of the same reply. Nothing was done for this call.`
+   - a refused input: `<name> was not run: its input was refused at <field>: <detail>. Fix the input and call <name> again.`
+
+   The first names the id under the label `tool_use_id`, because the two resume prompts, used unchanged, cite the id under that label. The second is worded for the pause only (AC-LL6.4): AC-LL4.9's calls after `finalize` need no words, as the segment ends with no further model call. The third takes a field and a detail as text, so the file imports no schema library.
+
+**The numbers and the profile table (`LL23`)**
+
+6. **A row for a host off this machine with no `data_terms_accepted` is not a bad table.** DR-LL2 says the date is "required unless the host is a loopback host (AC-LL1.5)", and AC-LL1.5 refuses "the selected row" at the root. If the table check refused such a row, AC-LL1.2 would always fire first and AC-LL1.5 could never be reached. So `profiles.ts` checks the date's form when it is there, and `LL51` checks that the selected row has one. A row off this machine with no `key_env` **is** a bad table, as `LL23`'s row lists it.
+7. **A field of the table outside `schema` and `profiles` refuses the table.** DR-LL2 says so for a row only. This is the strict reading, for a file that decides where run content is sent.
+8. **A profile keeps the table's own field names** (`base_url`, `key_env`, `usd_per_mtok_in`, …) in code. No second set of names and no mapping.
+9. **`DEVICE_WORDS`** is fourteen words in lower case: `ios`, `android`, `iphone`, `ipad`, `simulator`, `emulator`, `appium`, `xcuitest`, `xcuielement`, `uiautomator`, `espresso`, `webdriver`, `simctl`, `adb`. `device` is not one, because DR-LL2 names a field `device_runs`. **For `LL55`:** `ios` and `adb` are short; a search by part of a word would find `ios` in `scenarios`. The rule must match whole words.
+10. **A table refusal names the row and the field and repeats no value of the row,** by AC-LL2.11's rule for fault reasons. A field's own name is the one thing it repeats.
+
+**The fault table (`LL24`)**
+
+11. **The quota list is three codes:** `insufficient_quota`, `billing_hard_limit_reached`, `billing_not_active`. A code on it changes only a 429.
+12. **The error code is `error.code`, or `error.type`,** whichever first has the shape AC-LL2.11 allows. DR-LL3 says "`error.code` or `error.type`" and no more.
+13. **Any 3xx is the redirect row, and its reason is the one word `redirect`,** with no status. **One row is outside DR-LL1:** `replay_exhausted` (AC-LL9.1). The error class `ReplayExhausted` that carries it lives in `faults.ts`, so the client doesn't import the stand-in.
+
+**The HTTP client (`LL25`)**
+
+14. **With no `Retry-After`, the client tries again at once.** AC-LL2.3 says it waits "when the endpoint sends one", and DR-LL7 has no number for a wait of the client's own. **For the review or the owner:** three attempts with no pause between them at an endpoint that is failing. A backoff needs a number the owner hasn't seen.
+15. **At the deadline the client stops with attempts left.** A wait is cut to what is left before the deadline, no attempt starts at or after it, and the fault is the last answer's. A call made at or after the deadline makes no request and is `retries_exhausted`, reason `timeout`. The loop's own rule then stands (plan §3.2, step 3): it ends the segment on the time cap whatever the client returned.
+16. **Three reasons outside DR-LL1,** each a fixed word: `key_unset` (class `auth`: the row names a variable that is unset or empty, and no request leaves; the root refuses such a start first, AC-LL1.3), `cancelled` (class `other`: the segment's signal aborted; no retry), and `client_error` (class `other`: a handed-in clock or sleep threw).
+17. **An assistant turn with no text is sent with `content: null`,** as the endpoint itself sends a reply that holds only tool calls.
+18. **A tool call with no id, no name, or arguments that aren't text is a `bad_response`.** Arguments that are text but not JSON are passed on as text, for the loop to answer (AC-LL5.2). **The client decides what "usable token counts" are** (AC-LL4.6): `usage` is on a reply only when both counts are whole numbers, 0 or more. The loop ends the segment when it is missing.
+19. **An error code that holds the key's value is left out of the reason,** though it has the allowed shape. Added for AC-LL3.1: an endpoint that echoes the key as its code can't put it in a fault.
+20. **An attempt's timeout runs on the handed-in sleep,** raced with the request, so the plan's five things (row, `fetch`, environment, clock, sleep) are all the client takes. The test's fake tells a timeout from a wait by order: the client starts the request and then asks for one sleep. **No real sleep is in the lean folder.** `LL51` builds one in `cli.ts`: it must end early when its signal aborts.
+
+**The replay stand-in (`LL26`)**
+
+21. **When its replies run out, the stand-in throws `ReplayExhausted`,** and the client ends the call there with no retry: class `other`, reason `replay_exhausted`, word for word as AC-LL9.1 says. **The other way:** the stand-in answers with an HTTP error status. The reason would then read `http_<status> replay_exhausted`, and the client would need no line for it.
+22. **`REPLAY_PROFILE` is in `replay.ts`:** name and model `replay`, zero prices, no key variable, and the address `http://localhost/replay`, which is never called. **A replay file is read strictly:** schema 1, no field outside `schema` and `replies`, each reply exactly `status`, `headers` and `body`, a status from 200 to 599, headers as texts.
+
+**The wave as a whole**
+
+23. **The lean folder was cut from 455 lines to 401,** after the four files passed: one copy of a small helper, shorter type declarations, and no real sleep. See the line count below.
+24. **The OKF lint was run at the gate,** though `LL29`'s row doesn't list it.
+
+### Parked
+
+Nothing in this wave.
+
+### For the review session
+
+- Choices 3, 6, 14 and 21 each have another way that a reader may prefer.
+- `pausedCallText` holds the label `tool_use_id`, a vendor's word, in a text the lean loop sends. It is there to match the resume prompts as they stand (plan §1, choice 8).
+- `lean-client.test.ts`'s fake depends on the order in which the client starts a request and asks for a sleep (choice 20).
+- `tool-shapes.ts` kept its comments as they were, so two of them still speak of the SDK.
+
+### What wave 3 must know
+
+- **The line count.** `src/adapters/lean/` holds 401 lines of `LEAN_ADAPTER_MAX_LINES`' 700, counting every line; 288 of them are code. `client.ts` 156, `profiles.ts` 117, `faults.ts` 78, `replay.ts` 50. That leaves 299 for `loop.ts`, `tool-defs.ts`, `state.ts` and `prompts.ts`. The spec's L1 guessed about 400 for the loop alone. If the four don't fit, the number is the owner's (`CQ-LL10`): park the task that passes it; don't change the number.
+- **The client's types** are exported by `client.ts`, as the plan's §3.1 writes them: `ChatMessage`, `ToolCall`, `ToolDef`, `ChatReply`, `ChatInput`, `ModelClient`, and `httpClient(profile, { fetch, env, now, sleep })`. `deadline` is a time on the clock handed in as `now`, not a length. `ToolCall.id` is the endpoint's id.
+- **A reply with no `usage` field is AC-LL4.6's case.** A fault's class and reason come back on the reply: `{ ok: false, class, reason }`.
+- **For AC-LL5.2:** `authorSchemas[name].safeParse(input)`, and for `ask`, `askSchemaFor(input).safeParse(input)`, both from `src/tool-shapes.ts`. The first issue's path, joined with `.`, or `input` when it is empty, is the field for `refusedInputText`.
+- **For AC-LL5.6:** `toolResultText(name, result.helper)` takes the dispatcher's `helper`; `test/ports.test.ts` holds that type equal to the one the function takes.
+- **For AC-LL7.3:** `redactTyped(text, typedSet)` from `src/typed-redaction.ts`. The loop keeps the set of texts its segments typed through `act`, as the Claude adapter does.
+- **`isRecord`** is exported by `faults.ts`, for the folder.
+- **A loop test needs no HTTP:** a `ModelClient` is one function, `chat`.
+- Wave 1's note for `LL34` still stands: one case can't pass with the port as it is.

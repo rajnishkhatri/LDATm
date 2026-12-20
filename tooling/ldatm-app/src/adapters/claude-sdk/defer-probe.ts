@@ -45,7 +45,8 @@ import {
 import { ASK_MATCHER, AUTHOR_SERVER, SKIP_DEFERRED_ON_RESUME, authorOptions, spendCap } from "./options.js";
 import { liveQuery, type LoopEvent, type QueryFn } from "./stream.js";
 import { recallPrompt } from "./resume.js";
-import { askDeferGate, toolShapes } from "./tools-sdk.js";
+import { askDeferGate } from "./tools-sdk.js";
+import { toolShapes } from "../../tool-shapes.js";
 import { ASK_TOOL, TOOL_DESCRIPTIONS, type AskState } from "../../tools.js";
 
 /** A synthetic ask input in the shape the ask tool registers. */
