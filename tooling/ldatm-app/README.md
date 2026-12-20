@@ -13,8 +13,10 @@ npm test
 One authoring run:
 
 ```bash
-node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>]
+node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>] [--script <file>] [--replay <file>]
 ```
+
+`--script` goes with `--loop scripted` only and `--replay` with `--loop lean` only; both are under [Loops](#loops) and [The lean loop](#the-lean-loop).
 
 ## Loops
 
@@ -24,8 +26,9 @@ node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model
 |---|---|
 | `claude-sdk` | The default. The Claude Agent SDK loop of ADR 0021, as before `--loop` existed. Since track A, step 1 it is an adapter behind the port, in `src/adapters/claude-sdk/` (`loop.ts`), with the intake agent behind its own seam (`intake.ts`). |
 | `scripted` | Plays a script of steps and calls no model. For tests and fixture runs only. |
+| `lean` | Our own turn loop over an OpenAI-compatible chat endpoint, with no package beneath it ([ADR 0030](../../docs/architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md)). `--model` names a row of a profile table the owner fills, or `replay`. Its own section is [below](#the-lean-loop). |
 
-**One driver.** Both loops run through one driver, `src/stages/drive.ts`: it admits the run, hands each segment what is left of the caps, runs the tools through the dispatcher (`src/stages/dispatcher.ts`), and writes the pause, the resume and the run's records. A loop only runs a segment and reports how it ended. `src/cli.ts` is the only file that names an adapter, and the Claude SDK is imported only under `src/adapters/`. The old runner, `src/runner.ts`, is gone; a Claude run leaves the same files and makes the same helper calls as before, which `test/fixtures/claude-parity.json` holds. The port's types are in `src/ports/`, out of draft since track A, step 1.
+**One driver.** Every loop runs through one driver, `src/stages/drive.ts`: it admits the run, hands each segment what is left of the caps, runs the tools through the dispatcher (`src/stages/dispatcher.ts`), and writes the pause, the resume and the run's records. A loop only runs a segment and reports how it ended. `src/cli.ts` is the only file that names an adapter, and the Claude SDK is imported only under `src/adapters/`. The old runner, `src/runner.ts`, is gone; a Claude run leaves the same files and makes the same helper calls as before, which `test/fixtures/claude-parity.json` holds. The port's types are in `src/ports/`, out of draft since track A, step 1.
 
 `--loop scripted` needs `--model scripted`, `--fixture-source <path>` (it never runs on a device) and `--script <file>`, a JSON script whose real path is under `--subjects-root`. It refuses `--resume`: a scripted run resumes only inside the tests. Each refusal exits 2 before any process starts. `finalize` records its agent as `ldatm-app/scripted`; the default loop's is `ldatm-app`.
 
@@ -33,7 +36,142 @@ node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model
 node dist/src/cli.js --loop scripted --model scripted --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path> --script <subjects-root>/<script>.json
 ```
 
-Either loop writes `run-events.jsonl` in the run folder ([ADR 0027](../../docs/architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md)), and the author stage checks the run folder on the way in and the way out against the contract table ([ADR 0029](../../docs/architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md)).
+Every loop writes `run-events.jsonl` in the run folder ([ADR 0027](../../docs/architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md)), and the author stage checks the run folder on the way in and the way out against the contract table ([ADR 0029](../../docs/architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md)).
+
+## The lean loop
+
+`--loop lean` is the third loop behind the port: our own turn loop over an OpenAI-compatible chat endpoint ([ADR 0030](../../docs/architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the spec](../../docs/sdd/specs/ldatm-author-lean-loop.spec.md), [the permission policy](../../docs/sdd/plans/ldatm-author-lean-loop.permission-policy.md)). It is `src/adapters/lean/`, eight files and 710 lines of a limit of 900, and it adds no package: a model call is one `POST <base_url>/chat/completions` through Node's own `fetch`, from the one file under `src/` that calls it (`client.ts`). The port, the driver and the other two loops are as they were. Its runs record the agent `ldatm-app/lean`.
+
+**It has been run on written replies only.** Every test plays a replay file or a fake `fetch`. No request has gone to a real endpoint, and no provider or model is named anywhere in the code: the profile table ships with no row. Whether a model on this loop can author a test is not known. The first live run is the owner's, by [the runbook](#a-first-live-probe-the-owners-runbook) below.
+
+What it does itself, where the Claude loop has an SDK beneath it:
+
+- **Turns and caps.** One reply from the model is one turn. It gets the turn cap, the read-turn cap and the spend cap the Claude path gets, and the run's time limit, and checks them before each model call.
+- **Spend is an estimate:** the endpoint's token counts times the row's prices. It is not a bill, and a row with zero prices never reaches the spend cap. A reply with no usable token counts ends the run, so a run is never uncapped.
+- **Tools.** The model is offered exactly the tools the driver's dispatcher allows for the segment, with the schemas and result wording the Claude path uses (`src/tool-shapes.ts`, `src/tool-text.ts`). A call outside the set is refused by the dispatcher. An input that fails its schema is answered by the loop and never reaches a helper.
+- **Retries** live in the HTTP client only: three attempts for one model call, a wait of at most 60 seconds when the endpoint asks for one, and never past the run's time cap. A tool call is never repeated.
+- **A pause** saves the conversation as `lean-conversation.json` in the run folder, readable by the owner only. It is written only at a pause, and it holds the model's words, screen text and typed text in clear, so it stays out of this repository like the rest of a run folder.
+
+### A replayed run
+
+```bash
+node dist/src/cli.js --loop lean --model replay --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path> --replay <subjects-root>/<story>.replay.json
+```
+
+`--replay` plays a file of written HTTP answers in place of an endpoint: `{"schema": 1, "replies": [{"status": 200, "headers": {}, "body": {...}}, ...]}`, each entry one answer, played in order. A replayed run calls no network address and reads no key. It needs `--fixture-source` (it never runs on a device) and `--model replay`, so its runs are never counted as a real model's, and its file's real path must be under `--subjects-root`. When the replies run out the run ends as a fault, `replay_exhausted`, exit 1. The build's own replay file is `test/fixtures/lean-probe.replay.json`, written by hand.
+
+### A run against an endpoint
+
+```bash
+node dist/src/cli.js --loop lean --model <row-name> --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path>
+```
+
+`--model` selects a row of `.ldatm/model-profiles.json`, at the repository's root, by its `name`. The table ships as `{"schema": 1, "profiles": []}`, so until the owner adds a row this line is refused. Without `--fixture-source` the run is a device run, and the row must say `device_runs: true`; `--resume` continues such a run after a pause. The tests take the fixture line to a finish, a pause and each fault, and the two device lines as far as the gate only.
+
+A row, with made-up values (the tests' own row; a host ending in `.invalid` resolves nowhere):
+
+```json
+{"name": "made-up-model", "model": "made-up-wire-id", "base_url": "https://endpoint.invalid/v1", "key_env": "MADE_UP_KEY", "usd_per_mtok_in": 1, "usd_per_mtok_out": 2, "data_terms_accepted": "2026-12-20"}
+```
+
+| Field | Rule |
+|---|---|
+| `name` | Required. What `--model` selects and what the run records. Once in the table only; not `replay` and not `scripted`. Once a run has recorded a name, keep its `model` and `base_url`: another model gets a new name. No code checks this |
+| `model` | Required. The id sent to the endpoint |
+| `base_url` | Required. `https`, or `http` to a loopback host (`localhost`, `127.0.0.1`, `[::1]`). No user name, password, query or fragment. The request goes to `<base_url>/chat/completions` |
+| `key_env` | The name of the environment variable that holds the key: capital letters, digits and `_`. Required unless the host is a loopback host. The key's value never goes in the table |
+| `usd_per_mtok_in`, `usd_per_mtok_out` | Required. US dollars per million tokens, 0 or more |
+| `max_output_tokens` | Optional whole number above 0. Without it a reply is limited to 4 096 output tokens |
+| `one_call_per_reply` | Optional. `true` sends `parallel_tool_calls: false` |
+| `data_terms_accepted` | An ISO date, year-month-day: the day the owner accepted the provider's data terms. Needed to start a run on a row whose host is not a loopback host |
+| `device_runs` | Optional. `true` lets the row run with no `--fixture-source`. Without it the row runs on fixtures only |
+
+A field outside this list refuses the row, and one bad row refuses the whole table, whichever row `--model` names.
+
+**What is sent to the row's host:** the system prompt, the test's prose, every tool result the model reads (so the text of the app's screens), a person's answers, text the run typed, and the model's own turns. No file and no picture is sent, and never the value behind a credential key: the model passes the key's name and the helper types the value. The app can't know what the provider keeps. The `data_terms_accepted` date records only that the owner read and accepted its terms.
+
+### Refusals
+
+Each of these exits 2 before any process is spawned, with no network call and no events file. A message names a flag, a row, a field or a variable, and never a value.
+
+| When | The message |
+|---|---|
+| `--script` is given | `--loop lean does not take --script: a script is the scripted loop's` |
+| `--replay` with another loop | `--replay goes with --loop lean, not --loop <name>` |
+| `--replay` with `--resume` | `--replay does not take --resume: a replayed run resumes only inside the tests` |
+| `--replay` with no `--fixture-source` | `--replay needs --fixture-source: a replayed run never runs on a device` |
+| `--replay` with another model | `--replay takes --model replay, not <model>` |
+| The replay file is outside the subjects root, is missing, or is no replay file | `--replay: the file is outside the subjects root`, `--replay: can't be found (ENOENT)`, `--replay: the replay file is not schema 1` |
+| The table can't be read, isn't schema 1, or holds a bad row | `<table>: the table can't be read`, `<table>: schema: the table is schema 1`, `<table>: profiles[<n>].<field>: <the rule>` |
+| `--model` names no row, `replay` without `--replay` included | `--model <name>: no row of <table> has that name` |
+| The row's key variable is unset or empty | `--model <name>: the environment variable <VARIABLE> is unset or empty` |
+| No `--fixture-source`, and the row doesn't say `device_runs: true` | `--model <name>: the row runs on fixtures only (its device_runs is not true); give --fixture-source` |
+| The row's host is off this machine, and the row has no date | `--model <name>: the row's host is not on this machine, and the row has no data_terms_accepted date` |
+
+`--replay` with no value, and `--resume` with `--fixture-source`, are usage errors and exit 2 too.
+
+### How a lean run ends
+
+The codes are the ones under [Exit codes](#exit-codes). For this loop:
+
+| Code | A lean run that |
+|---|---|
+| 0 | finalized, and passed the exit check |
+| 1 | ended on a fault that isn't the account's: retries used up, a request the endpoint refused, a redirect, an answer that is no chat reply, a model's refusal, or a replay that ran out. `failure_reason` reads `no_progress: runner_error <reason>`. An output cut at its limit and a reply with no token counts are faults of the same class |
+| 2 | was refused before it started |
+| 3 | reached a cap (`max_turns`, `stop_loss_usd`, `stop_loss_minutes`), got a reply with no tool call (`ended_without_finalize`), or failed the exit check |
+| 4 | was answered 401 or 403 (`api_auth`), or 402, or 429 with a no-credit code (`api_usage_limit`). A batch must not start another run |
+| 5 | paused on an ask or the end review |
+
+The tests take each of these endings through the command line or the stage function, apart from three that are tested at the loop and the client: the time cap, an output cut, and a reply with no token counts.
+
+**A fault's reason holds only fixed words, the HTTP status and the endpoint's short error code,** such as `http_400` or `http_429 insufficient_quota`. The endpoint's own message, its body, its headers and its address are never recorded, so a provider's explanation of a refused request is not in the run folder.
+
+### What it doesn't do
+
+- **No intake agent.** A lean run starts with no earlier-runs list.
+- **No streaming and no thinking rows.** A `model_turn` row is written when a whole reply has come. Reasoning text an endpoint sends beside a reply is dropped.
+- **No trimming of a long conversation.** A run that outgrows the model's context window ends as a fault when the endpoint refuses the request.
+- **No resume of a replayed run from the command line.** `--replay` refuses `--resume`, and `--resume` refuses `--fixture-source`. The tests resume a replayed run through the stage function.
+- **No wait of its own between attempts.** With no `Retry-After` from the endpoint, a failed attempt is tried again at once.
+- **No recorder.** Nothing saves a live run's answers as a replay file.
+- **No second tool rule.** The dispatcher's allowed set and the input schemas are the only layer between the model and the eight tools.
+- **One known gap in the record:** the tool rows of a reply that holds no text carry the turn of the last reply that held text. The test for it is kept as a `todo` (`test/lean-loop.test.ts`); the fix needs a change to the port or the driver, which is the owner's to decide.
+
+### A first live probe: the owner's runbook
+
+**For the owner. No step here has been run:** the build made no live run, named no provider and read no key. A first probe costs money and sends run content to the provider the row names.
+
+1. **Pick the endpoint and read its data terms.** The request holds the test's prose and the text of the app's screens. Use an open-source subject with a test account, as for every run.
+2. **Add one row** to `.ldatm/model-profiles.json`, by the table above: a `name` of your own, the `model` id and `base_url` the provider documents, the `key_env` variable's name, the two prices from the provider's price list, and `data_terms_accepted` with the day you accepted the terms. Leave `device_runs` out, so the row can run on a recorded screen only. Commit the change: the file's Git history is the record of who received run content, and from when.
+3. **Export the key** in the shell that will run the command, under the name the row gives. Type it at a prompt that doesn't echo, so it reaches neither the screen nor the shell's history:
+
+   ```bash
+   read -rs <KEY_VARIABLE> && export <KEY_VARIABLE>
+   ```
+
+   Don't put the key on a command line, in the table or in a file this repository holds, and don't load a `.env` file through the shell. The helpers the app starts inherit the variable, as they inherit the Claude key today.
+4. **Build, then run one test on a recorded screen,** in a run folder prepared as for any fixture run:
+
+   ```bash
+   npm run build
+   ```
+
+   ```bash
+   node dist/src/cli.js --loop lean --model <row-name> --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path>
+   ```
+
+5. **Read the exit code** against the table above, then **read `run-events.jsonl`** in the run folder, or open the run with `/ldatm-view`:
+   - the first row, `run_card`: `agent` is `ldatm-app/lean`, `model_requested` is the row's name, `fixture` is `true`;
+   - `model_turn` rows: what the model said, turn by turn;
+   - `tool_call` and `tool_refused` rows: what it called, and what the dispatcher refused;
+   - the last row, `stage_ended`: `outcome`, `reason`, and `usage` with the turns, the tool calls and the estimated spend in US dollars.
+
+   A failed run's `failure_reason` is in `author-meta.json`.
+6. **If the endpoint refuses the first request** (exit 1, `no_progress: runner_error http_400` or another 4xx), the likely causes are the ones the build could not test: a construct in the tool schemas the endpoint doesn't take (`test/fixtures/lean-tool-defs.golden.json` shows what is sent), the name of the output-limit field (`max_tokens`), or `parallel_tool_calls`, which is sent only when the row says `one_call_per_reply: true`. The reason line won't say which; the provider's own log or console will. The first two are changes for a new task, not settings.
+7. **Compare the estimate with the provider's bill** for that run before trusting the spend cap, and correct the row's prices if they differ.
+
+A device run comes after a fixture run reads well: set `device_runs: true` on the row and leave `--fixture-source` out. Keep the lean loop's results apart from the Claude loop's: each row's name is its own arm.
 
 ## Earlier runs
 
@@ -95,3 +233,5 @@ The app writes one line to `helper-calls.jsonl` in the run folder for each Pytho
 ## API key
 
 The key comes from the process environment. This package does not read it from a file, from argv, or from the run folder, and it does not print it. The no-key tests do not need a key.
+
+The lean loop reads its key from the environment variable its profile row names, when a request is built, and sends it only as the `Authorization` header of a request to that row's host. A row for a loopback host may name no variable, and then no key is sent. A replayed run reads no key.

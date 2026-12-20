@@ -11,15 +11,16 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. Waves 1 to 5 (LL10 to LL59) are done,
-  2026-12-20, with one case of LL34 parked; wave 6 has not been started.
+  their counts. TASKS-OK 2026-12-20. All six waves (LL10 to LL69) are done,
+  2026-12-20, with one case of LL34 parked and no live run. The hand-over
+  for the review session is the last section. Review and fixes are next.
   The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". **Wave 4 (`LL40` to `LL49`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 4 (2026-12-20)". **The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20, during wave 4:** the question and the answer are in that record. **Wave 5 (`LL50` to `LL59`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 5 (2026-12-20)". Wave 6 has not been started.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". **Wave 4 (`LL40` to `LL49`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 4 (2026-12-20)". **The owner raised the lean folder's line limit from 700 to 900 on 2026-12-20, during wave 4:** the question and the answer are in that record. **Wave 5 (`LL50` to `LL59`) is done, 2026-12-20, with nothing parked:** its record is under "Wave 5 (2026-12-20)". **Wave 6 (`LL60` to `LL69`) is done, 2026-12-20, with nothing parked:** its record and the unit's hand-over are under "Wave 6 (2026-12-20)", the last section. The build is finished; no live run was made. One code review session and one fix session follow.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -145,14 +146,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL60 | **The README.** `tooling/ldatm-app/README.md`: what the lean loop is, the `--loop lean` and `--replay` lines, how a profile row is filled, and what the loop doesn't do | LL59 | P | AC-LL1 | By reading: each command line in it is one a test runs |
-| LL61 | **The governance table reconciled.** Search the test titles for each of FF-30.1 to FF-30.8. Fill ADR 0030's Compliance section with the test's file and title for each, as a dated note. The ADR's status is not changed by the build | LL59 | P | AC-LL8.1 | Each id is found in exactly one test title |
-| LL62 | **The eval binding's two lines.** The subjects workspace's `.eval/binding.toml`, lines 15 and 16, to the text the owner accepted. No version is cut | LL59, LL06 | S | AC-LL5.6 | The two lines equal the accepted text, character for character. Nothing else in the file changes. If the gate was answered "no" or "later", the task is skipped and the hand-over says so |
-| LL63 | **The live-probe runbook, for the owner.** A short section in the README: add a row, accept the provider's data terms, export the key, run one test with `--fixture-source`, read the events file. No step of it is run | LL60 | S | AC-LL11.5 | By reading. It names no provider |
-| LL64 | **The policy table's record.** In the permission policy, the section "What has and hasn't been verified" gets what the build ran: the checkers, the tests behind each row. The approval line is not changed | LL59 | P | — | By reading |
-| LL65 | **The architecture log and index.** One dated entry each | LL61 | P | — | The OKF lint reports 0 warnings and 0 failures |
-| LL66 | **The hand-over.** A dated note at the end of this file: what was built, parked tasks, choices made in each wave, the open readings carried (spec §11), and what stays unproven | LL60–LL65 | S | — | By reading |
-| LL69 | **The final gate.** As `LL29`, plus the OKF lint. Commit | LL60–LL66 | S | AC-LL1.9 | All exit 0 |
+| LL60 | **The README.** `tooling/ldatm-app/README.md`: what the lean loop is, the `--loop lean` and `--replay` lines, how a profile row is filled, and what the loop doesn't do | LL59 | P | AC-LL1 | By reading: each command line in it is one a test runs **Done 2026-12-20:** `tooling/ldatm-app/README.md` has a new section, "The lean loop": what it is, a replayed run, a run against an endpoint with the profile row's fields, the refusals, how a lean run ends, and what it doesn't do. Red first: a check outside the repository ran the built app's `main` for eighteen refused starts and compared each logged line with the README's messages; it failed on a README with one message reworded, one refusal row taken out and one made-up flag, and passes on the real one. The three lean command lines are the ones `e2e-lean.test.ts`, `lean-secrets.test.ts` and `cli-loop.test.ts` run through `main`. Choices 1 and 2 of the wave's note |
+| LL61 | **The governance table reconciled.** Search the test titles for each of FF-30.1 to FF-30.8. Fill ADR 0030's Compliance section with the test's file and title for each, as a dated note. The ADR's status is not changed by the build | LL59 | P | AC-LL8.1 | Each id is found in exactly one test title **Done 2026-12-20:** red first: the search reported `FF-30.9` in 0 titles and `FF-28.12` in 2, and all eight ids of ADR 0030 against the ADR as it stood. Each of `FF-30.1` to `FF-30.8` is in exactly one test title. ADR 0030's Compliance section has a dated note with each id's test file and title, and four places where a test differs from the section's table. The ADR's status, its rules and every line outside that note are unchanged. Choices 3 and 4 |
+| LL62 | **The eval binding's two lines.** The subjects workspace's `.eval/binding.toml`, lines 15 and 16, to the text the owner accepted. No version is cut | LL59, LL06 | S | AC-LL5.6 | The two lines equal the accepted text, character for character. Nothing else in the file changes. If the gate was answered "no" or "later", the task is skipped and the hand-over says so **Done 2026-12-20:** the gate was answered "Accept, in the last wave". Before the edit, each line was read and held exactly the accepted list less its last three paths. Red first: the comparison with the accepted text failed on both lines. Then lines 15 and 16 were set to the approval sheet's text, taken from the sheet by script, and the comparison passes. A diff against a copy taken before shows lines 15 and 16 and no other. The file still parses. No version was cut and no ledger command was run. The lines before and after are in the wave's note, with choice 5 |
+| LL63 | **The live-probe runbook, for the owner.** A short section in the README: add a row, accept the provider's data terms, export the key, run one test with `--fixture-source`, read the events file. No step of it is run | LL60 | S | AC-LL11.5 | By reading. It names no provider **Done 2026-12-20:** the README's last lean section, "A first live probe: the owner's runbook", seven steps: the endpoint and its data terms, the row, the key, one test with `--fixture-source`, the exit code and the events file, what a refused first request may mean, and the estimate against the bill. No step was run. It names no provider and no model. Choice 2 |
+| LL64 | **The policy table's record.** In the permission policy, the section "What has and hasn't been verified" gets what the build ran: the checkers, the tests behind each row. The approval line is not changed | LL59 | P | — | By reading **Done 2026-12-20:** the section gained "What the build ran, 2026-12-20": the tests behind each of the fourteen rows, four gaps the build found in a row's own words, the record in the guard skill's form, and what a live run would add. Its status reads provisional, since no request went to a real endpoint. The approval line, the table and every earlier line are unchanged. Choice 6 |
+| LL65 | **The architecture log and index.** One dated entry each | LL61 | P | — | The OKF lint reports 0 warnings and 0 failures **Done 2026-12-20:** red first: with one link of the new log entry pointed at a file that doesn't exist, the lint reported 1 warning. One dated entry at the top of `docs/architecture/log.md`, and one dated sentence on ADR 0030's line of `docs/architecture/index.md`. The lint reports 2 bundles, 0 warnings, 0 failures. Choice 7 |
+| LL66 | **The hand-over.** A dated note at the end of this file: what was built, parked tasks, choices made in each wave, the open readings carried (spec §11), and what stays unproven | LL60–LL65 | S | — | By reading **Done 2026-12-20:** "Wave 6 (2026-12-20)" below, and under it "The hand-over" |
+| LL69 | **The final gate.** As `LL29`, plus the OKF lint. Commit | LL60–LL66 | S | AC-LL1.9 | All exit 0 **Done 2026-12-20:** all exit 0. 16 helpers; 444 app tests, of which 443 pass and 1 is the `todo` of `LL34`'s parked case; 39 viewer tests; 113 files for both `cas` checkers; the OKF lint 0 warnings and 0 failures. `git diff --stat 8f5461f` is empty for `tooling/ldatm-app/src/`, `tooling/ldatm-app/test/`, `prompts/`, the helpers bundle, `package.json` and the lock file: the wave changed six documents and no code. Committed on the branch `claude/track-a2-wave6-768a45`; the commit's id is in the hand-over note, since a commit can't hold its own |
 
 ## After wave 6
 
@@ -724,3 +725,156 @@ No request has gone to a real endpoint: live mode has run only against a fake `f
 - **The table file `.ldatm/model-profiles.json` holds no row,** as the owner left it. No task of this wave wrote to it.
 - **`test/support/lean-run.ts`** has what a later test of the stage needs: `endpoint(answers)`, `reply`, `toolCall`, `failure`, `leanSegment(box, start, options)`, `listed(run)` and `filesUnder(dir)`.
 - `LL34`'s parked case is unchanged.
+
+---
+
+## Wave 6 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-wave6-768a45`, cut from wave 5's tip `8f5461f`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started. The one network call was `npm ci` in `tooling/ldatm-app/`, since the new worktree had no installed packages; it left `package.json` and the lock file unchanged. No key was read. The runbook was written, and no step of it was run.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after. The commands are in wave 1's gate table.
+
+| Gate | Before, on `8f5461f` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 444 tests: 443 pass, 0 fail, 0 skipped, 1 todo | The same |
+| `viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 113 files | The same |
+| `cas_guard_check.mjs` | 113 files, 0 errors, 0 warnings | The same |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The baseline equals what wave 5 left and what the driving session saw. The wave added no test and changed no code, so the counts can't move: `git diff --stat 8f5461f` is empty for `tooling/ldatm-app/src/`, `tooling/ldatm-app/test/`, `prompts/`, the helpers bundle, `package.json` and the lock file.
+
+**What changed, in this repository:** `tooling/ldatm-app/README.md`, ADR 0030 (a dated note in its Compliance section), the permission policy (a dated record at the end of its last section), `docs/architecture/log.md`, `docs/architecture/index.md`, and this file. **Outside this repository:** lines 15 and 16 of the subjects workspace's `.eval/binding.toml`, by `LL62`.
+
+### The eval binding's two lines (`LL62`)
+
+The file is `~/Documents/LDATm-subjects/.eval/binding.toml`. That workspace is not a Git repository, so this record is the only one of the change.
+
+**Before:**
+
+```toml
+prompt_files       = ["tooling/ldatm-skills-bundle/ldatm-*/*", "AGENTS.md", ".cursor/rules/architecture-principles.mdc", "tooling/ldatm-app/prompts/*", "tooling/ldatm-app/src/tools.ts", "tooling/ldatm-app/src/adapters/claude-sdk/tools-sdk.ts", "tooling/ldatm-app/src/plan-schema.ts"]
+version_files      = ["tooling/ldatm-skills-bundle/*", "AGENTS.md", ".cursor/rules/architecture-principles.mdc", ".ldatm/binding.toml", "tooling/ldatm-app/prompts/*", "tooling/ldatm-app/src/tools.ts", "tooling/ldatm-app/src/adapters/claude-sdk/tools-sdk.ts", "tooling/ldatm-app/src/plan-schema.ts"]
+```
+
+**After,** which is the approval sheet's text for item F2, character for character:
+
+```toml
+prompt_files = ["tooling/ldatm-skills-bundle/ldatm-*/*", "AGENTS.md", ".cursor/rules/architecture-principles.mdc", "tooling/ldatm-app/prompts/*", "tooling/ldatm-app/src/tools.ts", "tooling/ldatm-app/src/adapters/claude-sdk/tools-sdk.ts", "tooling/ldatm-app/src/plan-schema.ts", "tooling/ldatm-app/src/tool-shapes.ts", "tooling/ldatm-app/src/tool-text.ts", "tooling/ldatm-app/src/adapters/lean/tool-defs.ts"]
+version_files = ["tooling/ldatm-skills-bundle/*", "AGENTS.md", ".cursor/rules/architecture-principles.mdc", ".ldatm/binding.toml", "tooling/ldatm-app/prompts/*", "tooling/ldatm-app/src/tools.ts", "tooling/ldatm-app/src/adapters/claude-sdk/tools-sdk.ts", "tooling/ldatm-app/src/plan-schema.ts", "tooling/ldatm-app/src/tool-shapes.ts", "tooling/ldatm-app/src/tool-text.ts", "tooling/ldatm-app/src/adapters/lean/tool-defs.ts"]
+```
+
+Three paths are added to the end of each list, and nothing in either list moved or left. The file went from 4 976 bytes to 5 225, with 68 lines before and after, and a diff shows lines 15 and 16 only. No eval version was cut, no ledger command was run, and nothing else in that workspace was touched.
+
+### Choices made in this wave
+
+1. **The README states only what a test runs, and says where a test stops short.** Its three lean command lines are the ones the tests run through `main`. It says the two device lines are tested as far as the gate only, and that the time cap, an output cut and a reply with no token counts are tested at the loop and the client, not through the command line. Its line and file counts for the lean folder, "eight files and 710 lines", will go stale when the folder next changes. Three older sentences were widened from two loops to three ("Every loop runs through one driver"), and the usage line gained `--script` and `--replay`, which the parser's own usage line already had.
+2. **The runbook's key step is `read -rs <KEY_VARIABLE> && export <KEY_VARIABLE>`,** a prompt that doesn't echo, so the key reaches neither the screen nor the shell's history. It is a shell line, not the app's, and it was not run. **The other way:** say only "export the variable" and leave the how to the owner.
+3. **The ADR's note is a third-level heading at the end of its Compliance section,** dated, and it says the status and the rules are unchanged. The section's own sentence "None exists yet" is left as the owner accepted it; the note says it was true then. **Two lines outside the section are now behind and were not touched,** because the limit allows the note and nothing else: the Notes section's "Last modified" line, and the front matter's `description`, which is still right.
+4. **No test was added to hold the ADR's note to the test titles.** Benefit: a title that changes would fail a test, not go stale in the ADR. Cost: a ninth fitness function nobody specified, and a test that reads an ADR. Verdict: not added. The search was run as a script outside the repository.
+5. **`LL62`: the two lines are the accepted text character for character, so each lost the spaces that lined its `=` up with the file's other keys.** The approval sheet writes `prompt_files = [` and `version_files = [` with one space, and the task's check is "character for character". The values and their order are what the owner accepted. **The other way:** keep the alignment and add only the three paths, which is not the accepted text to the letter. Either way the file parses to the same lists.
+6. **The policy's record is a new heading at the end of its last section.** The lines above it, "Nothing in the table has been run, because none of its code exists", are left as they were on the day of approval, and the new heading says so. **Two other sentences are now behind and were not touched:** the approval paragraph's "No code for it exists yet, so nothing here has been run", which the task says not to change, and the front matter's "No code for it exists". They are the owner's to bring up to date. The record's status is **provisional**, not complete, by the guard skill's rule: no live run.
+7. **The index got a dated sentence on ADR 0030's own line, not a new line.** The index holds one line for each document, and the ADR is the document.
+8. **The wave's three checks live outside the repository** and are not committed: the built app's refusal lines against the README, the id search against the test titles and the ADR, and the comparison of the two binding lines with the approval sheet. Each was seen failing on a bad example first.
+
+### Parked
+
+Nothing in this wave. `LL34`'s one case stays parked, as wave 3 left it, and its `todo` test is unchanged.
+
+---
+
+## The hand-over (`LL66`, 2026-12-20)
+
+For the code review session, the fix session and the owner. It is a digest: each wave's own record above holds the detail, and a choice is cited as "wave N, choice M".
+
+### What was built
+
+**A third Author loop, `lean`, behind the unchanged port,** in six waves and seven commits on stacked branches (wave 4 has a second commit for the owner's change to the line limit):
+
+| Wave | Commit | What it added |
+|---|---|---|
+| 1 | `527eea6` | Readings 1 and 10 of step 1: the viewer pairs a call the two sources hold under two ids, and a test holds the Claude adapter's model rows to ADR 0027's rules |
+| 2 | `d379a16` | The shared tool shapes, result wording and typed-text redaction (`src/tool-shapes.ts`, `src/tool-text.ts`, `src/typed-redaction.ts`); the profile table, the fault table, the HTTP client and the replay stand-in; `.ldatm/model-profiles.json` with no row |
+| 3 | `0ed024a` | The tool definitions with their golden file, and the loop: turns, caps, cancel, tool calls, model rows, faults |
+| 4 | `4fc8c49`, `1a572e7` | The state store, pause, resume and read, and the conformance suite over the lean adapter; then the line limit raised to 900 by the owner |
+| 5 | `8f5461f` | `--replay`, the `lean` branch of the composition root, one name in the contract table, the fixture-mode probe, the caps through the stage, the four source-reading rules and the key test |
+| 6 | this commit | The README with the runbook, ADR 0030's dated note, the eval binding's two lines, the policy's record, the log and index entries, and this hand-over |
+
+**In numbers.** Against `6c44436`, where the build started: 17 files under `tooling/ldatm-app/src/` changed or new, and 23 under `test/`. The lean folder is eight files and 710 lines of a limit of 900. The app's tests went from 335 to 444, the viewer's from 33 to 39. `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/*`, `package.json` and the lock file have an empty diff over the whole unit. The helpers bundle's diff is one line of one data file.
+
+**No live run.** No request has gone to a real endpoint, no key was read, and no provider or model is named in any file. The profile table holds no row.
+
+### Parked
+
+**One case, from wave 3: the second half of AC-LL7.4.** "Every tool row of a reply MUST carry that reply's turn, whether or not the reply held text." For a reply with no text it doesn't hold: such a reply writes no `model_turn` row (AC-LL7.2), the loop may write no `thinking` row (AC-LL7.5), and the driver moves the turn its tool rows carry only when one of those two rows is written. So those tool rows carry the turn of the last reply that had text, or 0 when none had. The fix needs a change under `src/ports/` or `src/stages/`, which this unit may not make. It is the same open reading as step 1's `CAF3`, part (b). The test is `LL34 AC-LL7.4: the tool rows of a reply with no text still carry that reply's turn` in `test/lean-loop.test.ts`, marked `todo`; when the port or the driver can be told the turn, it passes and the mark comes off. **It is the owner's to decide.**
+
+### Choices a reviewer may question
+
+Each has another way written beside it in its wave's record.
+
+- **Where the spec's or a task's words and the code differ.** Wave 5, choice 11: the story without its finalize reply ends `runner_error`, not `exit_check_failed` as AC-LL9.3 and `LL53`'s row say; the story whose finalize leaves the script out ends `exit_check_failed`. Both are tests, and no spec text was changed. Wave 4, choice 13: a read segment that pauses keeps the first pause's `paused_call`, which departs from DR-LL4's letter. Wave 3, choice 10: a reply that came is counted as a turn whatever ends the segment next, where the plan's step 3 leaves two cases out.
+- **Assertions changed in existing tests.** Three places, each named by a task or the owner: `test_ca61_…` in the viewer's tests (wave 1, three lines, by AC-LL10.3), and `lean-profiles.test.ts` twice (the line limit, 700 to 900, by the owner's answer; the list of loops, by `LL51`). Wave 1, choice 1 also added a switch to the viewer fixture `both()` so that `test_ca64_…` keeps its assertion.
+- **The model client.** Wave 2, choice 14: with no `Retry-After`, three attempts follow one another with no wait. Choice 16: three fault reasons outside DR-LL1. Choice 19: an error code that holds the key's value is dropped. Choice 20: an attempt's timeout runs on the handed-in sleep, and the client test's fake depends on the order of a request and a sleep. Choice 21: the replay stand-in throws its own error class when it runs out.
+- **The profile table.** Wave 2, choice 6: a row off this machine with no data-terms date is a good table and a refused start, so AC-LL1.5 can be reached. Choice 7: a field outside `schema` and `profiles` refuses the table.
+- **The loop.** Wave 3, choice 5: a name outside the allowed set goes to the dispatcher before any schema check. Choice 7: a dispatcher refusal is worded in the dispatcher's words, so the two model loops read different words for it. Choice 14: the loop's own fault reasons are fixed words with no error message. Wave 4, choice 7: a resume under another `--model` goes on with the saved conversation. Choice 9: a start prompt names the saved call id, not the token's. Choice 11: `prompts.ts` reads the two prompt files itself. Choice 1: a saved conversation's messages are checked by hash, not one by one.
+- **The tool definitions.** Wave 3, choices 1 and 2: `ask` is built from the one shape that holds both forms, and the schemas are what the schema library writes, with no keyword taken out. The golden file shows the constructs a real endpoint may refuse.
+- **The shared modules.** Wave 2, choices 1 to 5: what moved out of `tools-sdk.ts`, that `defer-probe.ts` changed one import though the plan doesn't name it, and the three wordings. `pausedCallText` holds the label `tool_use_id`, a vendor's word, to match the resume prompts as they stand.
+- **The composition root.** Wave 5, choice 1: `leanRun` and `LeanStart` are exported so a test of the stage can use the root's own composition. Choice 2: `RunPorts` gained `fetch`, `env` and `profilesPath` for tests. Choice 3: the order of the refusals. Choice 9: the probe's resume goes through the stage function, since the command line can't resume a fixture run.
+- **The source-reading rules.** Wave 5, choice 16: FF-30.3 also refuses an import of a Node network module, and doesn't find a call of `fetch` through another name.
+- **The viewer.** Wave 1, choices 2 and 3: pairs are made in file order by equal input, and a `tool_refused` row is never paired.
+- **Session shape.** Wave 4, choice 19: two commits in one session, the second for the owner's change.
+- **This wave.** Choices 3, 5 and 6 above: what was left behind in the ADR and the policy, and the lost alignment in the eval binding.
+
+### Open readings carried (spec §11)
+
+None was closed by this unit, apart from readings 1 and 10 of step 1, which wave 1 fixed.
+
+| Item | Where it stands |
+|---|---|
+| A run against a named provider, on a fixture and then on a device | The owner's. The runbook is in the app's README |
+| H9: a matched set of runs across models | After a provider is named. Never pooled with the Claude arm |
+| A recorder for replay files (L17) | Not built (`CQ-LL9`) |
+| Streaming (L18), conversation trimming (L19), an intake agent on a non-Claude model (L20) | Not built. Streaming needs a trace sink change, so an amendment to ADR 0028 |
+| A provider outage ends `runner_error`, exit 1, where `infra` would read better | Carried. `lean-secrets.test.ts` holds today's ending |
+| A tool call refused for its input shape leaves no events row, on either model loop | Carried |
+| The helpers the app starts inherit the app's environment, a model key included | Carried. The README's runbook says so |
+| Step 1's open readings 2 to 9, 11 and 12, and its fix round's leftovers (3(b), 6, nits 7 to 14) | Carried as they stand in step 1's task list. 3(b) is the parked case above |
+| The device-word check for the folders outside `src/adapters/lean/` | Carried |
+| Prompt caching, pictures, a proxy in front of several providers, a shared tool server (T5-b) | Not asked for |
+
+**Readings the build added,** each in its wave's notes for the review: a `tool_refused` row is never paired by the viewer; two copies of the three FF-27 checks (`stage-author.test.ts` and `test/support/events-rules.ts`); the spend-cap reason line of a run stopped in its second segment names that segment's own spend against the run's cap (`stop_loss_usd: 15 of 24`), which is the driver's wording; `tool-defs.ts` imports `src/tools.ts` for one constant, so the lean folder reaches the module that also spawns helpers.
+
+### What stays unproven
+
+- **That a non-Claude model can author a test (H9).** The owner acknowledged it (U1).
+- **That a real endpoint accepts the request** (U2): the generated tool schemas, the output-limit field's name, the one-call-per-reply flag.
+- **That the spend estimate is close to a bill, and that a model follows the resume prompt written for Claude** (U3).
+- **The fault table against a real provider's errors.** DR-LL1 and the quota list were written from the OpenAI error shape, not from an answer any endpoint gave.
+- **The lean pause's session id through the real pause helper.** `ldatm-app/lean:lean-conversation.json#<64 hex>` has gone through the real driver and a fake helper. By reading, the helper's `--session-id` takes any text.
+- **A live-mode run on a device row, and its `--resume`.** Tested as far as the gate.
+- **The viewer's second pass on a recorded run.** It is proven on hand-written fixtures only.
+- **The page a lean run gives in the viewer.** No lean run folder exists outside a test's temporary folder.
+
+### What stays the owner's
+
+1. **The one eval version** (E3: "One version, after the run"). It starts from E1, E2 and F2 together. The eval binding now names three more paths in `version_files`, so the id the ledger computes may already differ from the pinned one; no ledger command was run to see.
+2. **The live probe:** a profile row, the provider's data terms, a key, and the first run, by the runbook.
+3. **The parked case** of AC-LL7.4: whether the port or the driver gains a way to tell the turn.
+4. **The merge.** Three stacked branches (`claude/track-a2-lean-loop-3c7632` for waves 1 to 4, `claude/track-a2-wave5-f968e9`, `claude/track-a2-wave6-768a45`) end at wave 6's. Nothing is pushed and no pull request is open.
+5. **Sentences now behind in the owner's documents,** left as accepted: the policy's "No code for it exists yet" (approval paragraph and front matter), and ADR 0030's "Last modified" line.
+
+### For the review session: where to look hardest
+
+1. **`src/adapters/lean/loop.ts`,** 198 dense lines: the order of the cap checks, what counts as a turn, and pause, resume and read. Waves 3 and 4 broke the compiled loop, store and prompt code on purpose in 91 ways, and a test caught each once two cases were added, but the file was first written under a limit of 700 lines and still has the long lines of that.
+2. **`src/adapters/lean/client.ts`:** retries with no wait of their own, the timeout raced on a handed-in sleep, and what keeps the key out of a fault reason.
+3. **`src/cli.ts`, `leanStart` and `leanRun`:** the refusal order, the three test-only fields of `RunPorts` in a production path, and a device row's `--resume`, which no test takes past the gate.
+4. **The move out of `adapters/claude-sdk/tools-sdk.ts`:** that nothing the Claude path hands a model changed. `claude-parity.test.ts` and its file have an empty diff.
+5. **`viewer/build_viewer.py`, `pair_lone_calls`:** whether two calls that aren't the same call can be paired (the spec's risk R9).
+6. **The fakes:** `test/support/lean-scenarios.ts` reads which start is playing from the prompt's own wording, and `lean-client.test.ts` tells a timeout from a wait by call order.
+7. **AC-LL11.2, by reading:** the diff for a provider's or a model's name. The quota list's three codes and the label `tool_use_id` are the two places a vendor's word appears on purpose.
+8. **This wave's documents against the code:** the README's refusal table and exit codes, and the policy record's test for each row.

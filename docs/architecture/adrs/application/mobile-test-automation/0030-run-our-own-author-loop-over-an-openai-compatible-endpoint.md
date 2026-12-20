@@ -116,6 +116,30 @@ FF-28.6 (two runtime packages) and FF-28.1 to FF-28.3 (the import rules) keep ho
 
 **By review, not by test:** that a row's data-terms date is true, and that a row's name never changes its meaning. The owner reviews each change to the profile table.
 
+### Note, 2026-12-20: the fitness functions as built
+
+**Added by the build's last wave (task `LL61`). The status above and the ten rules of the decision are not changed by it.** The sentence above, "None exists yet", was true when the owner accepted this ADR. All eight are now built, in waves 4 and 5 of [the task list](../../../../sdd/plans/ldatm-author-lean-loop.tasks.md). Each id is in the title of exactly one test under `tooling/ldatm-app/`, and `test_gate` runs each with no key, no device and no network call.
+
+| Id | Test file | Test title |
+|---|---|---|
+| FF-30.1 | `test/conformance.test.ts` | ADR 0030 FF-30.1: the conformance suite passes for the lean adapter in all eight scenarios, with a new adapter object for the resume, and fails for each of the three broken wrappers around it |
+| FF-30.2 | `test/e2e-lean.test.ts` | ADR 0030 FF-30.2: the fixture-mode probe: one lean run from a replay file goes end to end through the command line, the stage, the port, the dispatcher, the events writer and the real checker: a pause, a resume in a new call, a finish, and the outcome done |
+| FF-30.3 | `test/import-rules.test.ts` | ADR 0030 FF-30.3: exactly one source file under src/ calls fetch, and it is src/adapters/lean/client.ts; none imports one of Node's network modules |
+| FF-30.4 | `test/import-rules.test.ts` | ADR 0030 FF-30.4: no file under src/adapters/lean/ imports a vendor package or another adapter |
+| FF-30.5 | `test/lean-secrets.test.ts` | ADR 0030 FF-30.5 (AC-LL3.1, AC-LL3.5, AC-LL2.11): the key's value is in no file of the run folder and no log line, across a finish, a pause and each fault class, with the value in every error body |
+| FF-30.6 | `test/import-rules.test.ts` | ADR 0030 FF-30.6: no file under src/adapters/lean/ holds a word of DEVICE_WORDS outside a comment |
+| FF-30.7 | `test/import-rules.test.ts` | ADR 0030 FF-30.7: the source files under src/adapters/lean/ hold no more than LEAN_ADAPTER_MAX_LINES lines together |
+| FF-30.8 | `test/cli-loop.test.ts` | ADR 0030 FF-30.8 (AC-LL1.1 to AC-LL1.6, DR-LL6): every refused start of --loop lean exits 2 with zero spawns, zero fetch calls and no events file |
+
+**Where a test differs from the table above,** for a reader who checks one against the other:
+
+- **FF-30.2, "without its finalize it ends `failed`".** The titled test holds the story that ends `done`. Two more tests in the same file hold the failing halves, and they end differently. The story whose finalize leaves the script out ends `failed` with `exit_check_failed`, exit 3. The story with its finalize reply taken out of the replay file ends `failed` with `runner_error`, exit 1: the replay runs out, and the loop never claims the run was authored. Their titles start `LL53 (AC-LL9.3)` and `LL53 (AC-LL9.1, AC-LL9.3)`.
+- **FF-30.3 goes one step past its rule.** It also fails when any file under `src/` imports one of Node's network modules. It finds a call of `fetch` by that name only: a call through another name, such as `const f = fetch; f(url)`, is not found.
+- **FF-30.7's limit is 900 lines.** It was 700 when this ADR was accepted, and the owner raised `LEAN_ADAPTER_MAX_LINES` the same day, during the build ("Raise it to 900 (Recommended)"). The folder holds 710 lines.
+- **FF-30.6 reads whole words,** in any letter case, and splits a name at capitals, digits and underscores. A word in a comment passes.
+
+**What no fitness function holds.** No request has gone to a real endpoint: every test plays a replay file or a fake `fetch`. And one case of the spec's AC-LL7.4 is parked as a `todo` test in `test/lean-loop.test.ts`: the tool rows of a reply that holds no text carry the turn of the last reply that held text. Fixing it needs a change to the port or the driver, which rule 1 rules out for this unit, so it is the owner's.
+
 ## Notes
 
 Author: agent-drafted, 2026-12-20, for the owner's sitting.

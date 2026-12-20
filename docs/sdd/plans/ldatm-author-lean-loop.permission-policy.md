@@ -80,3 +80,49 @@ Status: NOT complete: the table is approved, and nothing it describes is built, 
 ```
 
 **What stays unverified after the build, by design:** every row's behaviour against a real endpoint. The build uses a faked `fetch` and a replay file.
+
+### What the build ran, 2026-12-20
+
+**Added by the build's last wave (task `LL64`). The approval line at the top and the table are not changed.** The lines above this heading describe the day the owner approved the table, when no code existed. The code now exists, on six stacked commits ending at wave 6's, and the table's rows were run as tests with no key, no device and no network call. Every `fetch` in a test is a fake, and each end-to-end test also counts zero calls of Node's own `fetch`. The test files are under `tooling/ldatm-app/test/`.
+
+**The tests behind each row.** A title is cut to the part before its first colon.
+
+| # | Row | What was run |
+|---|---|---|
+| 1 | Calling a network address | `import-rules.test.ts`, "ADR 0030 FF-30.3": one file under `src/` calls `fetch`. `cli-loop.test.ts`, "ADR 0030 FF-30.8": a refused start calls nothing. `lean-client.test.ts`, "LL25 AC-LL2.8": a redirect isn't followed. `lean-profiles.test.ts`, "LL23 AC-LL1.2": an `http` address to a host off this machine, and an address with a query, are refused |
+| 2 | Sending run content to a provider | `cli-loop.test.ts`, "ADR 0030 FF-30.8": a row for a host off this machine with no date is refused. `lean-client.test.ts`, "LL25 AC-LL2.9, AC-LL3.4, DR-LL3": the request body holds exactly the listed fields |
+| 3 | The provider's key | `lean-secrets.test.ts`, "ADR 0030 FF-30.5": twelve runs, and the key's value is in no file, log line or helper argument. `lean-client.test.ts`, "LL25 AC-LL3.1" and "LL25 AC-LL2.11, AC-LL3.1": one header, and no fault reason |
+| 4 | The eight tools | `lean-loop.test.ts`, "LL32 AC-LL5.1" and "LL32 AC-LL5.2": a name outside the set goes to the dispatcher, and a bad input reaches no helper. `lean-tool-defs.test.ts`, "LL30 AC-LL5.4": what is offered. `lean-pause.test.ts`, "LL43 AC-LL6.6, AC-LL7.2": a read segment is offered only its allowed names |
+| 5 | Acting on a device | `cli-loop.test.ts`, "ADR 0030 FF-30.8": with no `--fixture-source`, a row without `device_runs: true` is refused. "LL51 (AC-LL1.7, AC-LL1.9)": a row with it reaches the gate |
+| 6 | Typing a credential | Nothing new. The lean loop adds no check of its own, as the row says. "ADR 0030 FF-30.5" shows the model's own key reaches no helper argument; the value behind a `text_env` key is the helpers' rule, and no test of this unit exercises it |
+| 7 | Asking a person, and the end review | `e2e-lean.test.ts`, "ADR 0030 FF-30.2": a pause on an ask, the answer bound through the helper, a resume in a new call. `lean-pause.test.ts`, "LL41 AC-LL6.4" (three tests): an ask and a finalize that awaits review |
+| 8 | Writing files | `lean-pause.test.ts`, "LL40 AC-LL6.7" (three tests): one file, mode `0600`, by a temporary file and a rename. `conformance.test.ts`, "ADR 0030 FF-30.1": the run folder stays empty over a memory store. `e2e-lean.test.ts`, "ADR 0030 FF-30.2": the run folder holds no file the contract table doesn't list |
+| 9 | Reading files | `lean-pause.test.ts`, "LL40 DR-LL4, AC-LL6.2" and "LL42 AC-LL6.1, AC-LL6.2": a saved conversation whose hash isn't the token's is refused. `cli-loop.test.ts`, "ADR 0030 FF-30.8": a replay file outside the subjects root is refused. `lean-pause.test.ts`, "LL42 plan §1, choice 8": the two prompt files |
+| 10 | A shell, file tools, the web, running code | `e2e-lean.test.ts`, "ADR 0030 FF-30.2": the story calls a made-up name, `open_shell`, and the dispatcher refuses it and writes the refusal row. `lean-tool-defs.test.ts`, "LL30": a name with no shared shape has no definition |
+| 11 | Spending | `lean-loop.test.ts`, "LL33 AC-LL4.1" to "LL33 AC-LL4.11", eight tests: each cap, cancel, and a reply with no token counts. `e2e-lean.test.ts`, "LL54 (AC-LL9.6, AC-LL4.11)" and "LL54 (AC-LL9.6, AC-LL4.2)": the spend cap over two segments and the turn cap, through the stage |
+| 12 | Retrying | `lean-client.test.ts`, "LL25 AC-LL2.3, AC-LL2.10", "LL25 AC-LL2.3" (two tests) and "LL25 AC-LL2.10": three attempts, the capped wait, never past the deadline. `lean-loop.test.ts`, "LL32 AC-LL5.5, AC-LL5.6, AC-LL5.8": a tool call runs once |
+| 13 | Replay mode | `cli-loop.test.ts`, "ADR 0030 FF-30.8": `--replay` without `--fixture-source`, with `--resume`, or with another model is refused. `e2e-lean.test.ts`, "ADR 0030 FF-30.2": no variable of the environment is read, and the real `fetch` is called zero times |
+| 14 | An intake agent, sub-agents | `cli-loop.test.ts`, "LL51 (AC-LL1.7, AC-LL1.8)": the run leaves no intake report, and its first request holds the system prompt and one message |
+
+**Gaps the build found in a row's own words.** None changes a decision; each is for the owner or the review.
+
+- **Row 12.** With no `Retry-After` from the endpoint, the three attempts follow one another with no wait. The row says "a capped wait", which is the wait an endpoint asks for.
+- **Row 5.** A device row's start, and its `--resume`, are tested as far as the gate only. No lean run has reached a device.
+- **Row 7.** A lean run that pauses in fixture mode can't be resumed from the command line. The tests resume it through the stage function.
+- **Row 9.** The saved conversation's messages are checked by its hash, not one by one.
+
+**The record, in the form the guard skill asks for:**
+
+```
+Policy table: approved by the owner, 2026-12-20 ("Approve the policy"); not changed since
+Typecheck: npm --prefix tooling/ldatm-app run typecheck → exit 0
+Anti-patterns: cas_ap_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 0 findings, 3 info, 0 stale rules, 113 files; in the lean loop's code: none; pre-existing: the same 3 info lines (adapters/claude-sdk/loop.ts:227, adapters/claude-sdk/stream.ts:67, test/support/claude-run.ts:134)
+Guard checker: cas_guard_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 113 files, 0 errors, 0 warnings; in the lean loop's code: none; suppressed: none
+Version gates hit: none. The lean loop uses no SDK feature; the installed SDK is 0.3.337, as before
+Probe: the no-key tests above, in test_gate → exit 0; 444 app tests, 443 pass, 1 todo (the parked case of AC-LL7.4, which is no policy row); live run: not run: no provider is named, no key was read, and the build makes no live run
+Status: provisional: no request has gone to a real endpoint, so every row is proven against a fake fetch or a replay file only
+```
+
+**The two checkers read SDK options, hooks and permission settings.** The lean loop has none of those, so "0 findings" says the unit broke nothing on the Claude path. It says nothing about the lean loop's own rules: the tests above are what hold them.
+
+**What a first live run would add,** and only the owner can start it: that a real endpoint accepts the request, that the spend estimate is close to a bill, and that the fault table reads a real provider's errors as written. The runbook is in [the app's README](../../../tooling/ldatm-app/README.md#a-first-live-probe-the-owners-runbook).
