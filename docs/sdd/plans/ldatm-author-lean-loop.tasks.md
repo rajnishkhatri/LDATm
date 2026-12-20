@@ -11,13 +11,14 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. No task has been started.
+  their counts. TASKS-OK 2026-12-20. Wave 1 (LL10 to LL19) is done, 2026-12-20;
+  waves 2 to 6 have not been started.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. **No task has been started.** Whether and when the build starts is decided with the other two units.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. Waves 2 to 6 have not been started.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -83,12 +84,12 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL10 | **Re-ground and baseline** (tracks plan, R9). On the build's branch: run `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers and the OKF lint. Probe every path and export of the Stage-4 record's grounding table. Read how the driver sets the turn its tool rows carry, and how the pause helper stores `--tool-name`. Append a dated note with the counts and anything that differs | LL01–LL09 | S | AC-LL11.5 | All exit 0. The note names the commit, the counts, and each difference from the Stage-4 record. A difference that breaks a later task is parked with that task named |
-| LL11 | **The viewer's pairing cases.** `viewer/test_build_viewer.py`: (a) a lone events call and a lone transcript call, same segment, part, name and input, show as one call and `unmatched` drops by two; (b) the inputs differ, so both show; (c) two same-name pairs are made in order; (d) the transcript's `act` input holds typed text and the events row holds `[typed]`, and they pair; (e) the calls are in different segments, so both show; (f) a call joined by id is as today | LL10 | S | AC-LL10.1, AC-LL10.2 | **Red first:** (a), (c) and (d) fail on today's code; (b), (e) and (f) pass on it |
-| LL12 | **The second pass.** `viewer/build_viewer.py`, `join_events`: plan §3.7. Update the file's header comment where it describes `unmatched` | LL11 | S | AC-LL10.1, AC-LL10.2 | The six cases pass |
-| LL13 | **The one test that recorded today's double showing.** `test_ca61_with_both_sources_…`: its `act` pair now shows once, and its count and its note's number change with it. No other assertion in the file changes. If the `ldatm-view` skill's text states the old count rule, change that sentence in the bundle and sync the copies | LL12 | S | AC-LL10.3 | The viewer's tests all pass. `git diff` on the test file shows the new cases and those assertions only. `skill_sync.py check` exits 0 |
-| LL14 | **Reading 10.** New `test/stage-claude-model-rows.test.ts`: plan §3.8. A faked `query()` sends text, thinking and a tool use; the run goes through the author stage and the real events writer; the `model_turn` and `thinking` rows are checked against FF-27.2, FF-27.3 and FF-27.5, with their part and turn, and with typed text shown as `[typed]` | LL10 | P | AC-LL10.4 | **Red first:** each check is run against a bad example and fails on it: a row with a field too many, a segment with no end row, a row that holds the typed text. Then the test passes on the real rows. If it fails on the real rows, that is a finding: the assertion stays, marked `todo` with its reason, and the wave's note reports it |
-| LL19 | **Gate.** `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers. `git diff --stat` is empty for `src/`, `package.json` and the lock file. Commit | LL11–LL14 | S | AC-LL1.9 | All exit 0. The note records the counts: app tests 335 plus the new ones, viewer 33 plus the new ones |
+| LL10 | **Re-ground and baseline** (tracks plan, R9). On the build's branch: run `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers and the OKF lint. Probe every path and export of the Stage-4 record's grounding table. Read how the driver sets the turn its tool rows carry, and how the pause helper stores `--tool-name`. Append a dated note with the counts and anything that differs | LL01–LL09 | S | AC-LL11.5 | All exit 0. The note names the commit, the counts, and each difference from the Stage-4 record. A difference that breaks a later task is parked with that task named **Done 2026-12-20:** on `6c44436`, which is `1e56cb8` with `origin/main` (`6810412`) merged in. All exit 0, and the counts equal the Stage-4 record's: 16 helpers, 335 app tests, 33 viewer tests. Every path and export of the grounding table is as recorded. One difference reaches a later task: the driver moves its turn only when a model row is written, so one case of `LL34` can't pass with the port as it is. The wave's note names it for wave 3 |
+| LL11 | **The viewer's pairing cases.** `viewer/test_build_viewer.py`: (a) a lone events call and a lone transcript call, same segment, part, name and input, show as one call and `unmatched` drops by two; (b) the inputs differ, so both show; (c) two same-name pairs are made in order; (d) the transcript's `act` input holds typed text and the events row holds `[typed]`, and they pair; (e) the calls are in different segments, so both show; (f) a call joined by id is as today | LL10 | S | AC-LL10.1, AC-LL10.2 | **Red first:** (a), (c) and (d) fail on today's code; (b), (e) and (f) pass on it **Done 2026-12-20:** six tests, `test_ll11_a_…` to `test_ll11_f_…`. Red on today's code: (a), (c) and (d) failed, 3 of 39; (b), (e), (f) and the 33 existing tests passed |
+| LL12 | **The second pass.** `viewer/build_viewer.py`, `join_events`: plan §3.7. Update the file's header comment where it describes `unmatched` | LL11 | S | AC-LL10.1, AC-LL10.2 | The six cases pass **Done 2026-12-20:** `pair_lone_calls` and `as_recorded` in `build_viewer.py`, called from `join_events` before its rows are placed. 39 of 39 pass. The header comment names the second pass |
+| LL13 | **The one test that recorded today's double showing.** `test_ca61_with_both_sources_…`: its `act` pair now shows once, and its count and its note's number change with it. No other assertion in the file changes. If the `ldatm-view` skill's text states the old count rule, change that sentence in the bundle and sync the copies | LL12 | S | AC-LL10.3 | The viewer's tests all pass. `git diff` on the test file shows the new cases and those assertions only. `skill_sync.py check` exits 0 **Done 2026-12-20:** three assertion lines of that test changed: the pair, the count (3 to 1) and the note's number. The diff also holds one change this task didn't name, to the fixture method `both()`: the wave's note, choice 1. The `ldatm-view` skill's sentence still holds, so the skill isn't changed. 39 of 39 pass; `skill_sync.py check` exits 0 |
+| LL14 | **Reading 10.** New `test/stage-claude-model-rows.test.ts`: plan §3.8. A faked `query()` sends text, thinking and a tool use; the run goes through the author stage and the real events writer; the `model_turn` and `thinking` rows are checked against FF-27.2, FF-27.3 and FF-27.5, with their part and turn, and with typed text shown as `[typed]` | LL10 | P | AC-LL10.4 | **Red first:** each check is run against a bad example and fails on it: a row with a field too many, a segment with no end row, a row that holds the typed text. Then the test passes on the real rows. If it fails on the real rows, that is a finding: the assertion stays, marked `todo` with its reason, and the wave's note reports it **Done 2026-12-20:** red first: the check for a field too many was handed its bad example and failed the test (`row 4: model_turn has no field extra`). The test keeps a bad example of each rule, and each check finds its fault there. It passes on the real rows, so there is no finding and no `todo` |
+| LL19 | **Gate.** `test_gate` with no key, `check_gate`, the typecheck, both `cas` checkers. `git diff --stat` is empty for `src/`, `package.json` and the lock file. Commit | LL11–LL14 | S | AC-LL1.9 | All exit 0. The note records the counts: app tests 335 plus the new ones, viewer 33 plus the new ones **Done 2026-12-20:** all exit 0. App tests 336 (335 and 1), viewer 39 (33 and 6), 16 helpers. `git diff` is empty for `src/`, `package.json` and the lock file. Committed |
 
 ## Wave 2 — the shared tool modules and the model client
 
@@ -241,3 +242,70 @@ The owner answered all 26 items of [the approval sheet](ldatm-author-lean-loop.a
 **What changed in these documents with the answers:** the status lines, and the answers themselves. No default changed, so no criterion, task, number or file list changed.
 
 **Not started.** No wave has run. Whether and when the build starts is decided with the other two units.
+
+---
+
+## Wave 1 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-lean-loop-3c7632`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started, and no key was read.
+
+### Where the build started
+
+The plan expected a branch cut from `main` once step 1 was merged there. This branch was cut from `1e56cb8`, the commit that holds the owner's answers, on top of step 1's `127996e`. Step 1 was merged to `main` as pull request #17 the same day. Its merge added one commit this branch didn't have, `d3cb2b2`, which changes one test-support file (`test/support/claude-run.ts`). `origin/main` at `6810412` was merged in as `6c44436` with no conflict, and the baseline was run there.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after.
+
+| Gate | Before, on `6c44436` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 335 of 335; 0 fail, 0 skipped, 0 todo | 336 of 336; 0 fail, 0 skipped, 0 todo |
+| `viewer/test_build_viewer.py` | 33 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `node tooling/cas-skills-bundle/cas-build/scripts/cas_ap_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app` | 0 findings, 3 info, 0 stale rules, 86 files | 0 findings, the same 3 info, 0 stale rules, 88 files |
+| `node tooling/cas-skills-bundle/cas-guard/scripts/cas_guard_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app` | 86 files, 0 errors, 0 warnings | 88 files, 0 errors, 0 warnings |
+| `python3 .claude/skills/okf-curator/scripts/okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+`git diff` against `6c44436` is empty for `tooling/ldatm-app/src/`, `package.json` and the lock file. `npm ci` was run once to install from the lock file; it changed neither file.
+
+**What changed:** `viewer/build_viewer.py`, `viewer/test_build_viewer.py`, one sentence of `tooling/ldatm-app/README.md`, new `test/stage-claude-model-rows.test.ts`, new `test/support/events-rules.ts`, and this file.
+
+### What the re-grounding found (`LL10`)
+
+Every path and export of the Stage-4 grounding table was probed again and is as recorded. `src/` holds no `fetch` call and no Node network module. zod is 4.6.7 and exports `toJSONSchema`. The SDK is 0.3.337. Three things the Stage-4 record left to this task:
+
+1. **How the driver sets the turn on tool rows** (Stage-4 finding 4). The driver keeps one number per segment. It is set only inside the sink's two calls, `modelTurn` and `thinking` (`drive.ts`, `modelRows`), and the traced dispatcher reads it when a call starts (`dispatcher.ts`, `tracedDispatcher`). Step 1's fix `CAF3` did part (a) only: the Claude adapter hands a turn's words to the sink before that turn's first call. Part (b), a turn with no words, was left to the owner, and such a turn's tool rows carry the turn before it.
+   - **For wave 3, `LL34`:** a lean reply that holds text can do as `CAF3` does: write its `model_turn` row, then dispatch its calls. A reply with no text can't. AC-LL7.2 gives it no row, and the port has no other way to tell the driver the turn. So the case "a reply with none writes none, and its tool rows still carry its turn", which is the second half of AC-LL7.4, can't pass without a change under `src/ports/` or `src/stages/`, which the hard limits rule out. By Stage-4 finding 4 that one case is parked, and the rest of `LL34` goes on. It is the same open reading as step 1's `CAF3` part (b), and it is the owner's.
+2. **How the pause helper stores `--tool-name`.** As given, with `--tool-use-id` and `--session-id`, into the deferred call it writes. No helper change is needed for a lean pause, as recorded.
+3. **What the driver means by `callsModel`** (plan §3.5). It chooses the words of two log lines, such as "refused before any model call" or "refused before any loop call". It decides nothing else. So wave 5 sets it `true` for a live-mode lean run and `false` for a replayed one, as the plan says.
+
+**One thing the Stage-4 record missed.** Its finding 2 says one viewer test asserts today's double showing. Two do. `test_ca64_a_build_writes_nothing_into_a_run_folder` builds the same fixture and asserts that the printed count is 3. Choice 1 below is what was done about it.
+
+### Choices made in this wave
+
+1. **`test_ca64_…` keeps its assertion, and the fixture gained a switch.** With the second pass, the fixture `both()` gives a count of 1, so `test_ca64_…`'s `3` would fail. AC-LL10.3 and the hard limits allow assertion changes in `test_ca61_…` only. So `both()` takes `same_act`, off by default. Off, the events row's `act` names another rung than the transcript's, the two calls stay apart, and the count is 3. On, the two inputs are equal, as they were before. `test_ca61_…` now calls `both(same_act=True)` and its three assertion lines changed. `test_ca64_…` isn't edited. **The other way,** for the review or the owner: leave `both()` as it was and change the `3` in `test_ca64_…` to `1`. That is a smaller diff, and it changes an assertion AC-LL10.3 doesn't name.
+2. **"Pairs are made in order" is read as: each events row, in file order, takes the first transcript call still free in its group whose input is equal.** The other reading pairs by position only, so one call missing from either source would leave every later call of that name unpaired.
+3. **A `tool_refused` row is never paired.** It holds the input's field names and no values, so the rule of AC-LL10.1 has nothing to compare. A call the dispatcher refused on a Claude run may still show twice. This is a reading for the review, not a fix.
+4. **The `ldatm-view` skill is not changed.** Its sentence, "A turn or call found in only one source is still shown and counted", still holds. One sentence of `tooling/ldatm-app/README.md` did state the old behaviour ("most tool calls don't match yet") and was changed, though no task names that file in this wave.
+5. **The three FF-27 checks are copied, not moved.** `test/stage-author.test.ts` holds them as private functions, and AC-LL1.9 keeps the Claude path's tests unchanged. The new `test/support/events-rules.ts` holds the same three for the new test, and wave 5's `e2e-lean.test.ts` can import them for AC-LL7.6. Two copies are a nit for the review.
+6. **The faked `query()` sends SDK-shaped messages through the adapter's own `loopEvents`,** so the stream reader is under the test too. The fields it reads are typed with the SDK's block types; the rest of each message is cast, as `claude-loop.test.ts` does. The run goes through `main` with the contract's exit check set aside, as `AP52` does, because the faked helpers write no author files.
+7. **`LL14` holds four bad examples, one more than the task lists:** a `thinking` row with a field too few.
+8. **The OKF lint was run at the gate,** though `LL19`'s row doesn't list it.
+
+### Parked
+
+Nothing in this wave. One case of `LL34` is named above for wave 3.
+
+### What stays unproven
+
+The second pass is proven on hand-written fixtures only. The subjects workspace on this machine holds no run with both an events file with model rows and an SDK transcript, so the old and the new page could not be compared on a recorded run. The first live Claude run after this is the first real check of reading 1.
+
+### What wave 2 must know
+
+- The worktree has `node_modules` from `npm ci`. It is not committed.
+- The counts to start from: 16 helpers, 336 app tests, 39 viewer tests, 88 files for both `cas` checkers.
+- `redactTyped` is at `src/adapters/claude-sdk/loop.ts`, not exported. `toolShapes` and `authorSchemas` are exported by `tools-sdk.ts`. Both are as the Stage-4 record says.
+- `test/support/events-rules.ts` exists: `fileProblems`, `unended`, `redactionProblems`.
+- The checkers' full commands are in the gate table above.

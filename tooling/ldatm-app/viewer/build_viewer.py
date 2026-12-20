@@ -14,9 +14,11 @@ It reads, for each runs/*/ folder with an agent-session.json or a run-events.jso
   - sources/*.png named by an observe record, shrunk with macOS `sips` (--no-images skips them);
   - run-events.jsonl, the app's events file (ADR 0027). A run with one and no transcript is read from it alone, and
     the page says once what that file doesn't hold. A run with both takes a turn's words and a call's input from it,
-    and results, tokens and costs from the transcript, joined by call id and by stage segment, part and turn; a row
-    with no partner is shown and counted under `unmatched`. A run whose events file has no model rows keeps the
-    transcript-only page (spec ldatm-author-claude-adapter, AC-CA10 and DR-CA4).
+    and results, tokens and costs from the transcript, joined by call id and by stage segment, part and turn. A call
+    the two sources hold under two ids is then paired by stage segment, part, name and input, and shown once
+    (spec ldatm-author-lean-loop, AC-LL10.1). A row with no partner by either rule is shown and counted under
+    `unmatched`. A run whose events file has no model rows keeps the transcript-only page (spec
+    ldatm-author-claude-adapter, AC-CA10 and DR-CA4).
 It writes <subjects>/viewer/author-runs.html (or --out), readable by its owner only, and nothing else.
 
 With --serve it writes nothing: it serves the same page on this Mac only (127.0.0.1) and reads a run again when
@@ -338,6 +340,14 @@ def row_event(row: dict, results: dict[str, dict]) -> tuple[str, dict] | None:
     return "tool", call
 
 
+def as_recorded(name: str, given: dict) -> dict:
+    """A tool input as the events file records it (src/stages/dispatcher.ts, DR-AP5): an act's `text` is `[typed]` and its
+    `text_env` is `[key]`; every other field is kept."""
+    if name != "act":
+        return given
+    return {**given, **({"text": "[typed]"} if "text" in given else {}), **({"text_env": "[key]"} if "text_env" in given else {})}
+
+
 class RunBuilder:
     """One run's events, in the order the transcript holds them."""
 
@@ -546,8 +556,9 @@ class RunBuilder:
 
     def join_events(self, rows: list[dict]) -> int:
         """A run with both sources (DR-CA4, plan §3.5): a model turn is joined by its stage segment, part and turn, a tool
-        call by its call id. The events file gives a turn's words and a call's input; the transcript gives results, tokens
-        and costs. A row with no partner is shown from its own source and counted; the count is returned."""
+        call by its call id, and then by `pair_lone_calls`. The events file gives a turn's words and a call's input; the
+        transcript gives results, tokens and costs. A row with no partner is shown from its own source and counted; the
+        count is returned."""
         results = {str(r.get("call_id")): r for r in rows if r["type"] == "tool_result"}
         started: dict[int, float] = {}
         parts: dict[int, list] = {}
@@ -584,9 +595,12 @@ class RunBuilder:
             if turn["text"] or turn.get("thinking"):
                 unmatched += 1
                 turn["only"] = "transcript"
+        paired = self.pair_lone_calls(rows, where)
         joined: set[str] = set()
         for r in rows:
             call_id = str(r.get("call_id"))
+            if r["type"] == "tool_call":
+                call_id = paired.get(call_id, call_id)
             if r["type"] in ("tool_call", "tool_refused") and call_id in self.calls:
                 joined.add(call_id)
                 if r["type"] == "tool_call" and isinstance(r.get("input"), dict):
@@ -599,6 +613,31 @@ class RunBuilder:
                 unmatched += 1
                 call["only"] = "transcript"
         return unmatched
+
+    def pair_lone_calls(self, rows: list[dict], where: list[tuple]) -> dict[str, str]:
+        """The second pass (spec ldatm-author-lean-loop, AC-LL10.1; plan §3.7), for a call the two sources hold under two
+        ids: the SDK's in the transcript, the adapter's own in the events file. A `tool_call` row and a transcript call
+        that have no partner by id are one call when they are in the same stage segment and part, have the same name
+        once `mcp__ldatm__` is taken off, and the same input once the transcript's is redacted as the events file's is.
+        Each row takes the first transcript call still free, so pairs are made in order. Gives the transcript's call id
+        for each row's. A `tool_refused` row holds no input to compare, so it is never paired."""
+        theirs = {str(r.get("call_id")) for r in rows if r["type"] in ("tool_call", "tool_refused")}
+        free: dict[tuple, list[tuple[str, dict]]] = {}
+        for call_id, call in self.calls.items():
+            if call_id not in theirs:
+                free.setdefault((*where[call["seg"]], call["name"]), []).append((call_id, as_recorded(call["name"], call["input"])))
+        paired: dict[str, str] = {}
+        for r in rows:
+            call_id = str(r.get("call_id"))
+            if r["type"] != "tool_call" or call_id in self.calls or call_id in paired:
+                continue
+            name = str(r.get("name", "")).removeprefix(TOOL_PREFIX)
+            given = r.get("input") if isinstance(r.get("input"), dict) else {}
+            waiting = free.get((r["segment"], r.get("part"), name), [])
+            partner = next((n for n, (_, recorded) in enumerate(waiting) if recorded == given), None)
+            if partner is not None:
+                paired[call_id] = waiting.pop(partner)[0]
+        return paired
 
     def insert(self, at: float, kind: str, end: float | None = None, **fields: object) -> dict:
         """An event from the events file, put in the transcript segment and the place its time gives. One from before the

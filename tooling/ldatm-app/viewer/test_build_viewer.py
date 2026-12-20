@@ -429,8 +429,9 @@ class EventsFile(unittest.TestCase):
             self.assertIn(field, run["note"])
         self.assertNotIn("From schema 2.", json.dumps(run))
 
-    def both(self) -> dict:
-        """A run with both sources: one turn and one call in each, an act call under two ids, and a turn the transcript lacks."""
+    def both(self, same_act: bool = False) -> dict:
+        """A run with both sources: one turn and one call in each, an act call under two ids, and a turn the transcript lacks.
+        The act call's two inputs are equal with `same_act`; else the events row names another rung, so they stay two calls."""
         (self.run_dir / "agent-session.json").write_text(json.dumps({"session_id": SID, "model_id": "m"}))
         (self.config / "projects" / "p").mkdir()
         spoke = {"type": "assistant", "uuid": "a3", "timestamp": at(3), "message": {"id": "m1", "model": "m", "usage": USAGE, "content": [
@@ -441,12 +442,12 @@ class EventsFile(unittest.TestCase):
         (self.config / "projects" / "p" / f"{SID}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in transcript))
         self.write([CARD, row(1, "stage_started", mode="start", entry={"blocked": [], "warned": []}),
                     called(4, "toolu_1", "observe", {"step_index": 0, "from": "the events file"}), answered(4, "toolu_1", "observe", True),
-                    said(5, "model_turn", 1, "I type [typed]."), called(6, "ldatm-app-call-2", "act", tap), answered(7, "ldatm-app-call-2", "act", True),
+                    said(5, "model_turn", 1, "I type [typed]."), called(6, "ldatm-app-call-2", "act", tap if same_act else {**tap, "rung": "label"}), answered(7, "ldatm-app-call-2", "act", True),
                     said(7, "model_turn", 3, "Words with no partner."), ended(8, 1, "done", "authored", 0.3)])
         return self.build()
 
     def test_ca61_with_both_sources_each_turn_and_call_appears_once_and_rows_with_no_partner_are_shown_and_counted(self) -> None:
-        run = self.both()
+        run = self.both(same_act=True)
         turns = [e for e in run["events"] if e["kind"] == "model"]
         self.assertEqual([t["text"] for t in turns], ["I type [typed].", "", "Words with no partner."])
         self.assertEqual(turns[0]["tokens"]["out"], 7, "a matched turn keeps the transcript's tokens")
@@ -457,11 +458,85 @@ class EventsFile(unittest.TestCase):
         self.assertEqual((observe[0]["input"]["from"], observe[0]["status"]), ("the events file", "ok"))
         self.assertIn("Continue", observe[0]["rows"][0][2], "the result and its screen come from the transcript")
         acts = [(e.get("src"), e.get("only")) for e in run["events"] if e["kind"] == "tool" and e["name"] == "act"]
-        self.assertEqual(sorted(acts, key=str), [("events", None), (None, "transcript")])
-        self.assertEqual(run["unmatched"], 3)
-        self.assertIn("in only one of the two sources, so shown from the one that has it: 3", run["note"])
+        self.assertEqual(sorted(acts, key=str), [(None, None)])
+        self.assertEqual(run["unmatched"], 1)
+        self.assertIn("in only one of the two sources, so shown from the one that has it: 1", run["note"])
         self.assertEqual([e["text"] for e in run["events"] if e["kind"] == "stage"], ["The author stage starts", "The author stage ends: done, authored"])
         self.assertEqual(run["turns"], 2)
+
+    # --- Reading 1 of step 1 (spec ldatm-author-lean-loop, AC-LL10.1 to AC-LL10.3; task list LL11): a call the two
+    # sources hold under two ids is paired by stage segment, part, name and input, and shown once. ---
+
+    def acts(self, run: dict) -> list[dict]:
+        return [e for e in run["events"] if e["kind"] == "tool" and e["name"] == "act"]
+
+    def two_sources(self, transcript: list[dict], events: list[dict]) -> dict:
+        """A run with both sources, from the rows given: the transcript's after its first prompt, the events file's after
+        its card, its stage's start and the words of the first turn (a file with no model rows isn't joined, CA62)."""
+        (self.run_dir / "agent-session.json").write_text(json.dumps({"session_id": SID, "model_id": "m"}))
+        (self.config / "projects" / "p").mkdir()
+        rows = [user_text(2, "Author the test"), {"type": "api-request", "timestamp": at(2)}, *transcript]
+        (self.config / "projects" / "p" / f"{SID}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.write([CARD, row(1, "stage_started", mode="start", entry={"blocked": [], "warned": []}), said(3, "model_turn", 1, "The first turn's words."), *events])
+        return self.build()
+
+    def test_ll11_a_a_lone_events_call_and_a_lone_transcript_call_with_one_input_show_as_one_call(self) -> None:
+        run = self.both(same_act=True)
+        acts = self.acts(run)
+        self.assertEqual([(e.get("src"), e.get("only")) for e in acts], [(None, None)], "one call, marked as from neither source alone")
+        self.assertEqual((acts[0]["status"], acts[0]["input"]["gesture"]), ("ok", "tap"), "the transcript's result, the events row's input")
+        self.assertEqual(run["unmatched"], 1, "two fewer than the three counted before the pairing: only the turn with no partner is left")
+
+    def test_ll11_b_calls_whose_inputs_differ_both_show(self) -> None:
+        run = self.both()
+        self.assertEqual(sorted(((e.get("src"), e.get("only"), e["input"]["rung"]) for e in self.acts(run)), key=str), [("events", None, "label"), (None, "transcript", "id")])
+        self.assertEqual(run["unmatched"], 3)
+
+    def test_ll11_c_two_pairs_of_one_name_are_made_in_order(self) -> None:
+        tap = {"step_index": 0, "candidate_id": "c1", "rung": "id", "gesture": "tap"}
+        done = '{"exit_code": 0, "stdout": "", "record": {}}'
+        run = self.two_sources(
+            [use(3, "m1", "toolu_1", "act", tap), result(4, "toolu_1", done), use(5, "m2", "toolu_2", "act", tap), result(6, "toolu_2", "act failed: the helper exited 2.", True),
+             use(7, "m3", "toolu_3", "act", tap), result(8, "toolu_3", done)],
+            [called(3, "ldatm-app-call-1", "act", tap), answered(4, "ldatm-app-call-1", "act", True), called(5, "ldatm-app-call-2", "act", tap), answered(6, "ldatm-app-call-2", "act", False),
+             ended(9, 1, "done", "authored", 0.3)])
+        self.assertEqual([(e.get("src"), e.get("only"), e["status"]) for e in self.acts(run)], [(None, None, "ok"), (None, None, "refused"), (None, "transcript", "ok")],
+                         "the first two transcript calls take the two events calls, in order; the third has no partner")
+        self.assertEqual(run["unmatched"], 1)
+
+    def test_ll11_d_typed_text_and_a_key_name_pair_with_their_redacted_row(self) -> None:
+        typed = {"step_index": 0, "candidate_id": "c1", "rung": "id", "gesture": "type", "text": "a-typed-value"}
+        keyed = {"step_index": 1, "candidate_id": "c2", "rung": "id", "gesture": "type", "text_env": "A_KEY_NAME"}
+        done = '{"exit_code": 0, "stdout": "", "record": {}}'
+        run = self.two_sources(
+            [use(3, "m1", "toolu_1", "act", typed), result(4, "toolu_1", done), use(5, "m2", "toolu_2", "act", keyed), result(6, "toolu_2", done)],
+            [called(3, "ldatm-app-call-1", "act", {**typed, "text": "[typed]"}), answered(4, "ldatm-app-call-1", "act", True),
+             called(5, "ldatm-app-call-2", "act", {**keyed, "text_env": "[key]"}), answered(6, "ldatm-app-call-2", "act", True), ended(9, 1, "done", "authored", 0.3)])
+        acts = self.acts(run)
+        self.assertEqual([(e.get("src"), e.get("only"), e["status"]) for e in acts], [(None, None, "ok"), (None, None, "ok")])
+        self.assertEqual((acts[0]["input"]["text"], acts[1]["input"]["text_env"]), ("[typed]", "[key]"), "a pair shows the events row's input")
+        self.assertNotIn("a-typed-value", json.dumps(run))
+        self.assertEqual(run["unmatched"], 0)
+
+    def test_ll11_e_calls_in_different_segments_both_show(self) -> None:
+        tap = {"step_index": 0, "candidate_id": "c1", "rung": "id", "gesture": "tap"}
+        run = self.two_sources(
+            [use(3, "m1", "toolu_1", "act", tap), result(4, "toolu_1", '{"exit_code": 0, "stdout": "", "record": {}}'), {"type": "cost-state", "totalCostUSD": 0.1},
+             user_text(600, "A person has answered"), use(603, "m2", "toolu_2", "finalize", {}), result(604, "toolu_2", '{"exit_code": 0, "stdout": ""}')],
+            [ended(9, 1, "paused", "ask_open", 0.1), row(600, "stage_started", 2, mode="resume", entry={"blocked": [], "warned": []}),
+             called(602, "ldatm-app-call-1", "act", tap, 2), answered(602, "ldatm-app-call-1", "act", True, 2), ended(605, 2, "done", "authored", 0.1)])
+        self.assertEqual([(e["seg"], e.get("src"), e.get("only")) for e in self.acts(run)], [(0, None, "transcript"), (1, "events", None)])
+        self.assertEqual(run["unmatched"], 3, "the two act calls, and the finalize the events file has no row for")
+
+    def test_ll11_f_a_call_joined_by_id_is_as_today(self) -> None:
+        for same_act in (False, True):
+            with self.subTest(same_act=same_act):
+                shutil.rmtree(self.config / "projects" / "p", ignore_errors=True)
+                run = self.both(same_act)
+                observe = [e for e in run["events"] if e["kind"] == "tool" and e["name"] == "observe"]
+                self.assertEqual(len(observe), 1)
+                self.assertEqual((observe[0]["input"]["from"], observe[0]["status"], observe[0].get("src"), observe[0].get("only")), ("the events file", "ok", None, None))
+                self.assertIn("Continue", observe[0]["rows"][0][2])
 
     def test_ca62_a_run_whose_events_file_has_no_model_rows_keeps_todays_page(self) -> None:
         (self.run_dir / "run-events.jsonl").unlink()
