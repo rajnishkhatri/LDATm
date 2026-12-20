@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { EVENTS_FILE, EVENTS_SCHEMA, type RowBody, type StageName } from "../../wire/events.js";
+import { EVENTS_FILE, EVENTS_SCHEMA, PAUSE_KINDS, type PauseKind, type RowBody, type StageName } from "../../wire/events.js";
 import { ROW_TEXT_CHARS } from "../../wire/limits.js";
 
 export interface EventsWriterInput {
@@ -24,6 +24,7 @@ export class EventsWriter {
   private card: boolean;
   private dropped = 0;
   private damaged = 0;
+  private unresumed: { kind: PauseKind; id: string } | null;
 
   constructor(private readonly input: EventsWriterInput) {
     this.file = path.join(input.runDir, EVENTS_FILE);
@@ -31,6 +32,7 @@ export class EventsWriter {
     this.seq = found.lastSeq + 1;
     this.card = found.card;
     this.segment = found.starts + 1;
+    this.unresumed = found.unresumed;
   }
 
   /** The `seq` the next row will get. */
@@ -44,6 +46,14 @@ export class EventsWriter {
 
   counts(): { dropped: number; damaged: number } {
     return { dropped: this.dropped, damaged: this.damaged };
+  }
+
+  /**
+   * This stage's last `paused` row that no `resumed` row of the stage has followed, or none (spec ldatm-stage-runner,
+   * AC-SR3.5). It is what the file says, this writer's own rows included.
+   */
+  pending(): { kind: PauseKind; id: string } | null {
+    return this.unresumed;
   }
 
   write(body: RowBody): void {
@@ -64,6 +74,8 @@ export class EventsWriter {
     try {
       fs.appendFileSync(this.file, `${JSON.stringify(row)}\n`, { encoding: "utf8", mode: 0o600 });
       if (body.type === "run_card") this.card = true;
+      if (body.type === "paused") this.unresumed = { kind: body.kind, id: body.open_id };
+      if (body.type === "resumed") this.unresumed = null;
     } catch {
       // AC-AP5.1: the row is dropped and counted; the count goes on the stage's end row.
       this.dropped += 1;
@@ -71,20 +83,22 @@ export class EventsWriter {
   }
 
   /**
-   * Read what is there: the last `seq` that parses, whether a card exists, and how many times this stage started.
+   * Read what is there: the last `seq` that parses, whether a card exists, how many times this stage started, and
+   * the stage's pause that no row has resumed.
    * AC-AP5.2: a file that doesn't end in a newline gets one first, and one damaged row is counted.
    */
-  private open(): { lastSeq: number; card: boolean; starts: number } {
+  private open(): { lastSeq: number; card: boolean; starts: number; unresumed: { kind: PauseKind; id: string } | null } {
     let text: string;
     try {
       text = fs.readFileSync(this.file, "utf8");
     } catch {
       // No file yet, or one that can't be read: the first write creates it, or is dropped and counted.
-      return { lastSeq: 0, card: false, starts: 0 };
+      return { lastSeq: 0, card: false, starts: 0, unresumed: null };
     }
     let lastSeq = 0;
     let card = false;
     let starts = 0;
+    let unresumed: { kind: PauseKind; id: string } | null = null;
     for (const line of text.split("\n")) {
       if (line.trim() === "") continue;
       let row: unknown;
@@ -95,10 +109,15 @@ export class EventsWriter {
         continue;
       }
       if (typeof row !== "object" || row === null) continue;
-      const r = row as { seq?: unknown; type?: unknown; stage?: unknown };
+      const r = row as { seq?: unknown; type?: unknown; stage?: unknown; kind?: unknown; open_id?: unknown };
       if (typeof r.seq === "number" && Number.isInteger(r.seq) && r.seq > lastSeq) lastSeq = r.seq;
       if (r.type === "run_card") card = true;
       if (r.type === "stage_started" && r.stage === this.input.stage) starts += 1;
+      if (r.stage === this.input.stage && r.type === "resumed") unresumed = null;
+      if (r.stage === this.input.stage && r.type === "paused") {
+        const kind = PAUSE_KINDS.find((item) => item === r.kind);
+        unresumed = kind !== undefined && typeof r.open_id === "string" ? { kind, id: r.open_id } : null;
+      }
     }
     if (text !== "" && !text.endsWith("\n")) {
       this.damaged += 1;
@@ -108,7 +127,7 @@ export class EventsWriter {
         // The next write fails the same way and is counted as dropped.
       }
     }
-    return { lastSeq, card, starts };
+    return { lastSeq, card, starts, unresumed };
   }
 }
 

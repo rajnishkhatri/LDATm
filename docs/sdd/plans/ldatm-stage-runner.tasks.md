@@ -4,8 +4,8 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. Wave 1 (SR10 to SR19) is done, 2026-12-20; waves 2 to 6
-  are not started. Two
+  the same day. Waves 1 and 2 (SR10 to SR29) are done, 2026-12-20; waves 3
+  to 6 are not started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`) was built on 2026-12-20, and its record is [at the end of this file](#wave-1-2026-12-20). The build added a dated "Done" note to each finished row and that record. No task's own text was changed, and waves 2 to 6 are not started.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`) and wave 2 (`SR20` to `SR29`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20) and [wave 2](#wave-2-2026-12-20). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 3 to 6 are not started.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -103,13 +103,13 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR20 | The ten check functions in `stage_contract.py` (DR-SR3), each with a passing and a failing selftest case. *(Eleven in the first draft; resolve's `run_id_is_intakes` is not written)* | G5, SR19 | S | AC-SR2.1, 2.3 | Red first: the selftest fails on a rule that names a missing check. Then the selftest passes with 20 more cases |
-| SR21 | The table: the rules of intake, replay and report applied, with the five changes of DR-SR3: the mode, the claimed-outcome filter, the Android pass, the rule group, the fresh-folder check. Resolve's three rules are left `applied: false` | SR20 | S | AC-SR2.1, 2.3, 11.3 | Red first: a paused intake fixture is refused at exit. Then every fixture of `SR14` gets the answer its row expects, both platforms |
-| SR22 | `src/stages/contract.ts`: the stage's name becomes a parameter | SR19 | P | AC-SR2.9 | Red first: a test asks for a `replay` check and gets the Author's. Then the argument list names the stage; the Author's tests pass unchanged |
-| SR23 | `src/runner/with-contract.ts`: the wrapper and the marker | SR22 | S | AC-SR2.1 to 2.8 | Red first: a blocked entry still calls the stage function. Then a recording checker and stage function show the order of AC-SR2.5, and each failure path ends as its criterion says |
-| SR24 | The wrapper's rows through the events writer: a writer for the stage, the order number carried on, the zero usage, the `resumed` row's three names | SR23 | S | AC-SR3.4, 3.5, 6.4, 9.1 to 9.4 | Red first: a second stage's rows restart the order number. Then a file with another writer's rows gets the next number; an unwritable file changes no outcome and the drops are counted |
-| SR25 | Record in the wave's hand-over that the helpers' folder changed, so the owner starts the eval version of sheet C1. No binding file is edited | SR21 | P | | The note is there; `git diff` shows no binding file |
-| SR29 | **Gate.** As `SR19`, plus the helpers' selftests | All | S | | All green, counts recorded |
+| SR20 | The ten check functions in `stage_contract.py` (DR-SR3), each with a passing and a failing selftest case. *(Eleven in the first draft; resolve's `run_id_is_intakes` is not written)* | G5, SR19 | S | AC-SR2.1, 2.3 | Red first: the selftest fails on a rule that names a missing check. Then the selftest passes with 20 more cases **Done 2026-12-20:** red first, the selftest named the eleven missing checks and failed all 20 cases (21 failures). The ten functions are in `stage_contract.py`; `missing_checks` now finds resolve's `run_id_is_intakes` and no other. Each check has a good and a bad case, called as a rule function (`CHECK_CASES`). Two example states were added for them, `replayed` and `reported` |
+| SR21 | The table: the rules of intake, replay and report applied, with the five changes of DR-SR3: the mode, the claimed-outcome filter, the Android pass, the rule group, the fresh-folder check. Resolve's three rules are left `applied: false` | SR20 | S | AC-SR2.1, 2.3, 11.3 | Red first: a paused intake fixture is refused at exit. Then every fixture of `SR14` gets the answer its row expects, both platforms **Done 2026-12-20:** red first, with the 15 rules applied as first written the selftest failed on each of the five faults, the paused intake refused at exit among them. Then the five changes, as fields of the rules: `mode`, `claimed`, `passes`, `any_of`, `except`. All 15 rules have a good and a bad example (FF-29.1). The real checker gives each of the 35 folders the answer its state expects, 89 answers in all (`test/runner-contract.test.ts`). The table's list of Author files is not changed; [why](#the-author-file-list-and-the-fresh-folder-check) |
+| SR22 | `src/stages/contract.ts`: the stage's name becomes a parameter | SR19 | P | AC-SR2.9 | Red first: a test asks for a `replay` check and gets the Author's. Then the argument list names the stage; the Author's tests pass unchanged **Done 2026-12-20:** red first, a `replay` request was sent as `check author`. `CheckRequest` gained an optional `stage`; a request that names none asks about the Author stage, and an answer about another stage is read as no answer. `test/contract.test.ts` and `test/stage-author.test.ts` pass with an empty diff |
+| SR23 | `src/runner/with-contract.ts`: the wrapper and the marker | SR22 | S | AC-SR2.1 to 2.8 | Red first: a blocked entry still calls the stage function. Then a recording checker and stage function show the order of AC-SR2.5, and each failure path ends as its criterion says **Done 2026-12-20:** red first, all ten tests failed on a wrapper that only called the stage function. `contracting(input).withContract(stage, fn)`, `isContracted` and `selfContracted` are in `src/runner/with-contract.ts`. Ten tests in `test/runner-with-contract.test.ts`, on a recording checker, stage function and recorder |
+| SR24 | The wrapper's rows through the events writer: a writer for the stage, the order number carried on, the zero usage, the `resumed` row's three names | SR23 | S | AC-SR3.4, 3.5, 6.4, 9.1 to 9.4 | Red first: a second stage's rows restart the order number. Then a file with another writer's rows gets the next number; an unwritable file changes no outcome and the drops are counted **Done 2026-12-20:** red first on the `resumed` row and on the count of dropped rows, neither of which was written. The order number never restarted, because the wrapper opens a writer for each segment; that test was seen failing with a wrapper changed to keep one writer. Five tests in `test/runner-rows.test.ts`, on real files. The events writer gained `pending()` |
+| SR25 | Record in the wave's hand-over that the helpers' folder changed, so the owner starts the eval version of sheet C1. No binding file is edited | SR21 | P | | The note is there; `git diff` shows no binding file **Done 2026-12-20:** the note is in [the wave's record](#the-helpers-folder-changed-sr25) and in the hand-over. No binding file is in the diff, and no version was cut |
+| SR29 | **Gate.** As `SR19`, plus the helpers' selftests | All | S | | All green, counts recorded **Done 2026-12-20:** all exit 0 with no key. 16 helpers; app tests 492 (472 and 20), 491 pass, 0 fail, 1 todo as before; viewer 39; typecheck; both `cas` checkers over 127 files; skill sync; the docs lint. Every empty diff of the hard limits holds |
 
 ## Wave 3 — the helper runner, the three stage functions, and the plain loop
 
@@ -347,3 +347,114 @@ Nothing.
 - **The exit codes.** `exitCodeFor` has one new line for `provision_failed` and `helper_unavailable`. The other three new codes take the path that was already there.
 - **`SR25`** records that the helpers' folder changed. It already changed in this wave, by `SR11`'s five reasons in the table (finding 9).
 - **Findings 3, 5 and 8** are for waves 5 and 6: no intake `status` command, `preflight` wipes an approval, and most older runs have no approval file.
+
+---
+
+## Wave 2 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave2-e3563d`, cut from wave 1's commit `0f6269e`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started, no key was read, and no network address was called apart from one `npm ci`, which changed neither `package.json` nor the lock file.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0.
+
+| Gate | Before, on `0f6269e` | After |
+|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| The checks inside `stage_contract.py selftest` | 94 | 226 |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 472 tests: 471 pass, 0 fail, 0 skipped, 1 todo | 492 tests: 491 pass, 0 fail, 0 skipped, 1 todo |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | Not run by this session; wave 1's gate has it at 12 families, 0 drifted | 12 families, 0 drifted, 0 shadow |
+| `npm --prefix tooling/ldatm-app run typecheck` | The same: wave 1's gate, exit 0 | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | The same: 0 findings, 3 info, 123 files | 0 findings, the same 3 info, 0 stale rules, 127 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | The same: 123 files, 0 errors | 127 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | The same: 0 warnings, 0 failures | 2 bundles, 0 warnings, 0 failures |
+
+The one todo test is the parked case of track A, step 2. It was left alone.
+
+**The 20 new app tests:** 5 in `test/runner-contract.test.ts`, 10 in `test/runner-with-contract.test.ts`, 5 in `test/runner-rows.test.ts`.
+
+**The 132 new checks in the checker's selftest:** 22 for `SR20` (the list of missing checks, the list of cases, and a good and a bad case for each of the ten functions, which are the task's 20), 30 for the good and the bad example of each of the 15 rules now applied, 19 for the five changes and for resolve staying unapplied, and 61 that say an example folder was laid without a refusal.
+
+**What changed.** Five files that existed: `stage_contract.py` (326 lines added, 14 removed), `schemas/stage-contract.json` (34 and 19), `src/stages/contract.ts` (12 and 7), `src/adapters/events-file/writer.ts` (25 and 6) and `test/support/contract.ts` (one line: the type of `example`'s first argument takes the two new states). New: `src/runner/with-contract.ts`, 162 lines, and the three test files above. And this file.
+
+**The empty diffs of the hard limits hold.** `git status` shows nothing for `package.json`, the lock file, `src/stages/drive.ts`, `author.ts`, `dispatcher.ts`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/claude-sdk/tools-sdk.ts`, `src/cli.ts`, `intake_form.py`, `resolve_studio.py`, the viewer, `prototype/`, `.claude/`, both binding files, the CI workflow or any file under `docs/architecture/`. Under the helpers' folder only `stage_contract.py` and `schemas/stage-contract.json` changed. No test file that existed changed.
+
+### The Author file list and the fresh-folder check
+
+Wave 1's finding 7 left one thing for `SR21`: the contract table's list of Author files holds `run-events.jsonl` and `helper-calls.jsonl`, and the runner writes its intake rows into the events file before the Author stage starts.
+
+**Decided: the list is not changed.** The rule `author.entry.fresh` gained a field, `except`, that names the two files, and its check `no_author_output` leaves them out. A folder that holds only those two files no longer warns on a fresh start. Any other file of the list still does, and so does any script.
+
+Why, in the order the reasons weighed:
+
+1. **DR-SR3 changes the rule and its check, and says nothing of the list.** Its row reads "`author.entry.fresh` and its check `no_author_output`: the events file and `helper-calls.jsonl` are not Author output". DR-SR1 words the route the same way: "any of the Author's own files in the table's `files` list … the events file and `helper-calls.jsonl` left out". Both leave two names out of a list that holds them.
+2. **Sheet C1 says the same of the Author stage:** "No rule of the Author stage changes, apart from the fresh-folder warning no longer counting the events file."
+3. **The list has three other readers, and each would answer differently with the two names gone.** `src/gate.ts` refuses a fixture run in a folder that holds any file of the list. `stage_tally.py` calls a folder `author` when it holds one, and an Author run refused at its entry check leaves only the events file. `test/e2e-scripted.test.ts` and `test/support/lean-run.ts` take the list as what the Author stage may write, and it writes both files. None of the three is this wave's to change.
+
+**What stays as wave 1 found it.** A folder that holds an intake and only the runner's rows: `stage_tally.py` calls it `author`, and the route calls it `intake`. AC-SR1.7 holds on the fixture set, as its text says, and no fixture folder is of that kind. The two file names are now written in two places: `route.ts`'s own constant and the table's rule.
+
+### The helpers' folder changed (SR25)
+
+`tooling/ldatm-skills-bundle/_ldatm/stage_contract.py` and `schemas/stage-contract.json` changed in this wave. Wave 1 changed the table too. The eval binding's `version_files` names the helpers' folder, so runs on this code have no eval version of their own until one is cut.
+
+**The owner cuts it, once, after wave 3** (sheet C1: "Accept, one version after wave 3"; N7: the cut point stays there though the last helper change is in wave 2). Wave 3 changes no helper file. This wave edited no binding file and cut no version.
+
+### Choices made in this wave
+
+**The checker and the table**
+
+1. **The five changes are five fields a rule may carry.** `mode` was there already. New: `claimed` (the outcome the rule speaks of), `passes` (the provision statuses `provision_ready` lets pass), `any_of` (a group in which one rule passing is enough) and `except` (above). The checker's header lists them. The table's `about` line says which stages are applied.
+2. **A rule with `claimed` and a call that names no claim: the rule is "not checked".** With another claim it doesn't apply and is not listed. This is how the Author's `outcome_matches` already answers a call with no claim.
+3. **When no rule of an `any_of` group passes, each one that failed is named.** A report entry on a folder with no replay log and no failed Author state blocks with both ids.
+4. **`approved_by_person` reads the approval's binding.** It passes when `approval.approved_by` is `hitl` and `approval.gate_token_sha256` is the hash of the token in `glance-csrf.token`. The intake helper refuses provisioning on the same binding (AC-H4.1), so an intake that claims done always has it. The schema alone already requires `hitl`.
+5. **Replay rows are read as `report_build.py` reads them:** one JSON object a line, a row marked `replay: false` left out. A line that is not a JSON object makes every rule on the log fail. `rows_for_profile` wants 1 row for `single` and 20 for `rehearsal`. `rows_have_outcome` wants at least one row, each with a `result` of `pass`, `pass_with_deviation`, `amber` or `fail`.
+6. **`failures_have_cause` takes the cause under either key, `cause_class` or `cause`.** The authored script writes `cause` (`author_stamp.py`), and the replay skill's record and `report_build.py` name it `cause_class`. The value must be one of the seven of `replay_runtime.CAUSE_CLASSES`.
+7. **`log_unchanged` compares counts.** A check reads only, so it can't hold the log against a copy from before the report. It passes when the verdict's `runs_executed` is the number of replay rows the log holds now, and 0 when there is no log. The report builder itself compares the log's hash before and after (AC-5.1).
+8. **Two example states were added to `stage_contract.py example`:** `replayed` (the authored example and one replay row) and `reported` (that and the verdict pair). Both need `--ledger`. The four states that existed are byte-for-byte as before.
+9. **One line of the selftest that existed names another stage.** It asked for `replay`'s entry and expected exit 3, "a stage with no applied rule". `SR21` applies replay's rules, so the line asks for `resolve` now. What it expects is unchanged. The loop over the examples takes the stage from the rule's id, where it had `author` written in.
+
+**The contract check in the app**
+
+10. **The stage's name is an optional field of the request,** not an argument of `contractCheck`. One check then serves every stage, and the wrapper names its own in each request. The Author's calls name none and are unchanged.
+11. **An answer about another stage is "unavailable".** `readAnswer` takes the stage as a fourth argument, `author` when absent.
+
+**The wrapper**
+
+12. **`withContract(stage, fn)` keeps the foundation's two arguments.** What it needs comes through `contracting(input)`, called once for an advance: the check, the mode, how to open the events file, the open pause, the ledger. This is the shape wave 1 gave the route, `routing(list).routeOf(runDir)`.
+13. **The mode is asked of a function the wrapper is handed,** `mode(runDir)`, since `StageFn` carries none. The composition root gives it the route's.
+14. **The Author stage is marked by `selfContracted(fn)`.** The marker's key is private to the file, so something exported has to set it for a stage that wraps itself. It checks nothing. `SR50` calls it where the Author stage is built.
+15. **`with-contract.ts` imports types from `src/stages/contract.ts`.** The imports are type-only, and the file runs code of `wire/` only; a test holds that. The plan's §9 says `runner/` depends on ports and wire. The other way was a second copy of the check's types.
+16. **The `paused` row is written after the exit check, before `stage_ended`.** A claimed pause whose exit check blocks is a failed stage, so it gets no `paused` row.
+17. **The `resumed` row comes from the rows and the files together.** It is written when the mode is `resume`, the entry check passed, the stage's last `paused` row has no `resumed` row after it, and the files no longer show that pause open. So a resume with the form unanswered writes none, a second resume after a failed provisioning writes none, and a run the runner never paused writes none.
+18. **The events writer gained `pending()`:** the stage's last `paused` row that no `resumed` row has followed. It already read every row on opening. The stage port's `StageRecorder` is unchanged; the wrapper's own type, `StageRows`, adds the one method.
+19. **Dropped rows are carried from one writer to the next.** A writer is opened for each segment, so a segment whose every row was dropped would take its count with it. `contracting` keeps the count until an end row is written, and that row holds it once.
+20. **A stage with no model ends `stage_done`; a pause's code follows its kind.** `approval` gives `awaiting_approval`. The duration runs from before the entry check, as the Author stage's does.
+21. **A stage function that reports `failed` gets the exit check like any other claim** (AC-SR2.5). See the first point for the review session.
+
+### Parked
+
+Nothing.
+
+### For the review session
+
+1. **A helper fault in replay or report can lose its reason.** AC-SR2.3 turns any outcome into `exit_check_failed` when the exit check blocks for it. DR-SR3 filters only intake's exit rules to a claimed `done`. So a replay that ends `failed` with `helper_unavailable` and leaves no full log is recorded `exit_check_failed`, class `contract`, exit 3, where AC-SR5.1 says `helper_unavailable`, class `infra`, exit 4. For intake both criteria hold. The fix is one field, `claimed: done`, on replay's three exit rules and report's three. It would be a sixth change to DR-SR3 and a change in the helpers' folder, so it is the owner's, and it is cheapest before the eval version is cut. No task of wave 3 tests that path.
+2. **The cause's key.** Choice 6. `report_build.py` reads `cause_class` and the authored script writes `cause`, so the report counts a failed replay row's cause as `app` whatever the script wrote. This is outside the unit; the checker takes both keys.
+3. **`log_unchanged` is weaker than its name** (choice 7).
+4. **The selftest line that names another stage** (choice 9), and the type-only import (choice 15).
+5. **The two file names in two places,** and the tally's reading of a folder with only the runner's rows (the section above).
+6. **`selfContracted` marks whatever it is handed.** AC-SR2.8 is then only as strong as the composition root's one call of it.
+
+### What wave 3 must know
+
+- The worktree has `node_modules` from `npm ci`. It is not committed.
+- The counts to start from: 16 helpers, 226 checks in the checker's selftest, 492 app tests with 1 todo, 39 viewer tests, 127 files for both `cas` checkers.
+- **Building the wrapper.** `contracting({ check, mode, openEvents, openPause, ledger?, now? }).withContract(stage, fn)`. `check` is `contractCheck({ python, helpersDir })`, one for all stages. `mode` is `(runDir) => routeOf(runDir).mode ?? "start"`. `openEvents` is `(run, stage) => new EventsWriter({ runDir: run.runDir, runId: run.runId, stage })`, built by the composition root, since `src/runner/` imports no adapter. `openPause` is `route.ts`'s. `test/runner-rows.test.ts` has this composition as `compose()`.
+- **Each call of a wrapped function opens its own writer.** Don't keep one across calls: the order number and the segment are read from the file each time.
+- **What a stage function must leave for its exit check to pass a claimed `done`.** Intake: a valid `intake.json`, its approval bound to `glance-csrf.token`, a provision status of `ready` or `deferred_android`, and the approval hash. Replay: a replay log with 1 row for `single` or 20 for `rehearsal`, each with a result, each failed one with a cause. Report: a valid `verdict.json`, `verdict.html`, and a `runs_executed` equal to the log's rows. A stand-in helper has to write these. `stage_contract.py example replayed|reported --run-dir <empty> --ledger <path>` lays a folder that passes, and the fixture folders pass for their own rows.
+- **An intake that claims `paused` or `failed` is not held to its exit rules.** A replay or a report that claims `failed` is (the first point for the review session).
+- **The seal.** `replay.entry.sealed` needs the ledger. With none named it is "not checked" and the entry passes. No fixture folder is sealed, so with a ledger named `ios-08-authored` is refused at replay's entry. A test that wraps replay over a fixture names no ledger, or builds a sealed run with `example authored`.
+- **The Author's entry on Android still blocks** with `author.entry.platform_supported` (AC-SR11.3). Intake's, replay's and report's rules pass on the Android folders as on the iOS ones.
+- **Not built here, by their own tasks:** `run_stopped` when the signal is aborted (`SR52`); the Author stage's marking and the refusal of an unwrapped stage (`SR50`); the wiring in `cli.ts` (`SR54`).
+- **Wave 3 changes no helper file.** If `SR34` or `SR35` seems to need a rule changed, park it: the table is not that wave's.
+- **The cause's key.** A stand-in replay row may use either `cause` or `cause_class`.

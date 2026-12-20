@@ -4,16 +4,20 @@
 Usage:
   python3 -B tooling/ldatm-skills-bundle/_ldatm/stage_contract.py check <stage> <entry|exit> --run-dir <dir>
       [--mode start|resume] [--claimed done|paused|failed] [--ledger <path>]
-  python3 -B tooling/ldatm-skills-bundle/_ldatm/stage_contract.py example <authored|paused|failed|fresh>
+  python3 -B tooling/ldatm-skills-bundle/_ldatm/stage_contract.py example <fresh|authored|paused|failed|replayed|reported>
       --run-dir <empty dir> [--ledger <path>]
   python3 -B tooling/ldatm-skills-bundle/_ldatm/stage_contract.py selftest
 
 `check` prints one JSON object, {stage, side, state, blocked, warned, not_checked}, and reads only (AC-AP6.6).
+A rule of the table may narrow itself (spec ldatm-stage-runner, DR-SR3): `mode` (start or resume), `claimed` (the
+outcome it speaks of), `any_of` (a group in which one rule passing is enough), `passes` (the provision statuses
+`provision_ready` lets pass) and `except` (the files `no_author_output` doesn't count).
 Exit codes: 0, it ran and no blocking rule failed; 2, it ran and a blocking rule failed; 3, the stage has no
 applied rule or the arguments are wrong (AC-AP6.14). Anything else means the checker could not run.
 
 `example` writes the selftest's good example of a state into an empty folder, so the app's tests use the same
-example as this file. For `authored` it seals the folder with the helpers' own seal and ledger.
+example as this file. For `authored` it seals the folder with the helpers' own seal and ledger; `replayed` adds one
+replay row to that, and `reported` adds the verdict pair.
 Stdlib only.
 """
 from __future__ import annotations
@@ -27,15 +31,20 @@ import sys
 import tempfile
 from pathlib import Path
 
-from intake_form import INTAKE_APPROVED_NAME, approved_intake_sha256
-from replay_runtime import SEAL_MANIFEST, ledger_append, seal_manifest, verify_seal
-from schema_check import sample_intake, validate_payload
+from intake_form import GLANCE_TOKEN_NAME, INTAKE_APPROVED_NAME, approved_intake_sha256, served_token_sha
+from replay_runtime import CAUSE_CLASSES, SEAL_MANIFEST, ledger_append, seal_manifest, verify_seal
+from schema_check import sample_intake, sample_verdict, validate_payload
 
 TABLE_PATH = Path(__file__).resolve().parent / "schemas" / "stage-contract.json"
 HERE = Path(__file__).resolve().parent
 SIDES = ("entry", "exit")
 CLAIMS = {"done": "authored", "paused": "paused", "failed": "failed"}
 EXIT_OK, EXIT_BLOCKED, EXIT_USAGE = 0, 2, 3
+# Spec ldatm-stage-runner, DR-SR3: the ten checks the rules of intake, replay and report name. Resolve's one check is
+# not written: the runner doesn't run resolve (the owner's answer E3), and its rules stay `applied: false`.
+RUNNER_CHECKS = ("file_absent", "file_present", "approved_by_person", "provision_ready", "author_state_is_authored",
+                 "author_state_is_failed", "rows_for_profile", "rows_have_outcome", "failures_have_cause", "log_unchanged")
+UNWRITTEN_CHECKS = ("run_id_is_intakes",)
 
 
 def load_table(path: Path = TABLE_PATH) -> dict:
@@ -151,7 +160,9 @@ def _approved_hash_matches(ctx: Context, rule: dict) -> bool | None:
 
 
 def _no_author_output(ctx: Context, rule: dict) -> bool | None:
-    files = set(ctx.table["stages"]["author"]["files"])
+    # The rule's `except` names the files of the list that more than the Author stage writes: the events file and
+    # helper-calls.jsonl, which hold the runner's rows of the stages before the Author's (spec ldatm-stage-runner, DR-SR3).
+    files = set(ctx.table["stages"]["author"]["files"]) - set(rule.get("except", []))
     try:
         names = [entry.name for entry in ctx.run_dir.iterdir()]
     except OSError:
@@ -207,6 +218,105 @@ def _reason_mapped(ctx: Context, rule: dict) -> bool | None:
     return derive_code(meta.get("failure_reason"), ctx.table) != "unmapped"
 
 
+# --------------------------------------------------------------------------- #
+# The ten rule functions of intake, replay and report (spec ldatm-stage-runner, DR-SR3; task SR20).
+# --------------------------------------------------------------------------- #
+RESULTS = ("pass", "pass_with_deviation", "amber", "fail")
+# How many replay rows a run profile leaves: `single` is one clean run, `rehearsal` is twenty (ldatm-replay).
+PROFILE_RUNS = {"single": 1, "rehearsal": 20}
+
+
+def _replay_rows(run_dir: Path) -> list[dict] | None:
+    """The replay rows of replay-log.jsonl, read as report_build.py reads them: one JSON object a line, a row marked
+    `replay: false` left out. None when the file is missing or unreadable, or a line is not a JSON object."""
+    try:
+        lines = (run_dir / "replay-log.jsonl").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    rows = []
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(row, dict):
+            return None
+        if row.get("replay", True):
+            rows.append(row)
+    return rows
+
+
+def _file_absent(ctx: Context, rule: dict) -> bool | None:
+    return not (ctx.run_dir / rule["file"]).exists()
+
+
+def _file_present(ctx: Context, rule: dict) -> bool | None:
+    return (ctx.run_dir / rule["file"]).is_file()
+
+
+def _approved_by_person(ctx: Context, rule: dict) -> bool | None:
+    """The approval names the person's gate, and is bound to the Glance token this run's form served. The intake
+    helper refuses provisioning on the same binding (intake_form.py, AC-H4.1)."""
+    intake = _object(ctx.run_dir / rule["file"])
+    approval = intake.get("approval") if intake is not None else None
+    if not isinstance(approval, dict) or approval.get("approved_by") != "hitl":
+        return False
+    bound, served = approval.get("gate_token_sha256"), served_token_sha(ctx.run_dir)
+    return isinstance(bound, str) and bound != "" and bound == served
+
+
+def _provision_ready(ctx: Context, rule: dict) -> bool | None:
+    """The intake's provision status is one the rule lets pass: `ready`, unless the rule lists its own."""
+    intake = _object(ctx.run_dir / rule["file"])
+    provision = intake.get("provision") if intake is not None else None
+    return isinstance(provision, dict) and provision.get("status") in rule.get("passes", ["ready"])
+
+
+def _author_state_is_authored(ctx: Context, rule: dict) -> bool | None:
+    return ctx.state == "authored"
+
+
+def _author_state_is_failed(ctx: Context, rule: dict) -> bool | None:
+    return ctx.state == "failed"
+
+
+def _rows_for_profile(ctx: Context, rule: dict) -> bool | None:
+    intake = _object(ctx.run_dir / "intake.json")
+    wanted = PROFILE_RUNS.get(intake.get("run_profile")) if intake is not None else None
+    rows = _replay_rows(ctx.run_dir)
+    return wanted is not None and rows is not None and len(rows) == wanted
+
+
+def _rows_have_outcome(ctx: Context, rule: dict) -> bool | None:
+    rows = _replay_rows(ctx.run_dir)
+    return rows is not None and len(rows) > 0 and all(row.get("result") in RESULTS for row in rows)
+
+
+def _failures_have_cause(ctx: Context, rule: dict) -> bool | None:
+    """Every failed row names one of the seven causes. The authored script writes it as `cause` and the replay
+    skill's record names it `cause_class`, so either key counts."""
+    rows = _replay_rows(ctx.run_dir)
+    if rows is None:
+        return False
+    return all((row.get("cause_class") or row.get("cause")) in CAUSE_CLASSES for row in rows if row.get("result") == "fail")
+
+
+def _log_unchanged(ctx: Context, rule: dict) -> bool | None:
+    """The verdict still counts the rows the log holds. A check reads only, so it can't compare the log with a copy
+    from before the report; the report builder itself compares the log's hash before and after (AC-5.1). A run whose
+    Author stage failed has no log, and its verdict counts no run."""
+    verdict = _object(ctx.run_dir / "verdict.json")
+    counted = verdict.get("runs_executed") if verdict is not None else None
+    if not isinstance(counted, int) or isinstance(counted, bool):
+        return False
+    if not (ctx.run_dir / rule["file"]).exists():
+        return counted == 0
+    rows = _replay_rows(ctx.run_dir)
+    return rows is not None and len(rows) == counted
+
+
 CHECKS = {
     "kind_valid": _kind_valid,
     "platform_supported": _platform_supported,
@@ -220,6 +330,16 @@ CHECKS = {
     "seal_verifies": _seal_verifies,
     "agent_model_present": _agent_model_present,
     "reason_mapped": _reason_mapped,
+    "file_absent": _file_absent,
+    "file_present": _file_present,
+    "approved_by_person": _approved_by_person,
+    "provision_ready": _provision_ready,
+    "author_state_is_authored": _author_state_is_authored,
+    "author_state_is_failed": _author_state_is_failed,
+    "rows_for_profile": _rows_for_profile,
+    "rows_have_outcome": _rows_have_outcome,
+    "failures_have_cause": _failures_have_cause,
+    "log_unchanged": _log_unchanged,
 }
 
 
@@ -236,11 +356,21 @@ def check(table: dict, stage: str, side: str, run_dir: Path, *, mode: str = "sta
         return None
     ctx = Context(run_dir, table, mode, claimed, ledger)
     answer = {"stage": stage, "side": side, "state": ctx.state, "blocked": [], "warned": [], "not_checked": []}
+    results: list[tuple[dict, bool | None]] = []
     for rule in applied_rules(table, stage, side, mode):
-        passed = CHECKS[rule["check"]](ctx, rule)
+        # A rule with `claimed` speaks of that outcome only (DR-SR3): with another claim it doesn't apply, and with no
+        # claim named it is not checked.
+        if "claimed" in rule and claimed is None:
+            results.append((rule, None))
+        elif rule.get("claimed", claimed) == claimed:
+            results.append((rule, CHECKS[rule["check"]](ctx, rule)))
+    # Rules that share an `any_of` name are one either-or (DR-SR3): one of them passing is enough. When none passes,
+    # each one that failed is named.
+    met = {rule["any_of"] for rule, passed in results if passed and "any_of" in rule}
+    for rule, passed in results:
         if passed is None:
             answer["not_checked"].append(rule["id"])
-        elif not passed:
+        elif not passed and rule.get("any_of") not in met:
             answer["blocked" if rule["level"] == "block" else "warned"].append(rule["id"])
     return answer
 
@@ -248,15 +378,17 @@ def check(table: dict, stage: str, side: str, run_dir: Path, *, mode: str = "sta
 # --------------------------------------------------------------------------- #
 # Examples: one good folder for each state. Every value in them is made up.
 # --------------------------------------------------------------------------- #
-EXAMPLE_STATES = ("fresh", "authored", "paused", "failed")
+EXAMPLE_STATES = ("fresh", "authored", "paused", "failed", "replayed", "reported")
+# The states that start from the authored example: `replayed` adds one replay row, `reported` adds the verdict pair.
+AFTER_AUTHORED = ("authored", "replayed", "reported")
 
 
 def write_example(state: str, run_dir: Path, ledger: Path | None) -> str | None:
     """Lay down the good example of ``state`` in an empty folder. Returns a refusal, or None."""
     if run_dir.exists() and any(run_dir.iterdir()):
         return "the folder is not empty"
-    if state == "authored" and ledger is None:
-        return "an authored example needs --ledger"
+    if state in AFTER_AUTHORED and ledger is None:
+        return f"{'an authored' if state == 'authored' else 'a ' + state} example needs --ledger"
     run_dir.mkdir(parents=True, exist_ok=True)
     prose = run_dir / "test.md"
     prose.write_text("1. Tap Create.\n", encoding="utf-8")
@@ -275,7 +407,7 @@ def write_example(state: str, run_dir: Path, ledger: Path | None) -> str | None:
         (run_dir / "pause-state.json").write_text(json.dumps(state_file) + "\n", encoding="utf-8")
     elif state == "failed":
         meta.update(status="attempted_and_failed", failure_reason="no_progress: device_lost", failure_code="device_lost")
-    elif state == "authored":
+    elif state in AFTER_AUTHORED:
         meta.update(status="draft", script_path="flow.py", steps_authored=1)
         (run_dir / "flow.py").write_text("import replay_runtime as rt\n", encoding="utf-8")
         (run_dir / "author-ir.json").write_text('{"setup_steps":[],"steps":[]}\n', encoding="utf-8")
@@ -289,6 +421,17 @@ def write_example(state: str, run_dir: Path, ledger: Path | None) -> str | None:
             return reason
         meta.update(status="authored", seal={"manifest_sha256": line["manifest_sha256"], "sealed_at": line["sealed_at"],
                                              "ledger_prev_sha256": line["prev_sha256"], "review": "none"})
+        if state != "authored":
+            # One replay row of the `single` profile, with the fields the authored script writes (author_stamp.py).
+            row = {"run": 1, "result": "pass", "cause": None, "setup_steps": [], "steps": [], "failure_source_path": None,
+                   "evidence_gaps": [], "assists": [], "replay": True}
+            (run_dir / "replay-log.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+        if state == "reported":
+            verdict = sample_verdict()
+            verdict["run_id"] = run_dir.name
+            verdict["provenance"].update(agent=meta["agent"], model=meta["model"])
+            (run_dir / "verdict.json").write_text(json.dumps(verdict) + "\n", encoding="utf-8")
+            (run_dir / "verdict.html").write_text("<!doctype html><title>verdict</title>\n", encoding="utf-8")
     else:
         return f"no example for {state}"
     (run_dir / "author-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
@@ -368,6 +511,28 @@ def _set_platform(intake: dict) -> None:
     intake["target"]["platform"] = "android"
 
 
+def _edit_log(run: Path, rows: list) -> None:
+    (run / "replay-log.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def _row(**changes) -> dict:
+    row = {"run": 1, "replay": True, "result": "pass", "cause": None, "setup_steps": [], "steps": []}
+    row.update(changes)
+    return {key: value for key, value in row.items() if value is not _DROP}
+
+
+def _bind_token(run: Path) -> None:
+    """Bind the example intake's approval to a served Glance token, as the form does (intake_form.py, AC-H4.1)."""
+    (run / GLANCE_TOKEN_NAME).write_text("made-up-token\n", encoding="utf-8")
+    _edit_intake(run, lambda i: i["approval"].update(gate_token_sha256=hashlib.sha256(b"made-up-token").hexdigest()))
+    intake = json.loads((run / "intake.json").read_text(encoding="utf-8"))
+    (run / INTAKE_APPROVED_NAME).write_text(approved_intake_sha256(intake) + "\n", encoding="utf-8")
+
+
+def _set_provision(status: str):
+    return lambda run: _edit_intake(run, lambda i: i["provision"].update(status=status))
+
+
 # Each applied rule's good and bad example (ADR 0029, FF-29.1): (example state, side, mode, claimed, edit or None).
 # A good example passes the rule; a bad example makes the rule block or warn. They are matched by rule id.
 EXAMPLES = {
@@ -414,6 +579,102 @@ EXAMPLES = {
         ("failed", "exit", "start", "failed", None),
         ("failed", "exit", "start", "failed", lambda run: _edit_meta(run, failure_reason="a reason nobody coded"))),
 }
+
+
+def _edit_verdict(run: Path, edit) -> None:
+    verdict = json.loads((run / "verdict.json").read_text(encoding="utf-8"))
+    edit(verdict)
+    (run / "verdict.json").write_text(json.dumps(verdict) + "\n", encoding="utf-8")
+
+
+def _unbound(run: Path) -> None:
+    _bind_token(run)
+    (run / GLANCE_TOKEN_NAME).write_text("another-token\n", encoding="utf-8")
+
+
+def _then(*edits):
+    return lambda run: [edit(run) for edit in edits] and None
+
+
+# The rules of intake, replay and report, applied by the stage runner (spec ldatm-stage-runner, DR-SR3; task SR21).
+# An intake's good example is the fresh folder with its approval bound to a served token, as the Glance form leaves it.
+EXAMPLES.update({
+    "intake.entry.not_approved": (
+        ("fresh", "entry", "start", None, lambda run: (run / INTAKE_APPROVED_NAME).unlink()),
+        ("fresh", "entry", "start", None, None)),
+    "intake.exit.intake_valid": (
+        ("fresh", "exit", "resume", "done", _bind_token),
+        ("fresh", "exit", "resume", "done", _then(_bind_token, lambda run: _edit_intake(run, lambda i: i.pop("run_profile"))))),
+    "intake.exit.person_approved": (
+        ("fresh", "exit", "resume", "done", _bind_token),
+        ("fresh", "exit", "resume", "done", _unbound)),
+    "intake.exit.device_ready": (
+        ("fresh", "exit", "resume", "done", _bind_token),
+        ("fresh", "exit", "resume", "done", _then(_bind_token, _set_provision("failed")))),
+    "intake.exit.approved_hash": (
+        ("fresh", "exit", "resume", "done", _bind_token),
+        ("fresh", "exit", "resume", "done", _then(_bind_token, lambda run: (run / INTAKE_APPROVED_NAME).write_text("0" * 64 + "\n")))),
+    "replay.entry.authored": (
+        ("authored", "entry", "start", None, None),
+        ("failed", "entry", "start", None, None)),
+    "replay.entry.sealed": (
+        ("authored", "entry", "start", None, None),
+        ("authored", "entry", "start", None, lambda run: (run / "flow.py").write_text("import os\n"))),
+    "replay.exit.rows_for_profile": (
+        ("replayed", "exit", "start", "done", None),
+        ("replayed", "exit", "start", "done", lambda run: _edit_intake(run, lambda i: i.update(run_profile="rehearsal")))),
+    "replay.exit.every_row_has_outcome": (
+        ("replayed", "exit", "start", "done", None),
+        ("replayed", "exit", "start", "done", lambda run: _edit_log(run, [_row(result="green")]))),
+    "replay.exit.failures_have_cause": (
+        ("replayed", "exit", "start", "done", lambda run: _edit_log(run, [_row(result="fail", cause_class="data")])),
+        ("replayed", "exit", "start", "done", lambda run: _edit_log(run, [_row(result="fail", cause="a cause nobody listed")]))),
+    "report.entry.replay_ended": (
+        ("replayed", "entry", "start", None, None),
+        ("authored", "entry", "start", None, None)),
+    "report.entry.or_author_failed": (
+        ("failed", "entry", "start", None, None),
+        ("authored", "entry", "start", None, None)),
+    "report.exit.verdict_valid": (
+        ("reported", "exit", "start", "done", None),
+        ("reported", "exit", "start", "done", lambda run: _edit_verdict(run, lambda v: v.pop("verdict")))),
+    "report.exit.log_unchanged": (
+        ("reported", "exit", "start", "done", None),
+        ("reported", "exit", "start", "done", lambda run: (run / "replay-log.jsonl").unlink())),
+    "report.exit.page_present": (
+        ("reported", "exit", "start", "done", None),
+        ("reported", "exit", "start", "done", lambda run: (run / "verdict.html").unlink())),
+})
+
+
+# Task SR20: the ten checks the rules of intake, replay and report name (spec ldatm-stage-runner, DR-SR3). For each, a
+# good case and a bad case: (example state, edit or None). The check is called as a rule function, with the first
+# rule of the table that names it.
+CHECK_CASES = {
+    "file_absent": (("fresh", lambda run: (run / INTAKE_APPROVED_NAME).unlink()), ("fresh", None)),
+    "file_present": (("reported", None), ("reported", lambda run: (run / "verdict.html").unlink())),
+    "approved_by_person": (("fresh", _bind_token), ("fresh", None)),
+    "provision_ready": (("fresh", None), ("fresh", _set_provision("pending"))),
+    "author_state_is_authored": (("authored", None), ("failed", None)),
+    "author_state_is_failed": (("failed", None), ("authored", None)),
+    "rows_for_profile": (("replayed", None), ("replayed", lambda run: _edit_log(run, [_row(), _row(run=2)]))),
+    "rows_have_outcome": (("replayed", None), ("replayed", lambda run: _edit_log(run, [_row(result=_DROP)]))),
+    "failures_have_cause": (("replayed", lambda run: _edit_log(run, [_row(result="fail", cause="app")])),
+                            ("replayed", lambda run: _edit_log(run, [_row(result="fail")]))),
+    "log_unchanged": (("reported", None), ("reported", lambda run: _edit_log(run, [_row(), _row(run=2)]))),
+}
+
+
+def missing_checks(table: dict) -> list[str]:
+    """The checks a rule of the table names that this file doesn't have, each once, in the table's order."""
+    named = [rule["check"] for stage in table["stages"].values() for side in SIDES for rule in stage.get(side, [])]
+    return [name for at, name in enumerate(named) if name not in CHECKS and name not in named[:at]]
+
+
+def _rule_naming(table: dict, check_name: str) -> dict:
+    """The table's first rule that names a check, applied or not."""
+    return next(rule for stage in table["stages"].values() for side in SIDES for rule in stage.get(side, [])
+                if rule["check"] == check_name)
 
 
 def missing_examples(table: dict, examples: dict) -> list[str]:
@@ -501,10 +762,61 @@ def selftest() -> int:
         for rule_id, (good, bad) in EXAMPLES.items():
             for label, (state, side, mode, claimed, edit) in (("good", good), ("bad", bad)):
                 run, ledger = lay(state, edit)
-                answer = check(table, "author", side, run, mode=mode, claimed=claimed, ledger=str(ledger))
+                answer = check(table, rule_id.split(".")[0], side, run, mode=mode, claimed=claimed, ledger=str(ledger))
                 caught = answer is not None and rule_id in answer["blocked"] + answer["warned"]
                 expect(caught == (label == "bad"),
                        f"ADR 0029 FF-29.1: {rule_id}'s {label} example {'was refused' if caught else 'passed'}: {answer}")
+
+        # Spec ldatm-stage-runner DR-SR3, task SR20: every check a rule names is written, apart from resolve's one, and
+        # each of the ten new checks passes its good folder and fails its bad one, called as a rule function.
+        expect(missing_checks(table) == list(UNWRITTEN_CHECKS),
+               f"DR-SR3: rules name checks this file lacks: {missing_checks(table)}")
+        expect(sorted(CHECK_CASES) == sorted(RUNNER_CHECKS), f"DR-SR3: the ten checks and their cases differ: {sorted(CHECK_CASES)}")
+        for name, (good, bad) in CHECK_CASES.items():
+            for label, (state, edit) in (("good", good), ("bad", bad)):
+                run, ledger = lay(state, edit)
+                function = CHECKS.get(name)
+                passed = function(Context(run, table, "start", None, str(ledger)), _rule_naming(table, name)) if function else None
+                expect(passed is (label == "good"), f"DR-SR3: {name}'s {label} case gave {passed}")
+
+        # Spec ldatm-stage-runner DR-SR3, task SR21: the five changes to the first cut, each on a folder.
+        applied = {name: sorted({rule["applied"] for side in SIDES for rule in stage.get(side, [])}) for name, stage in table["stages"].items()}
+        expect(applied == {"intake": [True], "resolve": [False], "author": [True], "replay": [True], "report": [True]},
+               f"DR-SR3: the rules of intake, replay and report are applied, and resolve's are not: {applied}")
+        run, ledger = lay("fresh", None)
+        expect(check(table, "resolve", "entry", run) is None, "DR-SR3: resolve has an applied rule")
+        # 1. The mode: an approved intake is refused a start, and taken on a resume.
+        answer = check(table, "intake", "entry", run, mode="start")
+        expect(answer is not None and answer["blocked"] == ["intake.entry.not_approved"], f"DR-SR3 (mode): a start on an approved intake gave {answer}")
+        answer = check(table, "intake", "entry", run, mode="resume")
+        expect(answer is not None and answer["blocked"] == [], f"DR-SR3 (mode): a resumed intake was refused: {answer}")
+        # 2. The claimed-outcome filter: a paused intake has no intake.json yet, and only a claimed `done` is held to the exit rules.
+        intake_exit = ["intake.exit.intake_valid", "intake.exit.person_approved", "intake.exit.device_ready", "intake.exit.approved_hash"]
+        run, ledger = lay("fresh", lambda r: [(r / name).unlink() for name in ("intake.json", INTAKE_APPROVED_NAME)] and None)
+        for claim, blocked, skipped in (("paused", [], []), ("failed", [], []), ("done", intake_exit, []), (None, [], intake_exit)):
+            answer = check(table, "intake", "exit", run, mode="resume", claimed=claim)
+            expect(answer is not None and answer["blocked"] == blocked and answer["not_checked"] == skipped,
+                   f"DR-SR3 (claimed): an intake with no intake.json that claims {claim} gave {answer}")
+        # 3. The Android pass: the helper defers Android provisioning, and that is a device the stage is done with.
+        for status, blocked in (("deferred_android", []), ("ready", []), ("pending", ["intake.exit.device_ready"]), ("failed", ["intake.exit.device_ready"])):
+            run, ledger = lay("fresh", _then(_bind_token, _set_provision(status)))
+            answer = check(table, "intake", "exit", run, mode="resume", claimed="done")
+            expect(answer is not None and answer["blocked"] == blocked, f"DR-SR3 (Android): provision {status} gave {answer}")
+        # 4. The rule group: one of the two passing is enough, and when neither does, both are named.
+        both = ["report.entry.replay_ended", "report.entry.or_author_failed"]
+        for state, blocked in (("replayed", []), ("failed", []), ("authored", both), ("fresh", both)):
+            run, ledger = lay(state, None)
+            answer = check(table, "report", "entry", run)
+            expect(answer is not None and answer["blocked"] == blocked, f"DR-SR3 (any_of): a report entry on the {state} example gave {answer}")
+        # 5. The fresh-folder check: the events file and helper-calls.jsonl are not Author output; any other file of the list is.
+        run, ledger = lay("fresh", lambda r: [(r / name).write_text("{}\n") for name in ("run-events.jsonl", "helper-calls.jsonl")] and None)
+        answer = check(table, "author", "entry", run, mode="start")
+        expect(answer is not None and answer["warned"] == [], f"DR-SR3 (fresh): a folder with only the runner's rows warned: {answer}")
+        (run / "author-steps.jsonl").write_text("{}\n")
+        answer = check(table, "author", "entry", run, mode="start")
+        expect(answer is not None and answer["warned"] == ["author.entry.fresh"], f"DR-SR3 (fresh): a folder with step rows did not warn: {answer}")
+        expect({"run-events.jsonl", "helper-calls.jsonl"} <= set(table["stages"]["author"]["files"]),
+               "DR-SR1: the table's list of Author files still holds the events file and helper-calls.jsonl")
 
         # ADR 0029 FF-29.2: all five stages have both lists, and each boundary's two sides name the same file and kind.
         expect(boundary_gaps(table) == [], f"ADR 0029 FF-29.2: {boundary_gaps(table)}")
@@ -568,7 +880,7 @@ def selftest() -> int:
         code, answer = _run_main(["check", "author", "exit", "--run-dir", str(run)])
         expect(code == 0 and answer is not None and answer["not_checked"] == ["author.exit.outcome_matches", "author.exit.authored_sealed"],
                f"AC-AP6.6: a rule whose file wasn't named was not reported as not checked: {code} {answer}")
-        code, answer = _run_main(["check", "replay", "entry", "--run-dir", str(run)])
+        code, answer = _run_main(["check", "resolve", "entry", "--run-dir", str(run)])
         expect(code == 3 and answer is None, f"AC-AP6.14: a stage with no applied rule gave {code}")
         code, answer = _run_main(["check", "author", "sideways", "--run-dir", str(run)])
         expect(code == 3, f"plan §3.2: a wrong argument gave {code}")

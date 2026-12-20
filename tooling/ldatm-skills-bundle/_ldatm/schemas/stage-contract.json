@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "about": "The stage contract (ADR 0029; spec ldatm-author-port AC-AP6.5). Rules with applied false are written down for the runner; the checker refuses to run them.",
+  "about": "The stage contract (ADR 0029; spec ldatm-author-port AC-AP6.5). Rules with applied false are written down for the runner; the checker refuses to run them. The rules of intake, replay and report are applied since the stage runner (spec ldatm-stage-runner DR-SR3); resolve's are not.",
   "device_adapters": [
     "ios"
   ],
@@ -244,7 +244,8 @@
           "file": "intake-approved.sha256",
           "kind": null,
           "check": "file_absent",
-          "applied": false
+          "applied": true,
+          "mode": "start"
         }
       ],
       "exit": [
@@ -255,7 +256,8 @@
           "file": "intake.json",
           "kind": "intake",
           "check": "kind_valid",
-          "applied": false
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "intake.exit.person_approved",
@@ -264,7 +266,8 @@
           "file": "intake.json",
           "kind": "intake",
           "check": "approved_by_person",
-          "applied": false
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "intake.exit.device_ready",
@@ -273,7 +276,12 @@
           "file": "intake.json",
           "kind": "intake",
           "check": "provision_ready",
-          "applied": false
+          "applied": true,
+          "claimed": "done",
+          "passes": [
+            "ready",
+            "deferred_android"
+          ]
         },
         {
           "id": "intake.exit.approved_hash",
@@ -282,7 +290,8 @@
           "file": "intake-approved.sha256",
           "kind": null,
           "check": "approved_hash_matches",
-          "applied": false
+          "applied": true,
+          "claimed": "done"
         }
       ]
     },
@@ -396,7 +405,11 @@
           "kind": null,
           "check": "no_author_output",
           "applied": true,
-          "mode": "start"
+          "mode": "start",
+          "except": [
+            "run-events.jsonl",
+            "helper-calls.jsonl"
+          ]
         }
       ],
       "exit": [
@@ -492,7 +505,7 @@
           "file": "author-meta.json",
           "kind": "author-meta",
           "check": "author_state_is_authored",
-          "applied": false,
+          "applied": true,
           "from": "author"
         },
         {
@@ -502,7 +515,7 @@
           "file": "seal-manifest.json",
           "kind": null,
           "check": "seal_verifies",
-          "applied": false,
+          "applied": true,
           "from": "author"
         }
       ],
@@ -514,7 +527,7 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "rows_for_profile",
-          "applied": false
+          "applied": true
         },
         {
           "id": "replay.exit.every_row_has_outcome",
@@ -523,7 +536,7 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "rows_have_outcome",
-          "applied": false
+          "applied": true
         },
         {
           "id": "replay.exit.failures_have_cause",
@@ -532,7 +545,7 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "failures_have_cause",
-          "applied": false
+          "applied": true
         }
       ]
     },
@@ -545,8 +558,9 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "rows_have_outcome",
-          "applied": false,
-          "from": "replay"
+          "applied": true,
+          "from": "replay",
+          "any_of": "replay_ended_or_author_failed"
         },
         {
           "id": "report.entry.or_author_failed",
@@ -555,8 +569,9 @@
           "file": "author-meta.json",
           "kind": "author-meta",
           "check": "author_state_is_failed",
-          "applied": false,
-          "from": "author"
+          "applied": true,
+          "from": "author",
+          "any_of": "replay_ended_or_author_failed"
         }
       ],
       "exit": [
@@ -567,7 +582,7 @@
           "file": "verdict.json",
           "kind": "verdict",
           "check": "kind_valid",
-          "applied": false
+          "applied": true
         },
         {
           "id": "report.exit.log_unchanged",
@@ -576,7 +591,7 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "log_unchanged",
-          "applied": false
+          "applied": true
         },
         {
           "id": "report.exit.page_present",
@@ -585,7 +600,7 @@
           "file": "verdict.html",
           "kind": null,
           "check": "file_present",
-          "applied": false
+          "applied": true
         }
       ]
     }

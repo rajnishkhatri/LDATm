@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 
+import type { StageName } from "../wire/events.js";
 import type { Outcome } from "../wire/reasons.js";
 import { CHECK_TIMEOUT_MS } from "../wire/limits.js";
 
@@ -18,6 +19,8 @@ export interface ContractAnswer {
 export type CheckResult = { kind: "answer"; answer: ContractAnswer } | { kind: "unavailable"; why: string };
 
 export interface CheckRequest {
+  /** The stage the check is about (spec ldatm-stage-runner, AC-SR2.9). A request that names none asks about the Author stage. */
+  stage?: StageName;
   side: "entry" | "exit";
   runDir: string;
   mode: "start" | "resume";
@@ -34,8 +37,9 @@ export type CheckExec = (
 ) => Promise<{ code: number; stdout: string }>;
 
 /**
- * The author stage's contract check (ADR 0029, AC-AP6.3, AC-AP6.6): `stage_contract.py check author <side>`, spawned
- * with no shell and a time limit. Its exit 0 or 2 with its one JSON object is an answer; anything else is unavailable.
+ * A stage's contract check (ADR 0029, AC-AP6.3, AC-AP6.6): `stage_contract.py check <stage> <side>`, spawned with no
+ * shell and a time limit. Its exit 0 or 2 with its one JSON object is an answer; anything else is unavailable. The
+ * stage is the request's own (spec ldatm-stage-runner, AC-SR2.9), and the Author stage when the request names none.
  */
 export function contractCheck(input: {
   python: readonly string[];
@@ -49,7 +53,8 @@ export function contractCheck(input: {
   return async (request) => {
     const [file, ...head] = input.python;
     if (file === undefined) return { kind: "unavailable", why: "no python command" };
-    const args = [...head, script, "check", "author", request.side, "--run-dir", request.runDir, "--mode", request.mode];
+    const stage = request.stage ?? "author";
+    const args = [...head, script, "check", stage, request.side, "--run-dir", request.runDir, "--mode", request.mode];
     if (request.claimed !== undefined) args.push("--claimed", request.claimed);
     if (request.ledger !== undefined) args.push("--ledger", request.ledger);
     const abort = new AbortController();
@@ -61,7 +66,7 @@ export function contractCheck(input: {
       }, limit);
     });
     const ran = exec(file, args, { shell: false, signal: abort.signal }).then(
-      (out): CheckResult => readAnswer(out.code, out.stdout, request.side),
+      (out): CheckResult => readAnswer(out.code, out.stdout, request.side, stage),
       (err: unknown): CheckResult => ({ kind: "unavailable", why: `did not run: ${err instanceof Error ? err.message : String(err)}` }),
     );
     try {
@@ -72,8 +77,8 @@ export function contractCheck(input: {
   };
 }
 
-/** Exit 0 or 2 and one answer object for this side; anything else is unavailable. Pure. */
-export function readAnswer(code: number, stdout: string, side: "entry" | "exit"): CheckResult {
+/** Exit 0 or 2 and one answer object for this stage and side; anything else is unavailable. Pure. */
+export function readAnswer(code: number, stdout: string, side: "entry" | "exit", stage: StageName = "author"): CheckResult {
   if (code !== 0 && code !== 2) return { kind: "unavailable", why: `exit ${code}` };
   let parsed: unknown;
   try {
@@ -84,7 +89,7 @@ export function readAnswer(code: number, stdout: string, side: "entry" | "exit")
   const answer = parsed as Partial<ContractAnswer> | null;
   const ids = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
   if (
-    typeof answer !== "object" || answer === null || Array.isArray(answer) || answer.stage !== "author" || answer.side !== side ||
+    typeof answer !== "object" || answer === null || Array.isArray(answer) || answer.stage !== stage || answer.side !== side ||
     typeof answer.state !== "string" || !ids(answer.blocked) || !ids(answer.warned) || !ids(answer.not_checked)
   ) {
     return { kind: "unavailable", why: "the output is not the checker's answer" };
