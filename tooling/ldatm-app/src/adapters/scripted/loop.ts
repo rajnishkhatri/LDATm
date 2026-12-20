@@ -86,10 +86,12 @@ export function scriptedLoop(script: Script, options: { timer?: Timer; now?: () 
   const timer = options.timer ?? realTimer;
   const running = new Map<string, AbortController>();
 
-  async function play(segment: SegmentInput, stop: AbortController, why: { timedOut: boolean }): Promise<SegmentOutcome> {
-    const started = now();
-    let turns = 0;
-    const usage = () => ({ turns, usd: 0, ms: Math.max(0, now() - started) });
+  /** The turns a segment has played and when it started, kept outside `play` so a caught throw still reports them. */
+  type Count = { turns: number; started: number };
+  const usageOf = (count: Count) => ({ turns: count.turns, usd: 0, ms: Math.max(0, now() - count.started) });
+
+  async function play(segment: SegmentInput, stop: AbortController, why: { timedOut: boolean }, count: Count): Promise<SegmentOutcome> {
+    const usage = () => usageOf(count);
     const stopped = (reason: StopReason): SegmentOutcome => ({ usage: usage(), kind: "stopped", reason });
     const fault = (cls: FaultClass, reason: string): SegmentOutcome => ({ usage: usage(), kind: "fault", class: cls, reason });
 
@@ -117,8 +119,9 @@ export function scriptedLoop(script: Script, options: { timer?: Timer; now?: () 
 
     for (const [at, step] of current.steps.entries()) {
       if (stop.signal.aborted) return stopped(why.timedOut ? "stop_loss_minutes" : "cancelled");
-      if (turns >= segment.caps.turns) return stopped("max_turns");
-      turns += 1;
+      if (count.turns >= segment.caps.turns) return stopped("max_turns");
+      count.turns += 1;
+      const turns = count.turns;
       const callId = `scripted-${index + 1}-${at + 1}`;
       if ("say" in step) segment.trace.modelTurn({ part, turn: turns, text: step.say });
       else if ("think" in step) segment.trace.thinking({ part, turn: turns, text: step.think });
@@ -163,11 +166,12 @@ export function scriptedLoop(script: Script, options: { timer?: Timer; now?: () 
         why.timedOut = true;
         stop.abort();
       }, segment.caps.ms);
+      const count = { turns: 0, started: now() };
       try {
-        return await play(segment, stop, why);
+        return await play(segment, stop, why, count);
       } catch (err) {
-        // AC-AP7.4: never thrown. A dispatcher or sink that throws ends the segment as a fault.
-        return { usage: { turns: 0, usd: 0, ms: 0 }, kind: "fault", class: "other", reason: `the scripted loop failed: ${err instanceof Error ? err.message : "unknown"}` };
+        // AC-AP7.4: never thrown. A dispatcher or sink that throws ends the segment as a fault, with the turns that ran (AC-AP7.6).
+        return { usage: usageOf(count), kind: "fault", class: "other", reason: `the scripted loop failed: ${err instanceof Error ? err.message : "unknown"}` };
       } finally {
         cancelTimer();
         segment.signal.removeEventListener("abort", onAbort);

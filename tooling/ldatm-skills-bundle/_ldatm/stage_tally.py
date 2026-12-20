@@ -470,7 +470,7 @@ def run_selftest() -> int:
             group = next((g for g in got["groups"] if g["key"] == ["real", "ldatm-app", "model-e", "ios"]), {})
             text = render(got)
         except Exception as exc:
-            failures.append(f"FF-27.M1: the tally raised {type(exc).__name__}: {exc}")
+            failures.append(f"ADR 0027 FF-27.M1: the tally raised {type(exc).__name__}: {exc}")
             group, text = {}, ""
         expect(group.get("runs") == 3, f"the events group: {group!r}")
         expect(group.get("events") == {"with_card": 3, "start_without_end": 1, "dropped_rows": 2, "torn_lines": 1, "unknown_types": 1},

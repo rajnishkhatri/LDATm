@@ -578,7 +578,13 @@ async function openAsk(deferred: DeferredToolUse, ctx: ToolContext, usage: Usage
   if (deferred.name !== ASK_MATCHER) return { kind: "runner_error", className: `tool_deferred ${deferred.name}` };
   const stepIndex = deferred.input.step_index;
   if (!Number.isInteger(stepIndex)) return { kind: "runner_error", className: "tool_deferred step_index" };
-  fs.writeFileSync(path.join(ctx.runDir, DEFERRED_INPUT_FILE), JSON.stringify(deferred.input));
+  try {
+    fs.writeFileSync(path.join(ctx.runDir, DEFERRED_INPUT_FILE), JSON.stringify(deferred.input));
+  } catch (err) {
+    // DR-AP2: the pause's proposal could not be written, so no ask opens. A record write, as the meta and session writes.
+    log(`${DEFERRED_INPUT_FILE} was not written: ${err instanceof Error ? err.message : "write failed"}`);
+    return { kind: "runner_error", className: "record_write" };
+  }
   const ran = await spawnHelper("author_observe_act.py", "appium", [
     "ask-open", "--run-dir", ctx.runDir, "--step-index", String(stepIndex), "--proposal", DEFERRED_INPUT_FILE,
     "--arm", "C", "--session-id", usage.sessionId, "--spend-usd", String(usage.spend), "--turns", String(usage.turns),

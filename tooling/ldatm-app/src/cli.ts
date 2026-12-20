@@ -46,7 +46,7 @@ export async function main(argv: string[], ports: RunPorts = {}, stagePorts: { c
       try {
         return await claude.run(admit, signal);
       } catch (err) {
-        // The runner throws only before the first model call, so this is a refusal (exit 2).
+        // The stage reads the throw: before `admit` it is a refusal (exit 2), after it a runner fault (exit 1).
         log(err instanceof Error ? err.message : "runner failed");
         throw err;
       }

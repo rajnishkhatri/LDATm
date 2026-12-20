@@ -126,7 +126,7 @@ test("ADR 0029 FF-29.5: the codes, classes, outcomes and prefixes in reasons.ts 
   assert.deepEqual(reasonDrift(more), ["made_up is only in the table"]);
 });
 
-test("FF-27.M1: the tally's list of row types is the wire's ten", () => {
+test("ADR 0027 FF-27.M1: the tally's list of row types is the wire's ten", () => {
   const text = readFileSync(join(HELPERS_DIR, "stage_tally.py"), "utf8");
   const line = text.split("\n").find((row) => row.startsWith("EVENT_TYPES = ("));
   assert.ok(line, "stage_tally.py has its EVENT_TYPES line");

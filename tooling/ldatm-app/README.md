@@ -47,13 +47,13 @@ node dist/src/intake-cli.js --test <test.md> --runs-dir <subjects-root>/runs --m
 
 ## Exit codes
 
-The codes follow the author-port spec's `DR-AP2`, and `exitCodeFor` in `src/wire/reasons.ts` derives each from the run's reason code. The reason code is in the `stage_ended` row of `run-events.jsonl`, and a failed run's is `failure_code` in `author-meta.json`.
+The codes follow the author-port spec's `DR-AP2`, and `exitCodeFor` in `src/wire/reasons.ts` derives each from the run's reason code. The reason code is always in the `stage_ended` row of `run-events.jsonl`. A failed run's is also `failure_code` in `author-meta.json`, but only when the app's runner wrote the failure: a helper that ends the run with its own `no_progress:` reason writes none, and the stage's own `entry_check_failed`, `exit_check_failed` and `check_unavailable` change no file.
 
 | Code | Ending | Reason codes |
 |---|---|---|
 | 0 | Authored. `finalize` set `status: authored`, the loop ended and the exit check passed. | `authored` |
-| 1 | Runner fault: an SDK error, a spawn failure or a model refusal. | `runner_error`, `model_refusal` |
-| 2 | Refused before the loop started: a usage error or an unknown `--loop`, the gate, a blocking entry check, or an entry check that couldn't run. No model call was made. | `gate_refused`, `entry_check_failed`, `check_unavailable` on entry |
+| 1 | Runner fault: an SDK error, a spawn failure, a model refusal, a record the app could not write, or a throw once the run's segment has started. | `runner_error`, `model_refusal` |
+| 2 | Refused before the loop started: a usage error or an unknown `--loop`, the gate, a blocking entry check, or an entry check that couldn't run. No model call was made. A fault after the segment has started exits 1, even before a model call. | `gate_refused`, `entry_check_failed`, `check_unavailable` on entry |
 | 3 | A finished failure: a cap, a stop the helpers named, the loop ending without finalize, a person's stop or rejection, or a blocking exit check. | `max_turns`, `stop_loss_usd`, `stop_loss_minutes`, `ended_without_finalize`, `no_progress`, `resolve_studio`, `device_lost`, `start_record_unavailable`, `ask_stopped`, `review_rejected`, `review_returned`, `prose_changed`, `login_profile_miss`, `exit_check_failed`, `unmapped` |
 | 4 | An infrastructure stop: the API's usage limit or its authentication, after one model call and no more, or an exit check that couldn't run. A batch must not start another run. | `api_usage_limit`, `api_auth`, `check_unavailable` on exit |
 | 5 | Paused: an open ask or the end review. `--resume` continues it. | `ask_open`, `awaiting_review`, `ask_unavailable` |

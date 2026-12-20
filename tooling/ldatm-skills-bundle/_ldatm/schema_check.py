@@ -370,6 +370,10 @@ def run_selftest() -> int:
     wrong_type = sample_author_meta("authored")
     wrong_type["steps_authored"] = "3"
     expect(bool(validate_payload("author-meta", wrong_type)), "ADR 0029 FF-29.6: a string steps_authored was accepted")
+    for key, value in (("memory_write_failed", "unwritable: store"), ("memory_skipped", "secret")):
+        with_memory = {**sample_author_meta("authored"), key: value}
+        got = validate_payload("author-meta", with_memory)
+        expect(got == [], f"ADR 0029 FF-29.6: an authored author-meta with {key} was refused: {got}")
     unknown_key = sample_author_meta("draft")
     unknown_key["secret_note"] = "x"
     expect(bool(validate_payload("author-meta", unknown_key)), "ADR 0029 FF-29.6: an unknown key was accepted")
