@@ -19,6 +19,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, agent-sdk,
 
 **Amendment note — 2026-12-19.** Amended by [ADR 0028](0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) (Accepted 2026-12-19) on two points. (1) "Only the runner and the options module import the SDK" becomes: a model vendor's package is imported only under `src/adapters/`, with five dated exceptions (`runner.ts`, `options.ts`, `tools-sdk.ts`, `intake-agent.ts` and `defer-probe.ts`) that end when the Claude SDK code moves behind the port. Five modules import the SDK today, not two. (2) The Compliance line "`finalize` always gets `--agent ldatm-app`" becomes: `finalize` gets the selected loop's label, and the Claude loop's label is exactly `ldatm-app`. "No other runtime dependency" stands, and so does everything else here.
 
+**Amendment note — 2026-12-20.** Amended by [ADR 0031](0031-run-the-five-stages-from-a-langgraph-graph-with-a-file-checkpoint-of-pointers.md) (Accepted 2026-12-20) on two points. (1) The review of the arm-C pilot no longer comes before the stage runner: the owner allowed that unit to be built on 2026-12-20. It still comes before the console and any other further app work. (2) "No other runtime dependency" becomes: exactly five runtime packages, each an exact version: the two above, `@langchain/langgraph` 1.8.1, `@langchain/core` 1.5.6 and `@langchain/langgraph-checkpoint` 1.2.3. LangChain's tracing is switched off in code and no hosted tracing platform is used. The decision is otherwise unchanged.
+
 ## Context
 
 LDATm's Phase-1 pipeline runs as skills that a coding agent (Cursor with grok-4.7, or Claude Code) reads and executes through a shell. Only the Author stage uses a model. Four forces push Author into its own process:
@@ -110,3 +112,4 @@ Superseded date: —
 Last modified / by / what: 2026-12-08 / agent, at the owner's acceptance / status Accepted; ADR 0001 scope note added and linked; the Process bullet names `--fixture-source` from the spec's third amendment (AC-AA11). Decision otherwise unchanged.
 Prior modification: 2026-12-07 / agent / filed Proposed.
 Amendment note: 2026-12-09 / agent, at ADR 0022's acceptance by the owner / dated note linking ADR 0022 (seventh tool, `ask`); decision otherwise unchanged.
+Amendment note: 2026-12-20 / agent, at ADR 0031's acceptance by the owner / dated note linking ADR 0031 (the stage runner; three packages); decision otherwise unchanged.
