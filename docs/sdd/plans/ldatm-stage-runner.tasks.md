@@ -4,7 +4,7 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. Waves 1 and 2 (SR10 to SR29) are done, 2026-12-20; waves 3
+  the same day. Waves 1 to 3 (SR10 to SR39) are done, 2026-12-20; waves 4
   to 6 are not started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`) and wave 2 (`SR20` to `SR29`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20) and [wave 2](#wave-2-2026-12-20). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 3 to 6 are not started.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`) and wave 3 (`SR30` to `SR39`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20) and [wave 3](#wave-3-2026-12-20). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 4 to 6 are not started.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -115,15 +115,15 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR30 | `src/adapters/helper-exec/runner.ts` over `src/exec.ts`, and `test/support/stand-in-helpers.ts` | SR29 | S | AC-SR5.1, 5.10 | Red first: a helper past its cap is still running after the test. Then its process group is gone, the fault says `timeout`, and no call goes through a shell |
-| SR31 | `src/runner/stages/intake.ts` | SR30 | P | AC-SR3.8, 5.2, 5.5, 5.6 | Red first on "no intake.json serves the form". Then the three folder states give `start`, `provision` and done; a failed provision gives `provision_failed`; `provision` is called with no flag about asking; a stand-in for provision that waits as the retry page does is ended at its cap with `helper_unavailable`, and the next call runs provision again |
+| SR30 | `src/adapters/helper-exec/runner.ts` over `src/exec.ts`, and `test/support/stand-in-helpers.ts` | SR29 | S | AC-SR5.1, 5.10 | Red first: a helper past its cap is still running after the test. Then its process group is gone, the fault says `timeout`, and no call goes through a shell **Done 2026-12-20:** red first, over the spawn the app already had, the helper's own process ended and the child it had started was still running. `execInGroup` in `src/exec.ts` starts a helper as the leader of its own process group and ends the group; `helperExec` in `src/adapters/helper-exec/runner.ts` adds the cap and the faults. Five tests in `test/runner-helper-exec.test.ts`, on stand-in scripts run by the test's own interpreter. `test/support/stand-in-helpers.ts` holds a helper runner that starts no process and writes what the real helpers leave |
+| SR31 | `src/runner/stages/intake.ts` | SR30 | P | AC-SR3.8, 5.2, 5.5, 5.6 | Red first on "no intake.json serves the form". Then the three folder states give `start`, `provision` and done; a failed provision gives `provision_failed`; `provision` is called with no flag about asking; a stand-in for provision that waits as the retry page does is ended at its cap with `helper_unavailable`, and the next call runs provision again **Done 2026-12-20:** red first, all five intake tests failed on a function that never served the form. `intakeStage` is in `src/runner/stages/intake.ts`. On both platforms' folders the three states give `start`, `provision` and done, and `provision`'s argument list is the command, the run folder and the subjects root, under a cap of 600,000 ms. The retry page's wait is a stand-in script through the real helper runner with the cap set to 350 ms: it is ended with its process, twice, and the second call ran provisioning again |
 | SR32 | **Dropped on 2026-12-20** by the owner's answer E7, "Let helpers ask". It added `provision --no-ask` to `intake_form.py`. The helper is not changed; `SR31` covers the cap | | | | |
 | SR33 | **Dropped on 2026-12-20** by the owner's answer E3, "Leave resolve out". It wrote a resolve stage function. `SR15` routes a missing walkthrough to `blocked` instead | | | | |
-| SR34 | `src/runner/stages/replay.ts` | SR30 | P | AC-SR5.3, 5.8, 5.12 | Red first: a meta whose `script_path` is `../x.py` is run. Then only a base name inside the run folder is run; the argument list has the script, 1 or 20 runs by profile, and the ledger path; a non-zero exit reports what the files show |
-| SR35 | `src/runner/stages/report.ts` | SR30 | P | AC-SR5.9 | Red first. Then the builder and the schema check run in that order, once each |
-| SR36 | `test/runner-stages.test.ts`: each of the three stage functions called directly, wrapped, on both platforms' fixtures; the word rule over `src/runner/` | SR31, SR34, SR35 | S | AC-SR5.4, 5.11, 11.1 | FF-31.2's first half passes. The word rule finds no platform, provider or model name |
-| SR37 | **New on 2026-12-20,** for the owner's answer E10. `test/support/engine-suite.ts`, the shared engine suite, written against the `StageEngine` port; then `src/adapters/plain-loop/engine.ts`; `test/runner-engines.test.ts` runs the suite for the plain loop | SR36 | S | AC-SR3.3, 7.8, 12.2, 12.4, 12.5 | Red first: the suite fails for a test engine that runs a named stage twice, and for one that goes past its step bound. Then the plain loop passes every case: a run with two pauses, a failed intake that ends the advance, a failed Author stage that goes on to report, a blocked folder, a bound of two steps on a three-stage run. It writes no file |
-| SR39 | **Gate.** As `SR29` | All | S | | All green, counts recorded |
+| SR34 | `src/runner/stages/replay.ts` | SR30 | P | AC-SR5.3, 5.8, 5.12 | Red first: a meta whose `script_path` is `../x.py` is run. Then only a base name inside the run folder is run; the argument list has the script, 1 or 20 runs by profile, and the ledger path; a non-zero exit reports what the files show **Done 2026-12-20:** red first, a function that ran the path as written ran `../x.py`. `replayStage` is in `src/runner/stages/replay.ts`. It runs the base name only, and only when that is a plain file of the run folder: a link out of the folder, a folder and a missing name are not run. Three tests |
+| SR35 | `src/runner/stages/report.ts` | SR30 | P | AC-SR5.9 | Red first. Then the builder and the schema check run in that order, once each **Done 2026-12-20:** red first on a function that ran nothing. `reportStage` is in `src/runner/stages/report.ts`. Two tests |
+| SR36 | `test/runner-stages.test.ts`: each of the three stage functions called directly, wrapped, on both platforms' fixtures; the word rule over `src/runner/` | SR31, SR34, SR35 | S | AC-SR5.4, 5.11, 11.1 | FF-31.2's first half passes. The word rule finds no platform, provider or model name **Done 2026-12-20:** 16 tests in `test/runner-stages.test.ts`, the ten of `SR31`, `SR34` and `SR35` among them. Each stage function is called directly and wrapped, over the real checker, on both platforms' folders, and both platforms get the same helper calls. The word rule reads `src/runner/` and the two new adapter folders. **Two tests are `todo`,** the owner's: [the helper fault in a wrapped replay or report](#two-todo-tests-the-owners) |
+| SR37 | **New on 2026-12-20,** for the owner's answer E10. `test/support/engine-suite.ts`, the shared engine suite, written against the `StageEngine` port; then `src/adapters/plain-loop/engine.ts`; `test/runner-engines.test.ts` runs the suite for the plain loop | SR36 | S | AC-SR3.3, 7.8, 12.2, 12.4, 12.5 | Red first: the suite fails for a test engine that runs a named stage twice, and for one that goes past its step bound. Then the plain loop passes every case: a run with two pauses, a failed intake that ends the advance, a failed Author stage that goes on to report, a blocked folder, a bound of two steps on a three-stage run. It writes no file **Done 2026-12-20:** red first, the suite failed for an empty engine in every case, and it fails for an engine that runs a named stage twice and for one that goes past its step bound, each in its own cases only. `engineSuite` is in `test/support/engine-suite.ts`: six cases, each for both platforms. `plainLoop` is in `src/adapters/plain-loop/engine.ts`, 39 lines, and passes all of them. Five tests in `test/runner-engines.test.ts`. [How wave 4 runs the suite](#the-engine-suite-for-wave-4) |
+| SR39 | **Gate.** As `SR29` | All | S | | All green, counts recorded **Done 2026-12-20:** all exit 0 with no key. 16 helpers; app tests 518 (492 and 26), 515 pass, 0 fail, 3 todo (the one from before and the two of `SR36`); viewer 39; typecheck; both `cas` checkers over 138 files; skill sync; the docs lint. Every empty diff of the hard limits holds |
 
 ## Wave 4 — the packages, the checkpoint, the LangGraph engine
 
@@ -458,3 +458,135 @@ Nothing.
 - **Not built here, by their own tasks:** `run_stopped` when the signal is aborted (`SR52`); the Author stage's marking and the refusal of an unwrapped stage (`SR50`); the wiring in `cli.ts` (`SR54`).
 - **Wave 3 changes no helper file.** If `SR34` or `SR35` seems to need a rule changed, park it: the table is not that wave's.
 - **The cause's key.** A stand-in replay row may use either `cause` or `cause_class`.
+
+---
+
+## Wave 3 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave3-ebf359`, cut from wave 2's commit `6aa90e6`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started, no key was read, and no network address was called apart from one `npm ci`, which changed neither `package.json` nor the lock file. Every helper a test ran was a stand-in, apart from `stage_contract.py`, which reads files only.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0.
+
+| Gate | Before, on `6aa90e6` | After |
+|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 492 tests: 491 pass, 0 fail, 0 skipped, 1 todo | 518 tests: 515 pass, 0 fail, 0 skipped, 3 todo |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | Not run by this session; wave 2's gate has it at 12 families, 0 drifted | 12 families, 0 drifted, 0 shadow |
+| `npm --prefix tooling/ldatm-app run typecheck` | The same: wave 2's gate, exit 0 | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | The same: 0 findings, 3 info, 127 files | 0 findings, the same 3 info, 0 stale rules, 138 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | The same: 127 files, 0 errors | 138 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | The same: 0 warnings, 0 failures | 2 bundles, 0 warnings, 0 failures |
+
+**The 26 new app tests:** 5 in `test/runner-helper-exec.test.ts`, 16 in `test/runner-stages.test.ts`, 5 in `test/runner-engines.test.ts`. Three tests are `todo`: the parked case of track A, step 2, which was left alone, and the two below.
+
+**What changed.** Three files that existed: `src/exec.ts` (68 lines added, 1 removed: `execInGroup`, beside `defaultExecFile`, which is as it was), `src/runner/route.ts` (17 and 2: three exports, below) and `src/wire/limits.ts` (11 added: `HELPER_CAPS_MS` and `ENGINE_MAX_STEPS`). New: `src/adapters/helper-exec/runner.ts` (68 lines), `src/adapters/plain-loop/engine.ts` (39), `src/runner/stages/intake.ts` (72), `replay.ts` (61), `report.ts` (41) and `outcome.ts` (27); the three test files above; `test/support/stand-in-helpers.ts` and `test/support/engine-suite.ts`. And this file.
+
+**The empty diffs of the hard limits hold.** `git status` shows nothing for `package.json`, the lock file, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/claude-sdk/`, `src/cli.ts`, `src/args.ts`, the whole helpers' folder, the viewer, `prototype/`, `.claude/`, both binding files, the CI workflow, the spec, the plan, the approval sheet or any file under `docs/architecture/`. No test file that existed changed.
+
+### Two todo tests, the owner's
+
+AC-SR5.1 says a stage whose helper can't be started or passes its cap ends `failed` with `helper_unavailable`. Called directly, all three stage functions do, and four tests hold that. Wrapped, the intake stage does too, since its exit rules are checked for a claimed `done` only.
+
+**Wrapped, replay and report don't, today.** The contract table checks their exit rules for every claimed outcome. A replay that claims `failed` and left no full log is blocked at exit, so the wrapper records `exit_check_failed`, class `contract`, with the three rule ids (AC-SR2.3), and the helper's reason is lost. Wave 2's record named this as the first point for the review session.
+
+The two tests state what AC-SR5.1 asks and are marked `todo`, with the reason in the mark: `SR36 (AC-SR5.1): wrapped, a replay script that can't be started or passes its cap …` and the same for a report helper. They run on both platforms' folders, for both faults. Each fails today, on `exit_check_failed` where it wants `helper_unavailable`. No test asserts `exit_check_failed` there as the wanted result, and no rule was changed.
+
+**The change that makes them pass is the owner's:** `claimed: done` on replay's three exit rules and report's three. It is a sixth change to the signed DR-SR3 and a change in the helpers' folder. No message came during this session saying the owner accepted it, so no helper file and no spec text was touched. When it is accepted: apply the exact text, see the two tests fail first, take the two `todo` marks off, and commit it by itself.
+
+**The same holds for a stopped stage.** A replay or a report ended by an aborted signal claims `failed` with `run_stopped`, and today's table turns that into `exit_check_failed` in the same way. `SR52` will meet it.
+
+### The engine suite, for wave 4
+
+`test/support/engine-suite.ts` exports `engineSuite(engine)`, which returns what is wrong as a list of lines and an empty list when nothing is, as the conformance suite of track A does. Wave 4 adds one call to `test/runner-engines.test.ts` and changes nothing in the suite's file:
+
+```ts
+assert.deepEqual(await engineSuite({ make: () => langGraphEngine(/* … */), keepsCheckpoint: true }), []);
+```
+
+- **`make` is called once for every advance,** so an engine never carries anything from one advance to the next in memory, as with a new process.
+- **`keepsCheckpoint`.** With `false`, the suite fails an engine that writes to the store it is handed (AC-SR12.5). With `true` it doesn't look at the writes: what a checkpoint holds is `SR42`'s and `SR46`'s to test.
+- **The store is `MemoryCheckpoints`,** exported from the suite's file: the `CheckpointFiles` port in memory, one for each run, handed to every advance of that run. Values go through JSON on the way in and out, as files would.
+- **Six cases, each for both platforms' folders:** a run with two pauses over six advances; a failed intake; a failed Author stage; a blocked folder, three kinds; a bound of two steps; a done stage named again. `ENGINE_CASES` lists them.
+- **What is real.** The routing function over the contract table's own list, the wrapper, the events writer, and the intake, replay and report stage functions. The helpers are stand-ins that start no process. The Author stage is a stand-in that writes the Author's files and goes through `withContract` like the others, so its rows are the wrapper's. The contract check passes everything.
+- **What is compared.** For each advance: the ending, and the stages called, in order. For each case: the helper calls, the device effects, and the stage rows of the events file.
+
+**What the suite fixes that the spec left open,** each of which the LangGraph engine has to meet:
+
+1. **A step is one stage run.** Under a bound of two, exactly two stages run, the third is not started, and the advance ends `failed` with `runner_error`. A wait node, or any node that is not a stage, must not use up the bound. The plan sets LangGraph's recursion limit to the same number; if a node that is no stage counts against that limit, the engine has to count stage runs itself.
+2. **The failed outcome of a bound names the stage that was not started,** the one the route named, with class `runner` and no checks.
+3. **A pointer's `segment` is the engine's own count.** The suite checks only that it is a whole number from 1 up. The plain loop counts the stages it ran in this advance. A pointer's `run_id`, `stage` and `pause` are compared exactly.
+4. **A stage function is handed the engine's own input:** a run with the same id and folder, and the very signal object of `EngineInput`. The suite fails an engine that hands a stage another signal.
+5. **A resume with the pause still open calls the stage once and no helper.** The intake stage is called again and reports the pause again; it serves no second form.
+6. **A resume after the pause closed goes by the files.** In the two-pause run the third advance finds the approval given: the expected calls are intake, then author.
+7. **A blocked route writes nothing into the run folder,** for either engine. The suite compares every file of the folder before and after.
+
+A runaway engine is stopped by the suite: a stage call throws after 40 calls in one advance, and the route after 200.
+
+### Choices made in this wave
+
+**The helper runner (`SR30`)**
+
+1. **A call names its helper in one of two ways.** A base name is the file of that name in the helpers' folder, run by the binding's `python_cmd`. An absolute path is a script, run by the binding's `appium_python`, which the adapter takes as `scriptPython`. Anything else is not started and gives the fault `spawn`: a relative path, a name with a folder in it, an empty name. The port has one `helper` field and the replay script is not in the helpers' folder, so the adapter has to tell the two apart.
+2. **`execInGroup` is a second function in `src/exec.ts`.** `defaultExecFile` is unchanged and still serves the Author's tools. Node's `execFile` can't start a process as a group leader, so the new function uses `spawn` with `detached`, no shell, an empty stdin and no `env` option, so the helper gets this process's own environment.
+3. **The group is ended with `SIGKILL`,** with no earlier signal and no wait. A replay script ended at its cap gets no chance to close its device session.
+4. **A process that left the group is not ended.** The intake helper's `start` runs its form server in a session of its own, which is what lets the form outlive the runner's process.
+5. **POSIX only.** A negative process id names a group there. The pipeline's devices are on such machines today.
+6. **Each output stream keeps its last 1,048,576 characters.** No stage function reads a helper's output.
+7. **A helper ended by the runner has `exit: null`,** whatever code the process left.
+8. **Tests that start a process have a 30-second limit and end what they started.** Without it, a runner that fails to end a helper would hang the test run. Seen once here, with a fault put in on purpose.
+
+**The stage functions (`SR31`, `SR34`, `SR35`)**
+
+9. **Each is a factory that takes the helper runner and the subjects root:** `intakeStage({ helpers, subjectsRoot, caps? })`, `replayStage({ helpers, subjectsRoot, capPerRunMs? })`, `reportStage({ helpers, subjectsRoot, capMs? })`. The caps default to `HELPER_CAPS_MS` in `src/wire/limits.ts`, the plan's numbers. A test sets a cap; no test waits 600 seconds.
+10. **A helper's fault gives the stage's reason.** `spawn` and `timeout` give `helper_unavailable` (AC-SR5.1). `aborted` gives `run_stopped`, which DR-SR4 words as "a stop request or a signal ended the stage". `SR52` still owns the stop file, the signals and the test over the wrapper.
+11. **With a form served and no intake, the intake stage calls no helper and reports the pause again.** AC-SR5.5 says the stage serves the form "with no `intake.json`", and AC-SR3.2 says a resume with nothing answered leaves the pause open. A second `start` writes a new `glance-csrf.token`, so an approval through the form already open would no longer be bound to the folder's token, and provisioning would refuse it. The served form is `server-state.json`, as in the routing table's row 2.
+12. **A `start` that ends by itself and leaves no `server-state.json` is `helper_unavailable`.** There is no pause to report.
+13. **After `provision`, any status that is not `ready` or the deferred one is `provision_failed`,** not only `failed`. A helper that refused and left the status `pending` has not provisioned.
+14. **The intake stage doesn't look for the approval file.** The route blocks an intake without it (row 3), and the helper refuses an approval not bound to the folder's token before it does anything.
+15. **`route.ts` gained three exports:** `objectIn`, which it had, and `isProvisioned` and `provisionStatus`, taken out of row 3a. The status the helper leaves for the platform it defers is written once under `src/runner/`, there.
+16. **The replay stage runs a plain file of the run folder or nothing.** The base name of `script_path`, read with `lstat`, so a link is not followed. With no such file, or a `run_profile` that is not `single` or `rehearsal`, nothing is run and the stage ends `helper_unavailable`.
+17. **The replay's cap is the run count times 900 seconds:** 15 minutes for `single`, 5 hours for `rehearsal`.
+18. **A replay is `done` when the log is there after the script ended by itself.** A failed test exits non-zero and leaves its rows. The exit rules count them. No log is `helper_unavailable`.
+19. **The report stage runs both commands unless the builder faulted.** It is `done` when both verdict files are there, and `helper_unavailable` when either is missing. The schema check's exit code decides nothing in the stage (AC-SR5.3): the exit rule `report.exit.verdict_valid` checks the same schema.
+20. **`ENGINE_MAX_STEPS` is 12, in `limits.ts`.** `ENGINE_NAMES` is still `SR54`'s.
+
+**The word rule (`SR36`)**
+
+21. **It reads `src/runner/` and the two new adapter folders,** every token that is not a comment. The words are `DEVICE_WORDS`, the list the lean loop's rule already uses.
+22. **One exception:** the text `"deferred_android"` in `runner/route.ts`. It is the helper's status, which DR-SR1's row 3a writes out. In any stage file the same text fails the rule.
+23. **Vendor words come from the app's own lists,** `VENDOR_PACKAGES` and `LOOP_NAMES`, less five words that name no one. So the test file names no provider. A model is found by shape: lower-case words joined by hyphens, one starting with a digit.
+
+**The engines (`SR37`)**
+
+24. **The suite's seven points above.**
+25. **The plain loop ends `blocked` with the word `blocked`** when a route gives no reason. The routing function always gives one.
+
+### Parked
+
+Nothing. Two tests are `todo`, above.
+
+### For the review session
+
+1. **The helper fault in a wrapped replay or report,** above. The owner's.
+2. **A form whose server is gone is not served again.** Choice 11. After a restart of the machine, `server-state.json` is still there and the form is not. The run stays paused until that file is removed. `SR53`'s `status` could say whether the server answers; the intake helper has no such command (wave 1, finding 3).
+3. **A helper outlives a runner that is killed outright.** Helpers now run in their own process group, so a signal sent to the runner's group doesn't reach them. The runner ends them when its stage's signal is aborted, which is `SR52`'s to wire for `SIGINT` and `SIGTERM` (AC-SR7.5). A runner ended with `SIGKILL` leaves its helper running, and the next advance may start a second one. The chaos fixtures (`SR61`) end the process at points where no helper is running.
+4. **`SIGKILL` with no grace** (choice 3), and POSIX only (choice 5).
+5. **What a stage says when a helper ran and left nothing** (choices 12, 18 and 19): `helper_unavailable`, class `infra`. The other reading of AC-SR5.3 is to claim `done` and let the exit check block.
+6. **The suite's contract check passes everything.** The real checker over the stage functions is in `runner-stages.test.ts`, and over a whole run it is `SR56`'s.
+7. **`route.ts` changed** (choice 15), with no change to what it routes: the routing tests pass unchanged.
+8. **The model-shape pattern** of the word rule is a guess at what an id looks like, not a list.
+
+### What wave 4 must know
+
+- The worktree has `node_modules` from `npm ci`. It is not committed.
+- The counts to start from: 16 helpers, 518 app tests with 3 todo, 39 viewer tests, 138 files for both `cas` checkers.
+- **The engine suite:** the section above. Start `SR44` by adding the call for the LangGraph engine and seeing it fail.
+- **No package was added.** `SR40` is the first task that may change `package.json`.
+- **Composing a run.** `helperExec({ python: argvPrefix(binding.python_cmd), scriptPython: argvPrefix(binding.appium_python), helpersDir: binding.helpers_dir })` gives the helper runner. The three stage factories take it with the subjects root. Each goes through `withContract`, as wave 2's record says. `SR50` does this in `advance.ts`'s caller; nothing in `src/runner/` imports an adapter.
+- **`plainLoop()` takes no argument** and is the whole of `--engine plain`.
+- **The stand-ins.** `standInHelpers(over)` in `test/support/stand-in-helpers.ts` gives `{ run, calls, names(), effects() }`. `effects()` lists the device effects, provisioning and the replay, which is what `SR56`'s counting stand-in and the chaos fixtures count. `approves(runDir, platform)` writes what a person's approval leaves. `serves`, `provisions`, `replays` and `builds` write what each helper command leaves.
+- **A stopped stage reports `run_stopped` already** when its helper was ended by the signal (choice 10). `SR52` adds the stop file, the signals and the end row's test.
+- **The eval version.** Sheet C1 and N7 put the owner's one cut "after wave 3". This wave changed no helper file. If the owner accepts the `claimed: done` change, the helpers' folder changes once more, and that is cheapest before the cut.

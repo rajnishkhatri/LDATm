@@ -73,3 +73,14 @@ export const LEAN_ADAPTER_MAX_LINES = 900;
  * the spec's own name (DR-LL2).
  */
 export const DEVICE_WORDS: readonly string[] = ["ios", "android", "iphone", "ipad", "simulator", "emulator", "appium", "xcuitest", "xcuielement", "uiautomator", "espresso", "webdriver", "simctl", "adb"];
+
+/**
+ * Spec ldatm-stage-runner, plan §3: how long the stage runner waits for one helper command, in milliseconds. A helper
+ * past its cap is ended with its process group and the stage ends `helper_unavailable` (AC-SR5.1). The numbers are the
+ * plan's proposals, checked against the helpers' own waits by task SR10. `provision` is AC-SR3.8's 600 seconds, which
+ * the wait of the helper's own retry page counts against. `replayRun` is for each run of the authored script.
+ */
+export const HELPER_CAPS_MS = { preflight: 60_000, start: 10_000, provision: 600_000, replayRun: 900_000, report: 120_000 } as const;
+
+/** AC-SR7.8: the most engine steps one advance may take. A step is one stage run. */
+export const ENGINE_MAX_STEPS = 12;

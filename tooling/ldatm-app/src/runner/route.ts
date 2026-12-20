@@ -50,7 +50,7 @@ function namesIn(runDir: string): ReadonlySet<string> | null {
 }
 
 /** A file of the run folder as a JSON object, or null when it can't be read, is not JSON or is not an object. */
-function objectIn(runDir: string, file: string): Record<string, unknown> | null {
+export function objectIn(runDir: string, file: string): Record<string, unknown> | null {
   try {
     const held: unknown = JSON.parse(fs.readFileSync(path.join(runDir, file), "utf8"));
     return typeof held === "object" && held !== null && !Array.isArray(held) ? (held as Record<string, unknown>) : null;
@@ -58,6 +58,21 @@ function objectIn(runDir: string, file: string): Record<string, unknown> | null 
     // AC-SR1.2: the route answers `blocked` with the file's name. It doesn't throw.
     return null;
   }
+}
+
+/**
+ * Whether a provision status lets a run go past intake (DR-SR1, row 3a): `ready`, or what the intake helper leaves
+ * for the platform it defers today. The one place under `src/runner/` that holds that status's name; the intake stage
+ * asks here.
+ */
+export function isProvisioned(status: unknown): boolean {
+  return status === "ready" || status === "deferred_android";
+}
+
+/** The intake's provision status as the file holds it, or undefined when the file or the field can't be read. */
+export function provisionStatus(runDir: string): unknown {
+  const provision = objectIn(runDir, "intake.json")?.provision;
+  return typeof provision === "object" && provision !== null ? (provision as Record<string, unknown>).status : undefined;
 }
 
 function blocked(why: string, row: RoutingRow, reached: Reached): RouteFacts {
@@ -91,7 +106,7 @@ export function routeFacts(runDir: string, authorFiles: ReadonlySet<string>): Ro
   const provisioned = typeof provision === "object" && provision !== null ? (provision as Record<string, unknown>).status : undefined;
   if (intake === null || typeof provisioned !== "string") return unreadable("intake.json", "intake");
   // Row 3a: approved and not provisioned. `deferred_android` is what the helper leaves for Android today.
-  if (provisioned !== "ready" && provisioned !== "deferred_android") return stage("intake", "resume", "3a", "intake");
+  if (!isProvisioned(provisioned)) return stage("intake", "resume", "3a", "intake");
   // Row 4 (AC-SR1.9): a wanted walkthrough with no trace file. The runner never runs resolve; a person does it.
   const walkthrough = intake.want_resolve_walkthrough;
   if (walkthrough !== undefined && typeof walkthrough !== "boolean") return unreadable("intake.json", "intake");
