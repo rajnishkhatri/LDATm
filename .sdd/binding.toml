@@ -1,12 +1,12 @@
 # SDD workspace-binding — LDATm
 # Design workspace for mobile-test-automation.
-# test_gate is <none>; check_gate is the skill-sync drift guard.
+# test_gate chains the helpers' selftests and the Author app's no-key tests; check_gate is the skill-sync drift guard.
 # Run check_gate from the repo root.
 
 [binding]
 constitution       = ".cursor/rules/architecture-principles.mdc"
 check_gate         = "python3 tooling/skill-sync/skill_sync.py check"
-test_gate          = "<none>"
+test_gate          = "python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py && env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR=\"$(mktemp -d)\" npm --prefix tooling/ldatm-app test"
 spec_home          = "docs/sdd/specs/"
 plan_home          = "docs/sdd/plans/"
 adr_home           = "docs/architecture/adrs/application/mobile-test-automation/"

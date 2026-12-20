@@ -24,6 +24,8 @@ HELPERS = (
     "author_walk.py",
     "author_views.py",
     "author_memory.py",
+    "stage_tally.py",
+    "stage_contract.py",
 )
 
 

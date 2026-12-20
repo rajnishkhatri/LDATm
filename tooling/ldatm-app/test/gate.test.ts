@@ -445,3 +445,44 @@ test("an unreadable fixture or a run folder that already holds author output ref
     fs.rmSync(box.root, { recursive: true, force: true });
   }
 });
+
+test("AP70 (AC-AP6.12): the gate reads the author's files and the platforms with a device adapter from the contract table", async () => {
+  const box = world();
+  try {
+    writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose }));
+    const good = path.join(box.subjects, "runs", "good.xml");
+    fs.writeFileSync(good, "<hierarchy/>\n");
+    const decideWith = (over: { contractPath?: string; fixtureSource?: string }) =>
+      decide({
+        runDir: box.run,
+        subjectsRoot: box.subjects,
+        allowlistPath: box.allow,
+        pythonCmd: "python3 -B",
+        helpersDir: "/helpers",
+        execFile: spy().execFile,
+        ...over,
+      });
+    // Files the gate's own copy never listed: the table's list is read.
+    for (const name of ["run-events.jsonl", "helper-calls.jsonl", "pause-state.json", "seal-manifest.json"]) {
+      fs.writeFileSync(path.join(box.run, name), "{}\n");
+      const stale = await decideWith({ fixtureSource: good });
+      assert.equal(stale.reason, `fixture run folder is not fresh: it already holds ${name}`, name);
+      fs.rmSync(path.join(box.run, name));
+    }
+    // A made-up table: android has a device adapter and ios has none.
+    const table = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../ldatm-skills-bundle/_ldatm/schemas/stage-contract.json"), "utf8")) as { device_adapters: string[] };
+    table.device_adapters = ["android"];
+    const madeUp = path.join(box.root, "stage-contract.json");
+    fs.writeFileSync(madeUp, JSON.stringify(table));
+    const ios = await decideWith({ contractPath: madeUp });
+    assert.equal(ios.reason, "target.platform is not android");
+    writeIntake(box.run, intake({ appPath: box.app, prosePath: box.prose, platform: "android" }));
+    assert.equal((await decideWith({ contractPath: madeUp })).decision, "allow");
+    // A table that can't be read refuses.
+    const none = await decideWith({ contractPath: path.join(box.root, "missing.json") });
+    assert.equal(none.decision, "refuse");
+    assert.match(none.reason, /^the stage contract table can't be read/);
+  } finally {
+    fs.rmSync(box.root, { recursive: true, force: true });
+  }
+});

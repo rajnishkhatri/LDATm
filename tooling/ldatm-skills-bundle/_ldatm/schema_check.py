@@ -5,7 +5,7 @@ Usage:
   python3 -B tooling/ldatm-skills-bundle/_ldatm/schema_check.py check <kind> <json-path>
   python3 -B tooling/ldatm-skills-bundle/_ldatm/schema_check.py selftest
 
-Kinds: intake | navigation-trace | verdict
+Kinds: intake | navigation-trace | verdict | author-meta
 Stdlib only; zero third-party packages.
 """
 from __future__ import annotations
@@ -305,6 +305,44 @@ def sample_verdict() -> dict:
     }
 
 
+# The keywords _check_schema reads, and the annotations it ignores. A schema that uses any other keyword would be
+# read as if that keyword weren't there (ADR 0029, FF-29.6).
+SUPPORTED_KEYWORDS = frozenset({
+    "const", "enum", "type", "minLength", "format", "minimum", "maximum", "minItems", "maxItems", "items",
+    "required", "properties", "additionalProperties",
+})
+ANNOTATIONS = frozenset({"$schema", "$id", "title", "description"})
+
+
+def unsupported_keywords(schema: object, path: str = "$") -> list[str]:
+    """Each keyword in ``schema`` that the house validator would ignore, as ``<path>.<keyword>``."""
+    found: list[str] = []
+    if not isinstance(schema, dict):
+        return found
+    for key, value in schema.items():
+        if key not in SUPPORTED_KEYWORDS and key not in ANNOTATIONS:
+            found.append(f"{path}.{key}")
+        if key == "properties" and isinstance(value, dict):
+            for name, sub in value.items():
+                found += unsupported_keywords(sub, f"{path}.properties.{name}")
+        elif key == "items":
+            found += unsupported_keywords(value, f"{path}.items")
+    return found
+
+
+def sample_author_meta(status: str) -> dict:
+    """A good author-meta.json for each of the four statuses. Every value is made up."""
+    meta = {"status": status, "agent": "ldatm-app", "model": "model-x", "script_path": None, "failure_reason": None}
+    if status == "authored":
+        meta.update(script_path="flow.py", steps_authored=3, duration_s=12.5, rung_counts={"id": 3},
+                    seal={"manifest_sha256": "c" * 64, "sealed_at": "2026-12-19T12:00:00Z"})
+    if status == "awaiting_review":
+        meta.update(review_items=[{"id": "R1"}], review_url=None)
+    if status == "attempted_and_failed":
+        meta.update(failure_reason="no_progress: device_lost", failure_code="device_lost")
+    return meta
+
+
 def run_selftest() -> int:
     failures: list[str] = []
 
@@ -319,6 +357,28 @@ def run_selftest() -> int:
     expect(validate_payload("intake", sample_intake()) == [], "valid intake rejected")
     expect(validate_payload("navigation-trace", sample_trace()) == [], "valid trace rejected")
     expect(validate_payload("verdict", sample_verdict()) == [], "valid verdict rejected")
+
+    # ADR 0029 FF-29.6: the author-meta kind takes each of the four statuses, and refuses an unknown status and a
+    # wrong type. Its schema uses only the keywords this validator reads.
+    expect((SCHEMAS_DIR / "author-meta.schema.json").is_file(), "ADR 0029 FF-29.6: missing schema file author-meta.schema.json")
+    for status in ("draft", "awaiting_review", "authored", "attempted_and_failed"):
+        got = validate_payload("author-meta", sample_author_meta(status))
+        expect(got == [], f"ADR 0029 FF-29.6: a good {status} author-meta was refused: {got}")
+    unknown_status = sample_author_meta("authored")
+    unknown_status["status"] = "finished"
+    expect(bool(validate_payload("author-meta", unknown_status)), "ADR 0029 FF-29.6: an unknown status was accepted")
+    wrong_type = sample_author_meta("authored")
+    wrong_type["steps_authored"] = "3"
+    expect(bool(validate_payload("author-meta", wrong_type)), "ADR 0029 FF-29.6: a string steps_authored was accepted")
+    unknown_key = sample_author_meta("draft")
+    unknown_key["secret_note"] = "x"
+    expect(bool(validate_payload("author-meta", unknown_key)), "ADR 0029 FF-29.6: an unknown key was accepted")
+    meta_schema = (SCHEMAS_DIR / "author-meta.schema.json")
+    if meta_schema.is_file():
+        odd = unsupported_keywords(json.loads(meta_schema.read_text(encoding="utf-8")))
+        expect(odd == [], f"ADR 0029 FF-29.6: author-meta.schema.json uses keywords this validator ignores: {odd}")
+    expect(unsupported_keywords({"type": "object", "properties": {"a": {"pattern": "^x$"}}}) == ["$.properties.a.pattern"],
+           "ADR 0029 FF-29.6: the keyword check misses an unsupported keyword")
 
     # AC-IB7.1, AC-IB7.4, AC-IB7.5: the three seal values, and a mismatch is never a pass.
     for seal in ("sealed", "mismatch", "unsealed"):
@@ -425,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
-    c.add_argument("kind", choices=["intake", "navigation-trace", "verdict"])
+    c.add_argument("kind", choices=["intake", "navigation-trace", "verdict", "author-meta"])
     c.add_argument("path")
     sub.add_parser("selftest")
     args = ap.parse_args(argv)

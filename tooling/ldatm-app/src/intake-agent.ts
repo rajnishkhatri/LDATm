@@ -15,7 +15,7 @@ import {
   type IntakeOutcome,
   type IntakeReport,
 } from "./intake-report.js";
-import { apiErrorLine } from "./api-error.js";
+import { apiErrorLine, classifyApiError } from "./api-error.js";
 import { pickEarlierRuns, type EarlierRun, type PickInput } from "./intake-runs.js";
 import { decideClosedSet, REMOVED_BUILTINS } from "./options.js";
 import type { LoopEvent, QueryFn, TimerFn } from "./runner.js";
@@ -207,11 +207,25 @@ export interface IntakeInput extends PickInput {
   systemPrompt?: string;
 }
 
+/** AC-AP2.2: an intake loop that ended on a usage-limit or auth fault (DR-AP1), with the SDK's code and the API's line. */
+export interface IntakeApiFault {
+  class: "usage_limit" | "auth";
+  line: string;
+}
+
+/**
+ * What the intake stage hands the runner: the report, which is also written to the run folder, and the fault class
+ * when the loop ended on a usage-limit or auth fault. The author loop doesn't start after one (ADR 0028, rule 8).
+ */
+export interface IntakeRun extends IntakeReport {
+  api_fault?: IntakeApiFault;
+}
+
 /**
  * The intake stage (ADR 0026). It never throws: any fault becomes an outcome in the report, and the author
  * then starts with no list (AC-26.6). With no earlier run it makes no model call (AC-26.2).
  */
-export async function runIntake(input: IntakeInput): Promise<IntakeReport> {
+export async function runIntake(input: IntakeInput): Promise<IntakeRun> {
   const now = input.now ?? Date.now;
   const started = now();
   const hide = input.hideSameTest === true;
@@ -234,7 +248,7 @@ export async function runIntake(input: IntakeInput): Promise<IntakeReport> {
     dropped_answers: [],
     open_questions: [],
   });
-  const save = (report: IntakeReport): IntakeReport => {
+  const save = <R extends IntakeReport>(report: R): R => {
     try {
       writeReport(input.outFile, report);
     } catch (err) {
@@ -293,7 +307,9 @@ export async function runIntake(input: IntakeInput): Promise<IntakeReport> {
     cost = (await input.transcriptSpend(sessionId, 0)) ?? undefined;
   }
   const ending = classifyIntake(result, timedOut, thrown, sink.checked !== undefined);
-  const report = base(sink.checked !== undefined ? "ready" : ending.outcome, null, runs);
+  const report: IntakeRun = base(sink.checked !== undefined ? "ready" : ending.outcome, null, runs);
+  // AC-AP2.2: the class is kept even when a list was kept, because the author's first call would meet the same fault.
+  if (ending.fault !== undefined) report.api_fault = ending.fault;
   report.reason = sink.checked !== undefined ? (ending.outcome === "ready" ? null : `list kept; the loop then ended: ${ending.reason}`) : ending.reason;
   report.model = input.model;
   report.session_id = sessionId === "" ? null : sessionId;
@@ -317,12 +333,18 @@ export function classifyIntake(
   timedOut: boolean,
   thrown: unknown,
   submitted = false,
-): { outcome: IntakeOutcome; reason: string } {
+): { outcome: IntakeOutcome; reason: string; fault?: IntakeApiFault } {
   if (timedOut) return { outcome: "time_limit", reason: `stopped after ${INTAKE_TIME_MS / 60_000} minutes` };
   if (result === undefined) {
     return thrown === undefined
       ? { outcome: "no_list_submitted", reason: "the loop ended with no result" }
       : { outcome: "runner_error", reason: `the loop threw ${errorName(thrown)}` };
+  }
+  // AC-AP2.2, DR-AP1: a usage-limit or auth fault is an API error whatever the subtype, and carries its class.
+  const fault = classifyApiError(result.api_error, result.api_error_text);
+  if (fault !== "other") {
+    const line = apiErrorLine(result) ?? fault;
+    return { outcome: "api_error", reason: line, fault: { class: fault, line } };
   }
   switch (result.subtype) {
     case "success":

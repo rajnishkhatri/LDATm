@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ldatm/author-meta.schema.json",
+  "title": "author-meta.json: the fields its writers write today (ADR 0029, AC-AP6.9)",
+  "type": "object",
+  "required": [
+    "status"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "awaiting_review",
+        "authored",
+        "attempted_and_failed"
+      ]
+    },
+    "failure_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "failure_code": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "agent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "script_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "script_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "script_stamped_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "stamped_by": {
+      "type": "string"
+    },
+    "steps_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ir_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "runtime_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "runtime_source": {
+      "type": "string"
+    },
+    "login_profile_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "main_flow_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "main_flow_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "skill_commit": {
+      "type": "string"
+    },
+    "started_at": {
+      "type": "string"
+    },
+    "finished_at": {
+      "type": "string"
+    },
+    "duration_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "paused_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "steps_authored": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "confidence_min": {
+      "type": "number"
+    },
+    "rung_counts": {
+      "type": "object"
+    },
+    "route": {
+      "type": "object"
+    },
+    "deviations": {
+      "type": "array"
+    },
+    "passed_with_deviations": {
+      "type": "boolean"
+    },
+    "terminal_anchor_unproven": {
+      "type": "boolean"
+    },
+    "terminal_anchor_unproven_rows": {
+      "type": "array"
+    },
+    "used_navigation_trace": {
+      "type": "boolean"
+    },
+    "run_inputs": {
+      "type": "array"
+    },
+    "review": {
+      "type": [
+        "object",
+        "string",
+        "null"
+      ]
+    },
+    "review_items": {
+      "type": "array"
+    },
+    "review_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "seal": {
+      "type": "object"
+    },
+    "server_check": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "views": {
+      "type": "array"
+    },
+    "unavailable": {
+      "type": "array"
+    },
+    "carried_from": {
+      "type": "object"
+    },
+    "carry_build_tree_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

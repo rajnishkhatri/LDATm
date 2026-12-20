@@ -5,13 +5,13 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { query, type Options, type SDKMessage, type SDKResultMessage, type SDKUserMessage, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 
-import { apiErrorLine, apiErrorText } from "./api-error.js";
+import { apiErrorLine, apiErrorText, classifyApiError } from "./api-error.js";
 import { readBinding, repositoryRoot } from "./binding.js";
-import { INTAKE_CWD, runIntake } from "./intake-agent.js";
-import { INTAKE_REPORT_FILE, intakeUsage, type IntakeReport } from "./intake-report.js";
+import { INTAKE_CWD, runIntake, type IntakeRun } from "./intake-agent.js";
+import { INTAKE_REPORT_FILE, intakeUsage } from "./intake-report.js";
 import { decide } from "./gate.js";
 import { traceHelpers } from "./helper-trace.js";
-import { writeFailure } from "./meta.js";
+import { APP_LABEL, writeFailure, type FailureAuthor } from "./meta.js";
 import { ASK_MATCHER, AUTHOR_SERVER, TURN_CAP, authorOptions, readOptions, spendCap } from "./options.js";
 import { writeSessionRecord } from "./session-record.js";
 import { transcriptSpend } from "./transcript-spend.js";
@@ -19,6 +19,8 @@ import { terminalReason, type TerminalPrefix } from "./terminal.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
 import { readAskState, spawnHelper, type ExecFileFn, type FixtureAct, type FixturePlan, type ToolContext } from "./tools.js";
 import { userPrompt, type PromptIntake } from "./user-prompt.js";
+import type { LoopRun } from "./ports/stage.js";
+import type { RunEnding } from "./wire/reasons.js";
 
 export type ResultSubtype = SDKResultMessage["subtype"];
 
@@ -84,6 +86,10 @@ export interface AuthorArgs {
   resume?: boolean;
   /** ADR 0026: false (`--no-intake`) starts the author with no earlier-runs list and makes no intake call. */
   intake?: boolean;
+  /** ADR 0028, rule 6: the loop `--loop` names. Absent means the composition root's default, `claude-sdk`. */
+  loop?: string;
+  /** ADR 0028, rule 12: the script the scripted loop plays. Only `--loop scripted` reads it. */
+  script?: string;
 }
 
 export interface RunPorts {
@@ -106,6 +112,8 @@ type Ending =
   | { kind: "stop_loss_minutes"; minutes: number }
   | { kind: "ended_without_finalize" }
   | { kind: "runner_error"; className: string }
+  /** AC-AP2.1: the API refused on a usage limit or on the account. `line` is the SDK's code and the API's own text. */
+  | { kind: "api_stop"; fault: "usage_limit" | "auth"; line: string }
   | { kind: "deferred"; deferred: DeferredToolUse }
   | { kind: "paused_review" }
   | { kind: "paused_unavailable" };
@@ -142,6 +150,8 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
       "fixture-source": { type: "string" },
       resume: { type: "boolean" },
       "no-intake": { type: "boolean" },
+      loop: { type: "string" },
+      script: { type: "string" },
     },
     strict: true,
   });
@@ -149,10 +159,12 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const subjectsRoot = values["subjects-root"];
   const model = values.model;
   if (typeof runDir !== "string" || typeof subjectsRoot !== "string" || typeof model !== "string") {
-    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume] [--no-intake]");
+    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>] [--script <file>]");
   }
   const parsed: AuthorArgs = { runDir, subjectsRoot, model };
   if (values["no-intake"] === true) parsed.intake = false;
+  if (typeof values.loop === "string") parsed.loop = values.loop;
+  if (typeof values.script === "string") parsed.script = values.script;
   const fixtureSource = values["fixture-source"];
   if (typeof fixtureSource === "string") parsed.fixtureSource = fixtureSource;
   if (values.resume === true) {
@@ -168,6 +180,17 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
  * Once the loop has started, every fault is mapped to an exit code instead.
  */
 export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise<number> {
+  return (await runAuthorEnded(args, ports)).exit;
+}
+
+/**
+ * The second entry (spec ldatm-author-port, plan §2.1): the same run, with its ending and its usage beside the exit
+ * code, for the author stage function. `admit` is called once the gate has passed and before anything else; the run
+ * goes on only when it returns true. The runner's own `Ending` is a `RunEnding`, so a kind added to one and not the
+ * other doesn't compile.
+ */
+export async function runAuthorEnded(args: AuthorArgs, ports: RunPorts = {}, admit?: () => Promise<boolean>): Promise<LoopRun> {
+  const ended = (exit: number, ending: RunEnding, usage: LoopRun["usage"] = { turns: 0, usd: 0, tool_calls: 0 }): LoopRun => ({ exit, ending, usage });
   const log = ports.log ?? ((line: string) => console.error(line));
   const appDir = ports.appDir ?? appDirFromHere();
   const binding = readBinding(appDir);
@@ -180,12 +203,14 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     pythonCmd: binding.python_cmd,
     helpersDir: binding.helpers_dir,
     execFile: exec,
+    contractPath: path.join(binding.helpers_dir, "schemas", "stage-contract.json"),
     ...(args.fixtureSource !== undefined ? { fixtureSource: args.fixtureSource } : {}),
   });
   if (gate.decision === "refuse") {
     log(`refused before any model call: ${gate.reason}`);
-    return 2;
+    return ended(2, { kind: "gate_refused" });
   }
+  if (admit !== undefined && !(await admit())) return ended(2, { kind: "gate_refused" });
 
   const intake = JSON.parse(fs.readFileSync(path.join(args.runDir, "intake.json"), "utf8")) as RunIntake;
   const stopLossUsd = intake.policies?.stop_loss_usd;
@@ -210,19 +235,19 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
   let prior: Prior | undefined;
   if (args.resume === true) {
     const ready = await prepareResume(ctx, cap, limitMs, log, { model: args.model, stopLossUsd, otherSpendUsd: used.spentUsd, ports });
-    if ("exit" in ready) return ready.exit;
+    if ("exit" in ready) return ended(ready.exit, resumeEnding(ready.exit, args.runDir));
     prior = ready.prior;
   }
   const pinned = await spawnHelper("author_observe_act.py", "python", ["start-record", "--run-dir", args.runDir], ctx);
   if (pinned.code !== 0) {
-    writeFailure(args.runDir, "start_record_unavailable");
+    writeFailure(args.runDir, "start_record_unavailable", { agent: APP_LABEL, model: args.model });
     log("start record unavailable; the run ended before a model call");
-    return 3;
+    return ended(3, { kind: "terminal", reason: "start_record_unavailable" });
   }
   // The gate has already realpath-checked test_source.path inside the subjects root. A resume skips the
   // paused call (`SKIP_DEFERRED_ON_RESUME`, set by authorOptions) and sends the fixed recall prompt, so the
   // model calls ask again and the gate checks that new call against the bound answer.
-  let earlier: IntakeReport | null = null;
+  let earlier: IntakeRun | null = null;
   if (!prior && args.intake !== false) {
     earlier = await runIntake({
       runDir: args.runDir,
@@ -240,13 +265,19 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
       log,
     });
     log(`intake: ${earlier.outcome}${earlier.reason ? ` (${earlier.reason})` : ""}; ${earlier.candidates.length} candidates, ${earlier.earlier_answers.length} earlier answers, cost ${earlier.cost_usd.toFixed(2)} USD`);
+    // AC-AP2.2 (amends AC-26.6): after a usage-limit or auth fault the author would meet the same fault on its first call.
+    if (earlier.api_fault !== undefined) {
+      writeFailure(args.runDir, apiStopReason(earlier.api_fault.class, earlier.api_fault.line), { agent: APP_LABEL, model: args.model });
+      log(`the intake agent ended on an API ${earlier.api_fault.class === "usage_limit" ? "usage limit" : "account fault"}; the author was not started`);
+      return ended(INFRA_STOP_EXIT, { kind: "api_stop", fault: earlier.api_fault.class });
+    }
     used = intakeUsage(args.runDir);
     cap = fullCap - used.spentUsd;
     limitMs = fullLimitMs - used.activeMs;
     if (!(cap > 0) || !(limitMs > 0)) {
-      writeFailure(args.runDir, `stop_loss_usd: intake left no budget (${used.spentUsd} of ${fullCap})`);
+      writeFailure(args.runDir, `stop_loss_usd: intake left no budget (${used.spentUsd} of ${fullCap})`, { agent: APP_LABEL, model: args.model });
       log("the intake agent used up the run's stop-loss; the author was not started");
-      return 3;
+      return ended(3, { kind: "stop_loss_usd" });
     }
   }
   const prompt = prior ? recallPrompt(prior.deferredId) : userPrompt(intake, fs.readFileSync(prosePath, "utf8"), earlier);
@@ -368,7 +399,7 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
 
   let code = exitCode(ending);
   try {
-    writeEndingMeta(args.runDir, ending, cap);
+    writeEndingMeta(args.runDir, ending, cap, { agent: APP_LABEL, model: args.model });
   } catch (err) {
     log(`author-meta.json was not updated: ${err instanceof Error ? err.message : "write failed"}`);
     code = 1;
@@ -389,7 +420,25 @@ export async function runAuthor(args: AuthorArgs, ports: RunPorts = {}): Promise
     log(`agent-session.json was not written: ${err instanceof Error ? err.message : "write failed"}`);
     code = 1;
   }
-  return code;
+  const usage = {
+    turns: Math.max(0, captured.turns - (prior?.turns ?? 0)),
+    usd: Math.max(0, captured.spend - (prior?.spentUsd ?? 0)),
+    tool_calls: toolCalls.length,
+  };
+  // A record that could not be written turns the exit into 1, a runner fault, whatever the loop's own ending.
+  return ended(code, code === exitCode(ending) ? ending : { kind: "runner_error", className: "record_write" }, usage);
+}
+
+/** A resume that ended before its device segment, read from its exit code and from what the helpers wrote. */
+function resumeEnding(exit: number, runDir: string): RunEnding {
+  if (exit === PAUSED_EXIT) {
+    const review = readObject(path.join(runDir, "pause-state.json")) === null && readObject(path.join(runDir, "author-meta.json"))?.status === "awaiting_review";
+    return review ? { kind: "paused_review" } : { kind: "still_paused" };
+  }
+  // A person's stop, or a cap already spent: the helper or the runner stored the reason.
+  if (exit === 3) return { kind: "terminal", reason: metaReason(runDir) ?? "" };
+  if (exit === 1) return { kind: "runner_error", className: "pause" };
+  return { kind: "gate_refused" };
 }
 
 function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
@@ -397,6 +446,9 @@ function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
   if (event.stop_reason === "tool_deferred_unavailable" || event.terminal_reason === "tool_deferred_unavailable") {
     return { kind: "paused_unavailable" };
   }
+  // AC-AP2.1, DR-AP1: a usage limit or an account fault ends the run, whatever the subtype; every other code ends as today.
+  const stopped = apiStop(event);
+  if (stopped) return stopped;
   switch (event.subtype) {
     case "success":
       if (event.is_error) return { kind: "runner_error", className: event.api_error === undefined ? "SDKResult" : `SDKResult (${apiErrorLine(event)})` };
@@ -421,27 +473,42 @@ function classifyResult(event: Extract<LoopEvent, { type: "result" }>): Ending {
   }
 }
 
-function writeEndingMeta(runDir: string, ending: Ending, cap: number): void {
+/** The ending for an API error that DR-AP1 classes as a usage limit or an auth fault, or null for any other. */
+export function apiStop(event: { api_error?: string; api_error_text?: string }): Extract<Ending, { kind: "api_stop" }> | null {
+  const fault = classifyApiError(event.api_error, event.api_error_text);
+  if (fault === "other") return null;
+  return { kind: "api_stop", fault, line: apiErrorLine(event) ?? fault };
+}
+
+/** AC-AP2.4: the reason's prefix names the class, and the API's own line follows, so the class can be worked out again. */
+export function apiStopReason(fault: "usage_limit" | "auth", line: string): string {
+  return `${fault === "usage_limit" ? "api_usage_limit" : "api_auth"}: ${line}`;
+}
+
+function writeEndingMeta(runDir: string, ending: Ending, cap: number, by: FailureAuthor): void {
   switch (ending.kind) {
     case "authored":
       return;
     case "terminal":
-      if (ending.prefix !== "no_progress:") writeFailure(runDir, ending.reason);
+      if (ending.prefix !== "no_progress:") writeFailure(runDir, ending.reason, by);
       return;
     case "max_turns":
-      writeFailure(runDir, `max_turns: ${ending.turns}`);
+      writeFailure(runDir, `max_turns: ${ending.turns}`, by);
       return;
     case "stop_loss_usd":
-      writeFailure(runDir, `stop_loss_usd: ${ending.spent} of ${cap}`);
+      writeFailure(runDir, `stop_loss_usd: ${ending.spent} of ${cap}`, by);
       return;
     case "stop_loss_minutes":
-      if (!existingNoProgress(runDir)) writeFailure(runDir, `stop_loss_minutes: ${ending.minutes}`);
+      if (!existingNoProgress(runDir)) writeFailure(runDir, `stop_loss_minutes: ${ending.minutes}`, by);
       return;
     case "ended_without_finalize":
-      writeFailure(runDir, "no_progress: loop ended without finalize");
+      writeFailure(runDir, "no_progress: loop ended without finalize", by);
       return;
     case "runner_error":
-      writeFailure(runDir, `no_progress: runner_error ${ending.className}`);
+      writeFailure(runDir, `no_progress: runner_error ${ending.className}`, by);
+      return;
+    case "api_stop":
+      writeFailure(runDir, apiStopReason(ending.fault, ending.line), by);
       return;
     case "deferred":
     case "paused_review":
@@ -460,12 +527,17 @@ function endedBy(ending: Ending): string {
   if (ending.kind === "deferred") return "tool_deferred";
   if (ending.kind === "paused_review") return "awaiting_review";
   if (ending.kind === "paused_unavailable") return "tool_deferred_unavailable";
+  if (ending.kind === "api_stop") return ending.fault === "usage_limit" ? "api_usage_limit" : "api_auth";
   return ending.kind;
 }
+
+/** DR-AP2: an infrastructure stop. A batch must not start another run. */
+export const INFRA_STOP_EXIT = 4;
 
 function exitCode(ending: Ending): number {
   if (ending.kind === "authored") return 0;
   if (ending.kind === "runner_error") return 1;
+  if (ending.kind === "api_stop") return INFRA_STOP_EXIT;
   if (ending.kind === "deferred" || ending.kind === "paused_review" || ending.kind === "paused_unavailable") return PAUSED_EXIT;
   return 3;
 }
@@ -693,7 +765,7 @@ async function readSegment(
   };
   // The spend is recorded before anything else is decided: one run's stop-loss holds across every resume.
   if (!(await pauseAgain(paused.openId, ctx, { sessionId: after.sessionId, spend: after.spentUsd, turns: after.turns }, log))) {
-    writeFailure(ctx.runDir, "no_progress: runner_error pause");
+    writeFailure(ctx.runDir, "no_progress: runner_error pause", { agent: APP_LABEL, model: ctx.modelId });
     return { exit: 1 };
   }
   try {
@@ -767,7 +839,7 @@ async function prepareResume(
     // AC-FA5.3: the latest submit is an answer text nobody has read. The run's agent reads it in a read
     // segment, before any device session opens. A segment with no cap left never calls the model.
     const spent = capsSpent(prior, cap, limitMs);
-    if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log);
+    if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log, { agent: APP_LABEL, model: ctx.modelId });
     log(`${open.id}: the person answered in their own words; the agent reads the answer before the device resumes`);
     const segment = await readSegment(ctx, prior, limitMs, deps, log);
     if ("exit" in segment) return segment;
@@ -821,7 +893,7 @@ async function prepareResume(
   }
   // Caps across a resume: one run's stop-loss holds, so a segment with nothing left never calls the model.
   const spent = capsSpent(prior, cap, limitMs);
-  if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log);
+  if (spent !== null) return endBeforeQuery(ctx.runDir, spent, log, { agent: APP_LABEL, model: ctx.modelId });
   const resumed = await spawnHelper("author_observe_act.py", "appium", ["resume", "--run-dir", ctx.runDir], ctx);
   if (resumed.code === PAUSED_EXIT) {
     log(`${String(parseObject(resumed.stdout)?.reason ?? "resume_blocked")}; the run stays paused`);
@@ -891,8 +963,8 @@ function fillSlot(template: string, toolUseId: string, file: string): string {
   return parts.join(toolUseId);
 }
 
-function endBeforeQuery(runDir: string, reason: string, log: (line: string) => void): { exit: number } {
-  writeFailure(runDir, reason);
+function endBeforeQuery(runDir: string, reason: string, log: (line: string) => void, by: FailureAuthor): { exit: number } {
+  writeFailure(runDir, reason, by);
   log(`--resume ended the run before a model call: ${reason}`);
   return { exit: 3 };
 }
