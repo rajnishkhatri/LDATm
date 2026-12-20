@@ -298,26 +298,67 @@ const LEAN = "adapters/lean";
 /** Node's own modules that open a connection. A file that imports one could call an address with no `fetch`. */
 const NETWORK_MODULES: readonly string[] = ["http", "https", "http2", "net", "tls", "dgram"];
 
+/** Names that open a connection, or load one of Node's modules, with no `fetch` and no import at the head of the file. */
+const NETWORK_NAMES: readonly string[] = ["WebSocket", "EventSource", "createRequire", "getBuiltinModule"];
+
+/** Whether a name is written inside a type, where it is no value: `typeof fetch`, or a member of a type. */
+function inType(node: ts.Node): boolean {
+  for (let at: ts.Node | undefined = node.parent; at !== undefined; at = at.parent) {
+    // `extends` on a class is a type node to the compiler, and names a value.
+    if ((ts.isTypeNode(at) && !ts.isExpressionWithTypeArguments(at)) || ts.isInterfaceDeclaration(at) || ts.isTypeAliasDeclaration(at)) return true;
+  }
+  return false;
+}
+
+/** Whether a value is only handed on under the name `fetch`: `{ fetch: <it> }`, with brackets or `??` between. */
+function handedOn(value: ts.Node): boolean {
+  let at = value;
+  while (ts.isParenthesizedExpression(at.parent) || (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) at = at.parent;
+  const to = at.parent;
+  return ts.isPropertyAssignment(to) && to.initializer === at && ts.isIdentifier(to.name) && to.name.text === "fetch";
+}
+
 /**
  * FF-30.3: the source files that call `fetch`, by any way of writing the call, or import one of Node's network
- * modules. Handing the name on as a value is not a call: the composition root does that, and the client calls it.
+ * modules. Handing the name on under its own name is not a call: the composition root does that, and the client calls
+ * it. Review finding LLR6: any other use of the name as a value is found, since the call it leads to is written with
+ * another name (`const go = fetch`, `.then(fetch)`, `fetch.call(…)`), and so are the other names that open a
+ * connection or load a module, and an import whose module is computed. In each file: the names, then the value, then the call.
  */
 export function networkRule(files: readonly Source[]): string[] {
   const out: string[] = [];
   for (const source of files) {
-    for (const spec of source.imports) if (NETWORK_MODULES.includes(spec.replace(/^node:/, ""))) out.push(`${source.file} imports ${spec}`);
+    for (const spec of source.imports) {
+      if (NETWORK_MODULES.includes(spec.replace(/^node:/, ""))) out.push(`${source.file} imports ${spec}`);
+      if (spec === "<dynamic>") out.push(`${source.file} imports a module by a computed name`);
+    }
     if (source.text === undefined) continue;
     const sf = ts.createSourceFile(source.file, source.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     let calls = false;
+    let value = false;
+    const names = new Set<string>();
+    const isCallee = (node: ts.Node): boolean => ts.isCallExpression(node.parent) && node.parent.expression === node;
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
         const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression) ? callee.argumentExpression.text : "";
         if (name === "fetch") calls = true;
       }
+      if (ts.isIdentifier(node) && !inType(node)) {
+        if (NETWORK_NAMES.includes(node.text)) names.add(node.text);
+        const to = node.parent;
+        // `x.fetch` is read as a whole; the name alone is the function itself.
+        const whole = ts.isPropertyAccessExpression(to) && to.name === node ? to : node;
+        const key = ts.isPropertyAssignment(to) && to.name === node;
+        if (node.text === "fetch" && !key && !ts.isShorthandPropertyAssignment(to) && !isCallee(whole) && !handedOn(whole)) value = true;
+      }
+      // The name as a text reaches the function too: `globalThis["fetch"]`, `Reflect.get(globalThis, "fetch")`.
+      if (ts.isStringLiteralLike(node) && node.text === "fetch" && !(ts.isElementAccessExpression(node.parent) && isCallee(node.parent))) value = true;
       ts.forEachChild(node, visit);
     };
     visit(sf);
+    for (const name of [...names].sort()) out.push(`${source.file} names ${name}`);
+    if (value) out.push(`${source.file} uses fetch as a value`);
     if (calls) out.push(`${source.file} calls fetch`);
   }
   return out;
@@ -391,6 +432,38 @@ test("ADR 0030 FF-30.3: exactly one source file under src/ calls fetch, and it i
   for (const spec of ["node:https", "node:http", "http2", "node:net", "tls", "node:dgram"]) {
     assert.deepEqual(networkRule([madeUp("stages/made-up.ts", `import net from "${spec}";\n`)]), [`stages/made-up.ts imports ${spec}`], spec);
   }
+  // Review finding LLR6: the ways of reaching an address that are not a call written `fetch(`. The first seven are the
+  // review's; each gave an empty result before. A name is found once for a file, however often the file uses it.
+  const value = "stages/made-up.ts uses fetch as a value";
+  const sly: Array<[text: string, found: string[]]> = [
+    ["const go = fetch;\nawait go(url);\n", [value]],
+    ["const { fetch: go } = deps;\nawait go(url);\n", [value]],
+    ["await fetch.call(globalThis, url);\n", [value]],
+    ["await Reflect.apply(fetch, undefined, [url]);\n", [value]],
+    ["await Promise.resolve(url).then(fetch);\n", [value]],
+    ["const socket = new WebSocket(url);\n", ["stages/made-up.ts names WebSocket"]],
+    ["import { createRequire } from \"node:module\";\nconst https = createRequire(import.meta.url)(\"node:https\");\n", ["stages/made-up.ts names createRequire"]],
+    // More of the same kind, found while fixing.
+    ["const go = deps.fetch;\nawait go(url);\n", [value]],
+    ["const go = fetch.bind(globalThis);\n", [value]],
+    ["const go = Reflect.get(globalThis, \"fetch\");\n", [value]],
+    ["const go = globalThis[\"fetch\"];\n", [value]],
+    ["const { fetch } = deps;\n", [value]],
+    ["run(url, fetch);\n", [value]],
+    ["const deps = { request: fetch };\n", [value]],
+    ["const deps = { fetch: other, request: ports.fetch };\n", [value]],
+    ["class Mine extends WebSocket {}\n", ["stages/made-up.ts names WebSocket"]],
+    ["const events = new EventSource(url);\nconst more = new globalThis.EventSource(url);\n", ["stages/made-up.ts names EventSource"]],
+    ["const https = process.getBuiltinModule(\"node:https\");\n", ["stages/made-up.ts names getBuiltinModule"]],
+    ["const https = await import(name);\n", ["stages/made-up.ts imports a module by a computed name"]],
+    ["const go = fetch;\nconst socket = new WebSocket(url);\nawait fetch(url);\n", ["stages/made-up.ts names WebSocket", value, "stages/made-up.ts calls fetch"]],
+  ];
+  for (const [text, found] of sly) assert.deepEqual(networkRule([madeUp("stages/made-up.ts", text)]), found, text);
+  // The one file that calls it, and the composition root, are held to the same rule: neither may hand it on under another name.
+  for (const file of ["adapters/lean/client.ts", "cli.ts"]) assert.deepEqual(networkRule([madeUp(file, "const go = deps.fetch;\n")]), [`${file} uses fetch as a value`]);
+  // What still passes: the name in a type, a member of that name in a type, and the name handed on under its own name.
+  const typed = ["export function stand(): typeof fetch {\n  return made as typeof fetch;\n}\n", "type Deps = { fetch: typeof fetch; socket?: WebSocket };\ninterface Ports {\n  fetch?: typeof fetch;\n}\n", "const deps = { fetch };\nconst more = { fetch: (start.fetch) ?? fetch };\nhttpClient(profile, { fetch: start.fetch, env });\n", "const made = { fetch: replayFetch(replies) };\n"];
+  for (const text of typed) assert.deepEqual(networkRule([madeUp("stages/made-up.ts", text)]), [], text);
   // What passes: the name handed on as a value and never called, as the composition root does; the word in a comment
   // or a text; another function whose name only holds it; and a module of Node's that opens no connection.
   const fine = ["const start = { fetch: ports.fetch ?? fetch };\n", "// calls fetch(url) once\n/** fetch( */\nconst note = \"fetch(url)\";\n", "const rows = prefetch(url);\nconst more = replayFetch(replies);\n", "import fs from \"node:fs\";\nimport { createHash } from \"node:crypto\";\n"];

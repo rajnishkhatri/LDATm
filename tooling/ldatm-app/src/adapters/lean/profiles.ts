@@ -39,6 +39,8 @@ export function isLoopbackHost(host: string): boolean {
 /** AC-LL3.3, or null when the address passes. */
 function addressProblem(value: unknown): string | null {
   if (typeof value !== "string" || !URL.canParse(value)) return "an address is https, or http to a loopback host";
+  // `URL` drops these at the ends before it reads the text, and the client builds the request's path from the text as written.
+  if (/^[\s\u0000-\u001f]|[\s\u0000-\u001f]$/.test(value)) return "an address has no space, line break or control character before or after it";
   const url = new URL(value);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname))) return "an address is https, or http to a loopback host";
   if (url.username !== "" || url.password !== "" || /[?#]/.test(value)) return "an address holds no user name, password, query or fragment";

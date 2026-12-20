@@ -29,6 +29,11 @@ export function holders(value: string, folders: readonly string[], logs: readonl
   return out;
 }
 
+/** Every run of `size` characters of a value, in order. A file that holds none of them holds no piece that long. */
+export function pieces(value: string, size = 8): string[] {
+  return Array.from({ length: Math.max(1, value.length - size + 1) }, (_, at) => value.slice(at, at + size));
+}
+
 /** An endpoint's error that repeats the key everywhere an error body can hold text, its code included. */
 function echoes(status: number, headers: Record<string, string> = {}): ReplayReply {
   return { status, headers, body: { error: { code: MARKER, type: `invalid_${MARKER}`, message: `Incorrect key provided: ${MARKER}.`, param: MARKER }, detail: `Bearer ${MARKER}` } };
@@ -54,7 +59,9 @@ async function liveRun(box: World, answers: Answers | typeof fetch): Promise<Ran
   const metaFile = path.join(box.run, "author-meta.json");
   const meta = fs.existsSync(metaFile) ? (JSON.parse(fs.readFileSync(metaFile, "utf8")) as Record<string, unknown>) : {};
   // The whole world is read: the run folder, with `lean-conversation.json` in it, and the ledger beside it.
-  return { code, logs, sent: net.sent, helperArgs: JSON.stringify(helpers.calls), reason: meta.failure_reason, found: holders(MARKER, [box.subjects], logs) };
+  // Review finding LLR3: a piece of the marker counts, so each run of eight of its characters is looked for.
+  const found = [...new Set(pieces(MARKER).flatMap((piece) => holders(piece, [box.subjects], logs)))];
+  return { code, logs, sent: net.sent, helperArgs: JSON.stringify(helpers.calls), reason: meta.failure_reason, found };
 }
 
 test("ADR 0030 FF-30.5 (AC-LL3.1, AC-LL3.5, AC-LL2.11): the key's value is in no file of the run folder and no log line, across a finish, a pause and each fault class, with the value in every error body", async (t) => {
@@ -105,6 +112,62 @@ test("ADR 0030 FF-30.5 (AC-LL3.1, AC-LL3.5, AC-LL2.11): the key's value is in no
       // FF-30.5: no file and no log line holds it, and no helper was handed it.
       assert.deepEqual(ran.found, [], item.why);
       assert.equal(ran.helperArgs.includes(MARKER), false, item.why);
+    });
+  }
+  assert.equal(real.mock.callCount(), 0);
+});
+
+/** A 200 answer with one choice, written field by field, for a reply `reply()` can't build. */
+function answer(message: Record<string, unknown>, finish: string): ReplayReply {
+  return { status: 200, headers: {}, body: { choices: [{ index: 0, message: { role: "assistant", ...message }, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 10 } } };
+}
+
+test("ADR 0030 FF-30.5 (review findings LLR1 to LLR3, LLR14): the key's value, whole or as a piece of it, in a 2xx reply or in an error code, is in no file of the run folder, no log line and no helper's arguments", async (t) => {
+  const real = t.mock.method(globalThis, "fetch", () => Promise.reject(new Error("the test called the real fetch")));
+
+  // The check can fail on a piece: the marker's first half in an events row is found, and no piece is in a new world.
+  await inWorld(async (box) => {
+    const none = (): string[] => [...new Set(pieces(MARKER).flatMap((piece) => holders(piece, [box.subjects], [])))];
+    assert.deepEqual(none(), []);
+    fs.appendFileSync(path.join(box.run, "run-events.jsonl"), `${JSON.stringify({ type: "stage_ended", failure_reason: `http_400 ${MARKER.slice(0, 14)}` })}\n`);
+    assert.deepEqual(none(), [`file ${path.relative(box.subjects, path.join(box.run, "run-events.jsonl"))}`]);
+  });
+
+  const observe = reply("I look first.", [toolCall("call_1", "observe", { step_index: 1 })]);
+  const act = (text: string): Record<string, unknown> => ({ step_index: 1, candidate_id: "c1", rung: "text", gesture: "type", text });
+  // The arguments text with each character of the marker written as a JSON escape: the text holds no piece of the
+  // marker, and the object it parses to holds all of it.
+  const escaped = JSON.stringify(act("HERE")).replace("HERE", [...MARKER].map((sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+  assert.ok(!pieces(MARKER).some((piece) => escaped.includes(piece)) && (JSON.parse(escaped) as { text: string }).text === MARKER);
+  const bad = /^no_progress: runner_error bad_response$/;
+  const cases: Array<{ why: string; last: ReplayReply; reason: RegExp }> = [
+    // LLR1: a 2xx reply. Each of these ends the run as `bad_response`, before a row, a saved file or a helper call.
+    { why: "a reply's text", last: reply(`The key is ${MARKER}.`, [toolCall("call_2", "stamp")]), reason: bad },
+    { why: "a reply's text, with a piece of the key", last: reply(`It starts ${MARKER.slice(0, 14)} and ends ${MARKER.slice(-12)}.`, [toolCall("call_2", "stamp")]), reason: bad },
+    { why: "an ask's argument, which a pause would save", last: reply("I must ask.", [toolCall("call_2", "ask", { ...ASK, proposal: `The row ${MARKER}.` })]), reason: bad },
+    { why: "an act's argument, which a helper would be handed", last: reply("I type.", [toolCall("call_2", "act", act(MARKER))]), reason: bad },
+    { why: "an act's argument, written with a JSON escape", last: answer({ content: "I type.", tool_calls: [{ id: "call_2", type: "function", function: { name: "act", arguments: escaped } }] }, "tool_calls"), reason: bad },
+    { why: "an argument's field name", last: reply("I look.", [toolCall("call_2", "observe", { step_index: 1, [MARKER]: 1 })]), reason: bad },
+    { why: "a tool's name, which a refusal row would hold", last: reply("I call.", [toolCall("call_2", `tool_${MARKER}`)]), reason: bad },
+    { why: "a call's id, which a saved conversation would hold", last: reply("I must ask.", [toolCall(`call_${MARKER}`, "ask", ASK)]), reason: bad },
+    // LLR14: the finish reason, which the model row would hold.
+    { why: "a finish reason", last: answer({ content: "I am done." }, MARKER), reason: bad },
+    { why: "a field the client doesn't read", last: { ...reply("I stamp.", [toolCall("call_2", "stamp")]), body: { ...(reply("I stamp.", [toolCall("call_2", "stamp")]).body as object), system_fingerprint: MARKER } }, reason: bad },
+    // LLR2: an error code that is a piece of the key, or holds one. The reason line keeps the status and drops the code.
+    { why: "an error code that is the key's first 20 characters", last: failure(400, MARKER.slice(0, 20), "Bad request."), reason: /^no_progress: runner_error http_400$/ },
+    { why: "an error code that holds the key's last 20 characters", last: failure(400, `invalid_${MARKER.slice(-20)}`, "Bad request."), reason: /^no_progress: runner_error http_400$/ },
+    { why: "an error type that is a piece, with no code", last: { status: 401, headers: {}, body: { error: { type: MARKER.slice(4, 24), message: "No." } } }, reason: /^api_auth: http_401$/ },
+  ];
+  for (const item of cases) {
+    await inWorld(async (box) => {
+      const ran = await liveRun(box, [observe, item.last]);
+      assert.equal(ran.sent.length, 2, item.why);
+      assert.match(String(ran.reason), item.reason, `${item.why}: ${ran.logs.join(" | ")}`);
+      assert.equal(ran.code, item.reason.source.includes("api_auth") ? 4 : 1, item.why);
+      // No pause was written and no file was saved from the reply.
+      for (const name of ["lean-conversation.json", "pause-state.json", "deferred-tool-use.json"]) assert.equal(fs.existsSync(path.join(box.run, name)), false, `${item.why}: ${name}`);
+      assert.deepEqual(ran.found, [], item.why);
+      assert.equal(pieces(MARKER).some((piece) => ran.helperArgs.includes(piece)), false, item.why);
     });
   }
   assert.equal(real.mock.callCount(), 0);

@@ -40,7 +40,7 @@ Every loop writes `run-events.jsonl` in the run folder ([ADR 0027](../../docs/ar
 
 ## The lean loop
 
-`--loop lean` is the third loop behind the port: our own turn loop over an OpenAI-compatible chat endpoint ([ADR 0030](../../docs/architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the spec](../../docs/sdd/specs/ldatm-author-lean-loop.spec.md), [the permission policy](../../docs/sdd/plans/ldatm-author-lean-loop.permission-policy.md)). It is `src/adapters/lean/`, eight files and 710 lines of a limit of 900, and it adds no package: a model call is one `POST <base_url>/chat/completions` through Node's own `fetch`, from the one file under `src/` that calls it (`client.ts`). The port, the driver and the other two loops are as they were. Its runs record the agent `ldatm-app/lean`.
+`--loop lean` is the third loop behind the port: our own turn loop over an OpenAI-compatible chat endpoint ([ADR 0030](../../docs/architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the spec](../../docs/sdd/specs/ldatm-author-lean-loop.spec.md), [the permission policy](../../docs/sdd/plans/ldatm-author-lean-loop.permission-policy.md)). It is `src/adapters/lean/`, eight files and 764 lines of a limit of 900, and it adds no package: a model call is one `POST <base_url>/chat/completions` through Node's own `fetch`, from the one file under `src/` that calls it (`client.ts`). The port, the driver and the other two loops are as they were. Its runs record the agent `ldatm-app/lean`.
 
 **It has been run on written replies only.** Every test plays a replay file or a fake `fetch`. No request has gone to a real endpoint, and no provider or model is named anywhere in the code: the profile table ships with no row. Whether a model on this loop can author a test is not known. The first live run is the owner's, by [the runbook](#a-first-live-probe-the-owners-runbook) below.
 
@@ -106,6 +106,7 @@ Each of these exits 2 before any process is spawned, with no network call and no
 | `--model` names no row, `replay` without `--replay` included | `--model <name>: no row of <table> has that name` |
 | The row's key variable is unset or empty | `--model <name>: the environment variable <VARIABLE> is unset or empty` |
 | No `--fixture-source`, and the row doesn't say `device_runs: true` | `--model <name>: the row runs on fixtures only (its device_runs is not true); give --fixture-source` |
+| `--resume`, and the row doesn't say `device_runs: true` | `--model <name>: the row runs on fixtures only (its device_runs is not true), and --resume continues a device run: a fixture run is not resumed from the command line` |
 | The row's host is off this machine, and the row has no date | `--model <name>: the row's host is not on this machine, and the row has no data_terms_accepted date` |
 
 `--replay` with no value, and `--resume` with `--fixture-source`, are usage errors and exit 2 too.
@@ -120,12 +121,12 @@ The codes are the ones under [Exit codes](#exit-codes). For this loop:
 | 1 | ended on a fault that isn't the account's: retries used up, a request the endpoint refused, a redirect, an answer that is no chat reply, a model's refusal, or a replay that ran out. `failure_reason` reads `no_progress: runner_error <reason>`. An output cut at its limit and a reply with no token counts are faults of the same class |
 | 2 | was refused before it started |
 | 3 | reached a cap (`max_turns`, `stop_loss_usd`, `stop_loss_minutes`), got a reply with no tool call (`ended_without_finalize`), or failed the exit check |
-| 4 | was answered 401 or 403 (`api_auth`), or 402, or 429 with a no-credit code (`api_usage_limit`). A batch must not start another run |
+| 4 | was answered 401 or 403 (`api_auth`), or 402, or 429 (`api_usage_limit`): a 429 with a no-credit code at once, and any other 429 when it is still the answer after three attempts. With no `Retry-After` header the three attempts follow at once, so a short rate limit ends the run here too. A batch must not start another run |
 | 5 | paused on an ask or the end review |
 
 The tests take each of these endings through the command line or the stage function, apart from three that are tested at the loop and the client: the time cap, an output cut, and a reply with no token counts.
 
-**A fault's reason holds only fixed words, the HTTP status and the endpoint's short error code,** such as `http_400` or `http_429 insufficient_quota`. The endpoint's own message, its body, its headers and its address are never recorded, so a provider's explanation of a refused request is not in the run folder.
+**A fault's reason holds only fixed words, the HTTP status and the endpoint's short error code,** such as `http_400` or `http_429 insufficient_quota`. The endpoint's own message, its body, its headers and its address are never recorded, so a provider's explanation of a refused request is not in the run folder. The endpoint is sent the key, so each answer is searched for it before anything of the answer is kept: a reply that holds the key's value, or eight of its characters in a row, in any field ends the run as `bad_response`, and an error code that holds such a piece is left out of the reason. A key of eight characters or fewer is searched for whole, so a placeholder key such as a common word can end a run whose reply uses that word: a row for a host on this machine that needs no key should leave `key_env` out.
 
 ### What it doesn't do
 

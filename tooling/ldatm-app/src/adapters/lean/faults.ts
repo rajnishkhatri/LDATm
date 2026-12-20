@@ -14,16 +14,54 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** What one attempt at a model call came to, when it gave no reply. */
+/** What one reply says it used. */
+export type Tokens = { input: number; output: number };
+
+/**
+ * What one attempt at a model call came to, when it gave no reply the loop may use. A refusal and a cut reply are
+ * replies that came (AC-LL4.10): `reply` holds the token counts, when they are usable, so the loop counts the turn.
+ */
 export type Answer =
   | { kind: "status"; status: number; code?: string; retryAfter?: string | null }
-  | { kind: "network" | "timeout" | "bad_response" | "refusal" | "output_cut" | "replay_exhausted" };
+  | { kind: "refusal" | "output_cut"; reply?: { usage?: Tokens } }
+  | { kind: "network" | "timeout" | "bad_response" | "replay_exhausted" };
 
 /** The error codes that mean "no credit left" in the OpenAI error shape. Data: it can grow when a provider is named. */
 export const QUOTA_CODES: readonly string[] = ["insufficient_quota", "billing_hard_limit_reached", "billing_not_active"];
 
-/** AC-LL2.11: the only shape of error code a reason line may hold. */
-const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+/** AC-LL2.11: the only shape of error code a reason line may hold. A reply's finish reason is held to it too (AC-LL7.2). */
+export const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** The shortest run of the key's characters that counts as the key. A key no longer than this counts only whole. */
+const KEY_PIECE = 8;
+
+/**
+ * AC-LL3.1: whether anything an endpoint sent holds the key, whole or as a run of `KEY_PIECE` of its characters. The
+ * endpoint was sent the key, so its answer is searched before any of it is handed on. Every text and number in the
+ * value is searched, a field's name too, and what a text holds when it is itself JSON, as a tool call's arguments are.
+ * The search keeps its own list, so a body nested deeply can't end it with a stack overflow.
+ */
+export function holdsKey(value: unknown, key: string | undefined): boolean {
+  if (key === undefined || key === "") return false;
+  const pieces = Array.from({ length: Math.max(1, key.length - KEY_PIECE + 1) }, (_, at) => key.slice(at, at + KEY_PIECE));
+  const left: unknown[] = [value];
+  while (left.length > 0) {
+    const item = left.pop();
+    if (Array.isArray(item)) for (const inner of item) left.push(inner);
+    else if (isRecord(item)) for (const [name, inner] of Object.entries(item)) left.push(name, inner);
+    if (typeof item !== "string" && typeof item !== "number") continue;
+    const text = String(item);
+    if (pieces.some((piece) => text.includes(piece))) return true;
+    try {
+      const inner: unknown = JSON.parse(text);
+      // Only a list or an object is searched again: each is shorter than the text it came from, so this ends.
+      if (typeof inner === "object" && inner !== null) left.push(inner);
+    } catch {
+      // Not JSON: the text was searched as it is.
+    }
+  }
+  return false;
+}
 
 /** The table's status rows; the first that matches decides. On a row that retries, `class` is the fault when the attempts run out. */
 const STATUS_ROWS: ReadonlyArray<{ when: (status: number, code?: string) => boolean; class: FaultClass; retry: boolean }> = [

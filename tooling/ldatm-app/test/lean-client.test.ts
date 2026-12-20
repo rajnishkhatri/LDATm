@@ -400,6 +400,89 @@ test("LL25 AC-LL2.11, AC-LL3.1: no fault reason holds the key, the endpoint's me
   }
 });
 
+test("LLR1 AC-LL3.1: a 2xx reply that holds the key, whole or as a piece, in any field is a bad_response with no retry, and a row with no key is not searched", async () => {
+  const args = (text: string): string => JSON.stringify({ step_index: 0, candidate_id: "row-1", rung: "id", gesture: "type", text });
+  const calls = (id: string, name: string, text: string): Record<string, unknown> => ({ content: null, tool_calls: [{ id, type: "function", function: { name, arguments: text } }] });
+  const holding: Array<[why: string, answer: Scripted]> = [
+    ["the text", ok({ content: `Your key is ${MARKER}.` })],
+    ["the text, a piece of it", ok({ content: `It starts ${MARKER.slice(0, 12)}.` })],
+    ["a call's arguments", ok(calls("call_1", "act", args(MARKER)))],
+    // Each character of the key as a JSON escape: the arguments text holds no piece of it, and what it parses to holds it all.
+    ["a call's arguments, written with JSON escapes", ok(calls("call_1", "act", args("HERE").replace("HERE", [...MARKER].map((sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""))))],
+    ["a field's name in a call's arguments", ok(calls("call_1", "observe", JSON.stringify({ step_index: 0, [MARKER]: true })))],
+    ["a call's name", ok(calls("call_1", `tool_${MARKER}`, "{}"))],
+    ["a call's id", ok(calls(MARKER, "observe", '{"step_index":0}'))],
+    ["the finish reason", ok({ content: "Done." }, { finish_reason: MARKER })],
+    ["reasoning text, which the client drops", ok({ content: "Done.", reasoning_content: MARKER })],
+    ["a field outside the choice", { status: 200, body: { ...(HELLO as { body: Record<string, unknown> }).body, system_fingerprint: MARKER } }],
+  ];
+  for (const [why, answer] of holding) {
+    const w = world([answer, HELLO]);
+    const reply = await httpClient(REMOTE, w.deps).chat(input());
+    assert.deepEqual(reply, { ok: false, class: "other", reason: "bad_response" }, why);
+    assert.equal(w.calls.length, 1, why);
+  }
+  // Eight of the key's characters in a row count and fewer don't, and a reply to a row that names no key variable is not searched.
+  const eight = world([ok({ content: "MARKER is a word, and not-a-re is eight." })]);
+  assert.equal((await httpClient(REMOTE, eight.deps).chat(input())).ok, false, "not-a-re is eight of the key's characters, in a row");
+  const short = world([ok({ content: "MARKER-, a-real, 7f3a: each under eight." })]);
+  assert.equal((await httpClient(REMOTE, short.deps).chat(input())).ok, true);
+  const local = world([ok({ content: `A local row has no key, so ${MARKER} is a text like any other.` })], { MADE_UP_KEY: MARKER });
+  assert.equal((await httpClient(LOCAL, local.deps).chat(input())).ok, true);
+});
+
+test("LLR2 AC-LL2.11, AC-LL3.1: an error code that is a piece of the key, or holds one, is left out of the reason line", async () => {
+  // The review's case: a key of 89 characters, and a 400 whose code is its first 64, the longest a code may be.
+  const long = `made-up-${"0123456789abcdefghijklmnopqrstuvwxyz".repeat(3)}`.slice(0, 89);
+  const cases: Array<[key: string, answer: Scripted, reason: string]> = [
+    [long, error(400, long.slice(0, 64)), "http_400"],
+    [long, error(400, long.slice(-64)), "http_400"],
+    [long, error(401, `invalid_${long.slice(30, 38)}`), "http_401"],
+    [long, { status: 400, body: { error: { message: "m", type: long.slice(10, 40) } } }, "http_400"],
+    [MARKER, error(400, MARKER.slice(0, 20)), "http_400"],
+    // A code that holds no run of eight of the key's characters stays.
+    [long, error(400, `invalid_${long.slice(30, 37)}`), `http_400 invalid_${long.slice(30, 37)}`],
+    [long, error(401, "invalid_api_key"), "http_401 invalid_api_key"],
+  ];
+  for (const [key, answer, reason] of cases) {
+    const w = world([answer], { MADE_UP_KEY: key });
+    assert.equal(fault(await httpClient(REMOTE, w.deps).chat(input())).reason, reason);
+  }
+});
+
+test("LLR14 AC-LL7.2: a finish reason is handed on only when it has the shape of a code; any other text is dropped", async () => {
+  const kept = ["stop", "tool_calls", "end_turn", "function_call", "a.b-c_d", "x".repeat(64)];
+  const dropped = ["two words", "x".repeat(65), "x".repeat(300_000), "line\nbreak", "", "[typed]", "naïve", "see https://endpoint.invalid/"];
+  for (const finish of [...kept, ...dropped]) {
+    const w = world([ok({ content: "Done." }, { finish_reason: finish })]);
+    const reply = await httpClient(LOCAL, w.deps).chat(input());
+    assert.ok(reply.ok);
+    assert.equal(reply.finish, kept.includes(finish) ? finish : "", finish.slice(0, 40));
+  }
+});
+
+test("LLR5 AC-LL4.10, AC-LL4.11: a reply cut at its output limit, and a reply the model refused, come back as faults that carry the reply's token counts", async () => {
+  const counts = { reply: { usage: { input: 120, output: 30 } } };
+  const cases: Array<[Scripted, Record<string, unknown>]> = [
+    [ok({ content: "I was say" }, { finish_reason: "length" }), { ok: false, class: "other", reason: "output_cut", ...counts }],
+    [ok({ content: null, refusal: "I can't help with that." }), { ok: false, class: "refusal", reason: "refusal", ...counts }],
+    [ok({ content: "" }, { finish_reason: "content_filter" }), { ok: false, class: "refusal", reason: "refusal", ...counts }],
+    // The counts are unusable: the reply still came, and what it spent is not known.
+    [{ status: 200, body: { choices: [{ message: { role: "assistant", content: "I was" }, finish_reason: "length" }] } }, { ok: false, class: "other", reason: "output_cut", reply: {} }],
+    [{ status: 200, body: { choices: [{ message: { role: "assistant", refusal: "No." }, finish_reason: "stop" }], usage: { prompt_tokens: -1, completion_tokens: 3 } } }, { ok: false, class: "refusal", reason: "refusal", reply: {} }],
+  ];
+  for (const [answer, expected] of cases) {
+    const w = world([answer, HELLO]);
+    assert.deepEqual(await httpClient(REMOTE, w.deps).chat(input()), expected);
+    assert.equal(w.calls.length, 1);
+  }
+  // No other fault is a reply that came: a status, a body that is no reply, and a connection that failed carry no counts.
+  for (const answer of [error(400, "context_length_exceeded"), { status: 200, body: { note: "no choices", usage: { prompt_tokens: 5, completion_tokens: 5 } } }, { fail: new Error("connect failed") }] as Scripted[]) {
+    const w = world([answer, answer, answer]);
+    assert.equal("reply" in (await httpClient(REMOTE, w.deps).chat(input())), false);
+  }
+});
+
 test("LL25 AC-LL4.4, AC-LL4.5: when the segment's signal aborts, the request in flight is aborted and the call ends with no retry", async () => {
   const w = world([{ pending: true }, HELLO]);
   const stop = new AbortController();

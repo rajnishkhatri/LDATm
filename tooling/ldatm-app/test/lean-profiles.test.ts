@@ -142,6 +142,21 @@ test("LL23 AC-LL1.2: a bad example of each rule of DR-LL2 is refused with its ro
   assert.equal(first.row, 0);
 });
 
+test("LLR16 AC-LL3.3: an address with a space, a line break or a control character at either end is refused, since the request's path is built from the text as written", () => {
+  // The review's case: `URL` drops such characters at the ends before it reads the text, so the address passed, and the
+  // client then joined the text as written with `/chat/completions`: the request went to `/v1%20/chat/completions`.
+  for (const bad of ["https://endpoint.invalid/v1 ", " https://endpoint.invalid/v1", "https://endpoint.invalid/v1\n", "\thttps://endpoint.invalid/v1", "https://endpoint.invalid/v1/ ", "https://endpoint.invalid/v1\u0001", "http://localhost:8080/v1 "]) {
+    assert.equal(URL.canParse(bad), true, "the address parses, which is all the check asked before");
+    const row = bad.includes("localhost") ? { ...LOCAL, base_url: bad } : { ...REMOTE, name: "other", base_url: bad };
+    assert.deepEqual(refusal(row), { ok: false, row: 1, field: "base_url", problem: "profiles[1].base_url: an address has no space, line break or control character before or after it" }, JSON.stringify(bad));
+  }
+  // The same addresses with nothing around them read, a closing slash included.
+  for (const good of ["https://endpoint.invalid/v1", "https://endpoint.invalid/v1/", "http://localhost:8080/v1"]) {
+    const row = good.includes("localhost") ? { ...LOCAL, base_url: good } : { ...REMOTE, base_url: good };
+    assert.equal(parseProfiles(table(row)).ok, true, good);
+  }
+});
+
 test("LL23 AC-LL1.2: a table that can't be read, isn't JSON, or isn't schema 1 is refused", () => {
   assert.deepEqual(parseProfiles("{"), { ok: false, problem: "the table is not JSON" });
   assert.deepEqual(parseProfiles("[]"), { ok: false, problem: "the table is a JSON object with schema 1 and a profiles list" });

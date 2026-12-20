@@ -964,3 +964,123 @@ So that silence isn't read as coverage, this is what was read or run and gave no
 - **The documents against the code.** The README's line count (eight files, 710 lines), exit-code table and refusal table (apart from LLR11), and the policy record's test for each row (apart from LLR3).
 - **Odd values, in the second look.** Scratch `p1.mjs` ran the profile table, the `Retry-After` reader and the replay reader on odd inputs. The loopback rule held for each address tried (upper case, a short form of 127.0.0.1, a backslash before an at sign, `localhost` with a dot after it), and no `Retry-After` text gave a wait above the limit. A resume under another loop's label is refused by the driver before the pause is touched. The contract table's new line puts the saved conversation among the author stage's files, and no other list of run-folder files exists beside that one.
 - **Line density.** The lean folder's lines average 45 to 65 characters, in line with `src/stages/drive.ts`. The raised limit of 900 was not met by packing.
+
+## Phase 9 — Review fixes (2026-12-20)
+
+**Source:** the fix session, on its own branch `claude/track-a2-fixes-15db06`, cut from `427411b` (the review's second commit). It worked from Phase 8's table. There is one fix session (tracks plan, R8): what is not fixed here is listed for the owner and is not handed to another round.
+
+**What changed:** six source files under `tooling/ldatm-app/src/` (five in `adapters/lean/`, and `cli.ts`), seven test files, the app's README, and this section. Nothing under `src/ports/` or `src/stages/`, no package, no helper, no binding, no ADR, no spec or plan text, and no line of the permission policy. No live run was made: no model, device, Appium server or network address, apart from `npm ci`.
+
+**How each fix was done:** a test for the finding's inputs first, run and seen to fail on the code as the review left it; then the fix; then the test passing. After that each fix was broken on purpose, one change at a time, and its test was seen to fail (the list is under "On-purpose breaks"). The review's scratch scripts were not used: each test here is written from the finding's row.
+
+### The gate, before and after
+
+Run with `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` unset and `CLAUDE_CONFIG_DIR` a fresh temporary folder.
+
+| Check | Before, at `427411b` | After |
+|---|---|---|
+| `npm ci` in `tooling/ldatm-app/` | `package.json` and the lock file unchanged | The same; neither file is in the diff |
+| The helpers' selftests | 16 pass | 16 pass |
+| `npm test` | 444 tests, 443 pass, 0 fail, 1 todo | 454 tests, 453 pass, 0 fail, 1 todo (the parked case of AC-LL7.4, as before) |
+| `viewer/test_build_viewer.py` | 39 tests, `OK` | The same |
+| `npm run typecheck` | exit 0 | exit 0 |
+| `skill_sync.py check` | 12 families, 0 drifted | The same |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 113 files | The same |
+| `cas_guard_check.mjs` | 113 files, 0 errors, 0 warnings | The same |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+| The lean folder | 710 lines of 900 | 764 lines of 900 |
+
+The ten new tests: four in `lean-client.test.ts`, two in `lean-loop.test.ts`, and one each in `lean-secrets.test.ts`, `lean-faults.test.ts`, `lean-profiles.test.ts` and `cli-loop.test.ts`. `import-rules.test.ts` gained cases inside its FF-30.3 test and no new test.
+
+### What happened to each finding
+
+Paths are under `tooling/ldatm-app/`. "Fixed" names the test that failed first.
+
+| Id | Class in Phase 8 | Outcome | The fix, and its test |
+|----|------------------|---------|-----------------------|
+| LLR1 | Fix | **Fixed** | Every 2xx reply that would be handed to the loop is searched for the key before any of it is kept (`faults.ts`, `holdsKey`; `client.ts`, `send`). A reply that holds the key, whole or as eight of its characters in a row, in any field ends the call as `bad_response`, with no retry, no row, no saved file and no helper call. Tests: `test/lean-secrets.test.ts`, "ADR 0030 FF-30.5 (review findings LLR1 to LLR3, LLR14): the key's value, whole or as a piece of it, in a 2xx reply or in an error code, is in no file of the run folder, no log line and no helper's arguments"; `test/lean-client.test.ts`, "LLR1 AC-LL3.1: a 2xx reply that holds the key, whole or as a piece, in any field is a bad_response with no retry, and a row with no key is not searched"; `test/lean-faults.test.ts`, "LLR1, LLR2 AC-LL3.1: the search finds the key whole or as a run of eight of its characters, in a text, a number, a field's name and a text that is itself JSON, and finds no shorter piece" |
+| LLR2 | Fix | **Fixed** | An error code goes through the same search, so a code that is a piece of the key, or holds one, is left out of the reason line. The review's own way (drop a code the key holds, or that holds the key) would have passed a code that only overlaps the key, such as `invalid_` and the key's last 20 characters; the search for a run of eight catches it. Tests: `test/lean-client.test.ts`, "LLR2 AC-LL2.11, AC-LL3.1: an error code that is a piece of the key, or holds one, is left out of the reason line", with the review's key of 89 characters and its first 64 as the code; and the FF-30.5 test above |
+| LLR3 | Fix | **Fixed** | The FF-30.5 file now holds two tests. The first is the twelve runs as they were, and it now looks for every run of eight of the marker's characters and not only the whole marker. The second is new: thirteen runs that put the marker in a reply's text, in a piece of it, in an `ask` and an `act` argument, in arguments written with JSON escapes, in a field's name, a tool's name, a call's id, the finish reason and a field the client doesn't read, and in two error codes and one error type that are pieces. It failed on every run before the fixes (the run went on, a pause was written, and the marker was in `run-events.jsonl`, `lean-conversation.json`, `pause-state.json`, `deferred-tool-use.json`, `agent-session.json`, `author-meta.json` or the helper's arguments) |
+| LLR4 | The owner's | **Left for the owner** | The owner decides whether a run paused under one profile row may be resumed under another; a refusal needs a line in AC-LL6.2 |
+| LLR5 | Fix | **Fixed** | A reply cut at its output limit, and a reply the model refused, come back from the client as the same faults as before, now with the reply's token counts. The loop counts such a reply as a turn and adds its tokens to the spend. When its counts are not usable the turn is still counted, and the usage says `usdMissing`. Tests: `test/lean-client.test.ts`, "LLR5 AC-LL4.10, AC-LL4.11: a reply cut at its output limit, and a reply the model refused, come back as faults that carry the reply's token counts"; `test/lean-loop.test.ts`, "LLR5 AC-LL4.10, AC-LL4.11: a reply that came and was not handed on, cut at its output limit or refused, is a turn, and its tokens are in the spend", with the review's numbers (2 turns and 10 USD, where the code gave 1 and 5) |
+| LLR6 | Fix | **Fixed** | `networkRule` now finds any use of the name `fetch` as a value that isn't a call and isn't handing it on under its own name (`{ fetch: … }`), the names `WebSocket`, `EventSource`, `createRequire` and `getBuiltinModule` outside a type, and an import whose module is computed. No file is exempt: the client and the composition root pass the stronger rule as they are. Test: `test/import-rules.test.ts`, "ADR 0030 FF-30.3: exactly one source file under src/ calls fetch, …", with twenty new bad examples (the review's seven first), each seen to give an empty result on the old rule, and four new examples that pass. The examples that passed before still pass |
+| LLR7 | The owner's | **Left for the owner** | The owner decides whether the driver should check the saved conversation before the helper removes the pause file, so that a resume that fails this way can be tried again; the order is under `src/stages/` |
+| LLR8 | The owner's | **Left for the owner** | The owner decides whether the end row of a resumed run should hold the read segment's turns and spend, or the viewer should add them, so that the page's cost for a lean run is not low |
+| LLR9 | The owner's | **Left for the owner** | The owner decides whether the spend-cap line should name the run's spend and not the last segment's; the words are the driver's, and a test holds them |
+| LLR10 | The owner's | **Left for the owner** | The owner decides whether AC-LL9.3's words change to the ending the code gives (`runner_error`, `replay_exhausted`), or the code changes to the words |
+| LLR11 | Fix | **Fixed** | With `--resume`, the refusal for a row that doesn't say `device_runs: true` now reads "…, and --resume continues a device run: a fixture run is not resumed from the command line". A start keeps "give --fixture-source". The README's refusal table has the new row. Test: `test/cli-loop.test.ts`, "LLR11 (AC-LL1.4): --resume on a row that doesn't say device_runs: true is refused without the advice to give --fixture-source, which --resume doesn't take" |
+| LLR12 | Leave | **Left** | The review's reason stands: rare, nothing is lost or sent, and the right ending adds a rule to AC-LL1.3 |
+| LLR13 | Leave | **Left** | The review's reason stands: it needs a model that hides typed text in a tool's name, and the row is the dispatcher's. One part of it is now closed by LLR1's search: a made-up tool name or field name that holds the key no longer reaches the row |
+| LLR14 | Fix | **Fixed** | The client hands on a finish reason only when it has the shape an error code must have (64 characters at most, letters, digits, `_`, `.` and `-`); any other is dropped, and the row then has no finish reason. The loop writes it through the typed-text rule, so typed text there shows as `[typed]`. The key there is caught by LLR1's search. Tests: `test/lean-client.test.ts`, "LLR14 AC-LL7.2: a finish reason is handed on only when it has the shape of a code; any other text is dropped"; `test/lean-loop.test.ts`, "LLR14 AC-LL7.3: typed text in a reply's finish reason shows as [typed] in the model row" |
+| LLR15 | Fix | **Fixed** (document) | The README's row for exit 4 now says any 429 that is still the answer after three attempts ends the run there, and that with no `Retry-After` the attempts follow at once. Checked against `faults.ts` (the two 429 rows) and two tests that run it: `test/lean-client.test.ts`, "LL25 AC-LL2.3: three passing faults give retries_exhausted after exactly three attempts, and usage_limit when the last answer was a 429" and "LL25 AC-LL2.3, AC-LL2.10: a 503 and then a 200 give one reply after two attempts, with no wait the endpoint didn't ask for" |
+| LLR16 | Fix | **Fixed** | The table's check refuses an address with a space, a line break or a control character at either end. Test: `test/lean-profiles.test.ts`, "LLR16 AC-LL3.3: an address with a space, a line break or a control character at either end is refused, since the request's path is built from the text as written" |
+| LLR17 | Fix | **Fixed** (comment) | The comment in `prompts.ts` now says the path is right from the built file only. Checked by resolving both: from `dist/src/adapters/lean/` four levels up is the app's `prompts/`, and from `src/adapters/lean/` it is `prompts/` beside the app. The resume tests read the two prompt files through the built path |
+| LLR18 | Leave | **Left** | The review's reason stands: replay files are written by hand for tests |
+
+**The count:** ten fixed, five left for the owner, three left. None was parked, and no fix needed a second try at its design apart from LLR1 (below, item 1).
+
+### Every path checked for the key
+
+The key enters a request in one place, the `Authorization` header (`client.ts`, `send`). What comes back enters the app in the same function. Each path from there to the run folder, a helper or a log line:
+
+1. **A 2xx body, read as a reply:** its text, each tool call's id, name and arguments, and the finish reason. All of it is searched, with every other field of the body, before the reply is handed to the loop. Arguments are searched as text and again as what they parse to.
+2. **A 2xx body's token counts:** numbers, used only to work out the spend.
+3. **A 2xx body that is a refusal or was cut short:** the fault holds fixed words and the token counts. None of the body's text is kept, so it is not searched, and a refusal whose text holds the key still ends as `refusal` (the twelve-run test holds this).
+4. **A 2xx body that is too large, not JSON, or no chat reply:** the fixed word `bad_response`.
+5. **An error body:** only `error.code`, or `error.type`, and only in the code's shape. It is now searched too.
+6. **The status:** a number in the reason line. A redirect is the fixed word `redirect`; the `Location` header is never read.
+7. **Headers:** only `Retry-After` is read, and it becomes a wait in milliseconds.
+8. **A `fetch` that fails, or a body that breaks off:** the fixed word `network`; the error's own text is dropped. A clock or sleep that throws is `client_error`.
+
+From a reply the loop was handed, each of these is now behind the search in path 1:
+
+9. **The text:** the `model_turn` row in `run-events.jsonl`; the conversation, so `lean-conversation.json` at a pause and every later request to the same host.
+10. **The finish reason:** the row's `stop_reason`.
+11. **A tool call's name and input:** the dispatcher, so the `tool_call` and `tool_refused` rows, `agent-session.json`'s list of calls, a helper's arguments and standard input, and what the helpers write from them (`pause-state.json`, `deferred-tool-use.json`).
+12. **A tool call's id, and the words for a refused input:** the conversation only.
+13. **The loop's own fault reasons:** fixed words, the name of one of the segment's allowed tools (`tool_fault <name>`; the dispatcher gives a fault only for an allowed name), or the class name of an error (`loop_error <class>`).
+
+And onward from a reason line:
+
+14. **`author-meta.json`'s `failure_reason`, the end row, and the log line,** all built by the driver from the reason of paths 3 to 8 and 13.
+
+Checked and not changed: the composition root's refusals name the key's variable and never its value (an existing test); a replayed run has no key; the resume token holds a hash and no text; and the helpers inherit the process environment, which is the permission policy's stated gap for row 3.
+
+### On-purpose breaks
+
+Each line is one change made to the fixed code, the tests then run, and the change undone. Every one made at least one test fail.
+
+- LLR1: a 2xx reply is not searched; a text that is JSON is not searched again; a field's name is not searched; a piece is 16 characters and not 8.
+- LLR2: a code is dropped only when it holds the whole key.
+- LLR14: any finish reason is handed on; the finish reason is not redacted.
+- LLR5: the loop counts only a reply it was handed; the loop doesn't say the spend is missing; a cut reply carries no counts; the client drops the counts on the way out.
+- LLR6: a value use of `fetch` is not reported; handing on under any name counts; `WebSocket` is not on the list; a class's `extends` is read as a type; a computed import is not reported.
+- LLR11: a resume gets the start's advice.
+- LLR16: no check at the ends; a check for a space only.
+
+One break was missed the first time: "a text that is JSON is not searched again". The test's escape hid only the key's first letter, so the rest was still found as a piece. The cases now escape every character, and the break is caught by three tests.
+
+### Found while fixing, and not in the review
+
+1. **A refusal whose text holds the key must stay a `refusal`.** The first form of LLR1's fix searched every 2xx body, and the existing twelve-run test failed: its refusal case expects `refusal`, and got `bad_response`. The search now applies only to a reply that would be handed on. A fault keeps none of the body's text, so nothing is lost.
+2. **A JSON escape hides the key from a search of the text.** A tool call's arguments are text that the loop parses. Arguments that write the key's characters as `\u` escapes hold no piece of the key as text, and the object they parse to holds all of it; that object is what a helper is handed. The search parses any text that is JSON and searches the result.
+3. **A computed import was a way round the rule that no rule found.** `import(name)` with a name that isn't a text was read as `<dynamic>` and reported by nothing. FF-30.3's rule now reports it, with `process.getBuiltinModule`, `EventSource` and `Reflect.get(globalThis, "fetch")`.
+4. **Two more replies that came are still not counted.** A 2xx reply whose tool calls are malformed, and one that holds the key, end as `bad_response` with no turn and no spend counted, though tokens were spent. It is LLR5's kind. It was left because the finding names two faults and the fix was kept to them. Whether to count them is the owner's.
+5. **A short placeholder key can end a run.** A key of eight characters or fewer is searched for whole, as AC-LL3.1 has no lower limit. A row whose key is a common word (a placeholder for a server on this machine) ends as `bad_response` when a reply uses that word. The README now says to leave `key_env` out of such a row.
+6. **What the search does not find:** the key in another encoding (base64, a URL escape, reversed), a piece shorter than eight characters, and a key split over several fields or several replies. The first two are not the key's value as AC-LL3.1 names it; the third needs an endpoint that sets out to do it.
+7. **The search's cost.** For a key of 160 characters it is about 5 ms on a reply of 100 KB. The worst case measured is 1.7 s, for a key of 2 000 characters on a reply at the 4 MiB limit.
+8. **A row's `stop_reason` can now read `[typed]`,** when a run typed a text equal to the finish reason. It is the text rule applied to one more field.
+9. **An address with a space before it was harmless,** since `fetch` drops it; only a space after it broke the path. Both are refused, so the rule is one sentence.
+10. **The permission policy's proof line for row 3 says "twelve runs".** That is still true of the first FF-30.5 test. The second test, which is where LLR1 to LLR3 are held, is not named there. The policy is the owner's file and was not edited.
+11. **The README's line count** for the lean folder was 710 and is now 764. The README also gained two sentences on the search, under "How a lean run ends".
+
+### What stays the owner's
+
+1. **LLR4:** whether a run paused under one profile row may be resumed under another.
+2. **LLR7:** whether a resume that fails on the saved conversation should leave the pause in place, so it can be tried again.
+3. **LLR8:** where a read segment's turns and spend go, so the viewer's cost for a lean run is whole.
+4. **LLR9:** whether the spend-cap line names the run's spend or the segment's.
+5. **LLR10:** whether AC-LL9.3's words or the code change.
+6. **Item 4 above:** whether a reply that ends as `bad_response` after it came is counted as a turn.
+7. **Item 10 above:** whether the policy's proof line for row 3 names the second FF-30.5 test.
+8. **Carried, unchanged:** the parked case of AC-LL7.4, and Phase 8's three items under "Not confirmed".

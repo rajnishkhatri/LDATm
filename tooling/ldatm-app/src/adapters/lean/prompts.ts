@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const SLOT = "{{tool_use_id}}";
 
-/** The app's `prompts/` folder, from `dist/src/adapters/lean/` or `src/adapters/lean/`. */
+/** The app's `prompts/` folder, four levels up from the built file in `dist/src/adapters/lean/`. From `src/adapters/lean/` the same steps end above the app. */
 const fromFile = (name: string): string => fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../prompts", name), "utf8");
 
 /** The recall prompt for a `resume` start, the read prompt for a `read` start. The id goes in as it is. */

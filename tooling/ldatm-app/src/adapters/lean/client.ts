@@ -1,6 +1,6 @@
 import type { FaultClass } from "../../ports/author-loop.js";
 import { LEAN_ATTEMPT_TIMEOUT_MS, LEAN_ATTEMPTS, LEAN_MAX_OUTPUT_TOKENS, LEAN_MAX_RESPONSE_BYTES } from "../../wire/limits.js";
-import { ReplayExhausted, classify, errorCode, isRecord, retryWaitMs, type Answer, type Fault } from "./faults.js";
+import { CODE, ReplayExhausted, classify, errorCode, holdsKey, isRecord, retryWaitMs, type Answer, type Fault, type Tokens } from "./faults.js";
 import type { Profile } from "./profiles.js";
 
 /**
@@ -17,10 +17,14 @@ export type ChatMessage =
   | { role: "assistant"; content: string; toolCalls: ToolCall[] }
   | { role: "tool"; toolCallId: string; content: string };
 export type ToolDef = { name: string; description: string; parameters: Record<string, unknown> };
-/** `usage` is there only when both token counts are whole numbers, 0 or more (AC-LL4.6). Reasoning text is dropped (AC-LL7.5). */
+/**
+ * `usage` is there only when both token counts are whole numbers, 0 or more (AC-LL4.6). Reasoning text is dropped
+ * (AC-LL7.5). A fault holds `reply` when a reply came and was not handed on, cut short or refused: it is a turn, and
+ * its tokens were spent (AC-LL4.10, AC-LL4.11).
+ */
 export type ChatReply =
-  | { ok: true; text: string; toolCalls: ToolCall[]; finish: string; usage?: { input: number; output: number } }
-  | { ok: false; class: FaultClass; reason: string };
+  | { ok: true; text: string; toolCalls: ToolCall[]; finish: string; usage?: Tokens }
+  | { ok: false; class: FaultClass; reason: string; reply?: { usage?: Tokens } };
 /** `deadline` is the segment's, on the clock the client was built with. */
 export type ChatInput = { messages: ChatMessage[]; tools: ToolDef[]; deadline: number; signal: AbortSignal };
 /** `chat` never throws. */
@@ -61,10 +65,14 @@ function readReply(body: unknown): ChatReply | Answer {
   const choice = isRecord(body) && Array.isArray(body.choices) ? (body.choices[0] as unknown) : undefined;
   const message = isRecord(choice) ? choice.message : undefined;
   if (!isRecord(body) || !isRecord(choice) || !isRecord(message)) return { kind: "bad_response" };
-  const finish = typeof choice.finish_reason === "string" ? choice.finish_reason : "";
-  if ((typeof message.refusal === "string" && message.refusal !== "") || finish === "content_filter") return { kind: "refusal" };
+  // A finish reason is the endpoint's own text, and it goes to the model row. One that hasn't a code's shape is dropped.
+  const finish = typeof choice.finish_reason === "string" && CODE.test(choice.finish_reason) ? choice.finish_reason : "";
+  const counts = isRecord(body.usage) ? [body.usage.prompt_tokens, body.usage.completion_tokens] : [];
+  const usable = counts.length === 2 && counts.every((count) => typeof count === "number" && Number.isInteger(count) && count >= 0);
+  const spent = usable ? { usage: { input: counts[0] as number, output: counts[1] as number } } : {};
+  if ((typeof message.refusal === "string" && message.refusal !== "") || finish === "content_filter") return { kind: "refusal", reply: spent };
   // No tool call of a cut reply is handed on: its arguments may be cut short.
-  if (finish === "length") return { kind: "output_cut" };
+  if (finish === "length") return { kind: "output_cut", reply: spent };
   const raw = message.tool_calls ?? [];
   if (!Array.isArray(raw)) return { kind: "bad_response" };
   const toolCalls: ToolCall[] = [];
@@ -75,10 +83,8 @@ function readReply(body: unknown): ChatReply | Answer {
     }
     toolCalls.push({ id: item.id, name: fn.name, argumentsText: fn.arguments });
   }
-  const counts = isRecord(body.usage) ? [body.usage.prompt_tokens, body.usage.completion_tokens] : [];
-  const usable = counts.length === 2 && counts.every((count) => typeof count === "number" && Number.isInteger(count) && count >= 0);
   const text = typeof message.content === "string" ? message.content : "";
-  return { ok: true, text, toolCalls, finish, ...(usable ? { usage: { input: counts[0] as number, output: counts[1] as number } } : {}) };
+  return { ok: true, text, toolCalls, finish, ...spent };
 }
 
 export function httpClient(profile: Profile, deps: HttpDeps): ModelClient {
@@ -107,10 +113,15 @@ export function httpClient(profile: Profile, deps: HttpDeps): ModelClient {
         // Not JSON. `JSON.parse` never gives undefined, so undefined below means "no body the client can read".
         parsed = undefined;
       }
-      if (response.status >= 200 && response.status < 300) return parsed === undefined ? { kind: "bad_response" } : readReply(parsed);
+      if (response.status >= 200 && response.status < 300) {
+        const read: ChatReply | Answer = parsed === undefined ? { kind: "bad_response" } : readReply(parsed);
+        // AC-LL3.1: the endpoint was sent the key. A reply that holds it, whole or as a piece, in any field at all is
+        // not handed on: nothing of it reaches a row, the conversation or a helper. A fault carries none of the body's text.
+        return "ok" in read && holdsKey(parsed, key) ? { kind: "bad_response" } : read;
+      }
       const code = errorCode(parsed);
-      // An endpoint that echoes the key as its error code doesn't get it into a reason line.
-      const safe = code !== undefined && !(key !== undefined && code.includes(key)) ? { code } : {};
+      // An endpoint that echoes the key, or a piece of it, as its error code doesn't get it into a reason line.
+      const safe = code !== undefined && !holdsKey(code, key) ? { code } : {};
       return { kind: "status", status: response.status, ...safe, retryAfter: response.headers.get("retry-after") };
     } catch (err) {
       // The connection failed, the request was aborted, or the body broke off. AC-LL9.1: a stand-in with no reply left.
@@ -123,7 +134,7 @@ export function httpClient(profile: Profile, deps: HttpDeps): ModelClient {
     // The composition root refuses such a start (AC-LL1.3). Here it fails closed: no request leaves without the key.
     if (profile.key_env !== undefined && (key === undefined || key === "")) return { ok: false, class: "auth", reason: "key_unset" };
     const cancelled: ChatReply = { ok: false, class: "other", reason: "cancelled" };
-    let last: Fault = { class: "retries_exhausted", reason: "timeout" };
+    let last: Fault & { reply?: { usage?: Tokens } } = { class: "retries_exhausted", reason: "timeout" };
     for (let tried = 1; tried <= LEAN_ATTEMPTS; tried += 1) {
       if (input.signal.aborted) return cancelled;
       const left = input.deadline - deps.now();
@@ -142,7 +153,7 @@ export function httpClient(profile: Profile, deps: HttpDeps): ModelClient {
       if (input.signal.aborted) return cancelled;
       if ("ok" in out) return out;
       const verdict = classify(out);
-      last = { class: verdict.class, reason: verdict.reason };
+      last = { class: verdict.class, reason: verdict.reason, ...("reply" in out && out.reply !== undefined ? { reply: out.reply } : {}) };
       if (!verdict.retry) break;
       // AC-LL2.3: the wait the endpoint asked for, capped, and never past the deadline. With no header there is no wait.
       const wait = tried < LEAN_ATTEMPTS ? Math.min(retryWaitMs(out.kind === "status" ? out.retryAfter : null, deps.now()), input.deadline - deps.now()) : 0;

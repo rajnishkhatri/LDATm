@@ -242,8 +242,12 @@ function leanStart(args: AuthorArgs, ports: RunPorts, appDir: string): LeanStart
   const key = profile.key_env === undefined ? undefined : (ports.env ?? process.env)[profile.key_env];
   // AC-LL1.3. The key is read again when a request is built; here only whether it is there.
   if (profile.key_env !== undefined && (key === undefined || key === "")) return refused(`--model ${args.model}: the environment variable ${profile.key_env} is unset or empty`);
-  // AC-LL1.4, `CQ-LL5`: a row runs on fixtures only unless it says otherwise.
-  if (args.fixtureSource === undefined && profile.device_runs !== true) return refused(`--model ${args.model}: the row runs on fixtures only (its device_runs is not true); give --fixture-source`);
+  // AC-LL1.4, `CQ-LL5`: a row runs on fixtures only unless it says otherwise. A resume is told so in its own words:
+  // `--resume` doesn't take `--fixture-source`, so the advice a start gets would be refused next.
+  if (args.fixtureSource === undefined && profile.device_runs !== true) {
+    const only = `--model ${args.model}: the row runs on fixtures only (its device_runs is not true)`;
+    return refused(args.resume === true ? `${only}, and --resume continues a device run: a fixture run is not resumed from the command line` : `${only}; give --fixture-source`);
+  }
   // AC-LL1.5, `CQ-LL12`: what the model reads goes to the row's host, so a host off this machine needs the owner's date.
   if (!isLoopbackHost(new URL(profile.base_url).hostname) && profile.data_terms_accepted === undefined) {
     return refused(`--model ${args.model}: the row's host is not on this machine, and the row has no data_terms_accepted date`);

@@ -322,6 +322,28 @@ test("LL33 AC-LL4.6: a reply with no token counts ends the segment as a fault of
   assert.equal(w.requests.length, 2);
 });
 
+test("LLR5 AC-LL4.10, AC-LL4.11: a reply that came and was not handed on, cut at its output limit or refused, is a turn, and its tokens are in the spend", async () => {
+  // The review's numbers: a second reply of 5 000 output tokens at 1 000 USD a million, on a first reply of 5 USD.
+  const prices = { usd_per_mtok_in: 0, usd_per_mtok_out: 1000 };
+  const first: ChatReply = { ok: true, text: "One.", toolCalls: [call("observe", { step_index: 0 })], finish: "tool_calls", usage: { input: 900, output: 5000 } };
+  const came = (cls: "other" | "refusal", reason: string, usage?: { input: number; output: number }): ChatReply => ({ ok: false, class: cls, reason, reply: usage !== undefined ? { usage } : {} });
+  for (const [cls, reason] of [["other", "output_cut"], ["refusal", "refusal"]] as const) {
+    const w = world([first, came(cls, reason, { input: 700, output: 5000 }), say("never asked for", [call("stamp")])], { prices });
+    const out = await w.loop.run(w.segment({ caps: { ...CAPS, usd: 100 } }));
+    assert.deepEqual([out.kind, out.kind === "fault" && out.class, out.kind === "fault" && out.reason], ["fault", cls, reason]);
+    assert.equal(out.usage.turns, 2, `${reason}: the reply came, so it is a turn`);
+    assert.ok(Math.abs(out.usage.usd - 10) < 1e-9, `${reason}: ${out.usage.usd}`);
+    assert.equal(out.usage.usdMissing, undefined);
+    assert.equal(w.requests.length, 2);
+    assert.deepEqual(w.dispatched.map((item) => item.name), ["observe"]);
+    // With no usable counts the reply is still a turn, and the record says its spend is not all there.
+    const blind = world([first, came(cls, reason)], { prices });
+    const short = await blind.loop.run(blind.segment({ caps: { ...CAPS, usd: 100 } }));
+    assert.deepEqual([short.usage.turns, short.usage.usd, short.usage.usdMissing], [2, 5, true], reason);
+    assert.deepEqual([short.kind, short.kind === "fault" && short.reason], ["fault", reason]);
+  }
+});
+
 // --- LL34: model rows ---
 
 test("LL34 AC-LL7.2: a reply with text writes one model_turn row with its part, turn and finish reason, before its calls run; a reply with none writes none", async () => {
@@ -408,6 +430,14 @@ test("LL34 AC-LL7.3: text the run typed through act shows as [typed] in a model 
   // The model's own conversation and the dispatcher keep the words as they are: only the rows are redacted.
   assert.deepEqual(w.dispatched[0]?.input, { step_index: 0, candidate_id: "row-1", rung: "id", gesture: "type", text: "hunter-green" });
   assert.ok(JSON.stringify(w.requests[1]?.messages).includes("hunter-green"));
+});
+
+test("LLR14 AC-LL7.3: typed text in a reply's finish reason shows as [typed] in the model row", async () => {
+  const typing = call("act", { step_index: 0, candidate_id: "row-1", rung: "id", gesture: "type", text: "hunter-green" });
+  const w = world([say("I type it.", [typing]), say("Typed.", [call("observe", { step_index: 1 })], "hunter-green"), say("Done.", [], "stop")]);
+  await w.loop.run(w.segment());
+  assert.deepEqual(w.rows.map((row) => row.stopReason), ["tool_calls", "[typed]", "stop"]);
+  assert.ok(!JSON.stringify(w.rows).includes("hunter-green"));
 });
 
 test("LL34 AC-LL7.1: a sink that throws on the second row gives a fault with the turns that ran", async () => {

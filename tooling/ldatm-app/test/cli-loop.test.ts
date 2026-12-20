@@ -246,6 +246,31 @@ test("ADR 0030 FF-30.8 (AC-LL1.1 to AC-LL1.6, DR-LL6): every refused start of --
   }
 });
 
+test("LLR11 (AC-LL1.4): --resume on a row that doesn't say device_runs: true is refused without the advice to give --fixture-source, which --resume doesn't take", async (t) => {
+  const real = t.mock.method(globalThis, "fetch", () => Promise.reject(new Error("a refused start called the real fetch")));
+  const box = leanBox();
+  try {
+    const table = box.table({ schema: 1, profiles: [ROW] });
+    const refusedWith = async (...more: string[]): Promise<string> => {
+      const helper = counting();
+      const net = countingFetch();
+      const logs: string[] = [];
+      const code = await main(box.argv("--model", "made-up-model", ...more), { execFile: helper.execFile, allowlistPath: path.join(box.dir, "none.txt"), profilesPath: table, env: { MADE_UP_KEY: "made-up-key-value" }, fetch: net.fetch, log: (line) => logs.push(line) });
+      assert.deepEqual([code, helper.spawned(), net.sent.length, fs.readdirSync(box.run)], [2, 0, 0, []], more.join(" "));
+      return logs.join("\n");
+    };
+    const resumed = await refusedWith("--resume");
+    assert.match(resumed, /--model made-up-model: the row runs on fixtures only \(its device_runs is not true\), and --resume continues a device run/);
+    assert.equal(resumed.includes("give --fixture-source"), false, resumed);
+    // The advice the old words gave is itself refused, and a start keeps the advice, which is right for it.
+    assert.match(await refusedWith("--resume", "--fixture-source", box.fixture), /--resume does not take --fixture-source/);
+    assert.match(await refusedWith(), /the row runs on fixtures only \(its device_runs is not true\); give --fixture-source/);
+    assert.equal(real.mock.callCount(), 0);
+  } finally {
+    fs.rmSync(box.dir, { recursive: true, force: true });
+  }
+});
+
 test("LL51 (AC-LL1.7, AC-LL1.9): a good --replay line and a good live-mode line reach the gate with no fetch call, and with no --loop the loop is still claude-sdk", async (t) => {
   const real = t.mock.method(globalThis, "fetch", () => Promise.reject(new Error("a start that stopped at the gate called the real fetch")));
   const box = leanBox();

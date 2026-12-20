@@ -113,14 +113,17 @@ export function leanLoop(deps: LeanDeps): AuthorLoop {
       if (count.turns >= segment.caps.turns) return stopped("max_turns");
       if (count.usd >= segment.caps.usd) return stopped("stop_loss_usd");
       const reply = await deps.client.chat({ messages, tools, deadline, signal });
-      // AC-LL4.10, AC-LL4.11: a reply that came is a turn, and its tokens were spent, whatever ends the segment next.
-      if (reply.ok) count.turns += 1;
-      if (reply.ok && reply.usage !== undefined) count.usd += (reply.usage.input * deps.prices.usd_per_mtok_in + reply.usage.output * deps.prices.usd_per_mtok_out) / 1_000_000;
+      // AC-LL4.10, AC-LL4.11: a reply that came is a turn, and its tokens were spent, whatever ends the segment next. A
+      // reply the client didn't hand on, cut at its output limit or refused, came too.
+      const came = reply.ok ? reply : reply.reply;
+      if (came !== undefined) count.turns += 1;
+      if (came?.usage !== undefined) count.usd += (came.usage.input * deps.prices.usd_per_mtok_in + came.usage.output * deps.prices.usd_per_mtok_out) / 1_000_000;
       // The stop or the deadline came while the call was out: that ends the segment, whatever the client returned.
       const after = halted();
       if (after !== undefined) return stopped(after);
       // A fault from the client ends the segment with its class and reason. The client did the retrying (AC-LL2.10).
-      if (!reply.ok) return fault(reply.class, reply.reason);
+      // Such a reply with no usable counts keeps its class and reason, and the usage says the spend is not all there.
+      if (!reply.ok) return { ...fault(reply.class, reply.reason), usage: { ...usageOf(count), ...(came !== undefined && came.usage === undefined ? { usdMissing: true as const } : {}) } };
       // AC-LL4.6: the spend can't be counted, so the loop doesn't go on uncapped. None of this reply's calls runs.
       if (reply.usage === undefined) return { usage: { ...usageOf(count), usdMissing: true }, kind: "fault", class: "other", reason: "usage_missing" };
       messages.push({ role: "assistant", content: reply.text, toolCalls: reply.toolCalls });
@@ -129,7 +132,7 @@ export function leanLoop(deps: LeanDeps): AuthorLoop {
       noteTyped(reply.toolCalls);
       // AC-LL7.2: one row for a reply that holds text, written before its first call is dispatched, so the driver's
       // tool rows carry this turn (AC-LL7.4). A reply with no text writes none, and no `thinking` row is ever written (AC-LL7.5).
-      if (reply.text !== "") segment.trace.modelTurn({ part, turn: count.turns, text: redactTyped(reply.text, typed), ...(reply.finish !== "" ? { stopReason: reply.finish } : {}) });
+      if (reply.text !== "") segment.trace.modelTurn({ part, turn: count.turns, text: redactTyped(reply.text, typed), ...(reply.finish !== "" ? { stopReason: redactTyped(reply.finish, typed) } : {}) });
       // AC-LL4.8: a reply that calls no tool ends the segment.
       if (reply.toolCalls.length === 0) return stopped("ended_without_finalize");
       // AC-LL5.5: one at a time, in the order given. AC-LL5.8: each call goes to the dispatcher at most once.

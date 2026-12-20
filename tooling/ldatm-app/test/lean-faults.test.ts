@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { QUOTA_CODES, ReplayExhausted, classify, errorCode, retryWaitMs, type Answer } from "../src/adapters/lean/faults.js";
+import { QUOTA_CODES, ReplayExhausted, classify, errorCode, holdsKey, retryWaitMs, type Answer } from "../src/adapters/lean/faults.js";
 import { LEAN_RETRY_AFTER_MAX_MS } from "../src/wire/limits.js";
 
 // LL24 (spec ldatm-author-lean-loop, AC-LL2.1 to AC-LL2.8, AC-LL2.11, DR-LL1): from an endpoint's answer to a fault
@@ -102,4 +102,47 @@ test("LL24 AC-LL9.1: the error a stand-in for fetch throws when its replies run 
   assert.ok(err instanceof Error);
   assert.equal(err.name, "ReplayExhausted");
   assert.equal(new Error("x") instanceof ReplayExhausted, false);
+});
+
+test("LLR1, LLR2 AC-LL3.1: the search finds the key whole or as a run of eight of its characters, in a text, a number, a field's name and a text that is itself JSON, and finds no shorter piece", () => {
+  // Whole, and as a piece: a run of eight of the key's characters counts, wherever in the key it starts. Seven don't.
+  assert.equal(holdsKey(`the key is ${MARKER}`, MARKER), true);
+  assert.equal(holdsKey(MARKER.slice(0, 8), MARKER), true);
+  assert.equal(holdsKey(`x${MARKER.slice(11, 19)}x`, MARKER), true);
+  assert.equal(holdsKey(MARKER.slice(-8), MARKER), true);
+  assert.equal(holdsKey(MARKER.slice(0, 7), MARKER), false);
+  assert.equal(holdsKey([0, 7, 14, 21].map((at) => MARKER.slice(at, at + 7)).join(" "), MARKER), false, "the whole key in pieces of seven, apart");
+  // The review's case for LLR2: a key of 89 characters, and its first 64 as a code.
+  const long = `made-up-${"0123456789abcdefghijklmnopqrstuvwxyz".repeat(3)}`.slice(0, 89);
+  assert.equal(long.length, 89);
+  assert.equal(holdsKey(long.slice(0, 64), long), true);
+  assert.equal(long.slice(0, 64).includes(long), false, "the code doesn't hold the whole key, which is all the first check asked");
+  // A key of eight characters or fewer counts only whole.
+  assert.equal(holdsKey("abc", "abc"), true);
+  assert.equal(holdsKey("ab", "abc"), false);
+  assert.equal(holdsKey("a text with 12345678 in it", "12345678"), true);
+  assert.equal(holdsKey("a text with 1234567 in it", "12345678"), false);
+  // Everywhere a body can hold a text: a value, a field's name, a list, an object in an object, a number.
+  assert.equal(holdsKey({ choices: [{ message: { content: null, tool_calls: [{ function: { name: `tool_${MARKER}` } }] } }] }, MARKER), true);
+  assert.equal(holdsKey({ a: [{ b: { [MARKER]: 1 } }] }, MARKER), true);
+  assert.equal(holdsKey({ usage: { prompt_tokens: 1234567890 } }, "3456789999"), false);
+  assert.equal(holdsKey({ usage: { prompt_tokens: 1234567890 } }, "9912345678"), true, "a number is searched as its digits");
+  // A text that is JSON is searched as what it parses to, so escapes don't hide the key. A JSON text inside it, too.
+  const hidden = [...MARKER].map((sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+  const escaped = `{"text":"${hidden}"}`;
+  assert.equal((JSON.parse(escaped) as { text: string }).text, MARKER);
+  assert.equal(holdsKey(hidden, MARKER), false, "as a text that is not JSON, the escapes are not the key");
+  assert.equal(holdsKey({ function: { arguments: escaped } }, MARKER), true);
+  assert.equal(holdsKey(JSON.stringify({ inner: escaped }), MARKER), true);
+  assert.equal(holdsKey(JSON.stringify([`{"text":"x${hidden.slice(6)}"}`]), MARKER), true, "the rest of the key is still a piece");
+  // No key, and a body that holds none of it.
+  assert.equal(holdsKey({ content: MARKER }, undefined), false);
+  assert.equal(holdsKey({ content: MARKER }, ""), false);
+  for (const clean of [undefined, null, true, 7, "", "Hello.", "not json {", "[1, 2", [], {}, { choices: [{ message: { content: "I look first.", tool_calls: [{ function: { arguments: '{"step_index":1}' } }] } }] }]) {
+    assert.equal(holdsKey(clean, MARKER), false, JSON.stringify(clean));
+  }
+  // A body nested far deeper than the call stack is searched, not thrown on.
+  let deep: unknown = MARKER;
+  for (let at = 0; at < 200_000; at += 1) deep = [deep];
+  assert.equal(holdsKey(deep, MARKER), true);
 });
