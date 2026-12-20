@@ -11,14 +11,14 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts. TASKS-OK 2026-12-20. Waves 1 and 2 (LL10 to LL29) are done,
-  2026-12-20; waves 3 to 6 have not been started.
+  their counts. TASKS-OK 2026-12-20. Waves 1 to 3 (LL10 to LL39) are done,
+  2026-12-20, with one case of LL34 parked; waves 4 to 6 have not been started.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". Waves 3 to 6 have not been started.
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. The owner then said "Start A2's build now". **Wave 1 (`LL10` to `LL19`) is done, 2026-12-20:** its record is under "Wave 1 (2026-12-20)" at the end of this file. **Wave 2 (`LL20` to `LL29`) is done, 2026-12-20:** its record is under "Wave 2 (2026-12-20)". **Wave 3 (`LL30` to `LL39`) is done, 2026-12-20, with one case of `LL34` parked:** its record is under "Wave 3 (2026-12-20)". Waves 4 to 6 have not been started.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -108,13 +108,13 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| LL30 | **The tool definitions.** New `src/adapters/lean/tool-defs.ts`, `test/lean-tool-defs.test.ts` and `test/fixtures/lean-tool-defs.golden.json` | LL29 | P | AC-LL5.4 | **Red first:** for the eight tools the output equals the golden file; for a read segment's two names it holds two definitions; each description is the one in `TOOL_DESCRIPTIONS`. A changed shape fails the golden comparison |
-| LL31 | **The loop: a start, a finish, and the ways a segment ends by itself.** New `src/adapters/lean/loop.ts` and `test/lean-loop.test.ts` with a scripted model client | LL29 | S | AC-LL4.7–AC-LL4.10, AC-LL8.2 | **Red first:** a reply that calls `finalize` ends `finalized` with one model call; a reply with no tool call ends `ended_without_finalize`; a client that throws gives a fault, and `run` doesn't throw; `capabilities()` is as AC-LL8.2 says |
-| LL32 | **Tool calls.** `loop.ts` | LL31, LL30 | S | AC-LL5.1–AC-LL5.3, AC-LL5.5–AC-LL5.8 | **Red first:** arguments that aren't JSON, and an extra field, are answered without a dispatcher call; a name outside the allowed set reaches the dispatcher once; two calls in one reply run in order; the model's next request holds one result per call, in the shared wording; each call id matches the pattern and no two are equal across two segments; a result with `fault` ends the segment |
-| LL33 | **Caps and cancel.** `loop.ts`, with a fake clock | LL31 | S | AC-LL4.1–AC-LL4.6, AC-LL4.11 | **Red first:** `usd: 0` makes no model call; a turn cap of 2 makes exactly two; a spend cap passed by the second reply stops the third; a deadline passed during a tool call dispatches no later call; cancel twice ends `cancelled` once; a reply with no token counts is a fault with `usdMissing`; the spend equals tokens times prices for a made-up row |
-| LL34 | **Model rows.** `loop.ts` | LL32, LL22 | S | AC-LL7.1–AC-LL7.5 | **Red first:** a reply with text writes one `model_turn` with its part, turn and finish reason; a reply with none writes none, and its tool rows still carry its turn; typed text shows as `[typed]`; a sink that throws on the second row gives a fault with one turn or more; no `thinking` row is written when the reply holds reasoning text |
-| LL35 | **Faults from the client.** `loop.ts` | LL31 | P | AC-LL2.1, AC-LL2.2, AC-LL2.6 | **Red first:** each class the client can return ends the segment with that class and reason, with the turns that ran, and no tool call after it |
-| LL39 | **Gate.** As `LL29`. Commit | LL30–LL35 | S | AC-LL8.3 | All exit 0 |
+| LL30 | **The tool definitions.** New `src/adapters/lean/tool-defs.ts`, `test/lean-tool-defs.test.ts` and `test/fixtures/lean-tool-defs.golden.json` | LL29 | P | AC-LL5.4 | **Red first:** for the eight tools the output equals the golden file; for a read segment's two names it holds two definitions; each description is the one in `TOOL_DESCRIPTIONS`. A changed shape fails the golden comparison **Done 2026-12-20:** red first: `lean-tool-defs.test.ts` didn't compile, for the missing module. `toolDefs(allowed)` in `tool-defs.ts`, 20 lines. Five tests: the eight definitions against the golden file, a read segment's two, five changed sets of definitions that each fail the comparison, each schema closed over its shape's own fields, and a name with no shape. The golden file was written by hand from `src/tool-shapes.ts` before the code ran; its first comparison failed in two places, both a misreading of what the schema library writes (choice 3). 382 app tests pass (377 and 5) |
+| LL31 | **The loop: a start, a finish, and the ways a segment ends by itself.** New `src/adapters/lean/loop.ts` and `test/lean-loop.test.ts` with a scripted model client | LL29 | S | AC-LL4.7–AC-LL4.10, AC-LL8.2 | **Red first:** a reply that calls `finalize` ends `finalized` with one model call; a reply with no tool call ends `ended_without_finalize`; a client that throws gives a fault, and `run` doesn't throw; `capabilities()` is as AC-LL8.2 says **Done 2026-12-20:** red first: `lean-loop.test.ts` didn't compile, for the missing module. Then five tests passed on the smallest loop that could pass them: a start, one model call after another, an end on a reply with no tool call, a finish on `finalize`, and one `try` around it all. The four cases of this row are among them, with: later calls of the reply that finalized don't run, and a dispatcher that throws is a fault with the turn that ran |
+| LL32 | **Tool calls.** `loop.ts` | LL31, LL30 | S | AC-LL5.1–AC-LL5.3, AC-LL5.5–AC-LL5.8 | **Red first:** arguments that aren't JSON, and an extra field, are answered without a dispatcher call; a name outside the allowed set reaches the dispatcher once; two calls in one reply run in order; the model's next request holds one result per call, in the shared wording; each call id matches the pattern and no two are equal across two segments; a result with `fault` ends the segment **Done 2026-12-20:** red first: five tests added, and four failed on `LL31`'s loop. The fifth, a name outside the allowed set, passed on it, since that loop dispatched everything; it was seen failing later, when the compiled loop was made to check a known name's schema before the allowed set. Then all five passed. Choices 5 to 8 |
+| LL33 | **Caps and cancel.** `loop.ts`, with a fake clock | LL31 | S | AC-LL4.1–AC-LL4.6, AC-LL4.11 | **Red first:** `usd: 0` makes no model call; a turn cap of 2 makes exactly two; a spend cap passed by the second reply stops the third; a deadline passed during a tool call dispatches no later call; cancel twice ends `cancelled` once; a reply with no token counts is a fault with `usdMissing`; the spend equals tokens times prices for a made-up row **Done 2026-12-20:** red first: eight tests added, and none passed on `LL32`'s loop: six failed, and two waited for a stop that loop didn't have. Then all passed. Each case of this row is among them, with: the time cap's timer aborts a request in flight, the segment's own signal cancels, a `finalize` that came back after the deadline ends nothing, and zero prices never meet the cap. The clock and the timer are fakes. Choices 9 to 12 |
+| LL34 | **Model rows.** `loop.ts` | LL32, LL22 | S | AC-LL7.1–AC-LL7.5 | **Red first:** a reply with text writes one `model_turn` with its part, turn and finish reason; a reply with none writes none, and its tool rows still carry its turn; typed text shows as `[typed]`; a sink that throws on the second row gives a fault with one turn or more; no `thinking` row is written when the reply holds reasoning text **Done 2026-12-20, with one case parked:** red first: six tests added; five failed on `LL33`'s loop, which wrote no row, and then passed. **Parked: "a reply with none writes none, and its tool rows still carry its turn",** the second half of AC-LL7.4. A reply with no text writes no row (AC-LL7.2) and the loop may write no `thinking` row (AC-LL7.5), and the driver moves the turn its tool rows carry only when the sink gets one of those two rows. So the case needs a change under `src/ports/` or `src/stages/`, which the hard limits rule out. The sixth test holds it, marked `todo` with this reason: it fails today, with the tool row carrying the turn before. "A reply with none writes none" is built and tested. A reply that holds text writes its row before its first call is dispatched, so its tool rows carry its turn. Choices 13 to 15 |
+| LL35 | **Faults from the client.** `loop.ts` | LL31 | P | AC-LL2.1, AC-LL2.2, AC-LL2.6 | **Red first:** each class the client can return ends the segment with that class and reason, with the turns that ran, and no tool call after it **Done 2026-12-20:** red first: one test added, over sixteen class and reason pairs the client can return; it failed on `LL33`'s loop, which made every client fault a `loop_error`. Then it passed: the class and the reason come back as the client gave them, with the turn and the spend of the reply before, no tool call after, and no second request |
+| LL39 | **Gate.** As `LL29`. Commit | LL30–LL35 | S | AC-LL8.3 | All exit 0 **Done 2026-12-20:** all exit 0, the OKF lint too. 16 helpers, 407 app tests (377 and 30): 406 pass and 1 is the `todo` of `LL34`'s parked case; 39 viewer tests; 105 files for both `cas` checkers. `git diff --stat d379a16` is empty for the seven paths of `LL29`'s row. Committed |
 
 ## Wave 4 — pause, resume, read, and the conformance suite
 
@@ -408,3 +408,92 @@ Nothing in this wave.
 - **`isRecord`** is exported by `faults.ts`, for the folder.
 - **A loop test needs no HTTP:** a `ModelClient` is one function, `chat`.
 - Wave 1's note for `LL34` still stands: one case can't pass with the port as it is.
+
+---
+
+## Wave 3 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-a2-lean-loop-3c7632`, on top of wave 2's commit `d379a16`. The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started. No network address was called and no key was read: the loop's tests use a scripted model client, a fake clock and a fake timer, and no test of this wave holds a `fetch`.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0, before and after. The commands are in wave 1's gate table.
+
+| Gate | Before, on `d379a16` | After |
+|---|---|---|
+| `run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 377 of 377; 0 fail, 0 skipped, 0 todo | 407 tests: 406 pass, 0 fail, 0 skipped, 1 todo |
+| `viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 101 files | 0 findings, the same 3 info, 0 stale rules, 105 files |
+| `cas_guard_check.mjs` | 101 files, 0 errors, 0 warnings | 105 files, 0 errors, 0 warnings |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The 30 new app tests: 5 in `lean-tool-defs.test.ts` and 25 in `lean-loop.test.ts`. The one `todo` is `LL34`'s parked case: the test runner runs it, reports that it fails, and doesn't count it as a failure.
+
+`git diff --stat d379a16` is empty for `src/ports/`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `package.json` and the lock file. No existing file under `tooling/` changed at all: the wave adds five files and edits this one.
+
+**What changed.** New under `src/adapters/lean/`: `tool-defs.ts` and `loop.ts`. New tests: `test/lean-tool-defs.test.ts`, `test/lean-loop.test.ts`, and the golden file `test/fixtures/lean-tool-defs.golden.json`. And this file.
+
+**After the tests passed, the compiled loop was broken on purpose in 42 ways,** one at a time: a cap not checked, a fault's class lost, the endpoint's id handed to the dispatcher, a row written for a reply with no text, and so on. Each one failed a test. One of them first passed: the spend check at the start of a segment, which the check before each model call also covers. A case was added that tells the two apart (choice 9).
+
+### The line count
+
+`src/adapters/lean/` holds **576 lines of `LEAN_ADAPTER_MAX_LINES`' 700,** counting every line: `client.ts` 156, `loop.ts` 155, `profiles.ts` 117, `faults.ts` 78, `replay.ts` 50, `tool-defs.ts` 20. **124 are left** for wave 4: `state.ts`, `prompts.ts`, and pause, resume and read in `loop.ts`. Of `loop.ts`'s 155 lines, 41 are comments. The wave's first complete loop was 162 lines; it was cut to 155 by one-line types and by telling the time cap from a cancel by the stop signal's reason, with no second flag.
+
+### Choices made in this wave
+
+**The tool definitions (`LL30`)**
+
+1. **A definition is built from the registered shape, `toolShapes`, and closed:** a field outside the shape is `additionalProperties: false`, since the loop refuses one (AC-LL5.2). For seven tools that is the strict schema's own text. For `ask` it is the one shape that holds both forms, as the Claude path registers it; which fields go together is checked by the strict schema when the call comes. **The other way:** build `ask` from `authorSchemas.ask`, a union. Its JSON Schema has `anyOf` at the top, where an endpoint expects an object.
+2. **The schema is what the schema library writes, unchanged.** No keyword is taken out. **For the review, and for risk R1 of the spec,** these are the constructs a real endpoint may refuse; the golden file shows each: the `$schema` line; whole-number bounds of 9007199254740991; a type list, `["string", "null"]` (`ask`, `decisions[].pick`); `anyOf` with `null` (two fields); and a closed tuple, `prefixItems` with `items: false` (`act`, `probe_for`).
+3. **The golden file holds the eight schemas and no description.** The test takes each description from `TOOL_DESCRIPTIONS` and compares whole definitions, so a changed description fails it too, and a description is held in one place. **How it was written:** by hand from `src/tool-shapes.ts`, before `tool-defs.ts` existed. Its first comparison failed in two places, and both were mine: a tuple is a closed list of exactly its items (`minItems`, `maxItems`, `items: false`), and a plain text that may be null is written as a type list. Both were corrected by hand. Six of the eight schemas matched as first written.
+4. **A name with no shared shape throws.** In the loop that is a fault, `loop_error Error`. The root builds the dispatcher from registered names only, so it can't happen in a run.
+
+**Tool calls (`LL32`)**
+
+5. **The order of the two input rules.** Arguments that aren't a JSON object are never dispatched, whatever the name (AC-LL5.2). After that, a name outside the segment's allowed set goes to the dispatcher (AC-LL5.1), and only a name the segment allows is checked against its strict schema. The plan's step 6 says "a known name is checked"; it is read as "a name the segment allows". **The other way:** check every registered name's schema first. A device tool called with a bad input in a read segment would then be answered by the loop and leave no refusal row.
+6. **The field a refusal names** is the first issue's path joined with `.`, or `input` when the path is empty, as the Claude path's ask gate does. For a field outside the shape the path is empty, so the text reads `refused at input: Unrecognized key: "extra"`: the field is named in the detail. **The other way:** put the key in the field's place.
+7. **A call the dispatcher refused is answered in the dispatcher's own words** (`ToolResult.text`), since it carries no helper result for the shared function. **For the review:** on the Claude path the same refusal is worded as a failed helper result, so the two models read different words for a name outside the allowed set.
+8. **The call id is `lean-<eight hex digits>-<n>`.** The digits come from `crypto.randomUUID()`, new for each segment; `n` counts the calls that reach the dispatcher.
+
+**Caps and cancel (`LL33`)**
+
+9. **The spend is read first when a segment starts** (AC-LL4.1), as the other two loops read it: with no budget the ending is `stop_loss_usd` even when the turn cap and the time cap are spent too. Before each model call the order is the plan's: the signal, the deadline, the turn cap, the spend cap.
+10. **A reply that came is counted, whatever ends the segment next:** its turn, and its tokens when it has counts. So a reply that arrived as the deadline passed, and a reply with no token counts, are each one turn. The plan's step 3 reads "otherwise count the turn", which leaves both out. The spec decided: "one reply from the model is one turn" (AC-LL4.10), and the spend is the sum "over its replies" (AC-LL4.11). **The other way:** count neither. The spend the driver adds up would then miss tokens that were used.
+11. **The time cap is held two ways.** A timer aborts the loop's stop signal with a reason, which ends a request in flight and, through the dispatcher, a tool call's helper. And the clock is compared with the deadline before a model call, after it, and after each tool call. **A result that comes back after the stop or the deadline ends nothing,** a `finalize` that worked among them: the time cap was first, as on the Claude path.
+12. **`leanLoop({ client, prices, now, timer })`.** `prices` is a row's two price fields, so a `Profile` fits. `now` must be the clock the model client was built with, since `deadline` is a time on it. The real timer is `setTimeout`, capped at the largest wait it takes.
+
+**Model rows and faults (`LL34`, `LL35`)**
+
+13. **The text of every `act` call in a reply is taken as typed before that reply's row is written,** whether or not the call is then dispatched, as the Claude adapter's stream reader does. The loop keeps the set for the life of the adapter object.
+14. **The loop's own fault reasons are fixed words:** `usage_missing` (AC-LL4.6), `tool_fault <tool name>` (AC-LL5.3) and `loop_error <the error's class name>` (AC-LL4.7). None holds an error's message, which could hold anything. **The other way:** the message, as the scripted loop gives it; it reads better in a log.
+15. **The parked case is a `todo` test,** not a note only: `LL34 AC-LL7.4: the tool rows of a reply with no text still carry that reply's turn`. It wires the sink and the traced dispatcher as `drive.ts` does. When the port or the driver gains a way to tell the turn, the test passes and its `todo` comes off.
+
+**The wave as a whole**
+
+16. **Two lines stand in for wave 4,** each failing closed, and neither has a test: a `resume` or `read` start returns a fault, `no_saved_conversation`, with no model call; and a tool result that says `paused` returns a fault, `state_write`. `LL41` to `LL43` replace both.
+17. **A model row's part is `author`.** `read` comes with `LL43`.
+18. **The OKF lint was run at the gate,** though `LL39`'s row doesn't list it.
+
+### Parked
+
+**One case of `LL34`:** "a reply with none writes none, and its tool rows still carry its turn", the second half of AC-LL7.4. The reason is in `LL34`'s row and in the `todo` test. It is the same open reading as step 1's `CAF3`, part (b), and it is the owner's: the port's sink has two calls, and a loop that may write neither can't tell the driver its turn. Until then, the tool rows of a lean reply with no text carry the turn of the last reply that had text, or 0 when none had.
+
+### For the review session
+
+- Choices 1, 5, 6, 7, 10 and 14 each have another way that a reader may prefer.
+- `tool-defs.ts` is the first lean file that imports `src/tools.ts`, for `TOOL_DESCRIPTIONS`. `tools.ts` holds the helper spawning too, so the lean folder now reaches that module, by one constant.
+- Choice 16's two lines have no test.
+- The call-id test can't show that two segments never share their eight digits; it shows nine ids of three segments differ.
+
+### What wave 4 must know
+
+- **124 lines are left.** If `state.ts`, `prompts.ts` and the pause code don't fit, the number is the owner's (`CQ-LL10`): park the task that passes it.
+- **Where the pause goes in `loop.ts`.** Two lines are marked with `LL41` and `LL42`: the `paused` result inside the tool loop, and the start that isn't `first`. At the pause, the conversation list `messages` already holds the assistant turn; the paused call's result and the "not run" answers are added, then it is saved. `inputs[at]` is the parsed input of each call, and `` `${idStem}-${calls}` `` is the id the paused call was dispatched with.
+- **`part` is the literal `author`** in the one `modelTurn` call. `LL43` makes it `read` on a read start.
+- **The typed-text set starts empty in a new process** (choice 13). A saved conversation holds every `act` call the model made, so a resume can fill the set again from it when it loads. AC-LL7.3 says "text the run typed", which reaches across a pause; nothing in wave 3 does this.
+- **The conformance scenarios** (`LL44`): the loop ends `stop_loss_minutes` when its timer fires, so the `stall` scenario needs either the real timer (the default) with the suite's 20 ms cap, or a model client that honours `deadline`. With the HTTP client on a `fetch` that never answers and a real sleep, both hold. A cancel aborts the signal the client is handed.
+- **A loop test's world** is in `test/lean-loop.test.ts`: `world(steps, { allowed, tools, prices })` gives the loop, a segment maker, the requests as sent, the dispatched calls, the rows and the timers. It isn't exported; `lean-pause.test.ts` can copy what it needs or move it to `test/support/`.
+- `leanLoop` takes no store yet. `LL40` adds one to its dependencies.
