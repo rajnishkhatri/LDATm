@@ -19,6 +19,8 @@ export interface AuthorArgs {
   loop?: string;
   /** ADR 0028, rule 12: the script the scripted loop plays. Only `--loop scripted` reads it. */
   script?: string;
+  /** Spec ldatm-author-lean-loop, AC-LL1.6: the replay file the lean loop plays in place of an endpoint. Only `--loop lean` reads it. */
+  replay?: string;
 }
 
 export function parseAuthorArgs(argv: string[]): AuthorArgs {
@@ -33,6 +35,7 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
       "no-intake": { type: "boolean" },
       loop: { type: "string" },
       script: { type: "string" },
+      replay: { type: "string" },
     },
     strict: true,
   });
@@ -40,12 +43,13 @@ export function parseAuthorArgs(argv: string[]): AuthorArgs {
   const subjectsRoot = values["subjects-root"];
   const model = values.model;
   if (typeof runDir !== "string" || typeof subjectsRoot !== "string" || typeof model !== "string") {
-    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>] [--script <file>]");
+    throw new Error("usage: --run-dir <dir> --subjects-root <dir> --model <id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>] [--script <file>] [--replay <file>]");
   }
   const parsed: AuthorArgs = { runDir, subjectsRoot, model };
   if (values["no-intake"] === true) parsed.intake = false;
   if (typeof values.loop === "string") parsed.loop = values.loop;
   if (typeof values.script === "string") parsed.script = values.script;
+  if (typeof values.replay === "string") parsed.replay = values.replay;
   const fixtureSource = values["fixture-source"];
   if (typeof fixtureSource === "string") parsed.fixtureSource = fixtureSource;
   if (values.resume === true) {

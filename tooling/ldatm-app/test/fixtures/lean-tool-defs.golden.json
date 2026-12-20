@@ -1,0 +1,224 @@
+{
+  "note": "Written by hand from src/tool-shapes.ts, not from a run and not by the code it checks. It holds the JSON Schema the lean loop offers a model for each registered tool, in the order of REGISTERED_TOOL_NAMES. The descriptions are not copied here: the test takes each from TOOL_DESCRIPTIONS. Change it on purpose, with the shape it follows.",
+  "tools": [
+    {
+      "name": "observe",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "step_index": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        },
+        "required": ["step_index"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "act",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "step_index": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "candidate_id": { "type": "string", "minLength": 1 },
+          "rung": { "type": "string", "enum": ["id", "text", "structural", "offset+under-tap", "vision_crop"] },
+          "gesture": { "type": "string", "enum": ["tap", "type", "scroll"] },
+          "text": { "type": "string" },
+          "text_env": { "type": "string" },
+          "completion_claim": { "type": "boolean" },
+          "finished_query": { "type": "string" },
+          "in_progress_query": { "type": "string" },
+          "expected_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "end_state_block_query": { "type": "string" },
+          "write_claim": { "type": "boolean" },
+          "server_check": { "type": "string" },
+          "prose_ref": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "helper": { "type": "string", "enum": ["dismiss", "unplanned_screen", "wait", "probe", "return"] },
+          "probe_for": {
+            "type": "array",
+            "prefixItems": [
+              { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 9007199254740991 }, { "type": "string", "const": "E" }] },
+              { "type": "string", "minLength": 1 }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "expect": { "type": "string", "enum": ["leave", "stay"] },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "reason": { "type": "string" },
+          "instruction": { "type": "string" }
+        },
+        "required": ["step_index", "candidate_id", "rung", "gesture"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "write_plan",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step_index": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "prose": { "type": "string", "minLength": 1 },
+                "candidate_id": { "type": "string", "minLength": 1 },
+                "authored_rung": { "type": "string", "enum": ["id", "text", "structural", "offset+under-tap", "vision_crop"] },
+                "precondition_query": { "type": "string" },
+                "text": { "type": "string" },
+                "text_env": { "type": "string" },
+                "completion_claim": { "type": "boolean" },
+                "finished_query": { "type": "string" },
+                "in_progress_query": { "type": "string" },
+                "expected_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "end_state_block_query": { "type": "string" },
+                "write_claim": { "type": "boolean" },
+                "server_check": { "type": "string" },
+                "arrival_query": { "type": "string" },
+                "deadline_s": { "type": "number" },
+                "prose_ref": {
+                  "type": "array",
+                  "items": { "anyOf": [{ "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }, { "type": "string" }] }
+                },
+                "prose_targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": { "phrase": { "type": "string" }, "on": { "type": "string" } },
+                    "required": ["phrase", "on"],
+                    "additionalProperties": false
+                  }
+                },
+                "binding_ref": { "type": "string" },
+                "low_confidence": { "type": "boolean" },
+                "helper_kind": { "type": "string" },
+                "assist_trigger": {
+                  "type": "object",
+                  "properties": { "type": { "type": "string" }, "label": { "type": "string" } },
+                  "required": ["type", "label"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["step_index", "prose", "candidate_id", "authored_rung"],
+              "additionalProperties": false
+            }
+          },
+          "setup_covers": {
+            "type": "array",
+            "items": { "anyOf": [{ "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }, { "type": "string" }] }
+          }
+        },
+        "required": ["steps"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stamp",
+      "parameters": { "$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "lint",
+      "parameters": { "$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "finalize",
+      "parameters": { "$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "ask",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "observe_path": { "type": "string", "minLength": 1 },
+          "step_index": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "phrase": { "type": "string" },
+                "prose_ref": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 9007199254740991 }, { "type": "string", "const": "E" }] },
+                "step_index": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "rows": { "type": "array", "items": { "type": "string" } },
+                "pick": { "type": ["string", "null"] },
+                "reasoning": { "type": "string" },
+                "confidence": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] }
+              },
+              "required": ["phrase", "prose_ref", "step_index", "rows", "pick", "reasoning", "confidence"],
+              "additionalProperties": false
+            }
+          },
+          "trigger": { "type": "string", "enum": ["T1", "T2", "T3", "T4", "T5"] },
+          "prose_step": { "type": "string", "minLength": 1 },
+          "proposal": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 },
+          "rows": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "phrase": { "type": "string" }
+        },
+        "required": ["observe_path", "step_index"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_answer",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ask_id": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "sure": { "type": "boolean" },
+          "question": { "type": "string" },
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "decision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "answer": { "type": "string", "enum": ["pick", "go_on", "wrong_tap", "back", "note", "stop", "accept"] },
+                "row": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+                "quote": { "type": "string" }
+              },
+              "required": ["decision", "answer", "row", "quote"],
+              "additionalProperties": false
+            }
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["run_rule", "later_step", "tool_feedback", "other"] },
+                "text": { "type": "string", "minLength": 1 },
+                "quote": { "type": "string" }
+              },
+              "required": ["kind", "text", "quote"],
+              "additionalProperties": false
+            }
+          },
+          "proposals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "decision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                "row": { "type": "string", "minLength": 1 },
+                "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+                "reason": { "type": "string" }
+              },
+              "required": ["decision", "row", "confidence", "reason"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["ask_id", "summary", "sure", "answers"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

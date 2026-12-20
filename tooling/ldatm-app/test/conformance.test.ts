@@ -5,6 +5,7 @@ import { scriptedLoop, type Script } from "../src/adapters/scripted/loop.js";
 import { retryingAdapter, staleToolsAdapter, throwingAdapter } from "./support/broken-adapters.js";
 import { CLAUDE_SCENARIOS, claudeFactory } from "./support/claude-scenarios.js";
 import { conformance, type LoopFactory, type Scenario } from "./support/conformance.js";
+import { LEAN_SCENARIOS, leanFactory } from "./support/lean-scenarios.js";
 
 // The conformance suite (ADR 0028, rule 13), run for the scripted adapter and for three broken ones. No model, no key.
 
@@ -58,4 +59,32 @@ test("ADR 0028 FF-28.12: the conformance suite fails for each of the three broke
   assert.ok(retrying.some((line) => /^fault usage_limit: the segment was played 2 times/.test(line)), retrying.join("\n"));
   const throwing = await conformance(throwingAdapter(claude));
   assert.ok(throwing.some((line) => /^fault usage_limit: run threw/.test(line)), throwing.join("\n"));
+});
+
+// FF-30.1 (spec ldatm-author-lean-loop, AC-LL8.1; plan §3.6): the same suite over the lean adapter, each scenario a list
+// of endpoint answers behind a fake fetch (test/support/lean-scenarios.ts). No model, no key, no address.
+
+test("ADR 0030 FF-30.1: the conformance suite passes for the lean adapter in all eight scenarios, with a new adapter object for the resume, and fails for each of the three broken wrappers around it", async (t) => {
+  // Every model call goes to the fake the factory hands the client. The real `fetch` is never called.
+  const real = t.mock.method(globalThis, "fetch", () => Promise.reject(new Error("a conformance run called the real fetch")));
+  const scenarios: Scenario[] = ["finish", "pause_resume", "read", "fault_usage_limit", "fault_auth", "fault_refusal", "many_turns", "stall"];
+  assert.deepEqual(Object.keys(LEAN_SCENARIOS).sort(), [...scenarios].sort());
+
+  // Red first: the three broken wrappers, each around a working lean adapter, and each found.
+  const stale = await conformance(staleToolsAdapter(leanFactory().factory));
+  assert.ok(stale.some((line) => /^read: a read start reached a device tool: act/.test(line)), stale.join("\n"));
+  const retrying = await conformance(retryingAdapter(leanFactory().factory));
+  assert.ok(retrying.some((line) => /^fault usage_limit: the segment was played 2 times/.test(line)), retrying.join("\n"));
+  const throwing = await conformance(throwingAdapter(leanFactory().factory));
+  assert.ok(throwing.some((line) => /^fault usage_limit: run threw/.test(line)), throwing.join("\n"));
+  // And a bad example of the factory itself: a read scenario that never pauses plays the finish scenario, and the suite says so.
+  const noRead = await conformance(leanFactory({ ...LEAN_SCENARIOS, read: LEAN_SCENARIOS.finish }).factory);
+  assert.ok(noRead.some((line) => /^read: the first segment ended finalized, not paused/.test(line)), noRead.join("\n"));
+
+  const lean = leanFactory();
+  assert.deepEqual(await conformance(lean.factory), []);
+  // AC-LL8.1: the resume ran in an adapter object of its own, from the token and the store the first one left.
+  assert.ok(lean.made.pause_resume >= 2, `pause_resume was played by ${lean.made.pause_resume} adapter object(s)`);
+  for (const scenario of scenarios) assert.ok(lean.made[scenario] >= 1, `${scenario} was never played`);
+  assert.equal(real.mock.callCount(), 0);
 });

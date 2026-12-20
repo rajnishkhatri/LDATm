@@ -3,7 +3,8 @@ import test from "node:test";
 
 import { STEP_KEYS } from "../src/plan-schema.js";
 import { REGISTERED_TOOL_NAMES, TOOL_DESCRIPTIONS, TOOL_NAMES, type ToolContext } from "../src/tools.js";
-import { authorSchemas, buildAuthorTools, toolShapes } from "../src/adapters/claude-sdk/tools-sdk.js";
+import { buildAuthorTools } from "../src/adapters/claude-sdk/tools-sdk.js";
+import { authorSchemas, toolShapes } from "../src/tool-shapes.js";
 
 const ctx: ToolContext = {
   runDir: "/tmp/run",

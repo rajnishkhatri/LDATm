@@ -36,7 +36,7 @@ export const VENDOR_WORD_READERS: ReadonlyArray<{ file: string; fn: string }> = 
 export const PARITY_FILE = "test/fixtures/claude-parity.json";
 
 /** The loops the composition root can build (ADR 0028, rule 6). The first is the default. */
-export const LOOP_NAMES: readonly string[] = ["claude-sdk", "scripted"];
+export const LOOP_NAMES: readonly string[] = ["claude-sdk", "scripted", "lean"];
 
 /** AC-AP5.9: a text in an events row longer than this is cut and marked as cut. */
 export const ROW_TEXT_CHARS = 16_000;
@@ -46,3 +46,30 @@ export const ROW_TEXT_CHARS = 16_000;
  * (brainstorm §10.18); the limit is far above that, so only a hung checker meets it.
  */
 export const CHECK_TIMEOUT_MS = 15_000;
+
+/**
+ * DR-LL7 (spec ldatm-author-lean-loop): the lean loop's numbers. First guesses, which the owner accepted on 2026-12-20
+ * (`CQ-LL10`). The lean adapter reads them from here and holds no copy.
+ */
+/** Attempts for one model call (AC-LL2.3). */
+export const LEAN_ATTEMPTS = 3;
+/** One attempt ends after this long, or at the segment's deadline if that is sooner (AC-LL2.10). */
+export const LEAN_ATTEMPT_TIMEOUT_MS = 120_000;
+/** The longest wait an endpoint can ask for with `Retry-After` (AC-LL2.3). */
+export const LEAN_RETRY_AFTER_MAX_MS = 60_000;
+/** One reply's body. A larger one is a `bad_response` (AC-LL2.5). */
+export const LEAN_MAX_RESPONSE_BYTES = 4_194_304;
+/** One reply's output-token limit, when the profile row gives no number (AC-LL4.12). */
+export const LEAN_MAX_OUTPUT_TOKENS = 4_096;
+/**
+ * The lean adapter's source, all files under `src/adapters/lean/` together (AC-LL11.4, FF-30.7). A tripwire, not a
+ * target. 700 was accepted first (`CQ-LL10`); the owner raised it on 2026-12-20: "Raise it to 900 (Recommended)".
+ */
+export const LEAN_ADAPTER_MAX_LINES = 900;
+
+/**
+ * AC-LL11.1: the words FF-30.6 looks for under `src/adapters/lean/` outside a comment: the two platforms, their
+ * devices and their device drivers, in lower case. `device` itself is not one: a profile row's `device_runs` field is
+ * the spec's own name (DR-LL2).
+ */
+export const DEVICE_WORDS: readonly string[] = ["ios", "android", "iphone", "ipad", "simulator", "emulator", "appium", "xcuitest", "xcuielement", "uiautomator", "espresso", "webdriver", "simctl", "adb"];

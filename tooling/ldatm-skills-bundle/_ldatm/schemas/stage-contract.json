@@ -303,6 +303,7 @@
         "helper-calls.jsonl",
         "pause-state.json",
         "deferred-tool-use.json",
+        "lean-conversation.json",
         "asks",
         "review-request.json",
         "review-decision.json",

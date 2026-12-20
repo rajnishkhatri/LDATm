@@ -6,6 +6,7 @@ import { AUTHOR_SERVER, READ_TURN_CAP, authorOptions, readOptions } from "./opti
 import type { AuthorLoop, FaultClass, ResumeToken, SegmentInput, SegmentOutcome, StopReason } from "../../ports/author-loop.js";
 import { askDeferGate, buildAuthorTools, createAuthorServer, type ToolHost } from "./tools-sdk.js";
 import { ASK_TOOL, type ToolResult as HelperResult } from "../../tools.js";
+import { redactTyped } from "../../typed-redaction.js";
 import type { Part } from "../../wire/events.js";
 import { transcriptSpend as readTranscriptSpend } from "./transcript-spend.js";
 import { TOOL_USE_ID, readOpaque, readPrompt, recallPrompt, writeOpaque } from "./resume.js";
@@ -94,30 +95,6 @@ function canonical(value: unknown): string {
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
   }
   return JSON.stringify(value);
-}
-
-/** A letter or a digit: what a whole typed value may not touch on a side where it starts or ends with one. */
-const WORDLIKE = /[\p{L}\p{N}]/u;
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * AC-CA5.1: each typed value in `text` becomes `[typed]` (review finding 5). One pass over the text, the longest value
- * first, so a value is never matched inside a marker already placed. A value matches only as a whole: on a side where
- * it starts or ends with a letter or digit, no letter or digit may touch it there, so a typed `e` is not found inside
- * "the".
- */
-function redactTyped(text: string, typed: ReadonlySet<string>): string {
-  const values = [...typed].filter((value) => value !== "").sort((a, b) => b.length - a.length);
-  if (values.length === 0) return text;
-  const whole = values.map((value) => {
-    const before = WORDLIKE.test(value.slice(0, 1)) ? "(?<![\\p{L}\\p{N}])" : "";
-    const after = WORDLIKE.test(value.slice(-1)) ? "(?![\\p{L}\\p{N}])" : "";
-    return `${before}${escapeRegExp(value)}${after}`;
-  });
-  return text.replace(new RegExp(whole.join("|"), "gu"), "[typed]");
 }
 
 function errorClass(err: unknown): string {
