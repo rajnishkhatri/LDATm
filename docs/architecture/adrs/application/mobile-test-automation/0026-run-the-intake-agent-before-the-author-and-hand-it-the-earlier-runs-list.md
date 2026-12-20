@@ -11,6 +11,8 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, in
 
 **Accepted 2026-12-15, by the owner.** The owner saw that runs keep asking what earlier runs already answered and said "lets first work on connecting the intake agent output to authoring agent input". After reading the design, the owner added the 10-test validation suite and said "Yes, build it". Agent-drafted the same day, with the code.
 
+**Amendment note — 2026-12-19.** Amended by [ADR 0028](0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) (Accepted 2026-12-19) on one point. AC-26.6 starts the author with no list when the intake agent fails. One case is added: when the intake agent ends on a usage-limit or an auth fault, the author loop isn't started, and the run ends with that reason. Every other failure of the intake agent still starts the author with no list.
+
 - Builds the real agent of the [intake agent brief](../../../../sdd/specs/ldatm-intake-agent.brief.md), whose Console trial ran on 2026-12-14. It changes one point of the brief: the owner sees the agent's report in the run viewer and the end review, not on the intake form.
 - Runs inside the local Author app of [ADR 0021](0021-run-the-author-stage-in-a-local-agent-sdk-app-beside-the-skill-path.md). Nothing is hosted.
 - Changes no rule of [ADR 0022](0022-bind-prose-intent-through-a-person-and-seal-what-replay-runs.md), [ADR 0023](0023-resolve-prose-targets-by-trying-first-under-an-executable-rules-model.md) or [ADR 0025](0025-fall-back-to-the-tapped-element-and-leave-deviations-to-the-end-review.md).

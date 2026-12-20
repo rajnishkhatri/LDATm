@@ -13,7 +13,7 @@ description: >-
   which is one more driving adapter on the same use cases.
 tags: [mobile-test-automation, sdd-brainstorm, ldatm, agent-sdk, langgraph, ports-and-adapters, arch-characteristics, sdp-resilience, frontend-integration]
 date: 2026-12-19
-status: Stage-1 gate open. Picked by the owner on 2026-12-19: LangGraph as the stage runner, in TypeScript; a file checkpointer behind a port; local traces; the lightweight trace of §10.17. Asked for by the owner: an entry and an exit check on every stage, tied to fitness functions (§10.19, §10.20). The other track ids are pending. The spec thread starts from docs/sdd/plans/ldatm-model-neutral-author.handoff.md.
+status: Stage-1 gate closed by the owner on 2026-12-19, by id (§11.3). The order is O-1a, O-2a, O-3a. The tracks are T0-a, T1-a, T2-f, T5-b, T7-a, T8-a, T8-b, T8-d as §10.19 scopes it, T8-f, T9-a, T9-b and T9-c. Picked earlier the same day - LangGraph as the stage runner, in TypeScript; a file checkpointer behind a port; local traces; the lightweight trace of §10.17. Left open by the owner - T4, T7-c and T8-e. Decided later - T9-d, after the tally's count, and the probe's provider, at run time. The first spec is the foundation, F1 to F7 of §11.2, at docs/sdd/specs/ldatm-author-port.spec.md.
 ---
 
 # SDD Stage 1 — Brainstorm: a model-neutral Author behind ports and adapters, and where LangGraph fits
@@ -1279,7 +1279,114 @@ The trade-off: each rule added is one more thing that can refuse wrongly. So a r
 
 **Not worth it now, in one place.** Rows 21 to 25 here, and from §10.19: schemas for step rows and replay rows, a validator library in TypeScript, and a run-time check for undeclared files. Each comes back when its cost drops or its benefit rises. Step-row schemas come back when the step file stops changing; production governance comes back at gate 1.
 
+### 10.21 The run folder: what it holds, why it is the record, and how the evals read it
+
+The owner, 2026-12-19, asked two questions and then said to add the answers here: "What is in the run folder and why is it the source of truth?" and "How does the evals pipeline use the run folder?" This section holds both answers in full, says what they add to §10.8, §10.10 and §10.17, and gives each follow-up a benefit, a cost and a verdict. The owner's "yes" was to recording this. It picks no id.
+
+**Short answer.** A run folder is one directory for one run, `runs/<run-id>/` in the subjects workspace, and it holds every file that a stage wrote. It is the record because the pipeline keeps no other state: each stage decides what to do from the files in it, and every later result is computed from them. The evals treat each run folder as one trace and only read it. What they write goes to their own folder.
+
+**What is in it [probed 2026-12-19: file names and counts over the 336 `run-*` folders, and the values of four fields named under Limits].**
+
+| Stage | Files it leaves | Folders that have it |
+|---|---|---|
+| Intake | `preflight.json`, `intake.json`, `intake-approved.sha256`, `intake-report.json`, `intake-agent/` | `intake.json`: 336. `preflight.json`: 327. The approval hash: 17 |
+| Resolve (optional) | `navigation-trace.json`, `resolve-frames/` | `navigation-trace.json`: 2 |
+| Author | `author-steps.jsonl`, `author-plan.json`, `author-ir.json`, `author-session.json`, `agent-session.json`, `author-meta.json`, `sources/`, `helper-calls.jsonl`, and the script | `author-meta.json`: 290. `author-steps.jsonl`: 262. A script: 43 |
+| Author, when paused | `asks/`, `pause-state.json`, `deferred-tool-use.json` | `asks/`: 14 |
+| Replay | `replay-log.jsonl`, `replay_runtime.py` | 40 each |
+| Report | `verdict.json`, `verdict.md`, `verdict.html` | 266 each |
+| Set-up and launcher working files | `launch.log`, `launch.pid`, `tunnel-host.txt`, `stable-host.txt`, `backend.detail`, `reset-baseline.detail`, `glance-csrf.token` | Not counted. By their names they hold process ids, host names, logs and a form token. Who reads them wasn't checked here |
+
+Three counts say how far the runs got:
+
+- `author-meta.json` is in 290 folders. Its status is `authored` in 40, `attempted_and_failed` in 247 and `draft` in 3.
+- A verdict is in 266 folders, and only 38 of those have a replay log. So 228 verdicts describe a run whose author stage failed. The report stage runs on a failed author stage too (`.claude/skills/ldatm-lifecycle/SKILL.md:40`).
+- 70 folders have no verdict (§10.17). All 25 folders of the app path, the ones with `agent-session.json`, are among them: 17 say `attempted_and_failed`, 2 say `authored`, 3 say `draft`, and 3 have no `author-meta.json`.
+
+**Why it is the record.** Five reasons, each from the code or from the workspace's rules:
+
+1. **The stages route by it.** The lifecycle skill's table picks the next stage from which files exist (`.claude/skills/ldatm-lifecycle/SKILL.md:34-40`). An approved `intake.json` with no `author-meta.json` means author. A script with an incomplete `replay-log.jsonl` means replay. A complete log, or a recorded `attempted_and_failed`, with no `verdict.json` means report.
+2. **Each stage's output is the next stage's input, and it is checked on the way in.** `intake.json` is checked against its schema (`schema_check.py:8`) and carries a person's approval, with its hash in `intake-approved.sha256` (`intake_form.py:54`). Replay refuses an assist that no sealed review approved, before any gesture (`author_stamp.py:1677`). §10.19 has the whole table.
+3. **The verdict needs no model.** Replay makes no model call, and the report builder reads only the folder's files (`report_build.py:4`). So a verdict can be built again from the folder alone.
+4. **Every reader derives from it.** The run viewer (`build_viewer.py:501`), the report builder, the evals' reading form (`profile_ldatm.py:29`) and the intake agent's look at earlier runs (`intake-runs.ts:112`, `intake-runs.ts:124`) all read these files. None keeps a copy that it treats as the truth.
+5. **It is the only place the data lives.** The subjects workspace is outside this repository and has no Git remote (`AGENTS.md:45`, ADR 0018 G3). So there is no second copy to disagree with.
+
+**Where it falls short as a record.**
+
+- **The model's turns aren't in it.** They are in the Claude SDK's own transcript, in a shape the SDK doesn't document (§10.8; `build_viewer.py:25`). The run events file closes that gap (F5 in §11.2).
+- **No ADR states the rule.** A search of `docs/architecture/adrs/` for "source of truth", "is the record" and "stage files win" found only ADR 0016's use of the phrase, which is about the test's IR and not about the run folder. A phrase search can miss a rule that is worded another way. Today the lifecycle skill's table enforces the rule, and this brainstorm and the console's brainstorm state it.
+- **Working files sit beside the record's files, and nothing marks which is which.** F6's contract table would be the first list of what each stage must leave.
+- **The runner's rules that lean on it are proposed, not built:** a checkpoint that holds pointers only (§10.7, rule 1), and stage files that win over a checkpoint (§10.10, rule 5).
+
+**How the evals read it [verified 2026-12-19: the eval binding in the subjects workspace, and the eval family's scripts under `tooling/eval-skills-bundle/`].** The binding sets `trace_source` to `runs/run-*`. One folder is one trace, and the folder's name is its id (`tooling/eval-skills-bundle/eval-analyze/SKILL.md:187`).
+
+| Step | What it reads from the folder | What it is for |
+|---|---|---|
+| Is the run finished? | Whether `verdict.json` exists (`trace.finished_when`) | A folder without it goes into the sample as excluded, with the reason `unfinished`, and it isn't read (`eval-analyze/SKILL.md:190`) |
+| Who ran it, and on which version | `verdict.json:provenance.agent` and `.model`; `intake.json:provision.skill_tree.head` and `.dirty` | The group: agent, model and version id. A run with a missing or dirty commit is `uncertain` and sits in a group of its own (`eval-analyze/SKILL.md:219`, `eval-analyze/SKILL.md:229`) |
+| Which test | `intake.json:test_source.path` | It ties the run to its test prose |
+| Tags | `verdict.json:verdict`, `verdict.json:cause_breakdown`, `author-meta.json:status` | Slicing when a set is drawn |
+| The stage outputs | `[chain].outputs`: `intake.json` and `preflight.json`; `navigation-trace.json`; `author-meta.json` and the script it names; `replay-log.jsonl`; `verdict.json` and `verdict.md` | The reading form that the owner reads and notes on, stage by stage, and the first bad stage of a failure |
+
+Only the named fields are read (`eval-analyze/SKILL.md:193`). A path that matches an exclude pattern is never opened, and a field that names one, such as `intake.json`'s `credentials.env_path`, is never followed (`eval-analyze/SKILL.md:97`).
+
+The reading form labels each file by who wrote it (`profile_ldatm.py:29-39`): the host, the agent's code, or "agent: self-reported". `author-meta.json` is self-reported, and so are the verdict's agent, model and skill commit, which the report copies from it (`report_build.py:88-90`).
+
+**What the evals write, and where.**
+
+- **For each set, under `eval/evidence/sets/<set>/`:** the sample, with every folder and the reason for each one left out; the tracing audit; the owner's notes, observations and labels; and the forms with their logs.
+- **Under `eval/`:** the failure list and the list of prompt versions.
+- **Into a run folder:** nothing. The form builder writes the form "and nothing else" (`oc_build_form.py:13`). The one copy the reading code makes is a resized screenshot, and it goes to a temporary folder (`oc_build_form.py:56`, `profile_ldatm.py:177`).
+
+The sets name runs by folder name, and the ledger's check warns when a sampled trace can no longer be reached under `trace_source` (`eval_ledger.py:1066`). So a run folder that is moved, renamed or deleted breaks a set.
+
+**Numbers today [probed 2026-12-19].**
+
+- Of the 266 finished runs, 176 are in the binding's pinned group, 85 record the agent and the model as `unknown`, and 5 are in three other agent-and-model pairs. None of the 266 is an app run.
+- Three approved sets exist. They include 19, 5 and 34 traces. The first two are read: 24 runs have the owner's notes, 14 with the reader label fail and 10 with pass. The third set's 34 traces have no notes yet. The third set leaves out 83 runs of one batch that record the agent and the model as `unknown`, by the owner's choice.
+- Every run so far is iOS: `intake.json:target.platform` is `ios` in all 336.
+
+**What this adds to §10.17.** §10.17 already has the 70 runs with no verdict, the self-reported agent and model, and the failure reason that is only a sentence. Reading the eval scripts adds seven things:
+
+1. **"Unfinished" means that the report stage never ran. It doesn't mean that the author stage failed.** The evals do read failed author runs: 228 of the 266 verdicts have no replay log. What they can't read is a run that nobody took to the report stage, and that is every app run. For 17 of the 25 app runs the report stage's entry condition already holds: `attempted_and_failed` is recorded and `verdict.json` is missing (`.claude/skills/ldatm-lifecycle/SKILL.md:40`). The app isn't the router, so nobody ran it.
+2. **The author's step files are in the folder, but no eval script names them.** The binding's `[chain].outputs.author` is `author-meta.json` and the script. A search of the eval bundle's scripts and skills for `author-steps`, `helper-calls`, `agent-session`, `author-session` and `pause-state` finds nothing. §10.17's table says where the device steps are. The reading form doesn't show them. So for a failed author run with no script, the form's author stage is `author-meta.json` alone, and the reader opens the folder or `/ldatm-view` for the rest.
+3. **On the app path, a failed run doesn't record the agent or the model.** The report copies them from `author-meta.json` and falls back to `unknown` (`report_build.py:88-89`). The app's failure path writes only `status` and `failure_reason` there (`meta.ts:4`). So an app run that got a verdict today would land in the `unknown` group.
+4. **The binding's `file:json.path` reads one JSON document** (`eval-analyze/SKILL.md:208`). It can't point at the first row of a JSONL events file. §10.17 says the binding "would then name the card and the stage rows". For the card, that needs a JSON file of its own, or a report that copies the card's fields into `verdict.json`.
+5. **The evals' version id names three app files by their exact paths.** The binding's `version_files` and `prompt_files` list `tooling/ldatm-app/src/tools.ts`, `tools-sdk.ts` and `plan-schema.ts`, and `tooling/ldatm-app/prompts/*`. The ledger skips a pattern that matches nothing. Its one check is that a prompt file sits inside `version_files` (`eval_ledger.py:1785-1795`). So if F4's folder skeleton or the port's move puts one of those files somewhere else, it drops out of the version id and out of both lists at once, and nothing says so. A new adapter's prompt or tool text isn't in the lists either until the owner adds it. This is the caveat that the worksheet attaches to evolvability: coupling hidden in configuration (worksheet §5.3). Each foundation change to those files is also a new version for the evals, as it should be: runs before it and after it aren't counted together.
+6. **"What each stage leaves" is written in four places, for four purposes.** The lifecycle skill's table routes by it (`.claude/skills/ldatm-lifecycle/SKILL.md:34-40`). `gate.ts:117-125` uses it to refuse a fixture run in a used folder. The eval binding's `[chain].outputs` uses it to find the first bad stage. The reading profile's `WHO` table uses it to label the files (`profile_ldatm.py:29-39`). They don't contradict each other today. The binding counts `preflight.json` under intake and leaves `verdict.html` out, and `gate.ts` lists seven author files where the binding lists two. Nothing ties them together. F6's contract table would be a fifth list unless the code reads it.
+7. **The evals' group has no platform.** The group is agent, model and version id (`eval-analyze/SKILL.md:229`). The owner's rule also splits by platform. The field exists, `intake.json:target.platform` (`intake.schema.json:37-42`), and no eval key names it.
+
+**What follows: a benefit, a cost and a verdict for each.** The owner's rule applies: the trade-off is done, and a thing is added only when its benefit clearly exceeds its cost.
+
+| # | Item | Benefit | Cost | Verdict |
+|---|---|---|---|---|
+| 1 | The foundation's first ADR states the rule: the run folder is the record, and the checkpoint, the console's views and the evals' evidence are derived from it or point at it | Three designs lean on a rule that no ADR states. Its checks exist already: §10.18, rows 4 and 7 | One paragraph in an ADR that is being written anyway. No new check | **Take** |
+| 2 | A change that moves or renames an app file that the eval binding names says so, and the owner updates the binding in the same change | A change to a tool description keeps changing the version id. A wrong version id makes a before-and-after count compare unlike prompts | One line in the spec for F4 and for the port's move, and one binding edit by the owner for each move. CI can't check it, because the binding is outside the repository | **Take** the spec line. **Not now:** a check that every `version_files` pattern matches a file. It would live in the eval family's ledger |
+| 3 | The run card names the agent, the model and the platform, and the evals group by the card's values | The group is a recorded fact on both paths. It is needed before a second model's runs count, because groups are never pooled | The card is already F5. It can reach the evals in two ways. (a) The card is also a JSON file, and the binding's two `pin` keys point at it: a binding change that the owner confirms, and the 266 old runs have no value at the new place. (b) The report copies the card's fields into `verdict.json` and falls back to `author-meta.json`: the binding and the old runs stay as they are, and one helper changes | **Take** the card with F5 (T7-b). The spec picks (a) or (b). **(b) is recommended** |
+| 4 | Run the report stage on the app's ended runs, so that the evals can read them before the runner exists | Up to 17 app runs become finished traces, with no model call and no device | It adds three files to old run folders. Their group reads `unknown` (finding 3). A set that is already approved lists them as `unfinished`. `needs-probe`: whether `report_build.py` accepts those folders | **Ask the owner**, after the tally (F3) gives the count, and probe on a copy first. The designed fix is the runner (track B), which runs the report stage after every author ending |
+| 5 | A verdict for the other 45 runs that have none (§10.17 says where the 70 stopped) | They become readable too | It changes what a verdict means, and the verdict schema has 25 required keys | **Not now.** The tally counts them, and §10.17's last stage row says where each one stopped |
+| 6 | A view of the author's steps on the evals' reading form | For the 247 failed author runs, the reader sees what the agent did without leaving the form | A change to the eval family's reading profile and its selftests, and a new look for a form that the owner has read 24 runs in | **Not here.** It belongs to the eval thread. `/ldatm-view` shows the steps today |
+| 7 | A rule in the runner's spec: nothing moves, renames or deletes a run folder | The sets and the ledger name runs by folder | One sentence. A check would be one fixture test of about 10 lines **[estimate]** | **Take** the rule. **Not now** for the check: nothing that is proposed deletes a folder |
+| 8 | The platform among the evals' tags | The owner's rule groups by agent, model and platform | One line in `trace.tags_at`, which the owner confirms. Making it part of the group is a change to the eval family | **Later**, with the first Android run. All 336 runs are iOS |
+| 9 | The code reads F6's contract table | One list in the repository's code where there would be two: `gate.ts` and the runner's wrapper | None beyond F6. The lifecycle skill's table and the eval binding stay hand-kept, so a change to the contract table names both as files to update | **Take.** It is F6 as planned |
+
+**What this changes in the foundation (§11.2).** Nothing is added to the item list. Four items gain a line each:
+
+- **F3, the tally:** it splits runs the way the binding does, finished by `finished_when` and then by agent and model, so its counts and a set's sample agree. It also counts the ended app runs that meet the report stage's entry condition (row 4).
+- **F4, the skeleton:** its spec lists the app files that the eval binding names, as files that don't move without the owner updating the binding (row 2).
+- **F5, the run card:** its spec says how the card's agent, model and platform reach the evals, by (a) or by (b) (row 3).
+- **The foundation's first ADR** states the run-folder rule (row 1).
+
+**Limits.**
+
+- The counts come from file names and from four fields: `author-meta.json:status`, `intake.json:target.platform`, and `verdict.json:provenance.agent` and `.model`. No other content of a run folder was read.
+- The eval binding and the three sets were read, and nothing in them was changed. Each key of the binding is the owner's to confirm.
+- Whether the report stage accepts an app run's folder wasn't run (row 4).
+- "No ADR states the rule" rests on a phrase search.
+
 ## 11. The gate: the owner picks
+
+**Closed on 2026-12-19.** The owner picked by id, and §11.3 is the record. The text from here to §11.2 is kept as it stood when the gate was open, so its "recommended" marks are the brainstorm's and not picks.
 
 Each track is a separate question. A bare "yes" doesn't pick anything.
 
@@ -1292,6 +1399,8 @@ Each track is a separate question. A bare "yes" doesn't pick anything.
 - **T6, the UI (D7):** **T6-a** design the run-event schema now as the UI's contract (UI-0, AG-UI-mappable, no UI build) *(recommended)*; **T6-b** also build one origin for the pages now (UI-2, lifts the pilot gate for UI work); **T6-c** the full UI with commands now (needs T3, lifts the gate); **T6-d** defer the UI.
 - **T7, the trace for evals (§10.17):** **T7-a** the derived stage tally over the existing runs, read only *(recommended; needs nothing)*; **T7-b** the run card and the author stage's coded end row, written by the app with T1-a *(recommended)*; **T7-c** also a schema version and an order number on the helpers' rows, when the helpers next change; **T7-d** also the hash chain and a signed card now; **T7-e** follow `agenticframework`'s three files as they are. T7-a, T7-b and T7-c can be picked together.
 - **T8, governance (§10.18 to §10.20):** **T8-a** every port, runner and trace decision gets an ADR whose Compliance section names its checks, and each check is a task in the plan *(recommended; it is the workspace's method)*; **T8-b** also run the app's no-key tier in CI and set the binding's `test_gate` to it *(recommended)*; **T8-c** bring in TSArch for the rules; **T8-d** an entry check and an exit check on every stage of the runner, from one contract table, scoped by §10.19's trade-off table *(the owner asked for it on 2026-12-19; recommended as scoped there)*; **T8-e** the id chain from brainstorm to check: the convention now, and the lint when the first ADR with checks is accepted *(recommended)*; **T8-f** the practices marked "Take" in §10.20, among them the trade-off matrix in every ADR, the failure-to-check loop and the dated exception *(recommended)*. T8-a, T8-b, T8-d, T8-e and T8-f can be picked together.
+- **T9, the run folder and the evals (§10.21):** **T9-a** the foundation's first ADR states that the run folder is the record, and that every other store is derived from it or points at it *(recommended)*; **T9-b** a change that moves an app file the eval binding names says so in its spec, and the owner updates the binding in the same change *(recommended)*; **T9-c** the runner's spec says that nothing moves, renames or deletes a run folder *(recommended)*; **T9-d** the report stage is run on the app's ended runs, so the evals can read them before the runner exists *(the owner's call, after the tally gives the count and a probe on a copy)*; **T9-e** a view of the author's steps on the evals' reading form *(not here: it belongs to the eval thread)*. T9-a, T9-b and T9-c can be picked together. How the run card's agent, model and platform reach the evals is a question for F5's spec (§10.21, row 3).
+- **The order (§11.2):** which spec comes first (O-1), which track follows it (O-2), and ADR 0021's hold (O-3). *Recommended: O-1a, O-2a, O-3a: a small foundation first.*
 - **Process:** run `arch-risk` on the chosen port design before `sdd-spec` writes its ACs. Each decision goes into an ADR through `arch-decide`, with its trade-off matrix, and `arch-validate` collects the ADRs' checks into one governance table (§10.18, §10.20).
 
 **The owner has picked T3: LangGraph as the stage runner, written in TypeScript (2026-12-19, §10.8 and §10.9).** That is T3-b's design. The owner hasn't said whether it starts before the arm-C pilot review that ADR 0021 names, so that timing is still a question for the gate.
@@ -1300,7 +1409,9 @@ Each track is a separate question. A bare "yes" doesn't pick anything.
 
 **The owner asked for stage checks, tied to fitness functions (2026-12-19, §10.19 and §10.20).** Every stage of the runner gets an entry check and an exit check: schema, rules and guards. Two conditions from the owner bind every item: the trade-off is still done, and a feature is added only when its benefit clearly exceeds its cost. So the "not now" rows of §10.19 and §10.20 are part of the proposal. Still open in T8: which exit checks block from the first day, and T8-a, T8-b, T8-e and T8-f by id.
 
-**Recommended bundle for the rest:** T0-a, T1-a, T2-f, T4-c, T5-b, T6-a, T7-a, T7-b, T8-a, T8-b, T8-d, T8-e, T8-f. On the owner's pick, advance to `sdd-spec` with the chosen tracks and hypotheses H1 to H9. The spec thread starts from [the handoff](../sdd/plans/ldatm-model-neutral-author.handoff.md), which lists what is picked, what isn't, and what to ask first.
+**The owner asked for the run folder and the evals' use of it to be recorded here (2026-12-19, §10.21).** That was a request to record, not a pick. The section adds no item to the foundation. It adds T9, whose three recommended ids each cost a sentence in a spec or an ADR, and it leaves two things to the owner: running the report stage on the app's ended runs (T9-d), and each change to the eval binding.
+
+**Recommended bundle for the rest:** T0-a, T1-a, T2-f, T4-c, T5-b, T6-a, T7-a, T7-b, T8-a, T8-b, T8-d, T8-e, T8-f, T9-a, T9-b, T9-c. On the owner's pick, advance to `sdd-spec` with the chosen tracks and hypotheses H1 to H9. The spec thread starts from [the handoff](../sdd/plans/ldatm-model-neutral-author.handoff.md), which lists what is picked, what isn't, and what to ask first.
 
 ### 11.1 What applies to the current scope
 
@@ -1336,11 +1447,18 @@ The owner, 2026-12-19: "let's take what is applicable here, in our current ask."
 | The author stage ends with its file and a coded reason, checked from outside the stage; `author-meta.json` gets a schema | §10.19 | T8-d, with T7-b | The app is the author stage's process today, so this exit check ships with the run card |
 | Do the trade-off, and add only what clearly pays | §10.20; the owner, 2026-12-19 | Every track | A benefit and a cost on each ADR and each check. "Not now" is recorded with what would bring it back |
 | A failure seen in a real run becomes a rule with a bad fixture | §10.20, row 15 | T8-f | A step in the spec's task list for each contract failure the evals find |
+| The run folder is the record, and every other store is derived from it | §10.21, row 1 | T9-a | One paragraph in the foundation's first ADR. Its checks are §10.18's rows 4 and 7 |
+| The eval binding names three app files by their exact paths | §10.21, row 2 | T9-b | A line in the spec for F4 and for the port's move. The owner updates the binding with each move |
+| The run card's agent, model and platform reach the evals | §10.21, row 3 | T7-b | F5's spec picks the way: the report copies them into `verdict.json` *(recommended)*, or the card is a JSON file that the binding names |
+| Nothing moves, renames or deletes a run folder | §10.21, row 7 | T9-c | A sentence in the runner's spec. No check for now |
 
 **Waits, with what brings it back:**
 
 | Learning | Source | Comes back when |
 |---|---|---|
+| The report stage run on the app's ended runs, so the evals can read them | §10.21, row 4 | The owner says so, after the tally's count and a probe on a copy. Otherwise the runner (T3) does it for every run |
+| A view of the author's steps on the evals' reading form | §10.21, row 6 | The eval thread takes it up |
+| The platform among the evals' tags | §10.21, row 8 | The first Android run |
 | Keyed, recorded device effects ("assume every tool call can run twice") | C9 | A non-Claude adapter runs on a device, or the stage runner (T3) is built. T1-a leaves the Decorator seam on `ToolDispatcher` for it |
 | Batch stop on a usage-limit or auth fault, per provider × model × credential | C1 | T3. Until then, D0's stop reason, plus the standing "three failures of one step stop the slice" rule |
 | One device permit; a paused run releases it | C8 | T3, or any fan-out |
@@ -1358,6 +1476,131 @@ The owner, 2026-12-19: "let's take what is applicable here, in our current ask."
 | The hash chain; a signed run card | §10.17; ADR 0012 | Production hardening, which the owner deferred for the PoC |
 | The simulator's screen and control ports answer on the network, not on this Mac only | §10.14 | Before any gate-1 subject runs. The owner chooses the guard; the macOS firewall is the simple one |
 | Reaching the console from another device (a phone or an iPad) over the network | §10.11 | **Parked in the backlog by the owner, 2026-12-19.** It ends the rule that pages are served to this Mac only, so it needs encryption and a real sign-in first. Until then the console's layout adapts to narrow and touch screens, which is styling only |
+
+
+### 11.2 The order: a small foundation first, then both brainstorms on top
+
+The owner, 2026-12-19, after the brainstorms were committed: work on this brainstorm starts next. "Let's figure out in term of order … which direction we should spec it out first. Rest of that we will take it later. We want to have a quick item list we spec it out and implement. We create the structure skeleton, whatever is required, as part of infra. Design everything, and then on top of that we can build both these brainstorm."
+
+**Short answer.** Spec one small foundation first: D0, the gate, and the contracts that every later piece reads or writes. The same spec designs the port's move and the runner's seams, but it builds only the skeleton. The foundation adds no new capability by itself. Three tracks then build on it: other models, the stage runner, and the console.
+
+**What both brainstorms stand on.** Read from both dependency maps, §8 here and §7 of the frontend brainstorm:
+
+| Shared piece | Written by | Read by |
+|---|---|---|
+| The run events file (§10.8, §10.17) | The app now, the runner later | The evals, the run viewer, the tally, and the console, whose contract it is (T6-a) |
+| The stage contract table (§10.19) | The spec | The runner's wrapper, the skill path and the fitness functions |
+| A typed stage outcome: done, paused, or failed with a coded reason | Each stage function | The runner's edges, the exit checks and the console's stage strip |
+| The gate (§10.18) | CI and the SDD binding | Every check in every track |
+
+The Author port isn't in this table. Only the other-models track needs it. The runner calls the author stage as one function (§10.6) and doesn't care which loop runs inside. That is why the port's move comes after the foundation and not inside it.
+
+**What the app has today [verified].** `src/` is flat: 21 files and no folders. The runner already lets a test swap the model call, the helper process, the clock and the timer (`RunPorts`, `runner.ts:89`), and it has a fixture mode with no device (`runner.ts:152-160`). So the skeleton extends seams that exist.
+
+**The foundation: the quick item list, in build order.**
+
+| # | Item | Why it is in the foundation | Size **[estimate]** | ADR |
+|---|---|---|---|---|
+| F1 | The gate: the app's no-key tests in CI and as the binding's `test_gate` (T8-b) | Every check after it is enforced without anyone remembering | A few lines. The owner's change | No |
+| F2 | D0: stop cleanly on a usage-limit or auth error, with its own reason (T0-a) | Live runs are blocked on it, the pilot included | About an hour (§8) | No |
+| F3 | The stage tally over the existing runs, read only (T7-a) | The "before" numbers. Later it gains the columns of §10.19 and §10.20 | One script | No |
+| F4 | The folder skeleton and the composition root: folders for ports, adapters and stages, and the import rules over them | New code has a place, and the rules hold from the first day. The four modules that import the SDK today are listed as dated exceptions until they move | Small | With the port's ADR |
+| F5 | The run events file: its schema, one writer, the run card, the author stage's rows and the model rows (T7-b) | It is the contract of the evals, the viewer and the console | 100 to 150 lines and a test (§10.17) | Yes |
+| F6 | The stage contract table for all five stages, applied to the author stage: its exit check, the schema for `author-meta.json` and the typed stage outcome (T8-d, the part that applies now) | It names the runs nobody can sort today. The runner later applies the same table to every stage | One schema, one helper, and one bad fixture for each rule | Yes: stage contracts |
+| F7 | The port's interfaces, a scripted adapter and the conformance suite. One scripted run goes end to end with no key and no device: through the port, the event writer and the exit check | It proves the contracts fit together before anything is built on them. It also gives the console real event files to build against, at no cost | About a day (§10.1) | Yes: the Author port |
+
+**Added by §10.21, with no new item.** F3's tally splits runs the way the eval binding does, so its counts and a set's sample agree, and it counts the ended app runs that already meet the report stage's entry condition. F4's spec lists the app files that the eval binding names by path, as files that don't move without the owner updating the binding. F5's spec says how the card's agent, model and platform reach the evals. The foundation's first ADR states that the run folder is the record.
+
+**Designed in the same spec, built later.** The spec writes these down as interfaces, so later work doesn't reshape the foundation:
+
+- the move of the Claude SDK code behind the port, which is the rest of D1;
+- the runner's wrapper and the checkpointer port (§10.7, §10.10, §10.19);
+- what the console reads: the event rows, and the views over the run files (frontend brainstorm, §6).
+
+**On top of the foundation: three tracks.**
+
+| Track | Steps | Waits on |
+|---|---|---|
+| A. Other models | Move the Claude SDK code behind the port, then probe a non-Claude loop in fixture mode (T2) | The owner names a provider. The matched-set run comes later (H9) |
+| B. The stage runner | The LangGraph graph over the five stages, the file checkpointer, and the wrapper that applies the contract table to every stage (T3) | Its ADR, which amends ADR 0021, and the owner's word on ADR 0021's hold |
+| C. The console | The read-only console first (the frontend brainstorm's step 1), then answering a pause, then the forms, then start and stop | The frontend gate's picks. Start and stop wait on track B |
+
+The tracks don't depend on each other, except that the console's last step needs the runner.
+
+**The trade-offs.**
+
+- The foundation shows a person nothing new, apart from F2's clean stop and F3's numbers. Its return is that tracks A, B and C each build on fixed contracts, and none has to reshape the app first.
+- F7 writes the port's interfaces before the real SDK code sits behind them. They may have to change when that code moves. Two things limit the risk: the scripted adapter has to play a pause and a resume, and the H8 probe runs before the runner's criteria are written.
+- The other order is the earlier bundle: all of D1 first (3 to 5 days, §8), with the trace riding on it. It proves the port sooner. It delays the event file and the exit check, which the evals, the runner and the console all need.
+
+**Two things only the owner can say.**
+
+- **The hold.** ADR 0021 has the owner review the arm-C pilot "before any further LDATm app work (UI, batch runner)". The foundation adds no UI and no runner, but it does change the app. Whether the hold covers it is the owner's reading. Tracks B and C are covered either way.
+- **The pilot.** It needs F2 and a confirmed usage limit. Running it early is what lifts the hold for B and C.
+
+**The picks.**
+
+- **O-1, the first spec:** **O-1a** the foundation, F1 to F7, with the port's move and the runner's seams designed but not built *(recommended)*; **O-1b** the foundation plus the whole of D1; **O-1c** the earlier order, D1 first.
+- **O-2, the first track after it:** **O-2a** other models *(recommended: it needs no hold lifted, and it is what this brainstorm set out to do)*; **O-2b** the stage runner; **O-2c** the read-only console.
+- **O-3, the hold:** **O-3a** the foundation and track A go ahead, and B and C wait for the pilot review *(recommended)*; **O-3b** the owner lifts the hold now for B, for C or for both; **O-3c** everything waits for the pilot.
+
+### 11.3 The owner's picks, 2026-12-19: the gate's record
+
+The spec thread put the handoff's §3 to the owner on 2026-12-19, in four rounds of questions, each answered by choosing an id. Where a question listed several ids to tick, an id the owner left unticked is recorded as open, not as refused. Nothing below is a recommendation: each row is the owner's answer, or says that there is none.
+
+**The order.**
+
+| Id | Question | The owner's answer |
+|---|---|---|
+| O-1 | The first spec | **O-1a.** The foundation, F1 to F7. The port's move and the runner's seams are designed in it and not built |
+| O-2 | The first track after the foundation | **O-2a.** Other models: the Claude SDK code moves behind the port, then a non-Claude loop is probed in fixture mode |
+| O-3 | ADR 0021's hold | **O-3a.** The foundation and track A go ahead. The stage runner and the console wait for the owner's review of the arm-C pilot |
+
+**The tracks.**
+
+| Track | The owner's answer | What it means for the first spec |
+|---|---|---|
+| T0 | **T0-a** | F2 is in. The account's usage limit is not yet raised or confirmed (below) |
+| T1 | **T1-a** | The port is the design. Under O-1a the foundation writes its interfaces, a scripted adapter and the conformance suite (F7). The SDK code's move is track A |
+| T2 | **T2-f** | The lean loop of §10 is the first non-Claude adapter, in track A. The foundation builds none of it |
+| T3 | The design was picked earlier (LangGraph, in TypeScript). **Timing: after the pilot review**, by O-3a | The runner is not built in the foundation. Its seams are written down as interfaces |
+| T4 | **Open.** The question offered T4-c and the owner didn't tick it | No intake-to-author policy change is in the foundation |
+| T5 | **T5-b** | The shared tool server is later, after T2 |
+| T6 | Not asked here. It belongs to the frontend brainstorm's gate | The foundation writes down what the console reads, and builds no console |
+| T7 | **T7-a.** T7-b's design was picked earlier. **T7-c is open:** the owner didn't tick it | F3 and F5 are in. The helpers' rows gain no field in the foundation |
+| T8 | **T8-a, T8-b, T8-f.** **T8-d as §10.19 scopes it:** parts 1 to 4 and 7 are taken, and parts 5, 6, 8 and 9 are not now. Entry checks block. An exit check blocks only when the next stage can't work or would be unsafe. A new check on shape warns first. **T8-e is open:** the owner didn't tick it. T8-c (TSArch) wasn't asked, and §10.20 marks it "not now" | F1 and F6 are in. Every ADR names its checks and every check is a task. The id-chain lint isn't written |
+| T9 | **T9-a, T9-b, T9-c.** **T9-d: decided later.** The owner is asked again once the tally gives the count, after a probe on a copy. T9-e isn't here: it belongs to the eval thread | Three sentences, in the foundation's first ADR and its spec |
+
+**The clarify items.**
+
+| Item | The owner's answer |
+|---|---|
+| Where the stage contract table lives | With the schemas, in the Python helpers' folder, so that the app, the later runner and the skill path call one check. A new file there starts a new eval version: the eval binding's `version_files` holds `tooling/ldatm-skills-bundle/*`, and the ledger matches it with `fnmatch`, whose `*` also matches `/` **[verified 2026-12-19: the binding's line 16, and `eval_ledger.py:1789`]** |
+| The model's own words in the events file | They go in. Copies of screens and page sources stay as file references |
+| How the run card's agent, model and platform reach the evals | Way (b) of §10.21: the report stage copies the card's fields into `verdict.json` and falls back to `author-meta.json`. The eval binding and the old runs stay as they are |
+| Who writes the run card on the skill path | The intake helper, with the agent and the model passed in. It is designed in the first spec and built when the helpers next change |
+| Who owns the reason lists | The pipeline owns them, as tags. The failure list, the notes and the labels stay the owner's |
+| The account's API usage limit | Not yet raised or confirmed. The owner does it before any live run, the arm-C pilot included |
+| The stage runner's spec | Its own spec, in a later thread, behind ADR 0021's hold |
+| The probe's provider and its data terms | Not asked. The owner names the provider at run time, when track A's probe starts |
+
+**What stays open after this gate.** T4, T7-c and T8-e have no pick. T9-d and the provider are decided later, as the rows above say. The first spec lists all five as open and builds on none of them.
+
+**Next.** `sdd-spec` writes the foundation's spec at `docs/sdd/specs/ldatm-author-port.spec.md`, with its ADRs, plan and tasks. Implementation starts only after the owner accepts them.
+
+**After the gate, the same day: the risk round and the drafts.** Before the spec's criteria were written, three blind lenses scored the foundation's design, and the owner answered each priced mitigation by choosing an option. The whole record is in [the risk report](../architecture/risk/mobile-test-automation/ldatm-author-port-risk-report.md), §6.
+
+| Question put to the owner | The owner's answer | What it does to the spec |
+|---|---|---|
+| The port's shape | "Widen it, mark it draft" | Three ways to start a segment, a pause kind, a token in two parts. The port is a draft until the Claude code passes the conformance suite |
+| A blocked exit check | "Derive it, change no file" | The stage row and the exit code carry a block. No file in the run folder is rewritten |
+| The evals' version id | "Card pins it, eval thread decides" | The run card records the commit. The binding isn't touched, and the gap goes to the eval thread |
+| The small fixes | Three of four: "Classify by SDK error code", "Redact and label apart", "Resume, codes, readers" | Each is in the spec |
+| The same small fixes | "One story, both loops" was left unticked | Out of the spec. Two drivers exist until track A, and that risk is accepted at 6 |
+
+The drafts are [the spec](../sdd/specs/ldatm-author-port.spec.md), [ADR 0027](../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md), [ADR 0028](../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md), [ADR 0029](../architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md), [the plan](../sdd/plans/ldatm-author-port.plan.md), [the tasks](../sdd/plans/ldatm-author-port.tasks.md) and [the scripted loop's policy table](../sdd/plans/ldatm-author-port.permission-policy.md). At drafting none was accepted: the spec had nine drafting questions for the owner (`CQ-AP1` to `CQ-AP9`), the ADRs were Proposed, and the policy table was not approved.
+
+**Accepted, the same day.** Asked "Do you accept the foundation's spec, plan, tasks and ADRs 0027, 0028 and 0029?", the owner answered "Accept all". The spec is SPEC-OK, the plan PLAN-OK and the tasks TASKS-OK. ADR 0027, ADR 0028 and ADR 0029 read Accepted, and ADR 0021 and ADR 0026 each carry a dated note that links to ADR 0028. The nine drafting questions stand as drafted: they were named beside the question, with `CQ-AP5` pointed out, and the owner changed none. The policy table wasn't part of the question and stays not approved. Also still the owner's: the CI workflow and the binding's test gate, one eval version, and the usage limit. Implementation is its own thread, and it starts at the task list's wave 1.
 
 
 ## Sources
@@ -1382,3 +1625,4 @@ The owner, 2026-12-19: "let's take what is applicable here, in our current ask."
 - For §10.18, read 2026-12-19: `.claude/skills/arch-decide/SKILL.md` and its ADR template, `.claude/skills/arch-validate/SKILL.md`, the style decision's fitness-function section, ADR 0021's Compliance section, `tooling/ldatm-app/test/options.test.ts`, `.github/workflows/ldatm-selftests.yml` and `.sdd/binding.toml`.
 - For §10.19, read 2026-12-19: `_ldatm/schema_check.py` and its three schemas, `tooling/ldatm-app/src/gate.ts`, `runner.ts`, the entry and exit code of `intake_form.py`, `resolve_studio.py`, `author_observe_act.py`, `author_stamp.py`, `replay_runtime.py` and `report_build.py`, and the lifecycle skill's stage table. One timing probe of the schema check on this Mac.
 - For §10.20, read 2026-12-19: all seven `arch-*` skills and their reference files (`laws.md`, `research-2026.md`, `intersections-checklist.md`, the ADR template, the characteristics catalog, `risk-storming.md`), and the worksheet's sections on reliability, reproducibility and evolvability. Line counts of the app and the helpers, and the app's `package.json`.
+- For §10.21, read 2026-12-19: the lifecycle skill's stage table, `gate.ts`, `meta.ts`, `intake-runs.ts`, `build_viewer.py`, `report_build.py`, the intake schema, and the eval family's `eval-analyze/SKILL.md`, `oc_build_form.py`, `reading/profile_ldatm.py` and `eval_ledger.py` under `tooling/eval-skills-bundle/`. In the subjects workspace: the eval binding, the three sets' sample files and the row counts of their notes files, and file names, counts and four fields from the run folders (`author-meta.json:status`, `intake.json:target.platform`, and the verdict's agent and model).
