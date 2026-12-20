@@ -2,7 +2,7 @@
 type: plan
 title: 'Plan: track A, step 2 — the lean loop behind the Author port'
 description: >-
-  DRAFT, not accepted. The plan for the spec ldatm-author-lean-loop: the
+  PLAN-OK 2026-12-20. The plan for the spec ldatm-author-lean-loop: the
   design choices, the files, the data shapes the spec leaves open, six build
   waves for an unattended build, the governance table of fitness functions
   FF-30.1 to FF-30.8, and the seams that need the owner. The lean adapter is
@@ -14,9 +14,9 @@ tags: [sdd, plan, mobile-test-automation, ldatm, author, ports-and-adapters, mod
 
 # Plan: track A, step 2 — the lean loop behind the Author port
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 from [the spec](../specs/ldatm-author-lean-loop.spec.md), which is itself a draft. The owner's answers are collected on [the approval sheet](ldatm-author-lean-loop.approval-sheet.md).
+**Status:** **PLAN-OK — 2026-12-20, by the owner.** Asked whether they accept the plan (item S2 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner answered "Accept the plan". Agent-drafted the same day from [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. The owner changed no default, so nothing below changed with the answers. The build has not started.
 
-**With it:** [the task list](ldatm-author-lean-loop.tasks.md), [ADR 0030, Proposed](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the permission policy, not approved](ldatm-author-lean-loop.permission-policy.md).
+**With it:** [the task list](ldatm-author-lean-loop.tasks.md), [ADR 0030, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the permission policy, approved 2026-12-20](ldatm-author-lean-loop.permission-policy.md).
 
 **Where the build starts.** The spec was written against the branch `spec-track-a-claude-loop` at `127996e`, which holds step 1 and is not merged. The tracks plan builds this unit on a branch cut from `main` once step 1 is merged there (rule R1). The first build task re-grounds every path below (rule R9).
 
@@ -188,7 +188,7 @@ Each wave is one unattended session, ends with a gate task, and is green before 
 
 | Wave | What lands | Owner's seam in the wave |
 |---|---|---|
-| 0 | The owner's sitting: the approval sheet's answers | All |
+| 0 | The owner's sitting: the approval sheet's answers. **Done 2026-12-20:** all 26 answered, no default changed | All |
 | 1 | Re-grounding and the baseline; reading 1 in the viewer; reading 10's test | None |
 | 2 | The shared tool modules and the redaction move, with step 1's parity record green; `limits.ts` numbers; the profile reader and the empty table; the fault table; the HTTP client; the replay stand-in | `tools-sdk.ts` changes (`CQ-LL6`); `.ldatm/model-profiles.json` to the accepted text |
 | 3 | The tool definitions and their golden file; the loop without pause: turns, caps, tool calls, model rows, faults | None |

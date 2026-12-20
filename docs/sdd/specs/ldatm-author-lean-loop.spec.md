@@ -2,7 +2,7 @@
 type: specification
 title: 'Spec: track A, step 2 — the lean loop, our own Author loop over an OpenAI-compatible endpoint'
 description: >-
-  DRAFT, not accepted. EARS spec for unit A2 of the tracks plan: the first
+  SPEC-OK 2026-12-20. EARS spec for unit A2 of the tracks plan: the first
   non-Claude Author loop, which the owner picked as T2-f. It is one more
   adapter behind the Author port, under src/adapters/lean/. It runs its own
   turn loop over an OpenAI-compatible chat endpoint through Node's fetch, with
@@ -19,13 +19,14 @@ tags: [sdd, specification, mobile-test-automation, ldatm, author, ports-and-adap
 
 # Spec: track A, step 2 — the lean loop, our own Author loop over an OpenAI-compatible endpoint
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 for the owner's sitting. Nothing here is approved, and no code for it exists. The owner's answers are collected on [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md).
+**Status:** **SPEC-OK — 2026-12-20, by the owner.** Asked whether they accept the spec (item S1 of [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md)), the owner answered "Accept the spec". The owner answered all 26 items of the sheet the same day and changed no default; the sheet holds each answer in the owner's words. Agent-drafted on 2026-12-20. No code for it exists, and the build has not started.
 
 | Date | Change |
 |---|---|
 | 2026-12-20 | First draft, from the code on the branch `spec-track-a-claude-loop` at `127996e`. |
+| 2026-12-20 | SPEC-OK by the owner: "Accept the spec". The clarify defaults of §14 each carry the owner's answer. No default was changed, so no criterion, contract or number changed. |
 
-**With it:** [the plan](../plans/ldatm-author-lean-loop.plan.md), [the task list](../plans/ldatm-author-lean-loop.tasks.md), [ADR 0030, Proposed](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the permission policy, not approved](../plans/ldatm-author-lean-loop.permission-policy.md) and [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md).
+**With it:** [the plan](../plans/ldatm-author-lean-loop.plan.md), [the task list](../plans/ldatm-author-lean-loop.tasks.md), [ADR 0030, Accepted 2026-12-20](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md), [the permission policy, approved 2026-12-20](../plans/ldatm-author-lean-loop.permission-policy.md) and [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md).
 
 **Built on:** [the foundation spec](ldatm-author-port.spec.md) (the port), [track A, step 1](ldatm-author-claude-adapter.spec.md) (the Claude adapter and the one driver), ADRs [0027](../../architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md), [0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) and [0029](../../architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md), and [the brainstorm's §10](../../research/mobile-test-automation-ldatm-model-neutral-orchestrator-brainstorm.md).
 
@@ -74,7 +75,7 @@ Sizes are estimates. None was measured.
 | L3 | The profile table, shipped empty | No provider or model is pinned in code. Prices, the endpoint and the key's variable name are data the owner changes without a build | One new owner's file, and one more way a run can be refused | In |
 | L4 | Spend estimated from token counts and the profile's prices; a reply with no token counts ends the run | The spend cap binds without an SDK (H3). A provider that reports nothing can't run uncapped | The estimate ignores cache discounts, so it reads high. A provider that reports no usage can't be used until a later change | In. The fail-closed choice is `CQ-LL4` |
 | L5 | The tools offered to the model come from the dispatcher's allowed set for the segment, and nothing else decides (H4) | One tool rule for every loop. A read segment offers two tools, because the dispatcher allows two | None beyond L1 | In |
-| L6 | Shared tool modules: the zod input shapes and the result wording move from `adapters/claude-sdk/tools-sdk.ts` to two neutral files, and both loops import them | The second model gets the same parameter schemas and the same refusal words as Claude, from one copy that can't drift. The lean loop checks inputs with the same strict schemas | It edits `tools-sdk.ts`, a file the eval binding names, so a new eval version follows, and two binding lines change. Rejected: a hand-written copy of the schemas and wording in the lean folder with a test that compares them (about 250 more lines and a second place to change) | In, if the owner accepts the binding text (`CQ-LL6`) |
+| L6 | Shared tool modules: the zod input shapes and the result wording move from `adapters/claude-sdk/tools-sdk.ts` to two neutral files, and both loops import them | The second model gets the same parameter schemas and the same refusal words as Claude, from one copy that can't drift. The lean loop checks inputs with the same strict schemas | It edits `tools-sdk.ts`, a file the eval binding names, so a new eval version follows, and two binding lines change. Rejected: a hand-written copy of the schemas and wording in the lean folder with a test that compares them (about 250 more lines and a second place to change) | In. The owner accepted the move and the binding text on 2026-12-20 (`CQ-LL6`) |
 | L7 | The saved conversation in the run folder, written through a store the root hands in | Pause and resume with no SDK session (H5). The run folder stays the whole record of a paused run (ADR 0027). The adapter opens no file, so the conformance suite's check stands as written | One more file in the run folder that holds what the model saw, in clear. One new name in the stage contract table, which is a helpers change and so an eval version | In (`CQ-LL3`, `CQ-LL7`) |
 | L8 | The resume and read prompts of the Claude path, used unchanged | No second set of prompts to keep in step. The same pause story for both models | The files are worded for a model that has a tool-call id; the lean loop gives its own id | In |
 | L9 | A replay stand-in for `fetch`, and `--replay` on the command line for fixture runs | The fixture-mode probe of the owner's pick, with no provider and no key. The request builder and the response parser are inside the probe | One flag, one file format, about 40 lines | In |
@@ -95,7 +96,7 @@ Sizes are estimates. None was measured.
 
 ### 4.1 What this spec reads or extends in accepted documents
 
-No accepted document's text is edited. Each line below is the owner's to confirm on the approval sheet.
+No accepted document's text is edited. The owner confirmed each line below on 2026-12-20, through the approval sheet's items S1, C3, C8, E1, E2 and F2.
 
 | Accepted text | How this spec reads or extends it | Why |
 |---|---|---|
@@ -299,7 +300,7 @@ Every refusal of AC-LL1.1 to AC-LL1.6 exits 2 with the outcome `gate_refused`, s
 
 ### DR-LL7 — Numbers
 
-In `src/wire/limits.ts`. The values are first guesses and are the owner's to change (`CQ-LL10`).
+In `src/wire/limits.ts`. The values are first guesses. The owner accepted them on 2026-12-20 (`CQ-LL10`).
 
 | Name | Value | What it bounds |
 |---|---|---|
@@ -321,7 +322,7 @@ The brainstorm's §10 guessed about 300 lines for the loop and said to stay unde
 
 ## 8. Permission policy
 
-[The policy table](../plans/ldatm-author-lean-loop.permission-policy.md) is drafted and **not approved**. It adds one loop's rows. The Claude path's approved policy and the scripted loop's approved policy are not changed. In one line, at the strength of its weakest row: the lean loop can reach a device only through the eight tools and their helpers' own refusals, and it sends what the model sees to whichever endpoint the owner's profile row names.
+[The policy table](../plans/ldatm-author-lean-loop.permission-policy.md) was **approved by the owner on 2026-12-20** ("Approve the policy"). It adds one loop's rows. The Claude path's approved policy and the scripted loop's approved policy are not changed. In one line, at the strength of its weakest row: the lean loop can reach a device only through the eight tools and their helpers' own refusals, and it sends what the model sees to whichever endpoint the owner's profile row names.
 
 ## 9. Fitness functions
 
@@ -401,17 +402,17 @@ FF-28.6 (two runtime packages), FF-28.1 to FF-28.3 (imports) and FF-27.1 to FF-2
 
 ## 14. Clarify
 
-**No question was left without a safe default.** Each default below was taken so the documents could be finished, and each is the owner's to change on [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md).
+**No question was left without a safe default.** Each default below was taken so the documents could be finished. The owner answered each on 2026-12-20, on [the approval sheet](../plans/ldatm-author-lean-loop.approval-sheet.md), and changed none. The owner's words follow each one.
 
-- **`CQ-LL1`. The name.** Loop `lean`, label `ldatm-app/lean`, folder `src/adapters/lean/`.
-- **`CQ-LL2`. Where the profile table lives.** `.ldatm/model-profiles.json` in this repository, shipped empty. The other place is the subjects workspace, which has no review history for it.
-- **`CQ-LL3`. Where a paused conversation lives.** One file in the run folder, written through a store, with AC-AP7.7 read as "the adapter opens no file itself". The other place is a folder outside the run folder, which splits a paused run's record in two.
-- **`CQ-LL4`. A reply with no token counts.** The run ends as a fault. The other choice estimates from the text's length and goes on.
-- **`CQ-LL5`. Device runs.** A profile row runs on fixtures only unless it says `device_runs: true`.
-- **`CQ-LL6`. One copy of the tool shapes and result wording.** They move to two neutral files that both loops import, which edits `tools-sdk.ts` and starts an eval version. The other choice is a hand-written copy in the lean folder with a comparing test, which edits no Claude file.
-- **`CQ-LL7`. The contract table.** `lean-conversation.json` is added to the author stage's `files`. The other choice leaves the table alone and lets the lean probe's folder check allow that one name.
-- **`CQ-LL8`. Reading 1 is fixed in the viewer.** The other way takes the SDK's id inside the Claude adapter, which changes the SDK options that AC-CA6.1 holds equal to today's and touches the approved Claude policy.
-- **`CQ-LL9`. No recorder now.**
-- **`CQ-LL10`. The numbers of DR-LL7.**
-- **`CQ-LL11`. With `--replay`, the model must be `replay`.** So a replayed run is never counted with a real model's runs.
-- **`CQ-LL12`. Data terms.** A row for a host that isn't on this machine needs the date the owner accepted that provider's terms. The app can't check the terms themselves.
+- **`CQ-LL1`. The name.** Loop `lean`, label `ldatm-app/lean`, folder `src/adapters/lean/`. **Owner, 2026-12-20:** "Keep 'lean'".
+- **`CQ-LL2`. Where the profile table lives.** `.ldatm/model-profiles.json` in this repository, shipped empty. The other place is the subjects workspace, which has no review history for it. **Owner, 2026-12-20:** "In this repository".
+- **`CQ-LL3`. Where a paused conversation lives.** One file in the run folder, written through a store, with AC-AP7.7 read as "the adapter opens no file itself". The other place is a folder outside the run folder, which splits a paused run's record in two. **Owner, 2026-12-20:** "One file in the run folder".
+- **`CQ-LL4`. A reply with no token counts.** The run ends as a fault. The other choice estimates from the text's length and goes on. **Owner, 2026-12-20:** "End the run".
+- **`CQ-LL5`. Device runs.** A profile row runs on fixtures only unless it says `device_runs: true`. **Owner, 2026-12-20:** "Fixtures only by default".
+- **`CQ-LL6`. One copy of the tool shapes and result wording.** They move to two neutral files that both loops import, which edits `tools-sdk.ts` and starts an eval version. The other choice is a hand-written copy in the lean folder with a comparing test, which edits no Claude file. **Owner, 2026-12-20:** "Accept the move".
+- **`CQ-LL7`. The contract table.** `lean-conversation.json` is added to the author stage's `files`. The other choice leaves the table alone and lets the lean probe's folder check allow that one name. **Owner, 2026-12-20:** "Accept the new name".
+- **`CQ-LL8`. Reading 1 is fixed in the viewer.** The other way takes the SDK's id inside the Claude adapter, which changes the SDK options that AC-CA6.1 holds equal to today's and touches the approved Claude policy. **Owner, 2026-12-20:** "In the viewer".
+- **`CQ-LL9`. No recorder now.** **Owner, 2026-12-20:** "No recorder now".
+- **`CQ-LL10`. The numbers of DR-LL7.** **Owner, 2026-12-20:** "Accept the numbers".
+- **`CQ-LL11`. With `--replay`, the model must be `replay`.** So a replayed run is never counted with a real model's runs. **Owner, 2026-12-20:** "Yes, always 'replay'".
+- **`CQ-LL12`. Data terms.** A row for a host that isn't on this machine needs the date the owner accepted that provider's terms. The app can't check the terms themselves. **Owner, 2026-12-20:** "Yes, require the date".

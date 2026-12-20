@@ -2,7 +2,7 @@
 type: plan
 title: 'Permission policy: the lean loop behind the Author port'
 description: >-
-  NOT approved. The draft permission policy table for the lean loop, the
+  Approved by the owner on 2026-12-20. The permission policy table for the lean loop, the
   first Author loop that is not built on the Claude Agent SDK: our own loop
   over an OpenAI-compatible endpoint. One row per capability, with the
   mechanism, what it guarantees and its gap, then what an instruction hidden
@@ -13,9 +13,9 @@ tags: [sdd, plan, mobile-test-automation, ldatm, author, permissions, model-neut
 
 # Permission policy: the lean loop behind the Author port
 
-**Approval: NOT approved.** Agent-drafted on 2026-12-20 with [the lean loop's spec](../specs/ldatm-author-lean-loop.spec.md). No person has answered. No code for it exists, so nothing here has been run.
+**Approval: approved by the owner on 2026-12-20,** in their words: "Approve the policy" (item S5 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)). Agent-drafted the same day with [the lean loop's spec](../specs/ldatm-author-lean-loop.spec.md). The table is as it was when the owner was asked. No code for it exists yet, so nothing here has been run.
 
-**Scope.** The lean loop of [ADR 0030, Proposed](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md): the adapter under `src/adapters/lean/`, its HTTP client, its state store, and the `lean` branch of the composition root.
+**Scope.** The lean loop of [ADR 0030](../../architecture/adrs/application/mobile-test-automation/0030-run-our-own-author-loop-over-an-openai-compatible-endpoint.md): the adapter under `src/adapters/lean/`, its HTTP client, its state store, and the `lean` branch of the composition root.
 
 **The Claude path and the scripted loop are not in this table.** Their policies are [the approved table of 2026-12-08](ldatm-author-agent.permission-policy.md) with the rows later specs added, and [the scripted loop's approved table](ldatm-author-port.permission-policy.md). This unit changes neither. It moves the tool input shapes and the wording of tool results out of `tools-sdk.ts` into shared files, and what the Claude path registers with the SDK stays the same.
 
@@ -70,13 +70,13 @@ This is the workspace's method, one line per untrusted channel. It is not an SDK
 **What was run, on today's code, to tell what is already there from what this unit will add:**
 
 ```
-Policy table: NOT approved
+Policy table: approved by the owner, 2026-12-20 ("Approve the policy")
 Typecheck: npm --prefix tooling/ldatm-app run typecheck → exit 0 (today's code; no lean code exists)
 Anti-patterns: cas_ap_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 0 findings, 3 info, 86 files; in my code: none written; pre-existing: 3 info lines (loop.ts:250, stream.ts:67, claude-run.ts:134)
 Guard checker: cas_guard_check.mjs --mirror docs/reference/claude-agent-sdk tooling/ldatm-app → exit 0; 86 files, 0 errors, 0 warnings; in my code: none written; suppressed: none
 Version gates hit: none. The lean loop uses no SDK feature
 Probe: not written; live run: not run: no provider is named, and this unit makes no live run
-Status: NOT complete: the table is not approved, and nothing it describes is built
+Status: NOT complete: the table is approved, and nothing it describes is built, so no probe and no run exist
 ```
 
 **What stays unverified after the build, by design:** every row's behaviour against a real endpoint. The build uses a faked `fetch` and a replay file.

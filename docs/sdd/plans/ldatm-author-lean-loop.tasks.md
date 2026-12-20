@@ -2,7 +2,7 @@
 type: plan
 title: 'Tasks: track A, step 2 — the lean loop, in six waves'
 description: >-
-  DRAFT, not accepted. Atomic tasks for the plan ldatm-author-lean-loop, shaped
+  Atomic tasks for the plan ldatm-author-lean-loop (PLAN-OK 2026-12-20), shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
   a gate task at the end of each, and every check runnable with no API key
   and no device, seen failing first. Owner gates first. Then six waves:
@@ -11,13 +11,13 @@ description: >-
   with the fixture-mode probe and the fitness functions, and the close. After
   the last wave the track gets one code review session and then one fix
   session. Includes the Stage-4 analyze record with the baseline gates and
-  their counts.
+  their counts. TASKS-OK 2026-12-20. No task has been started.
 tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapters, model-neutral]
 ---
 
 # Tasks: track A, step 2 — the lean loop, in six waves
 
-**Status:** **DRAFT — not accepted.** Agent-drafted on 2026-12-20 from [the plan](ldatm-author-lean-loop.plan.md) and [the spec](../specs/ldatm-author-lean-loop.spec.md), both drafts. No task has been started. The owner's answers are collected on [the approval sheet](ldatm-author-lean-loop.approval-sheet.md).
+**Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md)), the owner first answered "Walk me through it". After a walk-through of the six waves, the limits and what is left to the owner, asked again, the owner answered "Accept the tasks". Agent-drafted the same day from [the plan](ldatm-author-lean-loop.plan.md), PLAN-OK 2026-12-20, and [the spec](../specs/ldatm-author-lean-loop.spec.md), SPEC-OK 2026-12-20. Owner gates `LL01` to `LL09` are answered. **No task has been started.** Whether and when the build starts is decided with the other two units.
 
 **How to read a row.** `Depends` names the tasks that must be done first. `Lane` is `S` for a task that must run alone and `P` for one that can run beside another `P` task of the same wave. `Pass/fail` is the check, and "Red first" is what is seen failing before the code is written.
 
@@ -63,19 +63,19 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, author, ports-and-adapte
 
 ## Owner gates (no code)
 
-Each is answered at the owner's sitting, on the approval sheet. **A "no" changes these documents before the build starts. The build never picks the other branch of a choice by itself.**
+**All nine were answered by the owner on 2026-12-20,** on the approval sheet. The last column holds the option the owner chose, word for word. No answer was a "no", and no default changed, so no task changed. The build never picks the other branch of a choice by itself.
 
-| Id | Gate | Approval sheet |
-|---|---|---|
-| LL01 | The spec is accepted | `S1` |
-| LL02 | The plan is accepted | `S2` |
-| LL03 | This task list is accepted | `S3` |
-| LL04 | ADR 0030 is accepted | `S4` |
-| LL05 | The permission policy is approved | `S5` |
-| LL06 | `tools-sdk.ts` may change, and the eval binding's two lines take the proposed text | `E1`, `F2` |
-| LL07 | The stage contract table gains one name | `E2` |
-| LL08 | `.ldatm/model-profiles.json` is created with the proposed text | `F1` |
-| LL09 | The clarify defaults stand, or the owner's changes are written into the spec | `C1` to `C12` |
+| Id | Gate | Approval sheet | Owner's answer, 2026-12-20 |
+|---|---|---|---|
+| LL01 | The spec is accepted | `S1` | "Accept the spec" |
+| LL02 | The plan is accepted | `S2` | "Accept the plan" |
+| LL03 | This task list is accepted | `S3` | First "Walk me through it"; after the walk-through of the six waves, the limits and what is left to the owner, asked again: "Accept the tasks" |
+| LL04 | ADR 0030 is accepted | `S4` | "Accept ADR 0030" |
+| LL05 | The permission policy is approved | `S5` | "Approve the policy" |
+| LL06 | `tools-sdk.ts` may change, and the eval binding's two lines take the proposed text | `E1`, `F2` | E1: "Accept the move". F2: "Accept, in the last wave" |
+| LL07 | The stage contract table gains one name | `E2` | "Accept the new name" |
+| LL08 | `.ldatm/model-profiles.json` is created with the proposed text | `F1` | "Create it as written" |
+| LL09 | The clarify defaults stand, or the owner's changes are written into the spec | `C1` to `C12` | Every default stands. C1: "Keep 'lean'"; C2: "In this repository"; C3: "One file in the run folder"; C4: "End the run"; C5: "Fixtures only by default"; C8: "In the viewer"; C9: "No recorder now"; C10: "Accept the numbers"; C11: "Yes, always 'replay'"; C12: "Yes, require the date". C6 is E1 and C7 is E2 |
 
 ---
 
@@ -225,3 +225,19 @@ Every path and export the plan names was probed on the branch.
 | 4 | The spec's AC-LL7.4 needs the turn on tool rows, which the driver's sink sets. How step 1's fix `CAF3` does it was not read line by line | `LL10` reads it, and `LL34` does the same. If it can't be done without a port change, the task is parked |
 | 5 | The eval binding's version id may change when a path is added to `version_files`, even before any listed file changes | Stated on the approval sheet. The owner cuts the version once, after the run |
 | 6 | `src/tool-text.ts` gains three wordings only the lean loop uses, in a file the Claude arm's version counts | Accepted as the cost of keeping every model-facing word in a named file. Stated on the approval sheet |
+
+---
+
+## The owner's sitting (2026-12-20)
+
+The owner answered all 26 items of [the approval sheet](ldatm-author-lean-loop.approval-sheet.md), one by one, each as its own choice question. The sheet holds every answer in the owner's words. The answers that aren't an owner gate above:
+
+- **P1, new packages:** "Confirm: none".
+- **E3, the eval version:** "One version, after the run". The owner cuts it; no task does.
+- **F3, `.sdd/binding.toml`:** "Confirm: no change".
+- **F4, the CI workflow:** "Confirm: no change". The other option, adding the viewer's tests to CI, was not taken.
+- **U1, U2 and U3, what stays unproven:** "Acknowledged", each.
+
+**What changed in these documents with the answers:** the status lines, and the answers themselves. No default changed, so no criterion, task, number or file list changed.
+
+**Not started.** No wave has run. Whether and when the build starts is decided with the other two units.

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: ADR 0030 — Run our own Author loop over an OpenAI-compatible endpoint, and let a provider receive run content only through a profile row the owner fills
-description: 'Proposed 2026-12-20; agent-drafted, not accepted. The first non-Claude Author loop is our own turn loop behind the Author port, over an OpenAI-compatible chat endpoint through Node''s fetch, with no new package. It counts turns, estimates spend, checks tool inputs and keeps a paused conversation itself. No provider or model is in the code: each is a row of a profile table the owner fills, and a row for a host off this machine needs the date the owner accepted that provider''s data terms. The build proves the loop on written responses only. Whether a non-Claude model can author a test stays unproven.'
+description: 'Accepted 2026-12-20 by the owner; agent-drafted and filed Proposed the same day. The first non-Claude Author loop is our own turn loop behind the Author port, over an OpenAI-compatible chat endpoint through Node''s fetch, with no new package. It counts turns, estimates spend, checks tool inputs and keeps a paused conversation itself. No provider or model is in the code: each is a row of a profile table the owner fills, and a row for a host off this machine needs the date the owner accepted that provider''s data terms. The build proves the loop on written responses only. Whether a non-Claude model can author a test stays unproven.'
 tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, ports-and-adapters, model-neutral, fitness-functions]
 ---
 
@@ -9,7 +9,10 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, po
 
 ## Status
 
-**Proposed — 2026-12-20. Not accepted.** Agent-drafted for [the lean loop's spec](../../../../sdd/specs/ldatm-author-lean-loop.spec.md), which is itself a draft. Only the owner accepts it.
+**Accepted — 2026-12-20, by the owner.** Asked whether they accept ADR 0030 (item S4 of [the approval sheet](../../../../sdd/plans/ldatm-author-lean-loop.approval-sheet.md)), the owner answered "Accept ADR 0030". Agent-drafted for [the lean loop's spec](../../../../sdd/specs/ldatm-author-lean-loop.spec.md) and filed Proposed the same day. No rule changed between Proposed and Accepted.
+
+- The owner's answers of the same day that the rules rest on, in the owner's words: the profile table lives "In this repository" (rule 6); a row runs on "Fixtures only by default" and a host off this machine needs the data-terms date, "Yes, require the date" (rule 7); a reply with no token counts: "End the run" (rule 3); a paused conversation is "One file in the run folder" (rule 5); new packages: "Confirm: none".
+- That a non-Claude model can author a test (H9), that a real endpoint accepts the request, and that the spend estimate is close to a bill stay unproven. The owner answered "Acknowledged" to each.
 
 - It carries the owner's pick T2-f of 2026-12-19: the first non-Claude adapter is "the lean loop of §10: our own loop over an OpenAI-compatible endpoint, no library, probed on one test in fixture mode".
 - It builds on [ADR 0028](0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md) and changes none of its rules. The port's types stay as they are. The list of loops gains one name.
@@ -75,7 +78,7 @@ We will run the first non-Claude Author loop as our own turn loop, in one adapte
 - The port is exercised by a loop that shares nothing with the SDK, so the conformance suite stops being a test of one vendor and a fake.
 - Both model loops read tool inputs and word tool results from one copy.
 
-**Bad, and accepted if this ADR is:**
+**Bad, and accepted with this ADR:**
 
 - **We own a loop.** Retries, timeouts, parsing and caps are ours to fix.
 - **The spend cap is an estimate.** It follows the endpoint's token counts and the row's prices, not a bill. A stale price makes it wrong. The turn cap and the time cap don't depend on prices.
@@ -116,6 +119,6 @@ FF-28.6 (two runtime packages) and FF-28.1 to FF-28.3 (the import rules) keep ho
 ## Notes
 
 Author: agent-drafted, 2026-12-20, for the owner's sitting.
-Approved by / date: not approved.
+Approved by / date: the owner, 2026-12-20 ("Accept ADR 0030").
 Superseded date: —
-Last modified / by / what: 2026-12-20, first draft.
+Last modified / by / what: 2026-12-20, agent: the status set to Accepted with the owner's words. No rule changed.
