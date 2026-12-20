@@ -5,13 +5,18 @@ Stdlib only, no model call, no network. Run with python3 -I -B:
 
     python3 -I -B build_viewer.py --subjects-root <subjects workspace>
 
-It reads, for each runs/*/ folder with an agent-session.json:
+It reads, for each runs/*/ folder with an agent-session.json or a run-events.jsonl:
   - agent-session.json and author-meta.json: what the app recorded about the run;
   - the SDK session transcript, <session_id>.jsonl, under projects/ in each --config-dir
     (default: <subjects>/runner/claude-config, then ~/.claude). Exactly one match is required;
   - helper-calls.jsonl, the app's line for each Python helper process it started (src/helper-trace.ts), and,
     for runs older than that file, the ask and resume lines of author-steps.jsonl;
-  - sources/*.png named by an observe record, shrunk with macOS `sips` (--no-images skips them).
+  - sources/*.png named by an observe record, shrunk with macOS `sips` (--no-images skips them);
+  - run-events.jsonl, the app's events file (ADR 0027). A run with one and no transcript is read from it alone, and
+    the page says once what that file doesn't hold. A run with both takes a turn's words and a call's input from it,
+    and results, tokens and costs from the transcript, joined by call id and by stage segment, part and turn; a row
+    with no partner is shown and counted under `unmatched`. A run whose events file has no model rows keeps the
+    transcript-only page (spec ldatm-author-claude-adapter, AC-CA10 and DR-CA4).
 It writes <subjects>/viewer/author-runs.html (or --out), readable by its owner only, and nothing else.
 
 With --serve it writes nothing: it serves the same page on this Mac only (127.0.0.1) and reads a run again when
@@ -66,6 +71,15 @@ AFTER_SEGMENT = ("ask-open", "pause")
 QUIET_S = 600
 NO_RESULT = "no result is in the transcript"
 INNER = ("duration_s", "page_source_s", "settle_wait_s", "judge_wait_s", "polls_completed")
+# The run's own events file (ADR 0027). Schema 1 and its ten row types (src/wire/events.ts); a reader skips and counts the rest.
+EVENTS = "run-events.jsonl"
+EVENTS_SCHEMA = 1
+EVENT_TYPES = ("run_card", "stage_started", "stage_ended", "paused", "resumed", "model_turn", "thinking", "tool_call", "tool_result", "tool_refused")
+MODEL_ROWS = ("model_turn", "thinking")
+NO_RESULT_ROW = "no result row is in the events file"
+# DR-CA4: what the events file never holds, said once for a run read from it alone.
+NOT_IN_EVENTS = ("Read from run-events.jsonl alone. That file doesn't hold a tool's result or the screen it names, tokens, "
+                 "the model the API served, the cost of each turn, the prompt sent, or Claude Code's reminders, so this page can't show them.")
 
 
 def parse_time(value: object) -> float | None:
@@ -113,7 +127,8 @@ def find_runs(root: pathlib.Path, config_dirs: list[pathlib.Path]) -> list[pathl
     """The run folders the page shows, newest first: those with a recorded session or a transcript of their own."""
     own = {f.name for d in config_dirs if (d / "projects").is_dir() for f in os.scandir(d / "projects")}
     runs = [pathlib.Path(f.path) for f in os.scandir(root / "runs") if f.is_dir()] if (root / "runs").is_dir() else []
-    return sorted((d for d in runs if (d / "agent-session.json").is_file() or (folder_name(d) in own and transcript_by_folder(d, config_dirs))), reverse=True)
+    return sorted((d for d in runs if (d / "agent-session.json").is_file() or (d / EVENTS).is_file()
+                   or (folder_name(d) in own and transcript_by_folder(d, config_dirs))), reverse=True)
 
 
 def read_rows(path: pathlib.Path) -> tuple[list[dict], int]:
@@ -150,6 +165,45 @@ def read_rows(path: pathlib.Path) -> tuple[list[dict], int]:
             seen.add(uid)
         rows.append(row)
     return rows, bad
+
+
+def read_events(path: pathlib.Path) -> tuple[list[dict], dict[str, int]]:
+    """The rows of a run's events file this page knows, in file order, and how many it skipped, by why (ADR 0027, rule 13).
+    A torn last line is skipped and counted like any line that doesn't parse: the next read gets it whole."""
+    skipped = {"type": 0, "schema": 0, "parse": 0}
+    rows: list[dict] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return rows, skipped
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            skipped["parse"] += 1
+            continue
+        if not isinstance(value, dict) or (value.get("schema") == EVENTS_SCHEMA and value.get("type") in EVENT_TYPES
+                                           and (parse_time(value.get("at")) is None or not isinstance(value.get("segment"), int))):
+            skipped["parse"] += 1
+        elif value.get("schema") != EVENTS_SCHEMA:
+            skipped["schema"] += 1
+        elif value.get("type") not in EVENT_TYPES:
+            skipped["type"] += 1
+        else:
+            rows.append(value)
+    return rows, skipped
+
+
+def skipped_note(skipped: dict[str, int]) -> str:
+    total = sum(skipped.values())
+    if not total:
+        return ""
+    why = [f"{skipped['type']} of a type this page doesn't know" if skipped["type"] else "",
+           f"{skipped['schema']} of a schema it doesn't know" if skipped["schema"] else "",
+           f"{skipped['parse']} that {'doesn' if skipped['parse'] == 1 else 'don'}'t parse or {'has' if skipped['parse'] == 1 else 'have'} no time" if skipped["parse"] else ""]
+    return f"Rows of run-events.jsonl that could not be read, so are not shown: {total} ({', '.join(w for w in why if w)})."
 
 
 def read_lines(path: pathlib.Path) -> list[dict]:
@@ -238,6 +292,50 @@ def outcome_of(name: str, text: str, is_error: bool, denial: object, deferred: b
         first = first.removeprefix(lead)
     first = first[:200].rstrip(" .:[")
     return "refused", f"{first} and gave no reason" if re.fullmatch(r"the helper exited \d+", first) else first
+
+
+def model_key(row: dict) -> tuple:
+    return (row["segment"], row.get("part"), row.get("turn"))
+
+
+def model_turns(rows: list[dict]) -> dict[tuple, dict]:
+    """The model turns of an events file, by stage segment, part and turn: their first and last time and the page's fields."""
+    turns: dict[tuple, dict] = {}
+    for row in rows:
+        if row["type"] not in MODEL_ROWS:
+            continue
+        at = parse_time(row["at"])
+        turn = turns.setdefault(model_key(row), {"at": at, "end": at, "fields": {"text": "", "model": "", "tokens": None, "part": str(row.get("part", "")), "src": "events"}})
+        turn["end"] = at
+        field = "thinking" if row["type"] == "thinking" else "text"
+        turn["fields"][field] = f"{turn['fields'].get(field, '')}\n\n{row.get('text', '')}".strip()
+        if row["type"] == "model_turn" and row.get("stop_reason"):
+            turn["fields"]["stop_reason"] = str(row["stop_reason"])
+    return turns
+
+
+def row_event(row: dict, results: dict[str, dict]) -> tuple[str, dict] | None:
+    """The page event of an events row that isn't a model row, as (kind, fields), or None for the run card and a result."""
+    kind, stage = row["type"], row.get("stage")
+    if kind == "stage_started":
+        return "stage", {"text": f"The {stage} stage {'resumes' if row.get('mode') == 'resume' else 'starts'}"}
+    if kind == "stage_ended":
+        return "stage", {"text": f"The {stage} stage ends: {row.get('outcome')}, {row.get('reason')}"}
+    if kind == "paused":
+        return "pause", {"text": f"Paused for a person: {row.get('kind')} {row.get('open_id')}" + (f", step {row['step_index']}" if "step_index" in row else "")}
+    if kind == "resumed":
+        return "resume", {"text": f"Resumed {row.get('kind')} {row.get('open_id')} with {row.get('agent')}, {row.get('loop')} loop, {row.get('model_requested')} asked for"}
+    name = str(row.get("name", ""))
+    if kind == "tool_refused":
+        return "tool", {"name": name, "input": {}, "fields": [str(f) for f in row.get("fields") or []], "status": "refused", "why": str(row.get("reason", "")), "result": "", "src": "events"}
+    if kind != "tool_call":
+        return None
+    call = {"name": name, "input": row.get("input") if isinstance(row.get("input"), dict) else {}, "status": "cut", "why": NO_RESULT_ROW, "result": "", "src": "events"}
+    done = results.get(str(row.get("call_id")))
+    if done is not None:
+        ok = done.get("ok") is True
+        call.update(end=parse_time(done["at"]), status="ok" if ok else "refused", why="" if ok else "it did not succeed, and the events file keeps no result text")
+    return "tool", call
 
 
 class RunBuilder:
@@ -418,9 +516,106 @@ class RunBuilder:
                 event["label"] = target[2] or target[3] or target[1]
         self.calls[str(block.get("id"))] = event
 
+    def feed_events(self, rows: list[dict]) -> None:
+        """A run read from its events file alone (AC-CA10.1): a page segment per stage segment, a model turn per part and
+        turn, a tool call per call row, and the stage, pause and resume rows. Results and tokens aren't in the file (DR-CA4)."""
+        results = {str(r.get("call_id")): r for r in rows if r["type"] == "tool_result"}
+        turns = model_turns(rows)
+        for row in rows:
+            at, kind = parse_time(row["at"]), row["type"]
+            if kind == "stage_started":
+                self.segments.append({"start": at, "end": at, "cost_start": self.cost, "cost_end": self.cost})
+                self.closed = False
+            elif not self.segments:  # the run card: what the run is, not something it did
+                continue
+            seg = self.segments[-1]
+            seg["end"] = max(seg["end"], at)
+            self.last_time = at
+            if kind == "stage_ended":
+                usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+                self.cost += float(usage["usd"]) if isinstance(usage.get("usd"), (int, float)) else 0.0
+                seg["cost_end"] = self.cost
+                self.closed = True
+            if kind in MODEL_ROWS:
+                turn = turns[model_key(row)]
+                if not turn.get("shown"):
+                    turn["shown"] = True
+                    self.add("model", turn["at"], turn["end"], **turn["fields"])
+            elif (made := row_event(row, results)) is not None:
+                self.add(made[0], at, **made[1], **({"cost": self.cost} if kind == "stage_ended" else {}))
+
+    def join_events(self, rows: list[dict]) -> int:
+        """A run with both sources (DR-CA4, plan §3.5): a model turn is joined by its stage segment, part and turn, a tool
+        call by its call id. The events file gives a turn's words and a call's input; the transcript gives results, tokens
+        and costs. A row with no partner is shown from its own source and counted; the count is returned."""
+        results = {str(r.get("call_id")): r for r in rows if r["type"] == "tool_result"}
+        started: dict[int, float] = {}
+        parts: dict[int, list] = {}
+        for r in rows:
+            if r["type"] == "stage_started":
+                started.setdefault(r["segment"], parse_time(r["at"]))
+            if "part" in r and r.get("part") not in parts.setdefault(r["segment"], []):
+                parts[r["segment"]].append(r.get("part"))
+        # A transcript segment belongs to the stage segment that started last before its prompt. A stage segment can
+        # hold two queries (a read, then the author), each a transcript segment of its own: they take its parts in order.
+        where: list[tuple] = []
+        taken: dict[int, int] = {}
+        for n, seg in enumerate(self.segments):
+            stage = max((s for s, t in started.items() if t <= seg["start"]), default=None)
+            j = taken[stage] = taken.get(stage, -1) + 1
+            where.append((stage, parts[stage][j]) if stage in parts and j < len(parts[stage]) else ("transcript", n))
+        # The adapter numbers a segment's turns 1, 2, ... by assistant message id, as RunBuilder.turn counts them.
+        mine: dict[tuple, dict] = {}
+        counted: dict[int, int] = {}
+        for turn in self.turns.values():
+            counted[turn["seg"]] = counted.get(turn["seg"], 0) + 1
+            mine[(*where[turn["seg"]], counted[turn["seg"]])] = turn
+        unmatched = 0
+        for key, theirs in model_turns(rows).items():
+            turn = mine.pop(key, None)
+            if turn is None:
+                unmatched += 1
+                self.insert(theirs["at"], "model", **theirs["fields"])
+                continue
+            turn["text"] = theirs["fields"]["text"]
+            turn.pop("thinking", None)
+            turn.update({k: v for k, v in theirs["fields"].items() if k in ("thinking", "stop_reason")})
+        for turn in mine.values():  # a transcript turn with words that the events file has no row for
+            if turn["text"] or turn.get("thinking"):
+                unmatched += 1
+                turn["only"] = "transcript"
+        joined: set[str] = set()
+        for r in rows:
+            call_id = str(r.get("call_id"))
+            if r["type"] in ("tool_call", "tool_refused") and call_id in self.calls:
+                joined.add(call_id)
+                if r["type"] == "tool_call" and isinstance(r.get("input"), dict):
+                    self.calls[call_id]["input"] = r["input"]
+            elif r["type"] not in MODEL_ROWS and (made := row_event(r, results)) is not None:
+                unmatched += made[0] == "tool"
+                self.insert(parse_time(r["at"]), made[0], **made[1])
+        for call_id, call in self.calls.items():
+            if call_id not in joined:
+                unmatched += 1
+                call["only"] = "transcript"
+        return unmatched
+
+    def insert(self, at: float, kind: str, end: float | None = None, **fields: object) -> dict:
+        """An event from the events file, put in the transcript segment and the place its time gives. One from before the
+        segment's prompt, such as its stage's start row, opens the segment."""
+        seg = max((n for n, s in enumerate(self.segments) if s["start"] <= at), default=0)
+        first = at < self.segments[seg]["start"]
+        at = min(max(at, self.segments[seg]["start"]), self.segments[seg]["end"])
+        end = min(max(at, end if end is not None else at), self.segments[seg]["end"])
+        event = {"i": len(self.events) + 1_000_000, "kind": kind, "seg": seg, "start": at, "end": end, **fields}
+        opening = next((k for k, e in enumerate(self.events) if e["seg"] >= seg), len(self.events))
+        spot = opening if first else max((k + 1 for k, e in enumerate(self.events) if e["seg"] == seg and e["start"] <= at), default=opening)
+        self.events.insert(spot, event)
+        return event
+
     def working_on(self) -> dict:
         """What a running run is doing: {name, since}. Calls that wait for their result read as running, not cut off."""
-        waiting = [e for e in self.events if e["kind"] == "tool" and e["seg"] == len(self.segments) - 1 and e["why"] == NO_RESULT]
+        waiting = [e for e in self.events if e["kind"] == "tool" and e["seg"] == len(self.segments) - 1 and e["why"] in (NO_RESULT, NO_RESULT_ROW)]
         for event in waiting:
             event.update(status="running", why="")
         if waiting:
@@ -553,7 +748,7 @@ class Images:
 
 def files_of(run_dir: pathlib.Path, transcript: pathlib.Path | None) -> list[pathlib.Path]:
     """The files a run's part of the page is read from."""
-    return [p for p in (transcript, *(run_dir / n for n in ("agent-session.json", "author-meta.json", TRACE, "author-steps.jsonl"))) if p]
+    return [p for p in (transcript, *(run_dir / n for n in ("agent-session.json", "author-meta.json", TRACE, "author-steps.jsonl", EVENTS))) if p]
 
 
 def quiet_for(paths: list[pathlib.Path]) -> float:
@@ -577,6 +772,8 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
         "recorded": {"turns": session.get("turn_count"), "usd": session.get("spend_usd"), "missing": session.get("spend_missing") is True},
         "segments": [], "events": [], "active_s": 0, "note": "", "live": None,
     }
+    if transcript is None and (run_dir / EVENTS).is_file():
+        return events_run(run, run_dir, images, prompts)
     if transcript is None:
         run["note"] = "No single transcript was found for this session, so there is no timeline."
         return run
@@ -584,6 +781,10 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
     builder = RunBuilder(run_dir, images, prompts)
     for row in rows:
         builder.feed(row)
+    # AC-CA10.3: a run whose events file has no model rows (every run before track A) keeps today's page.
+    events, skipped = read_events(run_dir / EVENTS) if (run_dir / EVENTS).is_file() else ([], {})
+    joined = builder.segments and any(r["type"] in MODEL_ROWS for r in events)
+    unmatched = builder.join_events(events) if joined else 0
     # A segment is open from its prompt until Claude Code writes its last cost line.
     if builder.segments and not builder.closed and quiet_for(files_of(run_dir, transcript)) < QUIET_S:
         # What the files say about the ending belongs to an earlier segment.
@@ -597,6 +798,29 @@ def build_run(run_dir: pathlib.Path, config_dirs: list[pathlib.Path], images: Im
     run["tokens"] = {k: sum(t["tokens"][k] for t in builder.turns.values()) for k in ("in", "cache_write", "cache_read", "out")}
     if bad or builder.skipped:
         run["note"] = f"Transcript lines that could not be read, so are not shown: {bad + builder.skipped}."
+    if joined:
+        run["unmatched"] = unmatched
+        shown = f"Model turns and tool calls in only one of the two sources, so shown from the one that has it: {unmatched}." if unmatched else ""
+        run["note"] = " ".join(n for n in (run["note"], shown, skipped_note(skipped)) if n)
+    return run
+
+
+def events_run(run: dict, run_dir: pathlib.Path, images: Images, prompts: dict[str, str]) -> dict:
+    """A run with an events file and no transcript (AC-CA10.1, AC-CA10.4)."""
+    rows, skipped = read_events(run_dir / EVENTS)
+    builder = RunBuilder(run_dir, images, prompts)
+    builder.feed_events(rows)
+    if builder.segments and not builder.closed and quiet_for(files_of(run_dir, None)) < QUIET_S:
+        run.update(live=builder.working_on(), status="running", failure="", ended_by="", recorded={"turns": None, "usd": None, "missing": False})
+    run.update(builder.finish())
+    card = next((r for r in rows if r["type"] == "run_card"), {})
+    run["model"] = run["model"] or str(card.get("model_requested", ""))
+    run["usd"] = round(builder.cost, 4)
+    run["turns"] = sum(1 for e in run["events"] if e["kind"] == "model")
+    run["traced"] = builder.traced
+    run["prompt"] = None
+    run["tokens"] = None
+    run["note"] = " ".join(n for n in (NOT_IN_EVENTS, skipped_note(skipped)) if n)
     return run
 
 
@@ -750,7 +974,7 @@ def main(argv: list[str] | None = None) -> int:
     write_private(out, page({"built_at": built_at, "runs": runs, "prompts": prompts}))
     run_id = pick_run([r["id"] for r in runs], args.run)
     print(json.dumps({
-        "out": str(out), "run": run_id, "page": f"{out.name}?built={int(built_at)}" + (f"#run={run_id}" if run_id else ""), "runs": len(runs), "without_transcript": sum(1 for r in runs if not r["events"]),
+        "out": str(out), "run": run_id, "page": f"{out.name}?built={int(built_at)}" + (f"#run={run_id}" if run_id else ""), "runs": len(runs), "without_transcript": sum(1 for r in runs if not r["events"]), "unmatched": sum(r.get("unmatched", 0) for r in runs),
         "events": sum(len(r["events"]) for r in runs), "screenshots_failed": images.failed, "kb": out.stat().st_size // 1024,
     }))
     return 0

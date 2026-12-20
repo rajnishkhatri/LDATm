@@ -102,6 +102,8 @@ function what(e) {
     return [`${e.script} ${e.name}: ${JOBS[e.name] || "helper command"}`, exitOf(e) + (e.why ? ` (${e.why})` : ""), part].filter(Boolean).join(" · ");
   }
   if (e.kind === "prompt") return e.text.split("\n")[0];
+  if (e.kind === "stage" || e.kind === "pause" || e.kind === "resume") return e.text;
+  if (e.fields) return `Refused before it ran. Fields given: ${e.fields.join(", ") || "none"}`;
   if (e.kind === "reminder") return "Claude Code reminder: " + e.text;
   if (e.kind === "error") return e.text || e.code;
   if (e.kind === "model") return e.text || did(e) + (e.thinking ? `: ${e.thinking}` : "");
@@ -116,7 +118,7 @@ function what(e) {
   if (e.name === "read_answer") return i.summary || "Reading of the person's answer";
   return { stamp: "Write the replay script from the plan", lint: "Check the stamped plan", finalize: "Finish the run" }[e.name] || "";
 }
-const nameOf = (e) => (e.kind === "tool" || e.kind === "helper" ? e.name : { prompt: "prompt", reminder: "reminder", error: "API error", model: "model" }[e.kind]);
+const nameOf = (e) => (e.kind === "tool" || e.kind === "helper" ? e.name : { prompt: "prompt", reminder: "reminder", error: "API error", model: "model", stage: "stage", pause: "paused", resume: "resumed" }[e.kind]);
 const tagged = (e) => [e.kind === "tool" ? el("span", { class: "tag" }, "tool") : e.kind === "helper" ? el("span", { class: "tag py" }, "python") : null, nameOf(e)].filter(Boolean);
 function badge(e) { const s = e.kind === "error" ? "error" : e.status; return STATUS[s] ? el("span", { class: "st " + s }, STATUS[s]) : null; }
 
@@ -144,7 +146,7 @@ function overview() {
   const total = RUNS.reduce((a, r) => a + (r.usd || 0), 0);
   $("main").replaceChildren(
     el("h2", {}, `${plural(RUNS.length, "author run")}, ${usd(total)} in total`),
-    el("p", { class: "muted" }, "Costs are Claude Code's own estimates, read from each session transcript."),
+    el("p", { class: "muted" }, "Costs are Claude Code's own estimates, read from each session transcript, or, for a run with none, from its stage rows."),
     el("div", { class: "bar" }, el("input", { type: "search", placeholder: "Find a run", "aria-label": "Find a run", value: find, oninput: (ev) => { find = ev.target.value.toLowerCase(); fill(); } }),
       el("button", { "aria-pressed": String(hideFixture), onclick: (ev) => { hideFixture = !hideFixture; ev.currentTarget.setAttribute("aria-pressed", String(hideFixture)); fill(); } }, "Hide runs with no device")),
     el("div", { class: "card scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Run", "Started", "Model", "Author status"].map((t) => el("th", {}, t)),
@@ -182,7 +184,8 @@ function showRun(r, index) {
     off ? el("div", { class: "note" }, `agent-session.json records ${usd(rec.usd)} and ${plural(rec.turns, "turn")}. The transcript shows ${usd(r.usd)} and ${plural(r.turns, "model turn")}, which this page uses.`) : null,
     ...(r.events.length ? [
       el("div", { class: "tiles" }, tile(usd(r.usd), "Cost", "estimate"), tile(clock(r.active_s), "Active time", s.paused ? `plus ${span(s.paused)} paused` : "no pauses"),
-        tile(count(r.turns), "Model turns", `thought for ${span(s.thought)}, wrote ${count(t.out)} tokens`), tile(count(t.in + t.cache_write + t.cache_read), "Tokens read", `${Math.round(100 * t.cache_read / Math.max(1, t.in + t.cache_write + t.cache_read))}% from cache`),
+        t ? tile(count(r.turns), "Model turns", `thought for ${span(s.thought)}, wrote ${count(t.out)} tokens`) : tile(count(r.turns), "Model turns", "tokens not in the events file"),
+        t ? tile(count(t.in + t.cache_write + t.cache_read), "Tokens read", `${Math.round(100 * t.cache_read / Math.max(1, t.in + t.cache_write + t.cache_read))}% from cache`) : null,
         tile(count(s.tools), "Tool calls", `${s.refused} refused, ${s.cut} cut off`), s.errors ? tile(count(s.errors), "API errors") : null),
       el("div", { class: "card" }, el("div", { class: "bar", style: "margin:10px 12px 0" }, legend(), el("span", { class: "push muted" }, "Zoom"), ...[1, 2, 4].map((z) => el("button", { "aria-pressed": String(z === zoom), "data-zoom": z, onclick: () => { zoom = z; drawTimeline(); } }, z + "×"))),
         el("div", { class: "tl" }, el("div", { class: "lanes" }, ...LANES.map((l) => el("div", {}, l))), el("div", { class: "scroll", id: "tl" }))),
@@ -357,13 +360,15 @@ function inspect() {
   const status = badge(e), facts = [`at ${clock(e.t)}`, e.d ? span(e.d) : "", `${usd(e.cost)} so far`].filter(Boolean).join(" · ");
   out.push(el("b", {}, ...tagged(e)), " ", el("span", { class: "muted" }, facts));
   if (status) out.push(el("div", {}, status, e.why ? ": " + e.why : ""));
+  if (e.only || (e.src && run.tokens)) out.push(el("div", { class: "note" }, e.only ? "Only in the transcript: no row of run-events.jsonl matches it." : "Only in run-events.jsonl: no transcript row matches it."));
   if (e.kind === "model" && (e.text || e.thinking)) {
     const show = (t) => (raw ? el("p", { class: "prose" }, t) : formatted(t));
     out.push(el("div", {}, el("button", { class: "link", onclick: () => { raw = !raw; inspect(); } }, raw ? "Show formatted" : "Show plain text")));
     if (e.thinking) { const t = show(e.thinking); t.classList.add("thought"); out.push(el("details", { open: "" }, el("summary", {}, "Thinking, as the model's own summary" + (e.thinking_ms ? ` (${span(e.thinking_ms / 1000)})` : "")), t)); }
     out.push(e.text ? show(e.text) : el("p", { class: "prose" }, did(e)));
   } else out.push(el("p", { class: "prose" }, e.kind === "prompt" ? (e.text || what(e)) : what(e)));
-  if (e.kind === "model") out.push(el("div", { class: "muted" }, `${e.model}. Read ${count(e.tokens.in + e.tokens.cache_write + e.tokens.cache_read)} tokens (${count(e.tokens.cache_read)} from cache), wrote ${count(e.tokens.out)}.` + (e.thinking_ms && !e.thinking ? ` Thought for ${span(e.thinking_ms / 1000)}; this run didn't save the thinking text.` : "")));
+  if (e.kind === "model" && !e.tokens) out.push(el("div", { class: "muted" }, [`From run-events.jsonl, part ${e.part}`, e.stop_reason ? `stop reason ${e.stop_reason}` : ""].filter(Boolean).join(", ") + "."));
+  if (e.kind === "model" && e.tokens) out.push(el("div", { class: "muted" }, `${e.model}. Read ${count(e.tokens.in + e.tokens.cache_write + e.tokens.cache_read)} tokens (${count(e.tokens.cache_read)} from cache), wrote ${count(e.tokens.out)}.` + (e.thinking_ms && !e.thinking ? ` Thought for ${span(e.thinking_ms / 1000)}; this run didn't save the thinking text.` : "")));
   if (e.kind === "prompt" && e.seg === 0 && DATA.prompts[run.prompt]) out.push(el("details", {}, el("summary", {}, "System prompt"), el("pre", {}, DATA.prompts[run.prompt])));
   if (e.kind === "helper") out.push(...helperFacts(e));
   if (e.kind === "tool") {
@@ -377,7 +382,7 @@ function inspect() {
       out.push(phone(screen, e.target), el("details", {}, el("summary", {}, `All ${plural(screen.rows.length, "row")}`), el("div", { class: "scroll", style: "max-height:320px" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Id", "Type", "Text", "Strongest"].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...screen.rows.map((r) => el("tr", {}, el("td", {}, r[0]), el("td", {}, r[1]), el("td", {}, r[2] || r[3]), el("td", {}, r[9] || "none"))))))));
     }
-    out.push(el("h3", {}, "Input"), el("pre", {}, JSON.stringify(e.input, null, 1)), el("h3", {}, "Result"), el("pre", {}, e.result || "No result is in the transcript."));
+    out.push(el("h3", {}, "Input"), el("pre", {}, JSON.stringify(e.input, null, 1)), el("h3", {}, "Result"), el("pre", {}, e.result || (e.src === "events" ? "The events file keeps no result text." : "No result is in the transcript.")));
   }
   $("inspect").replaceChildren(...out); $("inspect").scrollTop = 0;
 }

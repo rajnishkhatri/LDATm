@@ -7,7 +7,7 @@ import test from "node:test";
 import { writeFailure } from "../src/meta.js";
 
 const BY = { agent: "ldatm-app", model: "model-m" };
-import { apiStopReason } from "../src/runner.js";
+import { apiStopReason } from "../src/stages/drive.js";
 
 function dir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "aa-meta-"));

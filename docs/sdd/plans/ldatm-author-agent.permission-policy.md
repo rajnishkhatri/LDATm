@@ -74,7 +74,7 @@ Added 2026-12-15. A second, smaller agent runs before the author in the same app
 
 ## Verification
 
-- Offline probe: `node tooling/ldatm-app/dist/src/guard-probe.js`, after `npm --prefix tooling/ldatm-app run build`. It calls the PreToolUse hook the options register, not an exported copy, with all six allowed names, a denied `Bash`, an altered `mcp__ldatm__observe_extra`, and an allowed name with no input, which must throw.
+- Offline probe: `node tooling/ldatm-app/dist/src/adapters/claude-sdk/guard-probe.js`, after `npm --prefix tooling/ldatm-app run build`. It calls the PreToolUse hook the options register, not an exported copy, with all six allowed names, a denied `Bash`, an altered `mcp__ldatm__observe_extra`, and an allowed name with no input, which must throw.
 - No-key tests: `options.test` checks the same decisions through the registered hook, that the hook is the closed-set guard, and that this table has both rows for each of the six tools. `tools.test` checks AC-AA8.4: a key name on a plain field, a missing candidate, a step with no observe, a missing jsonl, a later plain row after a secure one, or a line that isn't JSON spawns nothing; a secure field spawns once with `--text-env`; `text` on a plain field still spawns.
 - Live run: the Wave 4b fixture runs never asked for a seventh tool, so they don't show the deny path. Still to run, once AA04 is recorded: one `query()` with `authorOptions` should show a `Bash` request denied with the guard's reason; `observe` run once; no call to a seventh name served.
 

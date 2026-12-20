@@ -15,9 +15,9 @@ import {
   closedSetNames,
   invokePreToolUseHook,
   registeredPreToolUseHooks,
-} from "../src/options.js";
-import { defaultExecFile } from "../src/runner.js";
-import { askDeferGate, buildAuthorTools, createAuthorServer } from "../src/tools-sdk.js";
+} from "../src/adapters/claude-sdk/options.js";
+import { defaultExecFile } from "../src/exec.js";
+import { askDeferGate, buildAuthorTools, createAuthorServer } from "../src/adapters/claude-sdk/tools-sdk.js";
 import {
   ALLOWED_TOOL_NAMES,
   PERSON_WORDS_HEADING,
@@ -557,7 +557,7 @@ test("FA42: on to_read the ask handler returns the exchange, the answer text ver
 test("FA42: the app reads no field named note or typed from an answered result (Wave 1, point 8)", () => {
   // The helper no longer writes either field; an answered result is passed to the model as the helper gave it.
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const file of ["tools.ts", "tools-sdk.ts", "runner.ts", "options.ts"]) {
+  for (const file of ["tools.ts", "adapters/claude-sdk/tools-sdk.ts", "stages/drive.ts", "adapters/claude-sdk/options.ts"]) {
     const src = fs.readFileSync(path.resolve(here, "../../src", file), "utf8");
     assert.equal(/\.(note|typed)\b/.test(src), false, `${file} reads no note or typed field`);
   }

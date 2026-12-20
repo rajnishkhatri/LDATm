@@ -23,7 +23,7 @@
  *   `tool_deferred_unavailable`.
  *
  * Run it only with the owner's approval:
- * `node dist/src/defer-probe.js --model <id> [--stop-loss-usd <n>] [--resume-prompt <shape>]`.
+ * `node dist/src/adapters/claude-sdk/defer-probe.js --model <id> [--stop-loss-usd <n>] [--resume-prompt <shape>]`.
  * The key comes from the environment the SDK already reads, never argv. Exit 0 pass, 1 fail, 2 refused.
  */
 import crypto from "node:crypto";
@@ -43,9 +43,10 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import { ASK_MATCHER, AUTHOR_SERVER, SKIP_DEFERRED_ON_RESUME, authorOptions, spendCap } from "./options.js";
-import { liveQuery, recallPrompt, type LoopEvent, type QueryFn } from "./runner.js";
+import { liveQuery, type LoopEvent, type QueryFn } from "./stream.js";
+import { recallPrompt } from "./resume.js";
 import { askDeferGate, toolShapes } from "./tools-sdk.js";
-import { ASK_TOOL, TOOL_DESCRIPTIONS, type AskState } from "./tools.js";
+import { ASK_TOOL, TOOL_DESCRIPTIONS, type AskState } from "../../tools.js";
 
 /** A synthetic ask input in the shape the ask tool registers. */
 export const PROBE_ASK_INPUT: Record<string, unknown> = {

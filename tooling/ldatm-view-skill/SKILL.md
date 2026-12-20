@@ -66,6 +66,18 @@ Say in a line or two which run is open and how many runs the page holds. Mention
 `without_transcript` or `screenshots_failed` only when it isn't 0. The person
 came to look at the page, so don't describe it or analyze the run unless asked.
 
+A run can also be read from the `run-events.jsonl` the Author app writes in its
+run folder. A run that has that file and no SDK transcript is still listed, and
+its page shows, from that file alone, its stages, model turns and thinking, tool
+calls with their inputs, refusals, pauses and resumes. The page says once, at
+the top of the run, what that file doesn't hold: a tool's result and the screen
+it names, tokens, the model the API served, the cost of each turn, the prompt
+sent and Claude Code's reminders. Its cost is the sum of its stage rows. A run
+with both sources is joined: a turn's words and a call's input come from the
+events file, and results, tokens and costs from the transcript. A turn or call
+found in only one source is still shown and counted in the printed `unmatched`,
+which is worth a mention only when it isn't 0.
+
 ## Keep it private
 
 The page holds prompts and screen text from the runs. It stays in the subjects

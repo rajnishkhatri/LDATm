@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { HELPER_TRACE_FILE, traceHelpers, type HelperCall } from "../src/helper-trace.js";
-import { defaultExecFile } from "../src/runner.js";
+import { defaultExecFile } from "../src/exec.js";
 import type { ExecFileFn } from "../src/tools.js";
 
 const runDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "helper-trace-"));

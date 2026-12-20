@@ -56,3 +56,47 @@ test("AP81: a handler's pause reaches the loop, and a non-zero exit is not ok", 
   assert.equal(failed.ok, false);
   assert.equal(failed.paused, undefined);
 });
+
+import { readAskState, type ToolContext } from "../src/tools.js";
+import type { AskReading } from "../src/ports/tool-dispatcher.js";
+import { askStatus, fakeHelpers } from "./support/fake-helpers.js";
+
+/** A tool context whose helpers are faked: only `execFile` is used, and it spawns nothing. */
+function fakeContext(execFile: ToolContext["execFile"]): ToolContext {
+  return { runDir: "/nowhere/run-1", helpersDir: "/nowhere/helpers", pythonCmd: "python3", appiumPython: "python3", modelId: "m", ledgerPath: "/nowhere/ledger.jsonl", intake: {}, execFile };
+}
+
+test("CA22 (plan §3.2): askState then call for one call id spawns ask-status once, and the handler gets that reading", async () => {
+  const helpers = fakeHelpers({ "ask-status": askStatus("answered") });
+  const ctx = fakeContext(helpers.execFile);
+  const handed: Array<AskReading | undefined> = [];
+  const handler = async (_name: string, input: unknown, _callId: string, asked?: AskReading): Promise<Handled> => {
+    handed.push(asked);
+    const state = asked ?? (await readAskState(input as Record<string, unknown>, ctx));
+    return { exit_code: 0, stdout: JSON.stringify(state) };
+  };
+  const tools = tracedDispatcher(toolDispatcher(["ask"], handler, {}, (input) => readAskState(input, ctx)), { write: () => {}, part: "author", turn: () => 1 });
+  const reading = await tools.askState({ step_index: 1 }, "call-1");
+  assert.deepEqual(await tools.askState({ step_index: 1 }, "call-1"), reading, "a second reading of the same call id is the first one");
+  await tools.call("ask", { step_index: 1 }, "call-1");
+  assert.deepEqual(helpers.subs(), ["ask-status"]);
+  assert.deepEqual(handed, [reading]);
+  // A call with no reading before it reads as it does today, in its own handler.
+  await tools.call("ask", { step_index: 1 }, "call-2");
+  assert.deepEqual(helpers.subs(), ["ask-status", "ask-status"]);
+  assert.deepEqual(handed, [reading, undefined]);
+});
+
+test("CA22 (plan §3.2): every handled call hands back the helper's own result beside its text; a refused one hands back none", async () => {
+  const reply: Handled = { exit_code: 5, stdout: '{"result":"awaiting_review"}', record: { n: 1 }, paused: "review" };
+  const tools = toolDispatcher(["finalize"], async () => reply);
+  const got = await tools.call("finalize", {}, "call-1");
+  assert.deepEqual(got.helper, { exit_code: 5, stdout: '{"result":"awaiting_review"}', record: { n: 1 } });
+  assert.equal(got.paused, "review");
+  assert.equal((await tools.call("act", {}, "call-2")).helper, undefined);
+});
+
+test("CA22: a dispatcher built with no ask reader rejects askState, so a gate that asks it fails closed", async () => {
+  const tools = toolDispatcher(["ask"], async () => ({ exit_code: 0, stdout: "" }));
+  await assert.rejects(tools.askState({}, "call-1"), /no ask reader/);
+});

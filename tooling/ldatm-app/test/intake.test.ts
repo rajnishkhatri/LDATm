@@ -6,7 +6,8 @@ import test from "node:test";
 
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
-import { outRefusal, parseIntakeOnlyArgs } from "../src/intake-cli.js";
+import { claudeIntake } from "../src/adapters/claude-sdk/intake.js";
+import { outRefusal, parseIntakeOnlyArgs } from "../src/adapters/claude-sdk/intake-cli.js";
 import {
   buildIntakeTools,
   classifyIntake,
@@ -18,11 +19,11 @@ import {
   intakeToolNames,
   runIntake,
   type IntakeSink,
-} from "../src/intake-agent.js";
+} from "../src/adapters/claude-sdk/intake-agent.js";
 import { checkList, intakeUsage, readReport, type IntakeList, type IntakeReport } from "../src/intake-report.js";
 import { askDigest, pickEarlierRuns, SAME_TEST_RUNS, type EarlierRun } from "../src/intake-runs.js";
-import { invokePreToolUseHook, registeredPreToolUseHooks, REMOVED_BUILTINS } from "../src/options.js";
-import type { LoopEvent, QueryFn, QueryInput, TimerFn } from "../src/runner.js";
+import { invokePreToolUseHook, registeredPreToolUseHooks, REMOVED_BUILTINS } from "../src/adapters/claude-sdk/options.js";
+import type { LoopEvent, QueryFn, QueryInput, TimerFn } from "../src/adapters/claude-sdk/stream.js";
 import { earlierRunsSection, userPrompt } from "../src/user-prompt.js";
 
 const GALLERY = "1. Navigate to the \"My Site\" tab.\n2. Tap \"+\" and add a gallery block with images.\n";
@@ -443,5 +444,30 @@ test("ADR 0026: intake-only refuses an out file inside the repository, one that 
   });
   assert.deepEqual(parseIntakeOnlyArgs(["--test", "t.md", "--runs-dir", "r", "--model", "m", "--out", "o.json", "--hide-same-test"]), {
     test: "t.md", runsDir: "r", model: "m", out: "o.json", platform: null, appId: null, hideSameTest: true,
+  });
+});
+
+test("CA41 (AC-CA7.3): the intake seam returns the report, its usage and its fault, and writes no report file; the driver writes it", async () => {
+  await inBox(async (b) => {
+    addRun(b, "run-20261201-000000-gallery-block", { slug: "gallery-block", testPath: b.tests["gallery-block"]!, passed: true, script: "tap('floatingCreateButton')" });
+    const fake = scripted(async function* (input) {
+      yield { type: "session", session_id: "sess-i" };
+      yield { type: "step", session_id: "sess-i" };
+      await submit(input, { intent: "i", candidates: [{ step: "2", action: "tap", locator: "floatingCreateButton", from_run: "run-1", try_first: true, note: "" }], earlier_answers: [], open_questions: [] });
+      yield result("success", { api_error: "rate_limit", api_error_text: "API Error: 400 You have reached your specified API usage limits." });
+    });
+    const seam = claudeIntake({ query: fake.query, now: () => 1_000 });
+    const got = await seam({
+      runDir: b.current, prose: GALLERY, testPath: b.tests["gallery-block"]!, platform: "ios", appId: "org.wordpress", modelId: "model-m",
+      caps: { usd: 0.75, ms: 300_000 }, trace: { modelTurn: () => {}, thinking: () => {} }, signal: new AbortController().signal,
+    });
+    const report = got.report as IntakeReport;
+    assert.equal(report.outcome, "ready");
+    assert.equal(report.session_id, "sess-i");
+    assert.deepEqual(got.usage, { usd: 0.21, ms: 0 });
+    assert.equal(got.outcome, "ready");
+    assert.equal(got.fault?.class, "usage_limit");
+    assert.equal(fs.existsSync(path.join(b.current, "intake-report.json")), false, "the seam writes no file (AC-CA7.3)");
+    assert.equal(fake.seen[0]?.options.cwd, path.join(b.current, "intake-agent"));
   });
 });

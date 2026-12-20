@@ -23,7 +23,7 @@ import {
   type AskState,
   type ToolContext,
   type ToolResult,
-} from "./tools.js";
+} from "../../tools.js";
 
 const rungs = ["id", "text", "structural", "offset+under-tap", "vision_crop"] as const;
 const gestures = ["tap", "type", "scroll"] as const;
@@ -259,14 +259,21 @@ export function askDeferGate(readAsk: AskReader): HookCallback {
  * The runner's view of each tool call. Exactly one callback fires per call:
  * `onResult` when the handler ran, `onRefused` when the run had already ended,
  * `onFault` when the handler threw (a spawn failure, for example).
+ *
+ * A host runs each call either with `callTool` on its `ctx`, as the runner does, or through `call`, as the Claude
+ * adapter does with the port's dispatcher (plan ldatm-author-claude-adapter §3.2). `call` returns the helper's own
+ * result, so the model reads the same words either way; it throws where `callTool` would.
  */
-export interface ToolHost {
-  ctx: ToolContext;
+export type ToolHost = {
   stopped?: () => boolean;
   onResult?: (name: string, result: ToolResult) => void;
-  onRefused?: (name: string) => void;
+  /** `args` is the refused call's input, so a host that lists the call through a dispatcher can hand it on. */
+  onRefused?: (name: string, args?: Record<string, unknown>) => void | Promise<void>;
   onFault?: (name: string, err: unknown) => void;
-}
+} & (
+  | { ctx: ToolContext; call?: undefined }
+  | { ctx?: undefined; call: (name: string, args: Record<string, unknown>) => Promise<ToolResult> }
+);
 
 export function buildAuthorTools(host: ToolHost): Array<SdkMcpToolDefinition<any>> {
   // One server shape for every segment: the options, not the tool list, decide which names may run.
@@ -348,7 +355,7 @@ async function run(
   host: ToolHost,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   if (host.stopped?.()) {
-    host.onRefused?.(name);
+    await host.onRefused?.(name, args);
     return {
       content: [{ type: "text", text: `${name} was not run: the run already ended. Do not call another tool.` }],
       isError: true,
@@ -356,7 +363,7 @@ async function run(
   }
   let result: ToolResult;
   try {
-    result = await callTool(name, args, host.ctx);
+    result = host.call !== undefined ? await host.call(name, args) : await callTool(name, args, host.ctx);
   } catch (err) {
     // A throw here is a runner fault, not a bad argument: callTool returns refusals as results.
     // The host ends the run; the model is told not to retry.

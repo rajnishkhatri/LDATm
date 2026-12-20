@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { transcriptSpend } from "../src/transcript-spend.js";
+import { transcriptSpend } from "../src/adapters/claude-sdk/transcript-spend.js";
 
 // R2: the running total Claude Code keeps in the session transcript, read when an aborted query gave no result.
 

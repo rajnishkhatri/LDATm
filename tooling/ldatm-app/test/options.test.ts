@@ -22,8 +22,8 @@ import {
   readSetNames,
   registeredPreToolUseHooks,
   spendCap,
-} from "../src/options.js";
-import { askDeferGate } from "../src/tools-sdk.js";
+} from "../src/adapters/claude-sdk/options.js";
+import { askDeferGate } from "../src/adapters/claude-sdk/tools-sdk.js";
 import { ALLOWED_TOOL_NAMES } from "../src/tools.js";
 
 const askGate = askDeferGate(async () => ({ status: "unasked" }));
@@ -103,7 +103,7 @@ test("IB35: only a resume skips the deferred call, through the SDK env option, a
 
 test("each option cites a mirror page", () => {
   const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-  const src = fs.readFileSync(path.join(appDir, "src/options.ts"), "utf8");
+  const src = fs.readFileSync(path.join(appDir, "src/adapters/claude-sdk/options.ts"), "utf8");
   for (const key of [
     "model",
     "cwd",

@@ -1,7 +1,8 @@
 /**
- * DRAFT (ADR 0028, rule 2; spec ldatm-author-port §8.2). The stage function's shape, which the stage runner will call
- * as it is (AC-AP8.3), and what a stage writes its own rows through. Types only. The loop's ports sit beside it:
- * `author-loop.ts`, `tool-dispatcher.ts` and `trace-sink.ts`.
+ * ADR 0028, rule 2; spec ldatm-author-port §8.2. The stage function's shape, which the stage runner will call as it
+ * is (AC-AP8.3), and what a stage writes its own rows through. Types only. The loop's ports sit beside it:
+ * `author-loop.ts`, `tool-dispatcher.ts` and `trace-sink.ts`. Out of draft since track A, step 1 (AC-CA4.3): a change
+ * to these shapes is an amendment to ADR 0028 (rule 2).
  */
 
 import type { RowBody, StageName } from "../wire/events.js";

@@ -3,9 +3,10 @@ import test from "node:test";
 
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 
-import { PROBE_ASK_INPUT, parseProbeArgs, runDeferProbe } from "../src/defer-probe.js";
-import { ASK_MATCHER, SKIP_DEFERRED_ON_RESUME, TURN_CAP, invokePreToolUseHook, registeredPreToolUseHooks, spendCap } from "../src/options.js";
-import { recallPrompt, type LoopEvent, type QueryFn, type QueryInput } from "../src/runner.js";
+import { PROBE_ASK_INPUT, parseProbeArgs, runDeferProbe } from "../src/adapters/claude-sdk/defer-probe.js";
+import { ASK_MATCHER, SKIP_DEFERRED_ON_RESUME, TURN_CAP, invokePreToolUseHook, registeredPreToolUseHooks, spendCap } from "../src/adapters/claude-sdk/options.js";
+import { recallPrompt } from "../src/adapters/claude-sdk/resume.js";
+import type { LoopEvent, QueryFn, QueryInput } from "../src/adapters/claude-sdk/stream.js";
 
 // IB35: the probe's own logic, run against a stand-in for Claude Code. No model, no key, no device.
 // The stand-in fires the registered PreToolUse hooks the way the hooks page describes the defer round trip
