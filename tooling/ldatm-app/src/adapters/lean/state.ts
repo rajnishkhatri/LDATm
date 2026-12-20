@@ -14,7 +14,10 @@ import { isRecord } from "./faults.js";
 export const STATE_FILE = "lean-conversation.json";
 
 /** One conversation per run, so no name is passed. The composition root builds the store; the loop opens no file. */
-export type LeanStateStore = { save(text: string): void; load(): string | undefined };
+export interface LeanStateStore {
+  save(text: string): void;
+  load(): string | undefined;
+}
 
 /** DR-LL4. `paused_call` is the call the run paused on, by the loop's own id: the one a resume or read prompt names. */
 export type Saved = { schema: 1; label: string; model: string; messages: ChatMessage[]; paused_call: { id: string; name: string } };
@@ -40,17 +43,26 @@ export function fileStore(runDir: string): LeanStateStore {
 }
 
 /** DR-LL4, AC-LL6.9: a token's `opaque` is the file's name and the sha256 of the saved text. It holds none of the text. */
-export const opaqueOf = (text: string): string => `${STATE_FILE}#${createHash("sha256").update(text).digest("hex")}`;
+export function opaqueOf(text: string): string {
+  return `${STATE_FILE}#${createHash("sha256").update(text).digest("hex")}`;
+}
 
-/** AC-LL6.2: the saved conversation a token names. Undefined when it is missing, can't be read, isn't the text the token's hash names, isn't JSON, or isn't schema 1 under `label`. */
+/**
+ * AC-LL6.2: the saved conversation a token names. Undefined when it is missing, can't be read, isn't the text the
+ * token's hash names, or isn't schema 1 under `label` with a model, a list of messages and a paused call.
+ */
 export function loadSaved(store: LeanStateStore, opaque: string, label: string): Saved | undefined {
   try {
     const text = store.load();
-    const value: unknown = text === undefined || opaqueOf(text) !== opaque ? undefined : JSON.parse(text);
-    const call = isRecord(value) ? value.paused_call : undefined;
-    const ok = isRecord(value) && value.schema === 1 && value.label === label && typeof value.model === "string" && Array.isArray(value.messages) && isRecord(call) && typeof call.id === "string" && typeof call.name === "string";
-    return ok ? (value as Saved) : undefined;
+    if (text === undefined || opaqueOf(text) !== opaque) return undefined;
+    const value: unknown = JSON.parse(text);
+    if (!isRecord(value) || value.schema !== 1 || value.label !== label) return undefined;
+    if (typeof value.model !== "string" || !Array.isArray(value.messages)) return undefined;
+    const call = value.paused_call;
+    if (!isRecord(call) || typeof call.id !== "string" || typeof call.name !== "string") return undefined;
+    return value as Saved;
   } catch {
+    // The store could not read it, or the text isn't JSON.
     return undefined;
   }
 }

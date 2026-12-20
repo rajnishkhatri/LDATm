@@ -55,7 +55,8 @@ test("LL23 DR-LL7: the lean loop's numbers are the ones the owner accepted, and 
   assert.equal(LEAN_RETRY_AFTER_MAX_MS, 60_000);
   assert.equal(LEAN_MAX_RESPONSE_BYTES, 4_194_304);
   assert.equal(LEAN_MAX_OUTPUT_TOKENS, 4_096);
-  assert.equal(LEAN_ADAPTER_MAX_LINES, 700);
+  // 700 was accepted first. The owner raised it on 2026-12-20: "Raise it to 900 (Recommended)".
+  assert.equal(LEAN_ADAPTER_MAX_LINES, 900);
   // The words FF-30.6 looks for: both platforms, their devices and their drivers, each once, in lower case.
   for (const word of ["ios", "android", "simulator", "emulator", "appium"]) assert.ok(DEVICE_WORDS.includes(word), word);
   assert.equal(new Set(DEVICE_WORDS).size, DEVICE_WORDS.length);

@@ -300,7 +300,7 @@ Every refusal of AC-LL1.1 to AC-LL1.6 exits 2 with the outcome `gate_refused`, s
 
 ### DR-LL7 — Numbers
 
-In `src/wire/limits.ts`. The values are first guesses. The owner accepted them on 2026-12-20 (`CQ-LL10`).
+In `src/wire/limits.ts`. The values are first guesses. The owner accepted them on 2026-12-20 (`CQ-LL10`). The same day, during the build, the owner raised `LEAN_ADAPTER_MAX_LINES` from 700 to 900; no other number changed.
 
 | Name | Value | What it bounds |
 |---|---|---|
@@ -309,10 +309,10 @@ In `src/wire/limits.ts`. The values are first guesses. The owner accepted them o
 | `LEAN_RETRY_AFTER_MAX_MS` | 60 000 | The longest wait an endpoint can ask for |
 | `LEAN_MAX_RESPONSE_BYTES` | 4 194 304 | One reply's body |
 | `LEAN_MAX_OUTPUT_TOKENS` | 4 096 | One reply, when the row gives no number |
-| `LEAN_ADAPTER_MAX_LINES` | 700 | The lean adapter's source, all files together |
+| `LEAN_ADAPTER_MAX_LINES` | 900. Accepted as 700; raised by the owner, 2026-12-20: "Raise it to 900 (Recommended)" | The lean adapter's source, all files together |
 | `DEVICE_WORDS` | a list | The words FF-30.6 looks for |
 
-The brainstorm's §10 guessed about 300 lines for the loop and said to stay under 400. That guess left out the profile table, the state store, the replay stand-in and the tool definitions, so the limit here is 700 for the whole folder. It is a tripwire, not a target.
+The brainstorm's §10 guessed about 300 lines for the loop and said to stay under 400. That guess left out the profile table, the state store, the replay stand-in and the tool definitions, so the limit here was 700 for the whole folder when the owner accepted the numbers. **Owner, 2026-12-20, during the build:** asked "The lean loop's folder is at 576 of its 700 lines, and wave 4 (the state store, the prompts loader, pause, resume and read) is likely to need 200 to 260 more. What should the limit be?", the owner answered "Raise it to 900 (Recommended)". The limit is 900 for the whole folder. It is a tripwire, not a target.
 
 ## 7. The port
 
@@ -413,6 +413,6 @@ FF-28.6 (two runtime packages), FF-28.1 to FF-28.3 (imports) and FF-27.1 to FF-2
 - **`CQ-LL7`. The contract table.** `lean-conversation.json` is added to the author stage's `files`. The other choice leaves the table alone and lets the lean probe's folder check allow that one name. **Owner, 2026-12-20:** "Accept the new name".
 - **`CQ-LL8`. Reading 1 is fixed in the viewer.** The other way takes the SDK's id inside the Claude adapter, which changes the SDK options that AC-CA6.1 holds equal to today's and touches the approved Claude policy. **Owner, 2026-12-20:** "In the viewer".
 - **`CQ-LL9`. No recorder now.** **Owner, 2026-12-20:** "No recorder now".
-- **`CQ-LL10`. The numbers of DR-LL7.** **Owner, 2026-12-20:** "Accept the numbers".
+- **`CQ-LL10`. The numbers of DR-LL7.** **Owner, 2026-12-20:** "Accept the numbers". **Owner, 2026-12-20, later, during the build of wave 4:** asked what the folder's line limit should be, with the folder at 576 of its 700 lines: "Raise it to 900 (Recommended)". `LEAN_ADAPTER_MAX_LINES` is 900. The other numbers stand as accepted.
 - **`CQ-LL11`. With `--replay`, the model must be `replay`.** So a replayed run is never counted with a real model's runs. **Owner, 2026-12-20:** "Yes, always 'replay'".
 - **`CQ-LL12`. Data terms.** A row for a host that isn't on this machine needs the date the owner accepted that provider's terms. The app can't check the terms themselves. **Owner, 2026-12-20:** "Yes, require the date".

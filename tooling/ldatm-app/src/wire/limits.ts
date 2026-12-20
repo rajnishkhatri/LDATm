@@ -61,8 +61,11 @@ export const LEAN_RETRY_AFTER_MAX_MS = 60_000;
 export const LEAN_MAX_RESPONSE_BYTES = 4_194_304;
 /** One reply's output-token limit, when the profile row gives no number (AC-LL4.12). */
 export const LEAN_MAX_OUTPUT_TOKENS = 4_096;
-/** The lean adapter's source, all files under `src/adapters/lean/` together (AC-LL11.4, FF-30.7). A tripwire, not a target. */
-export const LEAN_ADAPTER_MAX_LINES = 700;
+/**
+ * The lean adapter's source, all files under `src/adapters/lean/` together (AC-LL11.4, FF-30.7). A tripwire, not a
+ * target. 700 was accepted first (`CQ-LL10`); the owner raised it on 2026-12-20: "Raise it to 900 (Recommended)".
+ */
+export const LEAN_ADAPTER_MAX_LINES = 900;
 
 /**
  * AC-LL11.1: the words FF-30.6 looks for under `src/adapters/lean/` outside a comment: the two platforms, their
