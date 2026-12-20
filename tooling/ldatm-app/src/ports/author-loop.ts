@@ -1,7 +1,7 @@
 /**
- * DRAFT (ADR 0028, rules 1, 2, 7 and 8; spec ldatm-author-port §7). The Author loop behind the port: it runs one
- * segment and returns an outcome. Types only. These shapes may change without a new ADR until the Claude SDK adapter
- * passes the conformance suite in track A.
+ * ADR 0028, rules 1, 2, 7 and 8; spec ldatm-author-port §7. The Author loop behind the port: it runs one segment and
+ * returns an outcome. Types only. Out of draft since track A, step 1 (AC-CA4.3): a change to these shapes is an
+ * amendment to ADR 0028 (rule 2).
  */
 
 import type { ToolDispatcher } from "./tool-dispatcher.js";
@@ -40,18 +40,36 @@ export type FaultClass = "usage_limit" | "auth" | "refusal" | "retries_exhausted
 
 export type StopReason = "max_turns" | "stop_loss_usd" | "stop_loss_minutes" | "ended_without_finalize" | "cancelled";
 
-export type SegmentOutcome = { usage: { turns: number; usd: number; ms: number } } & (
+export type SegmentOutcome = {
+  /** `usdMissing`: the spend couldn't be read, and `usd` is what is known (AC-CA3.3; recorded as `spend_missing`). */
+  usage: { turns: number; usd: number; ms: number; usdMissing?: true };
+  /** The loop's own name for its log, which the driver records as `agent-session.json`'s `session_id` and never reads (AC-CA1.4). */
+  logRef?: string;
+} & (
   | { kind: "finalized" }
   | { kind: "paused"; pause: "ask" | "review" | "unavailable"; token: ResumeToken }
-  | { kind: "stopped"; reason: StopReason }
+  | {
+      kind: "stopped";
+      reason: StopReason;
+      /**
+       * The segment ended with no successful result: none at all, or one whose output failed its format. A read
+       * segment that ends so sends no reading, as today (AC-FA5.6). Accepted by the owner, 2026-12-20 ("Accept the three port fields"; CA44).
+       */
+      unsuccessful?: true;
+    }
   | { kind: "fault"; class: FaultClass; reason: string }
 );
 
 export type ResumeToken = {
   /** The label of the loop that paused. */
   adapter: string;
-  /** The driver reads these. */
-  open: { kind: "ask" | "review"; id: string; stepIndex?: number };
+  /**
+   * The driver reads these. `callId` is the dispatcher's id for the call that paused, and `callName` the name the
+   * loop called the tool by; the driver hands both to `ask-open` (AC-CA3.8). `input` is the paused call's input, which
+   * the driver writes as the proposal (`deferred-tool-use.json`) and in the `deferred` ending, for a call the dispatcher
+   * never saw. The seventh draft change, the owner's answer of 2026-12-20 ("Add open.input"); the plan has six.
+   */
+  open: { kind: "ask" | "review"; id: string; stepIndex?: number; callId?: string; callName?: string; input?: Record<string, unknown> };
   /** Only the adapter reads this. */
   opaque: string;
 };

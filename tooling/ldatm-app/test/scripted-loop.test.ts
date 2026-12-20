@@ -21,7 +21,7 @@ function segment(start: SegmentInput["start"], replies: Record<string, ToolResul
     systemPrompt: "",
     start,
     caps,
-    tools: { allowed: ["observe", "act", "stamp", "finalize", "ask"], call: async (name) => { seen.calls.push(name); return replies[name] ?? { ok: true, text: "{}" }; } },
+    tools: { allowed: ["observe", "act", "stamp", "finalize", "ask"], askState: async () => Promise.reject(new Error("the scripted loop reads no ask state")), call: async (name) => { seen.calls.push(name); return replies[name] ?? { ok: true, text: "{}" }; } },
     trace: { modelTurn: (row) => seen.turns.push(`${row.part}:${row.turn}:${row.text}`), thinking: (row) => seen.thinking.push(`${row.part}:${row.turn}:${row.text}`) },
     signal,
   };

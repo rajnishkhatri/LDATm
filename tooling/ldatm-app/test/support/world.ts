@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { LoopEvent, QueryFn, QueryInput, TimerFn } from "../../src/runner.js";
+import type { LoopEvent, QueryFn, QueryInput, TimerFn } from "../../src/adapters/claude-sdk/stream.js";
 import type { ExecFileFn } from "../../src/tools.js";
 
 // A run folder under a made-up subjects root, a fake helper and a scripted query, as runner.test.ts builds them.

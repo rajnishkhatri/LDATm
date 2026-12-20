@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { SCRIPTED_LABEL, scriptedLoop } from "../src/adapters/scripted/loop.js";
 import { readBinding } from "../src/binding.js";
-import { parseAuthorArgs, runAuthorEnded } from "../src/runner.js";
+import { parseAuthorArgs } from "../src/args.js";
+import { runClaudeEnded } from "./support/claude-run.js";
 import { writeSessionRecord } from "../src/session-record.js";
 import { drive } from "../src/stages/drive.js";
 import { TOOL_DESCRIPTIONS, callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
@@ -730,7 +731,7 @@ test("ADR 0028 FF-28.8: finalize gets the loop's label: ldatm-app/scripted throu
       await call("finalize");
       yield result("success");
     }).query;
-    const ran = await runAuthorEnded(parseAuthorArgs(worldArgv(box)), { execFile: helpers.execFile, query, timer: handTimer().timer, allowlistPath: box.allowlist, log: () => {} });
+    const ran = await runClaudeEnded(parseAuthorArgs(worldArgv(box)), { execFile: helpers.execFile, query, timer: handTimer().timer, allowlistPath: box.allowlist, log: () => {} });
     assert.equal(ran.exit, 0);
     const fin = helpers.calls.find((call) => call.sub === "finalize");
     assert.equal(flag(fin?.args ?? [], "--agent"), "ldatm-app");

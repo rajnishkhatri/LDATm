@@ -330,5 +330,192 @@ class FormattedText(unittest.TestCase):
             self.assertIn(text.count("word") - self.words(tree).count("word"), range(labels + 1), text[:200])
 
 
+# For the events-file tests below; the lines above them are as they were before task CA60.
+import ast  # noqa: E402
+import hashlib  # noqa: E402
+
+
+def row(s: int, row_type: str, segment: int = 1, **fields: object) -> dict:
+    """One run-events.jsonl row (ADR 0027), written by hand: no row comes from a real run."""
+    return {"schema": 1, "run_id": "run-2", "seq": 0, "at": at(s), "type": row_type, "stage": "author", "segment": segment, **fields}
+
+
+def said(s: int, kind: str, turn: int, text: str, segment: int = 1, part: str = "author") -> dict:
+    more = {"stop_reason": "end_turn"} if kind == "model_turn" else {}
+    return row(s, kind, segment, part=part, turn=turn, text=text, cut=False, **more)
+
+
+def called(s: int, call: str, name: str, given: dict, segment: int = 1, part: str = "author") -> dict:
+    return row(s, "tool_call", segment, part=part, turn=1, call_id=call, name=name, input=given)
+
+
+def answered(s: int, call: str, name: str, ok: bool, segment: int = 1) -> dict:
+    return row(s, "tool_result", segment, part="author", turn=1, call_id=call, name=name, ok=ok, bytes=10)
+
+
+def ended(s: int, segment: int, outcome: str, reason: str, usd: float) -> dict:
+    return row(s, "stage_ended", segment, outcome=outcome, reason=reason, ms=1000, usage={"turns": 2, "usd": usd, "tool_calls": 2},
+               exit={"blocked": [], "warned": []}, dropped_rows=0, damaged_rows=0)
+
+
+CARD = row(0, "run_card", agent="ldatm-app", loop="claude", model_requested="model-asked", platform="ios", fixture=False, skill_tree={"head": None, "dirty": None},
+           packages={}, tools_allowed=["observe", "act"], caps={"turns": 150, "usd": 25, "minutes": 60}, intake={"approved_sha256": None, "run_profile": None, "policies": {}})
+EVENTS = [
+    CARD,
+    row(1, "stage_started", mode="start", entry={"blocked": [], "warned": []}),
+    said(3, "thinking", 1, "Look at the screen first."),
+    said(3, "model_turn", 1, "I read the screen."),
+    called(4, "ldatm-app-call-1", "observe", {"step_index": 0}),
+    answered(5, "ldatm-app-call-1", "observe", True),
+    row(6, "tool_refused", part="author", turn=2, call_id="ldatm-app-call-2", name="stamp", reason="not one of the tools this segment may call", fields=["plan"]),
+    called(7, "ldatm-app-call-3", "act", {"step_index": 0, "candidate_id": "c1", "rung": "id", "gesture": "type", "text": "[typed]"}),
+    answered(8, "ldatm-app-call-3", "act", False),
+    row(9, "paused", kind="ask", open_id="ask-0001", step_index=0),
+    ended(10, 1, "paused", "ask_open", 0.25),
+    row(600, "stage_started", 2, mode="resume", entry={"blocked": [], "warned": []}),
+    row(600, "resumed", 2, kind="ask", open_id="ask-0001", agent="ldatm-app", loop="claude", model_requested="model-asked"),
+    row(601, "a_row_type_from_a_later_schema", 2),
+    {**said(602, "model_turn", 1, "From schema 2.", 2), "schema": 2},
+    said(603, "model_turn", 1, "The person answered. I finish.", 2),
+    ended(605, 2, "done", "authored", 0.1),
+]
+
+
+class EventsFile(unittest.TestCase):
+    """Runs read from run-events.jsonl (task list CA60 to CA64; spec AC-CA10)."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.run_dir = self.root / "runs" / "run-2"
+        self.run_dir.mkdir(parents=True)
+        self.config = self.root / "config"
+        (self.config / "projects").mkdir(parents=True)
+        self.write(EVENTS, tail='{"schema": 1, "type": "model_tu')
+
+    def write(self, rows: list[dict], tail: str = "") -> None:
+        numbered = [{**r, "seq": n} for n, r in enumerate(rows, 1)]
+        (self.run_dir / "run-events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in numbered) + tail)
+
+    def build(self) -> dict:
+        return bv.build_run(self.run_dir, [self.config], bv.Images(False), {})
+
+    def test_ca60_a_run_with_only_an_events_file_is_listed_and_shown_from_it(self) -> None:
+        self.assertEqual(bv.find_runs(self.root, [self.config]), [self.run_dir])
+        run = self.build()
+        kinds = [e["kind"] for e in run["events"]]
+        self.assertEqual(kinds, ["stage", "model", "tool", "tool", "tool", "pause", "stage", "stage", "resume", "model", "stage"])
+        turns = [e for e in run["events"] if e["kind"] == "model"]
+        self.assertEqual([(t["text"], t.get("thinking")) for t in turns], [("I read the screen.", "Look at the screen first."), ("The person answered. I finish.", None)])
+        calls = [(e["name"], e["status"], e["why"]) for e in run["events"] if e["kind"] == "tool"]
+        self.assertEqual(calls[0][:2], ("observe", "ok"))
+        self.assertEqual(calls[1][:3], ("stamp", "refused", "not one of the tools this segment may call"))
+        self.assertEqual(calls[2][:2], ("act", "refused"))
+        self.assertEqual(next(e for e in run["events"] if e["kind"] == "tool" and e["name"] == "act")["input"]["text"], "[typed]")
+        self.assertEqual([s["seconds"] for s in run["segments"]], [9, 5])
+        self.assertEqual(run["segments"][1]["pause"], 590)
+        self.assertAlmostEqual(run["usd"], 0.35)
+        self.assertEqual((run["turns"], run["model"], run["tokens"]), (2, "model-asked", None))
+
+    def test_ca60_rows_it_cannot_read_are_skipped_and_counted_and_what_it_cannot_show_is_said_once(self) -> None:
+        run = self.build()
+        self.assertIn("could not be read, so are not shown: 3", run["note"])
+        self.assertIn("1 of a type", run["note"])
+        self.assertIn("1 of a schema", run["note"])
+        self.assertIn("1 that doesn't parse", run["note"])
+        self.assertEqual(run["note"].count("doesn't hold"), 1)
+        for field in ("result", "tokens", "the model the API served", "cost of each turn", "prompt"):
+            self.assertIn(field, run["note"])
+        self.assertNotIn("From schema 2.", json.dumps(run))
+
+    def both(self) -> dict:
+        """A run with both sources: one turn and one call in each, an act call under two ids, and a turn the transcript lacks."""
+        (self.run_dir / "agent-session.json").write_text(json.dumps({"session_id": SID, "model_id": "m"}))
+        (self.config / "projects" / "p").mkdir()
+        spoke = {"type": "assistant", "uuid": "a3", "timestamp": at(3), "message": {"id": "m1", "model": "m", "usage": USAGE, "content": [
+            {"type": "text", "text": "I type hello."}, {"type": "tool_use", "id": "toolu_1", "name": "mcp__ldatm__observe", "input": {"step_index": 0}}]}}
+        tap = {"step_index": 0, "candidate_id": "c1", "rung": "id", "gesture": "tap"}
+        transcript = [user_text(2, "Author the test"), {"type": "api-request", "timestamp": at(2)}, spoke, result(4, "toolu_1", OBSERVE),
+                      use(6, "m2", "toolu_9", "act", tap), result(7, "toolu_9", '{"exit_code": 0, "stdout": "", "record": {}}'), {"type": "cost-state", "totalCostUSD": 0.3}]
+        (self.config / "projects" / "p" / f"{SID}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in transcript))
+        self.write([CARD, row(1, "stage_started", mode="start", entry={"blocked": [], "warned": []}),
+                    called(4, "toolu_1", "observe", {"step_index": 0, "from": "the events file"}), answered(4, "toolu_1", "observe", True),
+                    said(5, "model_turn", 1, "I type [typed]."), called(6, "ldatm-app-call-2", "act", tap), answered(7, "ldatm-app-call-2", "act", True),
+                    said(7, "model_turn", 3, "Words with no partner."), ended(8, 1, "done", "authored", 0.3)])
+        return self.build()
+
+    def test_ca61_with_both_sources_each_turn_and_call_appears_once_and_rows_with_no_partner_are_shown_and_counted(self) -> None:
+        run = self.both()
+        turns = [e for e in run["events"] if e["kind"] == "model"]
+        self.assertEqual([t["text"] for t in turns], ["I type [typed].", "", "Words with no partner."])
+        self.assertEqual(turns[0]["tokens"]["out"], 7, "a matched turn keeps the transcript's tokens")
+        self.assertIsNone(turns[2]["tokens"])
+        self.assertNotIn("I type hello.", json.dumps(run), "the turn's text comes from the events file (DR-CA4)")
+        observe = [e for e in run["events"] if e["kind"] == "tool" and e["name"] == "observe"]
+        self.assertEqual(len(observe), 1)
+        self.assertEqual((observe[0]["input"]["from"], observe[0]["status"]), ("the events file", "ok"))
+        self.assertIn("Continue", observe[0]["rows"][0][2], "the result and its screen come from the transcript")
+        acts = [(e.get("src"), e.get("only")) for e in run["events"] if e["kind"] == "tool" and e["name"] == "act"]
+        self.assertEqual(sorted(acts, key=str), [("events", None), (None, "transcript")])
+        self.assertEqual(run["unmatched"], 3)
+        self.assertIn("in only one of the two sources, so shown from the one that has it: 3", run["note"])
+        self.assertEqual([e["text"] for e in run["events"] if e["kind"] == "stage"], ["The author stage starts", "The author stage ends: done, authored"])
+        self.assertEqual(run["turns"], 2)
+
+    def test_ca62_a_run_whose_events_file_has_no_model_rows_keeps_todays_page(self) -> None:
+        (self.run_dir / "run-events.jsonl").unlink()
+        (self.run_dir / "agent-session.json").write_text(json.dumps({"session_id": SID, "model_id": "m", "turn_count": 4, "spend_usd": 0}))
+        (self.config / "projects" / "p").mkdir()
+        (self.config / "projects" / "p" / f"{SID}.jsonl").write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+        today = self.build()
+        self.write([CARD, row(1, "stage_started", mode="start", entry={"blocked": [], "warned": []}), ended(10, 1, "paused", "ask_open", 0.25)], tail="torn")
+        self.assertEqual(self.build(), today)
+
+    def test_ca63_a_served_page_follows_the_events_file_as_it_grows(self) -> None:
+        going = EVENTS[:5]
+        self.write(going)
+        live = bv.Live(self.root, [self.config], bv.Images(False))
+        self.assertIn('"live":"', live.page())
+        since = live.since()
+        self.assertEqual(live.changes(since)["runs"], [])
+        self.write([*going, said(5, "model_turn", 2, "A row written after the first read.")])
+        got = live.changes(since)["runs"]
+        self.assertEqual([r["id"] for r in got], ["run-2"])
+        self.assertIn("A row written after the first read.", [e.get("text") for e in got[0]["events"]])
+        self.assertEqual((got[0]["status"], got[0]["live"]["name"]), ("running", "observe"), "a stage segment with no end row, in a file that just changed")
+
+    def folder_hash(self) -> str:
+        """Every path under the run folder with its mode and bytes."""
+        digest = hashlib.sha256()
+        for path in sorted(self.run_dir.rglob("*")):
+            digest.update(f"{path.relative_to(self.run_dir)} {path.stat().st_mode}".encode())
+            digest.update(path.read_bytes() if path.is_file() else b"")
+        return digest.hexdigest()
+
+    def test_ca64_a_build_writes_nothing_into_a_run_folder(self) -> None:
+        before = self.folder_hash()
+        (self.run_dir / "x").write_text("")
+        self.assertNotEqual(self.folder_hash(), before, "the bad example: a file written into the folder is seen")
+        (self.run_dir / "x").unlink()
+        self.both()
+        before = self.folder_hash()
+        out = self.root / "out" / "page.html"
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(bv.main(["--subjects-root", str(self.root), "--config-dir", str(self.config), "--out", str(out), "--no-images"]), 0)
+        self.assertEqual(json.loads(printed.getvalue())["unmatched"], 3)
+        live = bv.Live(self.root, [self.config], bv.Images(False))
+        live.page()
+        self.assertEqual(self.folder_hash(), before)
+
+    def test_ca64_the_viewer_imports_only_the_standard_library(self) -> None:
+        def outside(source: str) -> list[str]:
+            names = [a.name for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Import) for a in n.names]
+            names += [n.module for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) and n.module and not n.level]
+            return sorted({n.split(".")[0] for n in names} - set(sys.stdlib_module_names) - {"__future__"})
+        self.assertEqual(outside("import requests\nfrom yaml import load\nimport os.path"), ["requests", "yaml"], "the bad example")
+        self.assertEqual(outside(pathlib.Path(bv.__file__).read_text(encoding="utf-8")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

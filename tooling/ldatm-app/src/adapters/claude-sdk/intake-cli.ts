@@ -3,9 +3,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { repositoryRoot } from "./binding.js";
+import { repositoryRoot } from "../../binding.js";
 import { runIntake } from "./intake-agent.js";
-import { liveQuery } from "./runner.js";
+import { liveQuery } from "./stream.js";
 import { transcriptSpend } from "./transcript-spend.js";
 
 /**
@@ -64,7 +64,7 @@ export function outRefusal(out: string, repoRoot: string): string | null {
 }
 
 export async function intakeOnly(args: IntakeOnlyArgs, log: (line: string) => void = (line) => console.error(line)): Promise<number> {
-  const refusal = outRefusal(args.out, repositoryRoot(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")));
+  const refusal = outRefusal(args.out, repositoryRoot(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..")));
   if (refusal !== null) {
     log(refusal);
     return 2;

@@ -18,6 +18,13 @@ tags: [architecture, mobile-test-automation, adr, arch-decide, ldatm, author, ag
 - ADR 0021 and ADR 0026 each carry an amendment note of 2026-12-19 that links here.
 - When the owner accepts this ADR, a dated amendment note goes under the Status of ADR 0021 and of ADR 0026, as ADR 0024 and ADR 0025 did for the ADRs they amend.
 
+**Amendment note — 2026-12-20.** Recorded at the close of track A, step 1 ([its spec](../../../../sdd/specs/ldatm-author-claude-adapter.spec.md), §4.1), on the owner's acceptance.
+
+- **Rule 2: the port is out of draft.** The Claude SDK adapter, in `src/adapters/claude-sdk/`, passes the conformance suite with a faked `query()` for each scenario, and fails it when wrapped by each of the three broken adapters (FF-28.12). The files under `src/ports/` no longer say the port is a draft, `stage.ts` included. From this date a change to the port's types is an amendment to this ADR.
+- **Rule 14: no dated exception is left.** `runner.ts` is deleted, and `src/stages/drive.ts` is the one driver of both loops (FF-28.10). `options.ts`, `tools-sdk.ts`, `intake-agent.ts` and `defer-probe.ts` moved into `src/adapters/claude-sdk/`, with `guard-probe.ts`, `intake-cli.ts` and `transcript-spend.ts`. FF-28.1 keeps checking that a listed exception is not stale, over an empty list.
+- **Rule 1: one seam type beside the port.** `IntakeAgent`, in `src/ports/intake-agent.ts`, is the intake agent as the driver calls it. The composition root hands the Claude adapter's implementation to the driver.
+- **Ten changes while the port was a draft**, where the step's plan had six. The plan's six: the spend can be missing (`usage.usdMissing`), a log reference (`logRef`), the call that paused (`open.callId` and `open.callName`), the `IntakeAgent` seam, the dispatcher's ask reading (`askState`), and the helper's result on a tool result (`ToolResult.helper`). The owner added a seventh, the paused call's input (`open.input`, "Add open.input"), and accepted three more ("Accept the three port fields"): `stopped.unsuccessful`, `ToolResult.fault`, and a stop signal on the dispatcher's `call`.
+
 ## Context
 
 **Model choice is made inside the Author loop.** The owner picks the agent and the model at run time, and wants other models reachable through ports and adapters. Today the loop is the Claude Agent SDK's `query()`, called from a 1,056-line runner that also holds the gate, the caps, the pause and the resume.

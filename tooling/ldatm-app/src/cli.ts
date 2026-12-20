@@ -2,16 +2,84 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { legacyRun } from "./adapters/claude-sdk/legacy-run.js";
+import { CLAUDE_LOOP_LABEL, CLAUDE_LOOP_NAME, claudeCard } from "./adapters/claude-sdk/card.js";
+import { claudeIntake } from "./adapters/claude-sdk/intake.js";
+import { claudeLoop } from "./adapters/claude-sdk/loop.js";
+import type { QueryFn, TimerFn } from "./adapters/claude-sdk/stream.js";
 import { EventsWriter } from "./adapters/events-file/writer.js";
 import { SCRIPTED_LABEL, SCRIPTED_MODEL, parseScript, scriptedLoop, type Script } from "./adapters/scripted/loop.js";
 import { argvPrefix, readBinding, repositoryRoot } from "./binding.js";
-import { READ_TURN_CAP, TURN_CAP, spendCap } from "./options.js";
-import { defaultExecFile, parseAuthorArgs, type AuthorArgs, type RunPorts } from "./runner.js";
+import { parseAuthorArgs, type AuthorArgs } from "./args.js";
+import { defaultExecFile } from "./exec.js";
+import { ASK_MATCHER, READ_TURN_CAP, TURN_CAP, spendCap } from "./adapters/claude-sdk/options.js";
+import type { AdmittedRun } from "./ports/stage.js";
+import { systemPrompt } from "./prompts.js";
+import type { ExecFileFn } from "./tools.js";
 import { runAuthorStage } from "./stages/author.js";
 import { contractCheck, type ContractCheck } from "./stages/contract.js";
-import { drive, portCard } from "./stages/drive.js";
+import { drive, portCard, type PauseRules } from "./stages/drive.js";
+import type { RowBody, RunCard } from "./wire/events.js";
 import { LOOP_NAMES } from "./wire/limits.js";
+
+/** What a caller may hand the composition in place of the real thing: the tests' fakes. No key, device or model. */
+export interface RunPorts {
+  execFile?: ExecFileFn;
+  allowlistPath?: string;
+  appDir?: string;
+  now?: () => number;
+  query?: QueryFn;
+  timer?: TimerFn;
+  log?: (line: string) => void;
+  /** The session's total cost when the query gave no result event. */
+  transcriptSpend?: (sessionId: string, floor: number) => Promise<number | null>;
+}
+
+/** DR-CA3: the labels of the loops this root can build, so a pause names the loop that wrote it. */
+const LOOP_LABELS: readonly string[] = [CLAUDE_LOOP_LABEL, SCRIPTED_LABEL];
+
+/**
+ * The Claude path (spec ldatm-author-claude-adapter, AC-CA1.1, AC-CA1.5; plan §4; task CA43): the Claude adapter, the
+ * intake seam and the one driver, with today's caps, prompt and helpers. It returns the run the author stage admits and
+ * the run's card. `rows` is where the driver writes its rows: the events writer, once the stage has opened it.
+ */
+export function claudeRun(args: AuthorArgs, ports: RunPorts = {}, rows: (row: RowBody) => void = () => {}): { run: AdmittedRun; card: () => RunCard } {
+  const appDir = ports.appDir ?? appDirFromHere();
+  const log = ports.log ?? ((line: string) => console.error(line));
+  const sdk = {
+    ...(ports.query !== undefined ? { query: ports.query } : {}),
+    ...(ports.now !== undefined ? { now: ports.now } : {}),
+    ...(ports.timer !== undefined ? { timer: ports.timer } : {}),
+    ...(ports.transcriptSpend !== undefined ? { transcriptSpend: ports.transcriptSpend } : {}),
+  };
+  const pauses: PauseRules = { labels: LOOP_LABELS, unlabelled: true, recall: ASK_MATCHER, gated: true };
+  return {
+    // A throw here comes before `admit`, so the stage reads it as a refusal (exit 2), as the runner's did.
+    run: async (admit, signal) => {
+      const binding = readBinding(appDir);
+      return drive({
+        args,
+        loop: claudeLoop(sdk),
+        loopName: CLAUDE_LOOP_NAME,
+        helpers: {
+          execFile: ports.execFile ?? defaultExecFile,
+          allowlistPath: ports.allowlistPath ?? path.join(repositoryRoot(appDir), ".ldatm", "subjects-allowlist.txt"),
+          pythonCmd: binding.python_cmd,
+          appiumPython: binding.appium_python,
+          helpersDir: binding.helpers_dir,
+        },
+        caps: { turns: TURN_CAP, readTurns: READ_TURN_CAP, spendCap },
+        rows,
+        systemPrompt: systemPrompt(),
+        ...(args.intake !== false ? { intake: claudeIntake({ ...sdk, log }) } : {}),
+        pauses,
+        callsModel: true,
+        log,
+        ...(ports.now !== undefined ? { now: ports.now } : {}),
+      })(admit, signal);
+    },
+    card: () => claudeCard(args, appDir),
+  };
+}
 
 /**
  * The composition root (ADR 0028, rule 6): the only file under `src/` that may import from `src/adapters/`. It reads
@@ -35,12 +103,12 @@ export async function main(argv: string[], ports: RunPorts = {}, stagePorts: { c
   }
   if (loop === "scripted") return scripted(args, ports, stagePorts, log);
   const runDir = args.runDir;
-  const claude = legacyRun(args, {
-    ...ports,
-    log,
-  });
+  // The driver's own rows (tools, model turns) go to the run's events file, once the stage has opened it: the owner's
+  // answer of 2026-12-20, "wire AP52's rows".
+  let events: EventsWriter | undefined;
+  const claude = claudeRun(args, { ...ports, log }, (row) => events?.write(row));
   const stage = await runAuthorStage({ runId: path.basename(path.resolve(runDir)), runDir }, new AbortController().signal, {
-    openEvents: (run) => new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" }),
+    openEvents: (run) => (events = new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" })),
     card: claude.card,
     run: async (admit, signal) => {
       try {
@@ -98,6 +166,7 @@ async function scripted(args: AuthorArgs, ports: RunPorts, stagePorts: { check?:
       },
       caps,
       rows: (row) => writer?.write(row),
+      pauses: { labels: LOOP_LABELS, unlabelled: false },
       log,
       ...(ports.now !== undefined ? { now: ports.now } : {}),
     }),

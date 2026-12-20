@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { fillRead, fillRecall, readPrompt, recallPrompt } from "../src/runner.js";
+import { fillRead, fillRecall, readPrompt, recallPrompt } from "../src/adapters/claude-sdk/resume.js";
 import { TOOL_DESCRIPTIONS } from "../src/tools.js";
 
 test("the author system prompt states the contract and no handler flags", () => {
@@ -178,7 +178,7 @@ test("the resume's recall prompt is read from prompts/resume-recall.md and keeps
     "A person has answered the ask you made in your last turn (tool_use_id toolu_01AbC). " +
       "Call ask again, alone in your turn, with exactly the same input as that call.",
   );
-  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/runner.ts"), "utf8");
+  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/adapters/claude-sdk/resume.ts"), "utf8");
   assert.equal(runner.includes("Call ask again"), false, "the text lives only under prompts/");
 });
 
@@ -308,7 +308,7 @@ test("FA45: the read prompt is read from prompts/resume-read.md, names the pause
   assert.throws(() => fillRead("no slot here", "toolu_01"), /resume-read\.md/);
   assert.throws(() => fillRead("{{tool_use_id}} and {{tool_use_id}}", "toolu_01"), /resume-read\.md/);
   assert.equal(fillRead("id {{tool_use_id}}.\n", "toolu_$&_1"), "id toolu_$&_1.");
-  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/runner.ts"), "utf8");
+  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/adapters/claude-sdk/resume.ts"), "utf8");
   assert.equal(runner.includes("Then call read_answer once"), false, "the text lives only under prompts/");
 });
 
@@ -364,7 +364,7 @@ test("FA45: no prompt holds an answer text, and the system prompt and the ask de
   }
   // readPrompt takes the id and nothing else, so no caller can pass it an answer text.
   assert.equal(readPrompt.length, 1);
-  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/runner.ts"), "utf8");
+  const runner = fs.readFileSync(path.resolve(PROMPTS, "../src/adapters/claude-sdk/loop.ts"), "utf8");
   assert.equal(/readPrompt\([^)]*(text|exchange|answer)/i.test(runner), false, "the runner fills the slot with an id only");
 
   const system = fs.readFileSync(path.join(PROMPTS, "author-system.md"), "utf8");

@@ -14,11 +14,12 @@ import {
   type CheckedList,
   type IntakeOutcome,
   type IntakeReport,
-} from "./intake-report.js";
-import { apiErrorLine, classifyApiError } from "./api-error.js";
-import { pickEarlierRuns, type EarlierRun, type PickInput } from "./intake-runs.js";
+} from "../../intake-report.js";
+import { apiErrorLine, classifyApiError } from "../../api-error.js";
+import { pickEarlierRuns, type EarlierRun, type PickInput } from "../../intake-runs.js";
 import { decideClosedSet, REMOVED_BUILTINS } from "./options.js";
-import type { LoopEvent, QueryFn, TimerFn } from "./runner.js";
+import type { LoopEvent, QueryFn, TimerFn } from "./stream.js";
+import type { TraceSink } from "../../ports/trace-sink.js";
 
 /** In-process server name. Its tool ids are `mcp__ldatm_intake__<tool>` (mirror:mcp.md#tool-naming-convention). */
 export const INTAKE_SERVER = "ldatm_intake";
@@ -193,8 +194,11 @@ export function intakePrompt(prose: string, runs: readonly EarlierRun[]): string
 }
 
 export interface IntakeInput extends PickInput {
-  /** Where the report is written: `intake-report.json` in the run folder, or the validation command's `--out`. */
-  outFile: string;
+  /**
+   * Where the report is written: the validation command's `--out`. Absent behind the intake seam, which returns the
+   * report and writes no file; the driver writes it (spec ldatm-author-claude-adapter, AC-CA7.3).
+   */
+  outFile?: string;
   /** The agent's working folder (`INTAKE_CWD` in the run folder). Created when missing. */
   cwd: string;
   model: string;
@@ -205,6 +209,11 @@ export interface IntakeInput extends PickInput {
   /** The session's cost from its transcript, when the loop gave no result event. */
   transcriptSpend?: (sessionId: string, floor: number) => Promise<number | null>;
   systemPrompt?: string;
+  /**
+   * Where the agent's words go (spec ldatm-author-claude-adapter, AC-CA5.2): one `thinking` or `model_turn` row per
+   * block, with the part `intake_agent`. Absent for the validation command, which writes no events file.
+   */
+  trace?: TraceSink;
 }
 
 /** AC-AP2.2: an intake loop that ended on a usage-limit or auth fault (DR-AP1), with the SDK's code and the API's line. */
@@ -249,10 +258,12 @@ export async function runIntake(input: IntakeInput): Promise<IntakeRun> {
     open_questions: [],
   });
   const save = <R extends IntakeReport>(report: R): R => {
+    const outFile = input.outFile;
+    if (outFile === undefined) return report;
     try {
-      writeReport(input.outFile, report);
+      writeReport(outFile, report);
     } catch (err) {
-      input.log?.(`${path.basename(input.outFile)} was not written: ${err instanceof Error ? err.message : "write failed"}`);
+      input.log?.(`${path.basename(outFile)} was not written: ${err instanceof Error ? err.message : "write failed"}`);
     }
     return report;
   };
@@ -294,6 +305,14 @@ export async function runIntake(input: IntakeInput): Promise<IntakeRun> {
       if (event.session_id !== "") sessionId = event.session_id;
       if (event.type === "step") steps += 1;
       if (event.type === "result") result = event;
+      // AC-CA5.2: a row per text and thinking block, numbered by the steps counted so far, as the author's rows are.
+      // The intake agent types nothing, so no text is redacted here.
+      if (event.type === "words" && input.trace !== undefined) {
+        for (const block of event.blocks) {
+          if (block.kind === "thinking") input.trace.thinking({ part: "intake_agent", turn: steps, text: block.text });
+          else input.trace.modelTurn({ part: "intake_agent", turn: steps, text: block.text, ...(event.stop_reason !== null ? { stopReason: event.stop_reason } : {}) });
+        }
+      }
     }
   } catch (err) {
     // A single-shot query() throws after an error result, and after an abort (mirror:agent-loop.md#handle-the-result).
@@ -377,5 +396,5 @@ const realTimer: TimerFn = (fire, ms) => {
 };
 
 export function intakePromptPath(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts/intake-system.md");
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../prompts/intake-system.md");
 }

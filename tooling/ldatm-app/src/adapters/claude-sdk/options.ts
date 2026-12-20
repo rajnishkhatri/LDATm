@@ -5,7 +5,7 @@ import type {
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { ALLOWED_TOOL_NAMES, ASK_TOOL, READ_TOOL, TOOL_NAMES } from "./tools.js";
+import { ALLOWED_TOOL_NAMES, ASK_TOOL, READ_TOOL, TOOL_NAMES } from "../../tools.js";
 
 /**
  * The AA43 permission policy table, repository-relative. It holds one row per capability,

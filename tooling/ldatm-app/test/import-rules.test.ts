@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 
-import { VENDOR_IMPORT_EXCEPTIONS, VENDOR_PACKAGES } from "../src/wire/limits.js";
+import { VENDOR_IMPORT_EXCEPTIONS, VENDOR_PACKAGES, VENDOR_WORD_READERS, VENDOR_WORDS } from "../src/wire/limits.js";
 
 // The import rules of ADR 0028 (FF-28.1 to FF-28.3), read with the TypeScript compiler the app already has, so
 // `import type`, re-exports, `import x = require()` and dynamic `import()` are all seen. Each rule is a pure function
@@ -123,11 +123,11 @@ export function compositionRule(files: readonly Source[], vendors: readonly stri
 const EXCEPTIONS = VENDOR_IMPORT_EXCEPTIONS.map((item) => item.file);
 const SDK = "@anthropic-ai/claude-agent-sdk";
 
-test("ADR 0028 FF-28.1: a vendor package is imported only under src/adapters/, apart from the five dated exceptions, and no exception is stale", () => {
+test("ADR 0028 FF-28.1: a vendor package is imported only under src/adapters/, over an empty exception list, and no exception is stale", () => {
   const tree = readTree();
   assert.ok(tree.length > 20, "the tree was read");
   assert.deepEqual(vendorRule(tree, VENDOR_PACKAGES, EXCEPTIONS), []);
-  assert.equal(EXCEPTIONS.length, 5);
+  assert.deepEqual(EXCEPTIONS, []);
   for (const item of VENDOR_IMPORT_EXCEPTIONS) assert.ok(item.since === "2026-12-19" && item.endsWith.startsWith("track A"), item.file);
 
   // Bad examples: a made-up file outside adapters/ that imports the SDK, in each form the compiler sees.
@@ -187,4 +187,106 @@ test("ADR 0027 FF-27.1: exactly one source file opens run-events.jsonl for writi
   // Bad example: a made-up second module that appends to the file.
   const second = { file: "stages/made-up.ts", imports: ["node:fs"], text: 'import fs from "node:fs";\nfs.appendFileSync(path.join(runDir, "run-events.jsonl"), line);\n' };
   assert.deepEqual(eventsWriters([...tree, second]), ["adapters/events-file/writer.ts", "stages/made-up.ts"]);
+});
+
+/** The tokens of a file outside its comments, in order. A leaf token's own text holds no comment; JSDoc nodes are skipped. */
+function codeTokens(sf: ts.SourceFile): ts.Node[] {
+  const out: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
+    const kids = node.getChildren(sf);
+    if (kids.length === 0) out.push(node);
+    else kids.forEach(visit);
+  };
+  visit(sf);
+  return out;
+}
+
+/**
+ * FF-28.11: no vendor word of DR-CA2 in `stages/` or `ports/` outside a comment, apart from inside a listed reader
+ * function. A word that ends in `(` is a call of that name. `session_id` written as an object literal's key is the
+ * app's own record field, not an SDK field; read, or declared in a type, it counts.
+ */
+export function vendorWordsRule(files: readonly Source[], words: readonly string[], readers: ReadonlyArray<{ file: string; fn: string }>): string[] {
+  const out = new Set<string>();
+  for (const source of files) {
+    if ((!under(source.file, "stages") && !under(source.file, "ports")) || source.text === undefined) continue;
+    const sf = ts.createSourceFile(source.file, source.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const listed = readers.filter((item) => item.file === source.file).map((item) => item.fn);
+    const spans: Array<[number, number]> = [];
+    const find = (node: ts.Node): void => {
+      if (ts.isFunctionDeclaration(node) && node.name !== undefined && listed.includes(node.name.text)) spans.push([node.getStart(sf), node.getEnd()]);
+      ts.forEachChild(node, find);
+    };
+    find(sf);
+    const tokens = codeTokens(sf);
+    tokens.forEach((token, at) => {
+      const start = token.getStart(sf);
+      if (spans.some(([from, to]) => start >= from && start < to)) return;
+      const text = token.getText(sf);
+      for (const word of words) {
+        const hit = word.endsWith("(") ? text === word.slice(0, -1) && tokens[at + 1]?.getText(sf) === "(" : text.includes(word);
+        if (!hit) continue;
+        if (word === "session_id" && ts.isPropertyAssignment(token.parent) && token.parent.name === token) continue;
+        out.add(`${source.file} holds ${word} outside a comment`);
+      }
+    });
+  }
+  return [...out];
+}
+
+test("ADR 0028 FF-28.11: no vendor word of DR-CA2 in src/stages/ or src/ports/ outside a comment, apart from the one listed reader in drive.ts", () => {
+  const tree = readTree();
+  assert.deepEqual(VENDOR_WORD_READERS, [{ file: "stages/drive.ts", fn: "prepareResume" }]);
+  assert.deepEqual(vendorWordsRule(tree, VENDOR_WORDS, VENDOR_WORD_READERS), []);
+  // Without its listed reader, drive.ts's reading of pause-state.json is found. Since CA42 that reader also takes the
+  // paused call from the file's deferred_tool_use, as DR-CA3 says.
+  assert.deepEqual(vendorWordsRule(tree, VENDOR_WORDS, []), ["stages/drive.ts holds session_id outside a comment", "stages/drive.ts holds deferred_tool_use outside a comment"]);
+
+  const one = (file: string, text: string): string[] => vendorWordsRule([{ file, imports: [], text }], VENDOR_WORDS, VENDOR_WORD_READERS);
+  // Bad examples: a made-up stage or port that holds a vendor word in code.
+  assert.deepEqual(one("stages/made-up.ts", "const call = state.deferred_tool_use;\n"), ["stages/made-up.ts holds deferred_tool_use outside a comment"]);
+  assert.deepEqual(one("stages/made-up.ts", "const events = query({ prompt, options });\n"), ["stages/made-up.ts holds query( outside a comment"]);
+  assert.deepEqual(one("stages/made-up.ts", 'const name = "mcp__ldatm__ask";\n'), ["stages/made-up.ts holds mcp__ outside a comment"]);
+  assert.deepEqual(one("stages/made-up.ts", "const dir = process.env.CLAUDE_CONFIG_DIR;\n"), ["stages/made-up.ts holds CLAUDE_ outside a comment"]);
+  assert.deepEqual(one("ports/made-up.ts", "export interface Paused { session_id: string; tool_use_id: string }\n"), [
+    "ports/made-up.ts holds session_id outside a comment",
+    "ports/made-up.ts holds tool_use_id outside a comment",
+  ]);
+  assert.deepEqual(one("stages/made-up.ts", "type M = SDKResultMessage | SDKMessage;\nconst usd = m.total_cost_usd;\n"), [
+    "stages/made-up.ts holds SDKResultMessage outside a comment",
+    "stages/made-up.ts holds SDKMessage outside a comment",
+    "stages/made-up.ts holds total_cost_usd outside a comment",
+  ]);
+  // The same words in comments, a name that only contains a call's name, and the app's own record key pass.
+  assert.deepEqual(one("stages/made-up.ts", "// reads deferred_tool_use and session_id\n/** query( SDKMessage */\nconst requery = (x: number) => x;\nrequery(1);\n/* mcp__ */\nwrite({ session_id: id });\n"), []);
+  // The listed reader may hold them; another function in the same file may not.
+  assert.deepEqual(one("stages/drive.ts", "function prepareResume() { return state.deferred_tool_use; }\n"), []);
+  assert.deepEqual(one("stages/drive.ts", "function other() { return state.deferred_tool_use; }\n"), ["stages/drive.ts holds deferred_tool_use outside a comment"]);
+  // Outside stages/ and ports/, the rule doesn't look.
+  assert.deepEqual(one("adapters/claude-sdk/loop.ts", "const events = query({ prompt });\n"), []);
+});
+
+/**
+ * FF-28.10: one driver. The runner's driver and its shim are gone, and outside `adapters/` and `ports/` only
+ * `stages/drive.ts` names an `AuthorLoop`: every loop, the Claude loop included, is driven there.
+ */
+export function oneDriverRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  for (const gone of ["runner.ts", "adapters/claude-sdk/legacy-run.ts"]) {
+    if (files.some((source) => source.file === gone)) out.push(`${gone} is a second driver: one driver drives every loop`);
+  }
+  for (const source of files) {
+    if (under(source.file, "adapters") || under(source.file, "ports") || source.file === "stages/drive.ts" || source.text === undefined) continue;
+    if (/\bAuthorLoop\b/.test(source.text)) out.push(`${source.file} names an AuthorLoop; only stages/drive.ts drives one`);
+  }
+  return out;
+}
+
+test("ADR 0028 FF-28.10: one driver: runner.ts and legacy-run.ts are gone, and only stages/drive.ts drives an AuthorLoop", () => {
+  const tree = readTree();
+  assert.deepEqual(oneDriverRule(tree), []);
+  // The rule finds a second driver, and a flat file that drives a loop.
+  assert.deepEqual(oneDriverRule([...tree, { file: "runner.ts", imports: [], text: "" }]), ["runner.ts is a second driver: one driver drives every loop"]);
+  assert.deepEqual(oneDriverRule([...tree, { file: "stages/other.ts", imports: [], text: "const loop: AuthorLoop = made;" }]), ["stages/other.ts names an AuthorLoop; only stages/drive.ts drives one"]);
 });

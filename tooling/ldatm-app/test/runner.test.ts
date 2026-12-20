@@ -6,19 +6,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { invokePreToolUseHook, registeredPreToolUseHooks, SKIP_DEFERRED_ON_RESUME } from "../src/options.js";
-import {
-  loopEvents,
-  parseAuthorArgs,
-  readPrompt,
-  recallPrompt,
-  runAuthor,
-  type LoopEvent,
-  type QueryFn,
-  type QueryInput,
-  type RunPorts,
-  type TimerFn,
-} from "../src/runner.js";
+import { invokePreToolUseHook, registeredPreToolUseHooks, SKIP_DEFERRED_ON_RESUME } from "../src/adapters/claude-sdk/options.js";
+import { readPrompt, recallPrompt } from "../src/adapters/claude-sdk/resume.js";
+import { loopEvents, type LoopEvent, type QueryFn, type QueryInput, type TimerFn } from "../src/adapters/claude-sdk/stream.js";
+import { parseAuthorArgs } from "../src/args.js";
+import type { RunPorts } from "../src/cli.js";
+import { runClaude } from "./support/claude-run.js";
 import type { ExecFileFn } from "../src/tools.js";
 import { classifyApiError, type ApiFaultClass } from "../src/api-error.js";
 
@@ -178,7 +171,7 @@ function session(run: string): SessionRecord {
 
 async function run(box: World, ports: RunPorts, fixtureSource?: string, resume = false): Promise<number> {
   const logs: string[] = [];
-  const code = await runAuthor(
+  const code = await runClaude(
     {
       runDir: box.run,
       subjectsRoot: box.subjects,
@@ -1829,7 +1822,7 @@ test("ADR 0026: --no-intake starts the author with no list and no intake call", 
     const { query, seen } = scripted(async function* () {
       yield result("success");
     });
-    const code = await runAuthor({ runDir: box.run, subjectsRoot: box.subjects, model: "model-m", intake: false }, { execFile: helpers().execFile, query, timer: handTimer().timer, log: () => {} });
+    const code = await runClaude({ runDir: box.run, subjectsRoot: box.subjects, model: "model-m", intake: false }, { execFile: helpers().execFile, query, timer: handTimer().timer, log: () => {} });
     assert.equal(code, 3, "a success with no finalize ends unauthored, as without intake");
     assert.equal(seen.length, 1);
     assert.equal(fs.existsSync(path.join(box.run, "intake-report.json")), false);

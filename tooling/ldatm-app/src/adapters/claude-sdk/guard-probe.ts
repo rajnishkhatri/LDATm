@@ -9,7 +9,7 @@ import {
   registeredPreToolUseHooks,
 } from "./options.js";
 import { askDeferGate } from "./tools-sdk.js";
-import type { AskState } from "./tools.js";
+import type { AskState } from "../../tools.js";
 
 const SIX = [
   "mcp__ldatm__observe",

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { main } from "../src/cli.js";
-import { parseAuthorArgs } from "../src/runner.js";
+import { parseAuthorArgs } from "../src/args.js";
 import type { ExecFileFn } from "../src/tools.js";
 
 // The composition root's selector (ADR 0028, rule 6). No model is called and no key is needed.

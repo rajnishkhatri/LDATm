@@ -17,8 +17,10 @@ test("AP52 (AC-AP5.5, AC-AP5.6, AC-AP5.10): an authored run on the Claude path w
     assert.equal(code, 0);
     const rows = eventRows(box.run);
     assert.ok(rows, "the run has an events file");
-    assert.deepEqual(rows.map((row) => row.type), ["run_card", "stage_started", "stage_ended"]);
-    const [card, started, ended] = rows;
+    // The owner, 2026-12-20, "wire AP52's rows": the driver's rows for the finalize call sit between the stage rows.
+    assert.deepEqual(rows.map((row) => row.type), ["run_card", "stage_started", "tool_call", "tool_result", "stage_ended"]);
+    const [card, started] = rows;
+    const ended = rows.at(-1);
     assert.equal(card?.agent, "ldatm-app");
     assert.equal(card?.loop, "claude-sdk");
     assert.equal(card?.model_requested, "model-m");
@@ -37,9 +39,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EventsWriter } from "../src/adapters/events-file/writer.js";
-import { legacyRun } from "../src/adapters/claude-sdk/legacy-run.js";
 import type { StageFn, StageRecorder } from "../src/ports/stage.js";
-import { parseAuthorArgs, runAuthor, type QueryFn, type RunPorts } from "../src/runner.js";
+import type { QueryFn } from "../src/adapters/claude-sdk/stream.js";
+import { parseAuthorArgs } from "../src/args.js";
+import { claudeRun, type RunPorts } from "../src/cli.js";
+import { runClaude } from "./support/claude-run.js";
 import { authorStage, runAuthorStage } from "../src/stages/author.js";
 import { EVENTS_FILE, ROW_TYPES, validateRow } from "../src/wire/events.js";
 import { exitCodeFor, type ReasonCode } from "../src/wire/reasons.js";
@@ -55,7 +59,7 @@ const DEFERRED = {
 /** One faked run on the Claude path, as the composition root wires it, with the writer the test can read. */
 async function stageRun(box: World, ports: RunPorts, recorder?: (run: { runId: string; runDir: string }) => StageRecorder) {
   const args = parseAuthorArgs(argv(box));
-  const claude = legacyRun(args, { allowlistPath: box.allowlist, log: () => {}, ...ports });
+  const claude = claudeRun(args, { allowlistPath: box.allowlist, log: () => {}, ...ports });
   let writer: EventsWriter | undefined;
   const out = await runAuthorStage({ runId: "run-1", runDir: box.run }, new AbortController().signal, {
     openEvents: recorder ?? ((run) => (writer = new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" }))),
@@ -137,7 +141,7 @@ test("AP52 (AC-AP8.3, AC-AP6.10): the author stage is a StageFn, its exit is the
   for (const story of stories()) {
     let own = -1;
     await inWorld(async (box) => {
-      own = await runAuthor(parseAuthorArgs(argv(box)), { allowlistPath: box.allowlist, log: () => {}, timer: handTimer().timer, ...story.ports() });
+      own = await runClaude(parseAuthorArgs(argv(box)), { allowlistPath: box.allowlist, log: () => {}, timer: handTimer().timer, ...story.ports() });
     });
     await inWorld(async (box) => {
       const out = await stageRun(box, { timer: handTimer().timer, ...story.ports() });
@@ -241,7 +245,7 @@ test("AP58 (AC-AP5.12): agent-session.json and helper-calls.jsonl from a faked r
   for (const story of stories()) {
     let before: Record<string, string> | undefined;
     await inWorld(async (box) => {
-      await runAuthor(parseAuthorArgs(argv(box)), { allowlistPath: box.allowlist, log: () => {}, timer: handTimer().timer, ...story.ports() });
+      await runClaude(parseAuthorArgs(argv(box)), { allowlistPath: box.allowlist, log: () => {}, timer: handTimer().timer, ...story.ports() });
       before = otherFiles(box.run, box.root);
     });
     await inWorld(async (box) => {

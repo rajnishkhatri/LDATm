@@ -353,6 +353,19 @@ One session id, `d70610db…`, held across every segment. Spend is an estimate f
 
 **Before the next live run, the owner's:** one eval version for the foundation (`AP06`), and the account's usage limit raised or confirmed (`AP07`). **Usage limit, 2026-12-19:** asked at `AP98` whether the account's API usage limit was raised or confirmed as it is, the owner answered "Raised". `AP07` is done. `AP06` was cut the same day, as `v19 author port`.
 
+**Track A, step 1, 2026-12-20: the Claude loop behind the port; built and green on the branch `spec-track-a-claude-loop`, not committed; no live run.** The [step's tasks](ldatm-author-claude-adapter.tasks.md) (`CA10` to `CA74`) were built on the owner's acceptance of its [spec](../specs/ldatm-author-claude-adapter.spec.md), plan and tasks. No device, simulator, Appium server, launcher or model was used. What changes for an Author run:
+
+- **One driver.** The Claude loop is an adapter behind the port, in `tooling/ldatm-app/src/adapters/claude-sdk/`. Both loops run through `src/stages/drive.ts`, and `src/runner.ts` is deleted. A Claude run leaves the same files and makes the same helper calls as before: 107 recorded runs compare equal to the parity file recorded before any code moved, which the owner accepted ("Accept the record").
+- **More in the events file.** On the Claude path `run-events.jsonl` now holds each tool call and result, and the model's words and thinking per turn, with typed text left out (the owner's "wire AP52's rows").
+- **The intake agent through a seam.** It runs as before; the driver writes `intake-report.json` from what the seam returns.
+- **Three commands moved.** `intake-cli`, `guard-probe` and `defer-probe` are under `dist/src/adapters/claude-sdk/`, with the same arguments and exit codes ([the app's README](../../../tooling/ldatm-app/README.md)). The two permission policies name the new `guard-probe` path (the owner's "Edit both lines for me").
+- **The run viewer reads the events file**, and joins it with the transcript. On a Claude run most tool calls show twice and count as `unmatched`, since the SDK gives a tool handler no call id.
+- **The port is out of draft.** ADR 0028 carries the dated note of 2026-12-20, on the owner's "Accept the note". A change to the port is now an amendment to [ADR 0028](../../architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md). The port has ten changes made while it was a draft, where the plan had six.
+
+**For the eval binding:** `tools-sdk.ts` moved to `tooling/ldatm-app/src/adapters/claude-sdk/tools-sdk.ts`, and lines 15 and 16 of the subjects workspace's `.eval/binding.toml` name the new path, on the owner's word. `src/tools.ts`, `src/plan-schema.ts`, `prompts/` and the helpers are unchanged, and no tool text the model reads changed. The binding's `agent_repo` is the main checkout, which has the file at its old path until this branch is merged. One eval version (`CA09`) is the owner's: asked when, the owner answered "After the merge (Recommended)", so it is cut at `main`'s merge commit and the next live run of the Claude adapter is made from there. That run is the owner's to start.
+
+**Gate:** see the step's task list, "Wave 7".
+
 ## Checklist (criteria are measurable)
 
 Every AC names something observable: an exit code, a JSON field, an argv array, a file's presence or bytes, a string in a prompt file, or a spy's call count.

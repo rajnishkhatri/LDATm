@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { authorSchemas, buildAuthorTools, createAuthorServer, toolShapes } from "../src/tools-sdk.js";
+import { authorSchemas, buildAuthorTools, createAuthorServer, toolShapes } from "../src/adapters/claude-sdk/tools-sdk.js";
 import { READ_TOOL, REGISTERED_TOOL_NAMES, TOOL_DESCRIPTIONS, TOOL_NAMES, callTool, type ExecFileFn, type ToolContext } from "../src/tools.js";
 
 // FA41 (free-text spec AC-FA8.2, AC-FA8.4): the tool `read_answer`. A fake helper answers; no model is called.

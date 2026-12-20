@@ -1,31 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { APP_LABEL } from "../../meta.js";
-import { TURN_CAP, allowedToolNames, spendCap } from "../../options.js";
-import type { AdmittedRun } from "../../ports/stage.js";
-import { runAuthorEnded, type AuthorArgs, type RunPorts } from "../../runner.js";
+import { TURN_CAP, allowedToolNames, spendCap } from "./options.js";
 import type { RunCard } from "../../wire/events.js";
 
 /**
- * The shim of plan §2.1, the only file the foundation adds under `claude-sdk/` (AC-AP8.2): it hands the author stage
- * today's runner, and the run card of the Claude path. The runner stays this path's driver until track A.
+ * The Claude loop's name, label and run card (plan ldatm-author-claude-adapter §2.1, task CA43), from the foundation's
+ * shim `legacy-run.ts`, deleted with `runner.ts` in CA45. The card says what was asked for, not what was served.
  */
 
 /** ADR 0028, rule 10: the Claude loop's label is exactly `ldatm-app`, so arm C's group is unbroken. */
 export const CLAUDE_LOOP_LABEL = APP_LABEL;
 export const CLAUDE_LOOP_NAME = "claude-sdk";
 
-export function legacyRun(args: AuthorArgs, ports: RunPorts = {}): { run: AdmittedRun; card: () => RunCard } {
-  return {
-    run: (admit) => runAuthorEnded(args, ports, admit),
-    card: () => claudeCard(args, ports.appDir ?? appDirFromHere()),
-  };
-}
-
 /** The run card (ADR 0027, rule 9; spec §6.1): what was asked for, not what was served. */
-export function claudeCard(args: AuthorArgs, appDir: string): RunCard {
+export function claudeCard(args: { runDir: string; model: string; fixtureSource?: string }, appDir: string): RunCard {
   const intake = readObject(path.join(args.runDir, "intake.json")) ?? {};
   const target = asObject(intake.target);
   const policies = asObject(intake.policies);
@@ -79,8 +69,4 @@ function readObject(file: string): Record<string, unknown> | null {
 
 function asObject(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-function appDirFromHere(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 }

@@ -13,16 +13,27 @@ export const VENDOR_PACKAGES: readonly string[] = ["@anthropic-ai/claude-agent-s
 export const RUNTIME_PACKAGES: readonly string[] = ["@anthropic-ai/claude-agent-sdk", "zod"];
 
 /**
- * ADR 0028, rule 14: the files under `src/` that import a vendor package outside `src/adapters/`, dated
- * 2026-12-19, each with the track A step that ends it (spec §8.1). A file that stops importing one leaves this list.
+ * ADR 0028, rule 14: the files under `src/` that import a vendor package outside `src/adapters/`. The five dated
+ * 2026-12-19 exceptions ended with track A, step 1 (spec ldatm-author-claude-adapter, AC-CA2.1): `runner.ts` was
+ * deleted (CA45) and the other four moved into `src/adapters/claude-sdk/` (CA50). The list stays empty.
  */
-export const VENDOR_IMPORT_EXCEPTIONS: ReadonlyArray<{ file: string; since: string; endsWith: string }> = [
-  { file: "runner.ts", since: "2026-12-19", endsWith: "track A: the driver of runner.ts merges into the driver over the port (spec §8.1, second step)" },
-  { file: "options.ts", since: "2026-12-19", endsWith: "track A: the Claude SDK loop moves under src/adapters/claude-sdk/ and takes in options.ts (spec §8.1, first step)" },
-  { file: "tools-sdk.ts", since: "2026-12-19", endsWith: "track A: the same move takes in tools-sdk.ts, with the eval binding updated in the same change (spec §8.1, fifth step)" },
-  { file: "intake-agent.ts", since: "2026-12-19", endsWith: "track A: the same move takes in intake-agent.ts (spec §8.1, first step)" },
-  { file: "defer-probe.ts", since: "2026-12-19", endsWith: "track A: the same move takes in defer-probe.ts (spec §8.1, first step)" },
-];
+export const VENDOR_IMPORT_EXCEPTIONS: ReadonlyArray<{ file: string; since: string; endsWith: string }> = [];
+
+/**
+ * DR-CA2 (spec ldatm-author-claude-adapter): words that belong to a model vendor's SDK, which FF-28.11 looks for in
+ * `src/stages/` and `src/ports/` outside comments. A word ending in `(` is a call of that name. `session_id` counts
+ * when it is read or declared, not when it is the key of a record the app writes itself (`agent-session.json`).
+ */
+export const VENDOR_WORDS: readonly string[] = ["query(", "SDKMessage", "SDKResultMessage", "session_id", "tool_use_id", "deferred_tool_use", "mcp__", "CLAUDE_", "total_cost_usd"];
+
+/**
+ * DR-CA2: the one function that reads a helper's file whose fields carry vendor words (`pause-state.json`'s
+ * `session_id` and `deferred_tool_use`) and hands them on under names of the driver's own.
+ */
+export const VENDOR_WORD_READERS: ReadonlyArray<{ file: string; fn: string }> = [{ file: "stages/drive.ts", fn: "prepareResume" }];
+
+/** AC-CA1.3: the parity record, from the app's folder. Written only with LDATM_PARITY=record, on the owner's yes. */
+export const PARITY_FILE = "test/fixtures/claude-parity.json";
 
 /** The loops the composition root can build (ADR 0028, rule 6). The first is the default. */
 export const LOOP_NAMES: readonly string[] = ["claude-sdk", "scripted"];

@@ -65,7 +65,7 @@ This per-capability analysis is this workspace's method, from `cas-guard`; the m
 
 ## 4. Verification plan
 
-- **Offline probe** (`src/guard-probe.ts`, task `IB30`): calls the registered `askDeferGate` with no bound answer (expects `defer`), a bound answer for the same input (`allow`), a bound answer for an altered input (`defer`), and a store read that throws (blocked). Also: `mcp__ldatm__ask` passes the closed-set guard, and an eighth name is denied.
+- **Offline probe** (`src/adapters/claude-sdk/guard-probe.ts`, task `IB30`): calls the registered `askDeferGate` with no bound answer (expects `defer`), a bound answer for the same input (`allow`), a bound answer for an altered input (`defer`), and a store read that throws (blocked). Also: `mcp__ldatm__ask` passes the closed-set guard, and an eighth name is denied.
 - **No-key tests** (`IB30`, `IB31`): seven names; `ask` not in `allowedTools`; no `always_ask`; a `tool_deferred` result exits with the paused code; `--resume` without a bound answer never calls `query()`.
 - **Exit checks** (`IB34`): typecheck, `cas_ap_check.mjs`, `cas_guard_check.mjs`.
 - **Live run** (`IB35`, owner-approved, cost-capped): one fixture run reaches `ask`, defers, exits paused, is answered by the owner on the form, resumes, and gets the answer as the tool result.

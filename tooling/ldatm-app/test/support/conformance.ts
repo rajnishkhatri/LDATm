@@ -52,6 +52,10 @@ interface Ledger {
 function dispatcher(ledger: Ledger, allowed: readonly string[]): ToolDispatcher {
   return {
     allowed,
+    // For a loop whose ask gate reads the ask before the call (the Claude adapter's, plan ldatm-author-claude-adapter
+    // §3.2): no answer yet in the first segment, so the gate defers and the segment pauses, as the scripted loop's call
+    // below does; an answer in every later one. The scripted loop never asks.
+    askState: async () => (ledger.active === "first" ? { status: "unasked" } : { status: "answered" }),
     call: async (name): Promise<ToolResult> => {
       if (!allowed.includes(name)) return { ok: false, text: `${name} refused: not one of the tools this segment may call` };
       const segment = ledger.active ?? "none";
