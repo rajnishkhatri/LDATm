@@ -8,14 +8,15 @@ description: >-
   task for each fitness function, each seen failing on a bad example before it
   is trusted, with file-level touchpoints, dependencies, lanes and a pass/fail
   check mapped to the EARS criteria. Includes the Stage-4 analyze record.
-  TASKS-OK 2026-12-19. The policy table, the gate's two files, one eval
-  version and the usage limit still wait for the owner.
+  TASKS-OK 2026-12-19. Waves 1 to 8 built and green 2026-12-19.
+  The usage limit was raised 2026-12-19. One eval version and T9-d still
+  wait for the owner.
 tags: [sdd, tasks, mobile-test-automation, ldatm, author, agent-sdk, ports-and-adapters, trace, stage-contracts]
 ---
 
 # Tasks: the Author app foundation
 
-**Status:** **TASKS-OK — 2026-12-19, by the owner.** Asked "Do you accept the foundation's spec, plan, tasks and ADRs 0027, 0028 and 0029?", the owner answered "Accept all". Agent-drafted the same day from [the plan](ldatm-author-port.plan.md) and [the spec](../specs/ldatm-author-port.spec.md), both accepted by the same answer. `AP01` to `AP04` are done. **Still the owner's, each before the task that needs it:** the policy table (`AP05`, before wave 7), the CI workflow and the binding (`AP11`, `AP12`), one eval version (`AP06`) and the usage limit (`AP07`). No code is written yet.
+**Status:** **TASKS-OK — 2026-12-19, by the owner.** Asked "Do you accept the foundation's spec, plan, tasks and ADRs 0027, 0028 and 0029?", the owner answered "Accept all". Agent-drafted the same day from [the plan](ldatm-author-port.plan.md) and [the spec](../specs/ldatm-author-port.spec.md), both accepted by the same answer. `AP01` to `AP05` are done, and waves 1 to 8 (`AP10` to `AP98`) are built and green as of 2026-12-19, waves 1 to 7 committed as `1ebe9a4` and wave 8 not; `AP11` and `AP12` were done on the owner's yes. The usage limit (`AP07`) was raised: the owner answered "Raised" on 2026-12-19. **Still the owner's:** one eval version (`AP06`) before any live run, and the open picks (`AP09`). T9-d (`AP08`) was answered "Not now" and stays open. `AP06` and `AP08` were put to the owner by id at `AP98`.
 
 **Ids:** `AP01` to `AP09` are the owner's gates. `AP1x` to `AP9x` are waves 1 to 8. A task whose name starts with an `FF-` id is that fitness function's one task.
 
@@ -67,8 +68,8 @@ tags: [sdd, tasks, mobile-test-automation, ldatm, author, agent-sdk, ports-and-a
 | AP04 | **The amendment notes.** When ADR 0028 is accepted, ADR 0021 and ADR 0026 each gain a dated note under Status that links to it. | AP03 | Both notes are there. `okf_lint.py` exits 0. **Done 2026-12-19** |
 | AP05 | **Approve [the policy table](ldatm-author-port.permission-policy.md),** before wave 7. | AP01 | Its approval line quotes the owner's words and the date **Done 2026-12-19:** the owner wrote "I approve the permission policy"; the policy's approval line quotes it |
 | AP06 | **One eval version for the foundation, before any live run.** Waves 3 and 6 add files under the helpers' folder, and wave 7 edits one line of `tools.ts`. The owner cuts one version after wave 8, with the owner's label. No version is cut at a wave gate. | AP97 | `eval_ledger.py check`, run from the subjects workspace by the owner, names the new version |
-| AP07 | **The account's API usage limit,** raised or confirmed by the owner before any live run, the arm-C pilot included. | — | The owner says so, and the Author board records the date |
-| AP08 | **T9-d.** After `AP33` gives the count, the owner decides whether the report stage is run on the app's ended runs, after a probe on a copy. | AP33 | The owner's answer is recorded in the brainstorm's §11.3 |
+| AP07 | **The account's API usage limit,** raised or confirmed by the owner before any live run, the arm-C pilot included. | — | The owner says so, and the Author board records the date **Done 2026-12-19:** asked at `AP98` by its id, the owner answered "Raised". The [Author board](ldatm-author-agent.tasks.md) records it with the date |
+| AP08 | **T9-d.** After `AP33` gives the count, the owner decides whether the report stage is run on the app's ended runs, after a probe on a copy. | AP33 | The owner's answer is recorded in the brainstorm's §11.3 **Answered 2026-12-19:** asked by its id at `AP98`, the owner answered "Not now". The [brainstorm's §11.3](../../research/mobile-test-automation-ldatm-model-neutral-orchestrator-brainstorm.md) records it; no probe is made and T9-d stays open |
 | AP09 | **The open picks:** T4, T7-c and T8-e. Nothing in this list builds on them. | — | Each stays listed as open in the spec's §14.2 until the owner picks |
 
 ---
@@ -194,10 +195,10 @@ Lane `P`. Needs the policy table approved (`AP05`).
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |----|------------------------------|---------|------|------|-----------|
-| AP95 | **The README** of `tooling/ldatm-app/`: the exit-code table with codes 4 and 5, and `--loop`. | AP91 | D | `DR-AP2` | The table has six rows and matches `exitCodeFor` |
-| AP96 | **Reconcile the checks with the ADRs.** For each `FF-` id in the three Compliance sections, find the test title that names it, and for each test title that names an ADR, find the id in that ADR. Search the suite for a skipped test. | AP91 | D | AC-AP9.1, AC-AP9.2, AC-AP9.4 | A table of 26 ids against 26 titles, with no row empty on either side, added to the Stage-4 record. No skipped test |
-| AP97 | **The docs.** The Author board and the architecture log record what landed. `okf_lint.py` and `skill_sync.py check` exit 0. | AP96 | D | — | Both commands exit 0 |
-| AP98 | **Hand the owner the three things that are theirs:** `AP06`, `AP07` and `AP08`. | AP97 | D | — | Each is asked, by its id |
+| AP95 | **The README** of `tooling/ldatm-app/`: the exit-code table with codes 4 and 5, and `--loop`. | AP91 | D | `DR-AP2` | The table has six rows and matches `exitCodeFor` **Done 2026-12-19:** six rows, codes 0 to 5, each with the reason codes `exitCodeFor` gives it; `check_unavailable` is 2 on entry and 4 on exit. A one-off script outside the repository compared every reason code on both sides with the compiled `exitCodeFor`: 26 codes, 0 differences. A new "Loops" section documents `--loop`: `claude-sdk` by default; `scripted` with `--model scripted`, `--fixture-source` and `--script` under the subjects root, and no `--resume`. The line that said one placeholder test is present, and "once the CLI is wired", are gone |
+| AP96 | **Reconcile the checks with the ADRs.** For each `FF-` id in the three Compliance sections, find the test title that names it, and for each test title that names an ADR, find the id in that ADR. Search the suite for a skipped test. | AP91 | D | AC-AP9.1, AC-AP9.2, AC-AP9.4 | A table of 26 ids against 26 titles, with no row empty on either side, added to the Stage-4 record. No skipped test **Done 2026-12-19:** the table is in the Stage-4 record below, 26 ids, no empty cell. 20 ids are checked in the app's tests and six in the helpers' selftests; four ids (FF-27.3, FF-28.4, FF-28.9, FF-29.7) have more than one title. The 26 app titles that name ADR 0027, 0028 or 0029 each name an id in that ADR. No skipped test in the gate's suites. Three things seen, none blocking, are listed under the table for the owner |
+| AP97 | **The docs.** The Author board and the architecture log record what landed. `okf_lint.py` and `skill_sync.py check` exit 0. | AP96 | D | — | Both commands exit 0 **Done 2026-12-19:** a dated record on the [Author board](ldatm-author-agent.tasks.md) of what changes for an Author run, what changed for the eval binding, and what waits for the owner; an entry at the top of the [architecture log](../../architecture/log.md). `okf_lint.py`: 2 bundles, 0 warnings, 0 failures. `skill_sync.py check`: 12 families, 0 drifted, exit 0 |
+| AP98 | **Hand the owner the three things that are theirs:** `AP06`, `AP07` and `AP08`. | AP97 | D | — | Each is asked, by its id **Done 2026-12-19:** each was put to the owner by its id in this session's report, with nothing answered on the owner's behalf. Their answers are recorded where each row above says, when given. Answers the same day: `AP07` "Raised"; `AP06` "Not yet", so no eval version is cut and no live run starts; `AP08` "Not now". Also mentioned to the owner, not edited: the policy's "What has and hasn't been verified" block still says no code exists, and the readings in rows `AP84`, `AP86`, `AP87` and `AP90` are theirs to confirm |
 
 **A standing step, after the foundation.** When a real run shows a broken contract, the contract table gets one rule and the rule gets one bad example, and the rule's id goes into ADR 0029's Compliance section (ADR 0029, rule 16). A failure that was the model's judgement goes to the evals, not to a check.
 
@@ -282,6 +283,55 @@ Every existing path the plan names was probed on 2026-12-19, and each exists.
 | 4 | Two drivers exist after wave 7 | Accepted by the owner (risk R3). Track A ends it |
 
 **Open items for the owner after TASKS-OK (2026-12-19):** the policy table (`AP05`), which wasn't part of the acceptance question; the two files of F1 (`AP11`, `AP12`); one eval version (`AP06`); the usage limit (`AP07`); T9-d after the tally (`AP08`); and the three open picks (`AP09`). The nine `CQ` items were accepted as drafted with the spec, and the three ADRs were accepted by number.
+
+### Reconciliation of the checks with the ADRs (`AP96`, 2026-12-19)
+
+Read only, from the three Compliance sections and a search of the test titles. In the app's tests a title is the first argument of `test(…)`. The Python selftests have no test function: a case's title is its comment line, and each of its failure messages starts with the same ADR and id.
+
+**ADR to title.** Each of the 26 ids has at least one title that names the id and its ADR.
+
+| Id | Task | File | Title |
+|---|---|---|---|
+| FF-27.1 | AP53 | `test/import-rules.test.ts` | ADR 0027 FF-27.1: exactly one source file opens run-events.jsonl for writing, under src/adapters/events-file/ |
+| FF-27.2 | AP54 | `test/stage-author.test.ts` | ADR 0027 FF-27.2: every row has the seven common fields, seq rises by one, each type is on the list with exactly its fields, and the card is first |
+| FF-27.3 | AP55, AP88 | `test/stage-author.test.ts` | ADR 0027 FF-27.3: every started segment has an end row, in five faked endings on the Claude path: …; and ADR 0027 FF-27.3: every started segment has an end row, in the five endings as scripted stories through the port: … |
+| FF-27.4 | AP56 | `test/stage-author.test.ts` | ADR 0027 FF-27.4: with the events file unwritable, a faked run ends with the same outcome, the same exit code and the same other files, and the dropped count is above zero |
+| FF-27.5 | AP89 | `test/stage-author.test.ts` | ADR 0027 FF-27.5: a secret-like string typed in an act call never appears in the events file; no tool_result row has a text field; a refused call's row has field names only |
+| FF-27.6 | AP90 | `test/e2e-scripted.test.ts` | ADR 0027 FF-27.6: the story of FF-28.9 gives the rows of test/fixtures/events-golden.jsonl, apart from the times |
+| FF-27.7 | AP57 | `test/events-writer.test.ts` | ADR 0027 FF-27.7: a second writer on the same file continues seq; after a torn last line it writes a newline first and counts one damaged row |
+| FF-27.M1 | AP71 | `_ldatm/stage_tally.py`, selftest | ADR 0027 FF-27.M1 and ADR 0029 FF-29.M1: the events file's rows, and the exit check over each run; message "ADR 0027 FF-27.M1: the events columns" |
+| FF-28.1 | AP41 | `test/import-rules.test.ts` | ADR 0028 FF-28.1: a vendor package is imported only under src/adapters/, apart from the five dated exceptions, and no exception is stale |
+| FF-28.2 | AP42 | `test/import-rules.test.ts` | ADR 0028 FF-28.2: src/ports/ and src/wire/ import only each other and Node's own modules |
+| FF-28.3 | AP43 | `test/import-rules.test.ts` | ADR 0028 FF-28.3: only src/cli.ts imports from src/adapters/, and src/stages/ imports no adapter and no vendor package |
+| FF-28.4 | AP83 | `test/conformance.test.ts` | ADR 0028 FF-28.4: the conformance suite passes for the scripted adapter; and ADR 0028 FF-28.4: the conformance suite fails for each of three broken adapters: … |
+| FF-28.5 | AP85 | `test/cli-loop.test.ts` | ADR 0028 FF-28.5: --loop scripted is refused without --fixture-source, with --resume, or with a model other than scripted; each exits 2 with zero spawns |
+| FF-28.6 | AP44 | `test/packages.test.ts` | ADR 0028 FF-28.6: package.json lists exactly ADR 0021's two runtime packages, each an exact version, and the lock file is present |
+| FF-28.7 | AP23 | `test/runner.test.ts` | ADR 0028 FF-28.7: the classifier and the clean stop: the recorded event is a usage limit, three near misses stay other, one model call, no author call after an intake fault |
+| FF-28.8 | AP86 | `test/tools.test.ts` | ADR 0028 FF-28.8: finalize gets the loop's label: ldatm-app/scripted through the scripted loop, and exactly ldatm-app through the Claude loop |
+| FF-28.9 | AP87 | `test/e2e-scripted.test.ts` | ADR 0028 FF-28.9: one scripted run goes end to end through the stage function, the port, the dispatcher, the events writer and the real checker: …; and ADR 0028 FF-28.9: the same story with the script left out by the fake finalize ends failed with exit_check_failed |
+| FF-29.1 | AP63 | `_ldatm/stage_contract.py`, selftest | ADR 0029 FF-29.1: every applied rule has a good example that passes and a bad example it refuses |
+| FF-29.2 | AP64 | `_ldatm/stage_contract.py`, selftest | ADR 0029 FF-29.2: all five stages have both lists, and each boundary's two sides name the same file and kind |
+| FF-29.3 | AP67 | `test/stage-author.test.ts` | ADR 0029 FF-29.3: a blocking entry rule that fails makes no model call and no device call, ends failed with entry_check_failed and exit 2, and names the rule in both stage rows; … |
+| FF-29.4 | AP68 | `test/stage-author.test.ts` | ADR 0029 FF-29.4: a blocking exit rule that fails gives failed with exit_check_failed and exit 3, whatever the loop reported, and every other file in the run folder has the same hash before and after |
+| FF-29.5 | AP69 | `test/wire.test.ts` | ADR 0029 FF-29.5: the codes, classes, outcomes and prefixes in reasons.ts equal the contract table's, and every ending maps to exactly one code |
+| FF-29.6 | AP61 | `_ldatm/schema_check.py`, selftest | ADR 0029 FF-29.6: the author-meta kind takes each of the four statuses, and refuses an unknown status and a wrong type |
+| FF-29.7 | AP66 | `test/contract.test.ts` | Four titles, each starting "ADR 0029 FF-29.7:": the spawn with no shell; a spawn error, a timeout and output that isn't the answer; the real checker on an example folder; an unavailable checker on entry and on exit |
+| FF-29.8 | AP65 | `_ldatm/stage_contract.py`, selftest | ADR 0029 FF-29.8: resume mode takes a valid pause state, refuses author output with no pause state, and a fresh start on a used folder warns |
+| FF-29.M1 | AP72 | `_ldatm/stage_tally.py`, selftest | ADR 0027 FF-27.M1 and ADR 0029 FF-29.M1: the events file's rows, and the exit check over each run; messages "ADR 0029 FF-29.M1: …" |
+
+Each id's task row records the bad example it was seen failing on (AC-AP9.2).
+
+**Title to ADR.** 26 app test titles name ADR 0027, 0028 or 0029: 8, 11 and 7. Each names an id that is in that ADR's Compliance table. The other ADR named in a title is ADR 0026, in 18 titles in `intake.test.ts` and `runner.test.ts`. Eleven of them also name a part of it, Decision 1 to 3 or AC-26.1 to AC-26.8, and each of those is in ADR 0026; the other seven name the ADR alone. ADR 0026 is outside this foundation, and its checks have no `FF-` ids. The FF-28.6 title names ADR 0021 for its two runtime packages, which ADR 0021 lists.
+
+**No skipped test.** A search of `tooling/ldatm-app/test/`, `src/` and the helpers' Python files for `.skip(`, `.todo(`, a `skip` or `todo` option, `unittest.skip`, `pytest.mark.skip` or `xfail` finds none. The run of `test_gate` at the end of wave 8 reports 0 skipped.
+
+**Three things seen, none blocking, left for the owner** (wave 8 makes no code change):
+
+| # | What | Where |
+|---|---|---|
+| 1 | One app test title names an id and not its ADR: "FF-27.M1: the tally's list of row types is the wire's ten". It is a cross-check beside FF-27.M1, whose own case in the tally's selftest names ADR 0027. AC-AP9.1 asks every fitness function's title to name its ADR; adding "ADR 0027" to this title would close it | `test/wire.test.ts` |
+| 2 | One failure message in the tally's selftest, "FF-27.M1: the tally raised …", has no ADR; the case's other messages do | `_ldatm/stage_tally.py` |
+| 3 | The run viewer's tests skip one case when `node` isn't on the path (`@unittest.skipUnless`, from commit `d8fdd80`). Those tests are outside `test_gate` and CI, and the case predates this foundation | `viewer/test_build_viewer.py` |
 
 ### Follow-ups seen in passing, not part of this list
 

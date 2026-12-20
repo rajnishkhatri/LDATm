@@ -1586,6 +1586,8 @@ The spec thread put the handoff's §3 to the owner on 2026-12-19, in four rounds
 
 **What stays open after this gate.** T4, T7-c and T8-e have no pick. T9-d and the provider are decided later, as the rows above say. The first spec lists all five as open and builds on none of them.
 
+**Asked again at the foundation's close, 2026-12-19 (`AP98` of [the tasks](../sdd/plans/ldatm-author-port.tasks.md)).** Asked by id whether the report stage should run on the app's ended runs, after a probe on a copy, the owner answered **"Not now" for T9-d**. No probe is made and the report stage is not run on those runs; T9-d stays open. Asked the same day about the account's usage limit (T0, `AP07`), the owner answered "Raised".
+
 **Next.** `sdd-spec` writes the foundation's spec at `docs/sdd/specs/ldatm-author-port.spec.md`, with its ADRs, plan and tasks. Implementation starts only after the owner accepts them.
 
 **After the gate, the same day: the risk round and the drafts.** Before the spec's criteria were written, three blind lenses scored the foundation's design, and the owner answered each priced mitigation by choosing an option. The whole record is in [the risk report](../architecture/risk/mobile-test-automation/ldatm-author-port-risk-report.md), §6.

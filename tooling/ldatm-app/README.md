@@ -8,13 +8,30 @@ Local CLI for one Author run on an allowlisted open-source subject.
 npm test
 ```
 
-`npm test` typechecks, then runs the no-key suite with `node --test`. The suite does not call a model and does not boot a simulator. One placeholder test is present until the later units land.
+`npm test` typechecks, then runs the no-key suite with `node --test`. The suite does not call a model and does not boot a simulator. The repository's `test_gate` (`.sdd/binding.toml`) runs it with no API key, no OAuth token and a fresh Claude config folder, after the helpers' selftests.
 
-One authoring run, once the CLI is wired:
+One authoring run:
 
 ```bash
-node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id> [--no-intake]
+node dist/src/cli.js --run-dir <run-dir> --subjects-root <subjects-root> --model <model-id> [--fixture-source <path> | --resume] [--no-intake] [--loop <name>]
 ```
+
+## Loops
+
+`--loop` picks the loop that drives the author ([ADR 0028](../../docs/architecture/adrs/application/mobile-test-automation/0028-put-the-author-loop-behind-a-port-with-adapters-at-one-composition-root.md)). An unknown name is refused with exit 2 before any process starts.
+
+| Loop | What it is |
+|---|---|
+| `claude-sdk` | The default. The Claude Agent SDK loop of ADR 0021, as before `--loop` existed. |
+| `scripted` | Plays a script of steps and calls no model. For tests and fixture runs only. |
+
+`--loop scripted` needs `--model scripted`, `--fixture-source <path>` (it never runs on a device) and `--script <file>`, a JSON script whose real path is under `--subjects-root`. It refuses `--resume`: a scripted run resumes only inside the tests. Each refusal exits 2 before any process starts. `finalize` records its agent as `ldatm-app/scripted`; the default loop's is `ldatm-app`.
+
+```bash
+node dist/src/cli.js --loop scripted --model scripted --run-dir <run-dir> --subjects-root <subjects-root> --fixture-source <path> --script <subjects-root>/<script>.json
+```
+
+Either loop writes `run-events.jsonl` in the run folder ([ADR 0027](../../docs/architecture/adrs/application/mobile-test-automation/0027-keep-the-run-folder-as-the-record-and-write-one-run-events-file.md)), and the author stage checks the run folder on the way in and the way out against the contract table ([ADR 0029](../../docs/architecture/adrs/application/mobile-test-automation/0029-check-each-stage-in-and-out-from-one-contract-table.md)).
 
 ## Earlier runs
 
@@ -30,12 +47,16 @@ node dist/src/intake-cli.js --test <test.md> --runs-dir <subjects-root>/runs --m
 
 ## Exit codes
 
-| Code | Ending |
-|---|---|
-| 0 | Authored. `finalize` set `status: authored` and the loop ended. |
-| 1 | Runner fault (SDK error or spawn failure). |
-| 2 | Refused before any model call. |
-| 3 | The run stopped: `no_progress:`, `resolve_studio:`, `login_profile_miss:`, the turn cap, the spend cap, the wall-clock timer, or the loop ended without finalize. |
+The codes follow the author-port spec's `DR-AP2`, and `exitCodeFor` in `src/wire/reasons.ts` derives each from the run's reason code. The reason code is in the `stage_ended` row of `run-events.jsonl`, and a failed run's is `failure_code` in `author-meta.json`.
+
+| Code | Ending | Reason codes |
+|---|---|---|
+| 0 | Authored. `finalize` set `status: authored`, the loop ended and the exit check passed. | `authored` |
+| 1 | Runner fault: an SDK error, a spawn failure or a model refusal. | `runner_error`, `model_refusal` |
+| 2 | Refused before the loop started: a usage error or an unknown `--loop`, the gate, a blocking entry check, or an entry check that couldn't run. No model call was made. | `gate_refused`, `entry_check_failed`, `check_unavailable` on entry |
+| 3 | A finished failure: a cap, a stop the helpers named, the loop ending without finalize, a person's stop or rejection, or a blocking exit check. | `max_turns`, `stop_loss_usd`, `stop_loss_minutes`, `ended_without_finalize`, `no_progress`, `resolve_studio`, `device_lost`, `start_record_unavailable`, `ask_stopped`, `review_rejected`, `review_returned`, `prose_changed`, `login_profile_miss`, `exit_check_failed`, `unmapped` |
+| 4 | An infrastructure stop: the API's usage limit or its authentication, after one model call and no more, or an exit check that couldn't run. A batch must not start another run. | `api_usage_limit`, `api_auth`, `check_unavailable` on exit |
+| 5 | Paused: an open ask or the end review. `--resume` continues it. | `ask_open`, `awaiting_review`, `ask_unavailable` |
 
 ## See the runs
 
