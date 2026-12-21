@@ -130,3 +130,5 @@ finding would arrive as a revision or a superseding ADR.
 Superseded date: —
 Last modified / by / what: 2026-07-26 / arch-decide gate / security-approval
 note restated as an ADR 0010 queue entry; status unchanged throughout
+
+Scope note: 2026-12-20 / agent, at ADR 0032's acceptance by the owner / "the only Phase 1 UI" and the rule against a second web client govern the product. The LDATm console of ADR 0032 is local MVP tooling on allowlisted open-source subjects, served on one Mac to one person, and is outside this ADR's scope, as ADR 0021 placed the Author app outside ADR 0001's. Decision unchanged.
