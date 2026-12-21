@@ -55,7 +55,7 @@ def served(**parts) -> bench.Served:
 
 
 def with_stand_ins() -> bench.Served:
-    return served(routes=srv.ROUTES + STAND_INS)
+    return served(routes=STAND_INS + srv.ROUTES)  # a stand-in comes first, so it answers for a path a real route has too
 
 
 def listing(root: pathlib.Path) -> list[tuple[str, int]]:
@@ -115,7 +115,10 @@ class Shell(unittest.TestCase):
 
     def test_the_route_table_is_c0s(self) -> None:
         """FF-32.1 (ADR 0032): the route table holds DR-CN1's rows for the steps built so far, and no other."""
-        self.assertEqual([(r.method, r.template) for r in srv.ROUTES], [("GET", "/"), ("GET", "/static/<name>"), ("GET", "/api/health")])
+        self.assertEqual([(r.method, r.template) for r in srv.ROUTES], [
+            ("GET", "/"), ("GET", "/static/<name>"), ("GET", "/api/health"),
+            ("GET", "/api/runs"), ("GET", "/api/runs/<run>/rows"), ("GET", "/api/runs/<run>/stream"), ("GET", "/api/runs/<run>/screen/<name>"),
+        ])
         self.assertEqual(len({r.name for r in srv.ROUTES}), len(srv.ROUTES))
 
     def test_every_route_is_behind_the_guard(self) -> None:
@@ -134,7 +137,8 @@ class Shell(unittest.TestCase):
     def test_a_path_outside_the_table_is_not_found(self) -> None:
         """FF-32.2 (ADR 0032): a path that is not a row of DR-CN1 as built answers 404 not_found (AC-CN0.10)."""
         with served() as s:
-            for path in ("/api/runs", "/api/runs/run-a/rows", "/api/runs/run-a/stream", "/favicon.ico", "/static/", "/static/a/b.css", "/index.html", "/api/health/", "/API/health"):
+            # The first is a row of DR-CN1 that a later step builds; the next two are near-misses of rows that are built.
+            for path in ("/api/runs/run-a/form", "/api/runs/", "/api/runs/run-a/ROWS", "/favicon.ico", "/static/", "/static/a/b.css", "/index.html", "/api/health/", "/API/health"):
                 reply = s.ask("GET", path)
                 self.assertEqual((reply.status, reply.json()), (404, {"error": "not_found"}), path)
 

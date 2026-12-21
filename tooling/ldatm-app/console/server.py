@@ -178,7 +178,7 @@ C1_ROUTES: tuple[guard.Route, ...] = (
 )
 
 # The table the server serves. A path outside it answers 404 (AC-CN0.10).
-ROUTES: tuple[guard.Route, ...] = C0_ROUTES
+ROUTES: tuple[guard.Route, ...] = C0_ROUTES + C1_ROUTES
 
 
 def now() -> str:
