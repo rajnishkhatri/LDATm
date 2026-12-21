@@ -12,6 +12,9 @@ import * as state from "../static/state.mjs";
 import { h, icon } from "../static/tree.mjs";
 import * as pick from "../static/pick.mjs";
 import { device, label } from "../static/view-device.mjs";
+import { needs } from "../static/view-needs.mjs";
+import * as lists from "../static/view-runs.mjs";
+import { controls } from "../static/attention.mjs";
 import { band, now, pill, runName } from "../static/view-now.mjs";
 import { strip } from "../static/view-strip.mjs";
 import { header, jump, timeline } from "../static/view-timeline.mjs";
@@ -34,12 +37,13 @@ function poisoned(value) {
 
 /**
  * A row as the projection gives it, but for its texts: its key, kind, stage, state and times are the projection's own
- * words, and so are a step's verb, its result, the names of its saved screens and which of them are missing.
+ * words, and so are a step's verb, its result, the names of its saved screens and which of them are missing, and a wait's
+ * form address, which the projection gives only when it is this Mac's own, and whether the form is served.
  */
 function withMarkup(row) {
   const kept = [
     "key", "kind", "stage", "src", "state", "ending", "wait", "at", "opened_at", "answered_at", "ended_at", "started_at", "order",
-    "verb", "result", "before", "after", "screen", "missing",
+    "verb", "result", "before", "after", "screen", "missing", "address", "served",
   ];
   return { ...poisoned(row), ...Object.fromEntries(kept.filter((name) => name in row).map((name) => [name, row[name]])) };
 }
@@ -54,11 +58,27 @@ function settings(view) {
   return [open, pick.mode(open, "live"), ...steps.flatMap((row) => ["before", "after"].map((side) => pick.side(pick.pick(open, row.key), row.key, side)))];
 }
 
+/** A listing as GET /api/runs gives it, made from a view's run row, so a run's texts reach the run list too. */
+function listingOf(view) {
+  const run = view.run ?? {};
+  const line = {
+    run_id: run.run_id ?? view.id, app: run.app ?? null, platform: run.platform ?? null, device: run.device ?? null, version: run.version ?? null, started_at: run.started_at ?? null,
+    stage: "author", state: "needs_you", group: "needs_you", needs_you: true, waits: [], waiting_since: run.started_at ?? null, ending: null, sentence: null, unreadable: false,
+  };
+  return { open: line.run_id, total: 3, runs: [line, { ...line, run_id: `${line.run_id}-other`, state: "pass", group: "ended", needs_you: false }, { ...line, run_id: "broken", state: "unreadable", group: "unreadable", needs_you: false, unreadable: true }] };
+}
+
 /** Everything the page draws from a view in this wave, as trees: one place of the page for each view and each setting. */
 function drawn(view) {
   const away = { following: false, fresh: 1 };
-  const places = [strip(view), now(view, NOW), runName(view), pill("live"), band("none"), label(view), jump(away)];
-  for (const ui of settings(view)) places.push(timeline(view, ui, NOW), header(view, ui, away), device(view, ui, { state: "none", reason: view.run?.device ?? "" }));
+  const places = [strip(view), now(view, NOW), runName(view), pill("live"), band("none"), label(view), jump(away), needs(view, NOW)];
+  const listing = listingOf(view);
+  for (const list of [lists.closed(), { ...lists.closed(), open: true }, { ...lists.closed(), open: true, show: "ended" }]) {
+    places.push(lists.runButton({ ...view, id: "elsewhere" }, listing, list), lists.runList(view, listing, list, NOW, controls({ sound: true, notify: true, signalled: [] }, "denied")));
+  }
+  for (const ui of settings(view)) {
+    places.push(timeline(view, ui, NOW), header(view, ui, away), device(view, ui, { mode: "none", reason: view.run?.device ?? "" }), device(view, ui, { mode: "stream", reason: null }));
+  }
   return places.map((trees, at) => h("div", { key: `place:${at}` }, trees));
 }
 
@@ -97,13 +117,13 @@ test("FF-32.7 (ADR 0032): a run whose every text holds markup, its states and it
     const doc = page(["a"]);
     dom.patch(doc, doc.getElementById("a"), drawn(viewOf(rows)));
     for (const node of elements(doc.getElementById("a"))) {
-      assert.match(node.tagName, /^(li|span|svg|use|div|p|a|strong|button|figure|figcaption|img)$/, name);
+      assert.match(node.tagName, /^(li|span|svg|use|div|p|a|strong|button|figure|figcaption|img|h3|ul|input)$/, name);
       for (const [attribute, value] of node.attributes) {
-        assert.match(attribute, /^(class|aria-hidden|href|aria-label|aria-pressed|aria-expanded|role|type|tabindex|data-do|data-key|src|alt)$/, name);
+        assert.match(attribute, /^(class|aria-hidden|href|aria-label|aria-pressed|aria-expanded|aria-haspopup|aria-current|aria-checked|disabled|role|type|tabindex|data-do|data-key|src|alt|target|rel|value|placeholder)$/, name);
         // A label, a row's key and a picture's words are a run's text, kept as an attribute's text; every other attribute is the page's own word.
         if (!TEXTS.has(attribute)) assert.ok(!/[<>"']/.test(value), `${name}: ${node.tagName} ${attribute} holds ${value}`);
         // An address is the page's own, whatever a row says.
-        if (attribute === "src") assert.match(value, /^\/api\/runs\/run\/screen\/[A-Za-z0-9][A-Za-z0-9_.-]*\.png$/, name);
+        if (attribute === "src") assert.match(value, /^\/api\/runs\/run\/(?:screen\/[A-Za-z0-9][A-Za-z0-9_.-]*\.png|live)$/, name);
         if (attribute === "href") assert.match(value, /^#[a-z-]+$/, name);
       }
     }
@@ -274,4 +294,47 @@ test("AC-CN5.22 (ADR 0032): what a person meant is read only from what the page 
   assert.equal(dom.pictureOf(host.childNodes[0]), "/api/runs/app-pass/screen/observe-0001.png");
   const other = box("img", { src: "/api/runs/app-pass/screen/other.png" });
   assert.equal(dom.pictureOf(other), null);
+});
+
+test("AC-CN1.35 (ADR 0032): a picture that leaves the page lets go of its address first, so the browser ends its request: the live stream closes", () => {
+  const before = dom.dropped().length;
+  const doc = page(["a"]);
+  const host = doc.getElementById("a");
+  const frame = (inside) => h("figure", { key: "frame", class: "frame" }, inside);
+  const picture = (address) => h("div", { key: "shot", class: "shot" }, h("img", { key: address, class: "shot-picture", src: address, alt: "" }));
+  dom.patch(doc, host, frame(picture("/api/runs/app-pass/live")));
+  const [shown] = elements(host).filter((node) => node.tagName === "img");
+  assert.equal(shown.getAttribute("src"), "/api/runs/app-pass/live");
+  // The picture alone goes: its address is let go.
+  dom.patch(doc, host, frame(h("div", { key: "empty", class: "empty" }, "No live screen")));
+  assert.equal(host.contains(shown), false);
+  assert.equal(shown.getAttribute("src"), null);
+  // The picture goes with what holds it: its address is let go too.
+  dom.patch(doc, host, frame(picture("/api/runs/app-pass/live")));
+  const [again] = elements(host).filter((node) => node.tagName === "img");
+  assert.notEqual(again, shown);
+  dom.patch(doc, host, []);
+  assert.equal(again.getAttribute("src"), null);
+  // A picture that stays keeps its address, and is the same element.
+  dom.patch(doc, host, frame(picture("/api/runs/app-pass/live")));
+  const [kept] = elements(host).filter((node) => node.tagName === "img");
+  dom.patch(doc, host, frame(picture("/api/runs/app-pass/live")));
+  assert.equal(elements(host).find((node) => node.tagName === "img"), kept);
+  assert.equal(kept.getAttribute("src"), "/api/runs/app-pass/live");
+  assert.equal(dom.dropped().length, before);
+});
+
+test("AC-CN1.39 (ADR 0032): a link to a form opens in a new tab, with no way back to this page: target and rel are taken on a link, with those values only", () => {
+  const before = dom.dropped().length;
+  const doc = page(["a"]);
+  const host = doc.getElementById("a");
+  dom.patch(doc, host, [
+    h("a", { key: "go", href: "http://127.0.0.1:49301/", target: "_blank", rel: "noopener noreferrer" }, "Open the form"),
+    h("a", { key: "self", href: "#needs-title", target: "_self", rel: "opener" }, "x"),
+    h("span", { key: "span", target: "_blank", rel: "noopener noreferrer" }, "y"),
+  ]);
+  const [go, self, span] = host.childNodes;
+  assert.deepEqual([go.getAttribute("target"), go.getAttribute("rel"), go.getAttribute("href")], ["_blank", "noopener noreferrer", "http://127.0.0.1:49301/"]);
+  assert.deepEqual([self.getAttribute("target"), self.getAttribute("rel"), span.getAttribute("target"), span.getAttribute("rel")], [null, null, null, null]);
+  assert.deepEqual(dom.dropped().slice(before), ["a target", "a rel", "span target", "span rel"]);
 });

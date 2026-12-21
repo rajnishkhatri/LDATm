@@ -20,6 +20,8 @@ const ARIA = /^aria-[a-z]+$/;
 const LOOPBACK = ["http://127.0.0.1:", "http://localhost:"];
 const PORT_AND_SLASH = /^[0-9]{1,5}\/$/;
 const IN_PAGE = /^#[A-Za-z][A-Za-z0-9_-]*$/;
+// AC-CN1.39: a link to a form opens in a new tab, and the form's page gets no hold on this one.
+const NEW_TAB = { target: "_blank", rel: "noopener noreferrer" };
 // A picture is one of the console's own: a run's saved screen, or its live view.
 const OWN_PICTURE = /^\/api\/runs\/([^/?#]+)\/(?:screen\/([^/?#]+)|live)$/;
 const DOTS = new Set([".", ".."]);
@@ -63,8 +65,10 @@ function allowed(tree) {
     } else if (FLAGS.has(name) && value === true) attributes.set(name, "");
     else if (PLAIN.has(name) || ARIA.test(name)) attributes.set(name, String(value));
     else if (name === "href" && typeof value === "string" && (IN_PAGE.test(value) || (tree.tag === "a" && loopback(value)))) attributes.set(name, value);
+    else if (Object.hasOwn(NEW_TAB, name) && tree.tag === "a" && value === NEW_TAB[name]) attributes.set(name, value);
     else if (name === "src" && tree.tag === "img" && typeof value === "string" && ownPicture(value)) attributes.set(name, value);
     else if (name === "alt" && tree.tag === "img" && typeof value === "string") attributes.set(name, value);
+    else if (name === "placeholder" && tree.tag === "input" && typeof value === "string") attributes.set(name, value);
     else if (name === INTENT && typeof value === "string" && INTENT_WORD.test(value)) attributes.set(name, value);
     else if (name === ABOUT && typeof value === "string") attributes.set(name, value);
     else DROPPED.push(`${tree.tag} ${name}`);
@@ -117,6 +121,18 @@ function change(doc, node, tree) {
   children(doc, node, tree.children ?? []);
 }
 
+/**
+ * AC-CN1.35: a picture this file drew, at or under a node that leaves the page, lets go of its address first. A
+ * browser ends a picture's request when its address is taken away, so a live picture's stream is closed.
+ */
+function letGo(node) {
+  if (MADE.get(node)?.tag === "img" && MADE.get(node).attributes.has("src")) {
+    node.removeAttribute("src");
+    MADE.get(node).attributes.delete("src");
+  }
+  for (const child of node.childNodes) letGo(child);
+}
+
 function children(doc, host, trees) {
   const wanted = trees.filter((tree) => {
     if (isText(tree) || TAGS.has(tree.tag)) return true;
@@ -140,7 +156,10 @@ function children(doc, host, trees) {
   });
   const keep = new Set(next);
   for (const node of [...host.childNodes]) {
-    if (!keep.has(node)) host.removeChild(node);
+    if (!keep.has(node)) {
+      letGo(node);
+      host.removeChild(node);
+    }
   }
   next.forEach((node, at) => {
     if (host.childNodes[at] !== node) host.insertBefore(node, host.childNodes[at] ?? null);
@@ -195,6 +214,33 @@ export function beside(node, step) {
   return next === undefined ? null : intent(next);
 }
 
+/** Every control under a node with this intent, in order. */
+export function controls(node, does) {
+  const found = [];
+  for (const child of node.childNodes) {
+    if (!MADE.has(child) || child.nodeType !== 1) continue;
+    if (made(child, INTENT) && child.getAttribute(INTENT) === does) found.push(child);
+    else found.push(...controls(child, does));
+  }
+  return found;
+}
+
+/** The first box to write in that this file drew under a node, or null. */
+export function field(node) {
+  for (const child of node.childNodes) {
+    if (!MADE.has(child) || child.nodeType !== 1) continue;
+    if (MADE.get(child).tag === "input") return child;
+    const found = field(child);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** What a person wrote in a box this file drew; "" for any other node. */
+export function typed(node) {
+  return MADE.get(node)?.tag === "input" ? String(node.value ?? "") : "";
+}
+
 /** A place's rows: the children this file drew that take the focus. A line that is no row is not one. */
 export function rows(host) {
   return [...host.childNodes].filter((node) => made(node, "tabindex"));
@@ -233,6 +279,11 @@ export const place = (host) => ({ scrollHeight: host.scrollHeight, scrollTop: ho
 /** Scroll a place to its end, or to its start. */
 export function scrollTo(host, end) {
   host.scrollTop = end ? host.scrollHeight : 0;
+}
+
+/** The tab's title (AC-CN1.49). */
+export function title(doc, text) {
+  if (doc.title !== text) doc.title = text;
 }
 
 /** Move the focus to a node. */

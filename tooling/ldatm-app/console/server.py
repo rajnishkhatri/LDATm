@@ -37,6 +37,7 @@ if str(HERE) not in sys.path:
 if str(HERE.parent / "viewer") not in sys.path:
     sys.path.append(str(HERE.parent / "viewer"))
 
+import device_view  # noqa: E402
 import guard  # noqa: E402
 import limits  # noqa: E402
 import ports_notice  # noqa: E402
@@ -51,6 +52,9 @@ PAGE = "index.html"
 PAGE_TYPE = "text/html; charset=utf-8"
 EVENTS = "text/event-stream; charset=utf-8"
 PICTURE = "image/png"
+LIVE = f"multipart/x-mixed-replace; boundary={device_view.BOUNDARY}"
+# What the live route answers when the run has no live screen to show (AC-CN1.28): the device view says why.
+NO_LIVE_SCREEN = guard.Refusal(http.HTTPStatus.NOT_FOUND, "no_live_screen")
 # AC-CN0.7: what the screen route answers for any name it does not serve, whatever the reason.
 FILE_REFUSED = guard.Refusal(http.HTTPStatus.NOT_FOUND, "file_refused")
 # The page file holds this tag with nothing in it. The server puts the session token in as it serves the page.
@@ -70,12 +74,16 @@ Pause = Callable[[float], bool]
 
 @dataclasses.dataclass(frozen=True)
 class Reply:
-    """What a route answers. A stream has `frames` in place of a body: given a pause, it gives the frames one by one."""
+    """What a route answers. A stream has `frames` in place of a body: given a pause, it gives the frames one by one.
+
+    `done` is called once the reply is over, however it ended: the live route gives its viewer's place back there.
+    """
 
     status: int
     kind: str
     body: bytes
     frames: Callable[[Pause], Iterator[bytes]] | None = None
+    done: Callable[[], None] | None = None
 
 
 def as_json(value: object, status: int = http.HTTPStatus.OK) -> Reply:
@@ -126,7 +134,13 @@ def static_file(server: "ConsoleServer", request: guard.Request | None, names: d
 
 
 def health(server: "ConsoleServer", request: guard.Request | None, names: dict[str, str]) -> Reply:
-    """DR-CN1: the server's start mark, and the ports line of AC-CN0.14 as it was last read."""
+    """DR-CN1: the server's start mark, and the ports line of AC-CN0.14 as it was last read.
+
+    A page that turns Live on asks with `?ports=read`, and the ports are read again first (AC-CN0.14), at most once
+    in PORTS_READ_EVERY_S. No other route starts the two commands (the access rule's row 2).
+    """
+    if request is not None and urllib.parse.parse_qsl(request.query, keep_blank_values=True) == [("ports", "read")]:
+        server.read_ports_again()
     return as_json({"start": server.start_mark, "ports": server.notice.as_json()})
 
 
@@ -162,6 +176,27 @@ def screen(server: "ConsoleServer", request: guard.Request, names: dict[str, str
     return refused(FILE_REFUSED) if body is None else Reply(http.HTTPStatus.OK, PICTURE, body)
 
 
+def device(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: the run's device view, as the page gets it: its mode and reason, never a host or a port (DR-CN6)."""
+    return as_json(device_view.for_page(server.view_of(names["run"])))
+
+
+def live(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: the device's live screen, passed through to at most two viewers. View only: nothing a viewer sends goes on."""
+    if device_view.on_this_mac(project.read(server.rules.runs_root / names["run"])) is not None:
+        return refused(NO_LIVE_SCREEN)
+    feed = server.live.join(server.device_port)
+    if feed == device_view.FULL:
+        return refused(guard.TOO_MANY_STREAMS)
+    if isinstance(feed, str):
+        return refused(NO_LIVE_SCREEN)
+
+    def frames(pause: Pause) -> Iterator[bytes]:
+        return device_view.frames(feed, server.live_check_s, pause)
+
+    return Reply(http.HTTPStatus.OK, LIVE, b"", frames, lambda: server.live.leave(feed))
+
+
 # DR-CN1, the rows of step C0.
 C0_ROUTES: tuple[guard.Route, ...] = (
     guard.Route("page", "GET", "/", page),
@@ -175,6 +210,8 @@ C1_ROUTES: tuple[guard.Route, ...] = (
     guard.Route("rows", "GET", "/api/runs/<run>/rows", rows),
     guard.Route("stream", "GET", "/api/runs/<run>/stream", stream, stream=True),
     guard.Route("screen", "GET", "/api/runs/<run>/screen/<name>", screen),
+    guard.Route("device", "GET", "/api/runs/<run>/device", device),
+    guard.Route("live", "GET", "/api/runs/<run>/live", live, stream=True),
 )
 
 # The table the server serves. A path outside it answers 404 (AC-CN0.10).
@@ -228,6 +265,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # another request may have taken the last place since (AC-CN0.8).
                 self._send("-", refused(guard.TOO_MANY_STREAMS))
                 return
+            reply = None
             try:
                 try:
                     reply = route.handler(self.server, request, names)
@@ -235,6 +273,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     reply = as_json({"error": "server_error"}, http.HTTPStatus.INTERNAL_SERVER_ERROR)
                 self._send(route.name, reply)
             finally:
+                if reply is not None and reply.done is not None:
+                    reply.done()  # however the reply ended, its head unsent included
                 if route.stream:
                     self.server.give_stream()  # however the stream ended
         finally:
@@ -288,10 +328,15 @@ class ConsoleServer(http.server.ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], handler: type, *, runs_root: pathlib.Path, run: ports_notice.Runner,
                  log: Callable[[str], None], routes: tuple[guard.Route, ...], static_dir: pathlib.Path,
                  clock: publish.Clock = time.monotonic, answers: project.Answers = project.page_answers,
-                 pause: Callable[[object, float], bool] = still_there):
+                 pause: Callable[[object, float], bool] = still_there, device_port: int = limits.DEVICE_SCREEN_PORT,
+                 device_wait_s: float = limits.DEVICE_PROBE_TIMEOUT_S, live_check_s: float = limits.RUN_POLL_MS / 1000,
+                 live: device_view.Live | None = None):
         super().__init__(address, handler)
         try:
             self.clock, self.pause = clock, pause
+            # DR-CN6: the device's screen port on this Mac; a test hands in its stand-in's.
+            self.device_port, self.device_wait_s, self.live_check_s = device_port, device_wait_s, live_check_s
+            self.live = live if live is not None else device_view.Live(device_wait_s)
             self._log = log
             self._run = run
             self.read_ports()
@@ -327,11 +372,26 @@ class ConsoleServer(http.server.ThreadingHTTPServer):
 
     def server_close(self) -> None:
         self.closing = True  # each open stream ends at its next step
+        if hasattr(self, "live"):  # a server that failed to start has none
+            self.live.close()
         super().server_close()
+
+    def view_of(self, run: str) -> dict:
+        """DR-CN6: a run's device view. While the pass-through holds the device's stream, it answers from that, with no second connection."""
+        facts = project.read(self.rules.runs_root / run)
+        if device_view.on_this_mac(facts) is None and self.live.watching(self.device_port):
+            return {"mode": "stream", "host": "127.0.0.1", "port": self.device_port}
+        return device_view.device_view(facts, port=self.device_port, wait_s=self.device_wait_s)
 
     def read_ports(self) -> None:
         """AC-CN0.14: read how the device's ports listen and the firewall's state. Done at start, and when Live is turned on."""
+        self.ports_read_at = self.clock()
         self.notice = ports_notice.read(self._run)
+
+    def read_ports_again(self) -> None:
+        """AC-CN0.14: Live was turned on. A reading of less than PORTS_READ_EVERY_S ago stands."""
+        if self.clock() - self.ports_read_at >= limits.PORTS_READ_EVERY_S:
+            self.read_ports()
 
     def log_line(self, route_name: str, status: int) -> None:
         self._log(f"{now()} {route_name} {status}")

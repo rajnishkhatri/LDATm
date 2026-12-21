@@ -20,6 +20,7 @@ import bench
 import limits
 import server as srv
 from test_publish import POLL_S, Clock
+from stand_in_stream import Stream
 from test_stream import Page, wait_for_streams
 
 ROUTES = srv.C0_ROUTES + srv.C1_ROUTES
@@ -105,8 +106,12 @@ def call_every_route(s: bench.Served, clock: Clock, names: tuple[str, ...]) -> N
         for other in ("intake.json", "run-events.jsonl", "ask-0001.token", "review.token", "glance-csrf.token", "runner-stop.json", "runner-checkpoint",
                       "..%2Fintake.json", "%2e%2e", "no-such-screen.png"):
             s.ask("GET", f"/api/runs/{name}/screen/{other}")
+        s.ask("GET", f"/api/runs/{name}/device")
+        viewer = Page(s.port, f"/api/runs/{name}/live")  # a run with a live screen is watched, and the viewer leaves
+        viewer.close()
+        assert wait_for_streams(s, 0), "a viewer's place was not given back"
     for other in ("no-such-run", "runner.lock", "..", "%2e%2e", ".hidden"):
-        for path in ("rows", "stream", "screen/observe-0001.png"):
+        for path in ("rows", "stream", "screen/observe-0001.png", "device", "live"):
             s.ask("GET", f"/api/runs/{other}/{path}")
     clock.step(limits.UNWATCHED_RUN_S)  # every run leaves the server's memory, and is read again
     s.ask("GET", f"/api/runs/{names[0]}/rows")
@@ -118,8 +123,8 @@ class WritesNothing(unittest.TestCase):
     def tearDown(self) -> None:
         WATCHING.clear()
 
-    def served(self, runs: pathlib.Path, clock: Clock, routes: tuple = ROUTES) -> bench.Served:
-        return bench.Served(srv, routes=routes, runs_root=runs, clock=clock, answers=lambda address: True)
+    def served(self, runs: pathlib.Path, clock: Clock, routes: tuple = ROUTES, device_port: int = 0) -> bench.Served:
+        return bench.Served(srv, routes=routes, runs_root=runs, clock=clock, answers=lambda address: True, device_port=device_port)
 
     def test_every_route_leaves_the_runs_root_as_it_was(self) -> None:
         """FF-32.4 (ADR 0032): after every route has been called on every fixture run, each name, size, hash and change time under the runs root is what it was (AC-CN1.4, AC-CN5.29)."""
@@ -130,7 +135,7 @@ class WritesNothing(unittest.TestCase):
             self.assertEqual(changes(before, snapshot(runs)), [], "taking the snapshot changes nothing")
             clock = Clock()
             OPENED.clear(), WRITTEN.clear(), WATCHING.append(runs)
-            with self.served(runs, clock) as s:
+            with Stream() as device, self.served(runs, clock, device_port=device.port) as s:  # a stand-in for the device's screen stream
                 call_every_route(s, clock, bench.FOLDERS)
                 lines = list(s.lines)
             WATCHING.clear()

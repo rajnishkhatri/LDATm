@@ -208,7 +208,7 @@ test("AC-CN1.29 (ADR 0032): the caption says the step, Before or After with the 
   assert.equal(one(caption("step:1", "before"), "cap-result"), null);
 });
 
-test("AC-CN1.29 (ADR 0032): Live is the second mode; this page opens no stream, so it says No live screen and why, and shows no picture", () => {
+test("AC-CN1.29 (ADR 0032): Live is the second mode; while the device view is asked, it says it is looking, and shows no picture", () => {
   const view = viewOfRun("app-author-running");
   const made = device(view, pick.mode(NOBODY, "live"));
   assert.deepEqual(classed(made, "seg").find((node) => node.attrs["aria-label"] === "Screen").children.map((node) => node.attrs["aria-pressed"]), ["true", "false"]);
@@ -216,14 +216,39 @@ test("AC-CN1.29 (ADR 0032): Live is the second mode; this page opens no stream, 
   assert.ok(has(one(made, "frame"), "is-live"));
   assert.equal(one(made, "frame").attrs["aria-label"], "Live device screen, view only.");
   assert.equal(words(one(made, "badge")), "LIVE · View only");
-  assert.equal(words(one(emptyBox(made), "empty-title")), "No live screen");
-  assert.equal(words(one(emptyBox(made), "empty-why")), "This page doesn't open the device's live view yet.");
+  assert.equal(words(emptyBox(made)), "Looking for the device's screen");
   // Before and After, the caption and the markers belong to a saved screen.
   assert.equal(classed(made, "seg").length, 1);
   assert.equal(one(made, "caption"), null);
-  // What the device view answered, once a page asks for it: the reason the adapter gave, as text.
-  const none = device(view, pick.mode(NOBODY, "live"), { state: "none", reason: "<b>The device's screen port is closed.</b>" });
-  assert.equal(words(one(emptyBox(none), "empty-why")), "<b>The device's screen port is closed.</b>");
+});
+
+test("AC-CN1.28 (ADR 0032): when the device view answers none, Live says No live screen and the adapter's reason, as text", () => {
+  const view = viewOfRun("app-author-running");
+  const none = device(view, pick.mode(NOBODY, "live"), { mode: "none", reason: "<b>Nothing is sending the device's screen on this Mac.</b>" });
+  assert.deepEqual(pictures(none), []);
+  assert.equal(words(one(emptyBox(none), "empty-title")), "No live screen");
+  assert.equal(words(one(emptyBox(none), "empty-why")), "<b>Nothing is sending the device's screen on this Mac.</b>");
+  // An answer with no reason, or one the page can't read, still says why in the page's own words.
+  for (const answer of [{ mode: "none" }, { mode: "none", reason: "" }, { mode: "elsewhere", reason: 7 }, {}]) {
+    assert.equal(words(one(emptyBox(device(view, pick.mode(NOBODY, "live"), answer)), "empty-why")), "The console gave no reason.");
+  }
+});
+
+test("AC-CN1.33 (ADR 0032): with a stream, Live shows the console's own live picture of the open run, which no click or key acts on", () => {
+  const made = device(viewOfRun("app-author-running"), pick.mode(NOBODY, "live"), { mode: "stream", reason: null });
+  assert.deepEqual(pictures(made).map((node) => node.attrs), [{ class: "shot-picture", src: "/api/runs/app-author-running/live", alt: "The device's screen, live." }]);
+  assert.equal(emptyBox(made), null);
+  assert.equal(words(one(made, "badge")), "LIVE · View only");
+  // Nothing on the picture or around it is a control: no intent, no focus.
+  for (const node of all(one(made, "frame"))) {
+    assert.equal(node.attrs?.["data-do"], undefined);
+    assert.equal(node.attrs?.tabindex, undefined);
+  }
+  // A run whose id the server wouldn't take gets no picture: the address is built only from an id it takes.
+  for (const id of ["..", "a/b", "a?b", null]) {
+    const view = { ...viewOfRun("app-author-running"), id };
+    assert.deepEqual(pictures(device(view, pick.mode(NOBODY, "live"), { mode: "stream", reason: null })), [], String(id));
+  }
 });
 
 test("AC-CN5.11 (ADR 0032): a replay step a person picks shows what its row has; with no screen in the row, the box says it can't be read", () => {

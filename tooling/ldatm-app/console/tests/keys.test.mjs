@@ -8,7 +8,9 @@ import { act, KEYS } from "../static/keys.mjs";
 const press = (key, where = {}, more = {}) => act({ key, ...more }, { text: false, timeline: false, row: false, segmented: false, ...where });
 const TIMELINE = { timeline: true };
 const ROW = { timeline: true, row: true };
-const PLACES = [{}, TIMELINE, ROW, { segmented: true }];
+const RUNS = { runs: true };
+const RUN = { runs: true, run: true };
+const PLACES = [{}, TIMELINE, ROW, { segmented: true }, RUNS, RUN, { runs: true, segmented: true }];
 const OTHERS = [
   ..."abcdefghijklmopqrstuvwxyz0123456789", " ", "Tab", "PageUp", "PageDown", "Delete", "Backspace", "F1", "F5", "?", "/", "+", "-", "j", "k", "Shift", "Control", "Meta", "Alt", "Unidentified", "", undefined,
 ];
@@ -61,4 +63,23 @@ test("AC-CN5.22 (ADR 0032): a key held with Control, Command or Option is the br
   }
   // A key the page is still told of while a person writes with an input method is theirs too.
   assert.equal(press("Enter", ROW, { isComposing: true }), null);
+});
+
+test("AC-CN5.22 (ADR 0032): in the run list, Escape closes it, Up and Down move between its runs, and Return on a run opens it", () => {
+  assert.equal(press("Escape", RUNS), "close");
+  assert.equal(press("Escape", RUN), "close");
+  assert.equal(press("ArrowUp", RUNS), "previous");
+  assert.equal(press("ArrowDown", RUN), "next");
+  assert.equal(press("Enter", RUN), "open");
+  assert.equal(press("n", RUN), "needs");
+  // Return is a run's only where a run has the focus; the list's segmented control keeps Left and Right, and Escape still closes.
+  assert.equal(press("Enter", RUNS), null);
+  assert.equal(press("ArrowLeft", { runs: true, segmented: true }), "left");
+  assert.equal(press("Escape", { runs: true, segmented: true }), "close");
+  // The timeline's own keys are not the list's.
+  for (const key of ["End", "Home"]) assert.equal(press(key, RUN), null, key);
+  // In the list's filter box, a text box, no key acts: Escape there is the box's own.
+  for (const key of ["Escape", "ArrowUp", "ArrowDown", "Enter", "n"]) assert.equal(press(key, { runs: true, text: true }), null, key);
+  // The page has the same keys as before, in one more place.
+  assert.deepEqual(KEYS, ["n", "End", "Home", "Escape", "ArrowUp", "ArrowDown", "Enter", "ArrowLeft", "ArrowRight"]);
 });

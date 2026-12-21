@@ -18,7 +18,7 @@ const STAGE_WORDS = {
 };
 const NO_SEPARATOR = new Set(["waiting", "not_reached"]);
 /** DR-CN4's six kinds of wait, as the row's first word. */
-const WAITS = { approval: "Approval", ask: "Question", review: "Review", unavailable: "Question", walkthrough_needed: "Walkthrough", retry_choice: "Retry or stop" };
+export const WAITS = { approval: "Approval", ask: "Question", review: "Review", unavailable: "Question", walkthrough_needed: "Walkthrough", retry_choice: "Retry or stop" };
 /** What an answer with no words of its own reads as. */
 const ANSWERS = { confirm: "Yes, do this" };
 const MODEL_ROWS = new Set(["turn", "thinking"]);

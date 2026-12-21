@@ -53,6 +53,8 @@ NAMED = frozenset({
 DIGEST_LEN = len(next(iter(NAMED)))
 # The page's bad examples that a page test runs, and so no rule of this file reads.
 RUN_BY_PAGE_TESTS = ("fold_appends", "sets_html")
+# AC-CN1.41: what a page would send a command with. A plain GET names none of them.
+SENDS = re.compile(r"\b(POST|PUT|PATCH|DELETE|method|sendBeacon|WebSocket|XMLHttpRequest)\b")
 
 
 def static_files() -> list[pathlib.Path]:
@@ -157,6 +159,15 @@ def markup_problems(modules: list[pathlib.Path]) -> list[str]:
     return problems
 
 
+def command_problems(modules: list[pathlib.Path]) -> list[str]:
+    """AC-CN1.41: in C1 the page sends no command. No module holds a method that changes something, or another way to send."""
+    problems = []
+    for path in modules:
+        for number, line in lines_of(path):
+            problems += [f"{path.name}:{number} sends with {found}" for found in SENDS.findall(line)]
+    return problems
+
+
 def words_in(line: str) -> list[str]:
     """A line's words in lower case: each run of letters, and each part of a run written in camel case."""
     found = []
@@ -252,6 +263,19 @@ class StaticRules(unittest.TestCase):
             "draws_itself.mjs:4 changes the page outside dom.mjs, with setAttribute",
             "draws_itself.mjs:5 changes the page outside dom.mjs, with textContent",
             "draws_itself.mjs:6 changes the page outside dom.mjs, with appendChild",
+        ])
+
+    def test_the_page_sends_no_command(self) -> None:
+        """AC-CN1.41 (ADR 0032): in C1 the page sends no command: no module of the page holds POST, another method, or another way to send."""
+        self.assertGreater(len(bench.page_code()), len(RUN_BY_PAGE_TESTS))
+        self.assertEqual(command_problems(bench.page_code()), [])
+
+    def test_the_page_sends_no_command_bad_example(self) -> None:
+        """AC-CN1.41 (ADR 0032): the command rule fails on its bad example, a module that answers a wait and stops a run."""
+        self.assertEqual(command_problems([bench.BAD / "sends_command.mjs"]), [
+            "sends_command.mjs:2 sends with method", "sends_command.mjs:2 sends with POST", "sends_command.mjs:3 sends with sendBeacon",
+            "sends_command.mjs:4 sends with WebSocket", "sends_command.mjs:4 sends with WebSocket", "sends_command.mjs:5 sends with XMLHttpRequest",
+            "sends_command.mjs:5 sends with XMLHttpRequest", "sends_command.mjs:5 sends with PUT",
         ])
 
     def test_no_platform_or_engine_word(self) -> None:

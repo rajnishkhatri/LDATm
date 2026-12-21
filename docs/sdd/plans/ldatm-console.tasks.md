@@ -169,15 +169,15 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN60 | `device_view.py`: the port, the adapter for the iOS stream, the "none" adapter; `GET …/device` | CN59 | S | AC-CN1.28, AC-CN5.26 | Red first: nothing listening gives an error. Then `none` with a reason; the reply holds no host and no port |
-| CN61 | `GET …/live`: the pass-through from a stand-in stream on this Mac; two viewers; the close | CN60 | S | AC-CN1.33 to 1.35 | Red first: the stand-in still has a connection after the last viewer leaves. Then none; a third viewer is refused; FF-32.16 |
-| CN62 | `static/view-needs.mjs`: the wait with "Open the form"; the check that the form is served; the empty state. The page sends no command | CN59 | P | AC-CN1.37 to 1.41 | Red first: a form whose listener is gone shows a link. Then it says the form isn't served; a source rule finds no `POST` in C1's page code |
-| CN63 | `static/view-runs.mjs`: the list, the filter, its keys, the count in the top bar | CN59 | P | AC-CN1.43 to 1.47 | Red first on a list with two waiting runs. Then they are first, and the count is one beside the open run |
-| CN64 | `static/attention.mjs`: the title, the tone, the notification, once for each wait | CN62 | P | AC-CN1.48 to 1.53 | Red first: a reload signals again. Then once; a notification's text holds no question; no permission is asked without a click |
-| CN65 | `static/announce.mjs`: the queue, the rate, the focus rule when a wait opens | CN62 | P | AC-CN5.19, 5.23, 5.24 | Red first: three waits in a second make three announcements. Then one; the focus stays in a text box |
-| CN66 | `selfcheck.py` and the page's `?selfcheck=1` block | CN62, CN63 | S | AC-CN5.4 to 5.6 | With a Chrome: the three widths pass, and a stylesheet with the wide rule removed fails. Without: "no Chrome found", exit 0 |
-| CN67 | The console's section in `tooling/ldatm-app/README.md`; the hand-over of C0 and C1 for the review session, with what was parked | All above | S | | The docs lint passes; the hand-over lists what the self-check did and names every parked task or "none" |
-| CN69 | **Gate.** The gates of `CN19`, and the self-check's result. Then the console's entry is added to `.claude/launch.json`, to the exact text of sheet item D1. **The unattended run stops here** | All | S | | All green, counts recorded; FF-32.4 and FF-32.13 pass again; the launch file differs from before by the sheet's entry and nothing else |
+| CN60 | `device_view.py`: the port, the adapter for the iOS stream, the "none" adapter; `GET …/device` | CN59 | S | AC-CN1.28, AC-CN5.26 | Red first: nothing listening gives an error. Then `none` with a reason; the reply holds no host and no port **Done 2026-12-21:** red first: with nothing on the port, the probe raised `OSError: [Errno 49] Can't assign requested address`. Then `none` with one of five reasons, and the reply is `{mode, reason}` only. A run whose platform has no adapter, an Android run among them, gets `none` with its reason; no page file names a platform. See [wave 6's record](#wave-6s-record-2026-12-21) |
+| CN61 | `GET …/live`: the pass-through from a stand-in stream on this Mac; two viewers; the close | CN60 | S | AC-CN1.33 to 1.35 | Red first: the stand-in still has a connection after the last viewer leaves. Then none; a third viewer is refused; FF-32.16 **Done 2026-12-21:** red first on the bad example `tests/bad_examples/leaky_pass.py`, whose last viewer leaves the stand-in's connection open and which writes each picture to a file. Then the server keeps one connection for two viewers and ends it when the last leaves; a third gets 429 `too_many_streams`; FF-32.16 is in `BUILT`. The page closes the picture when Live is left or the tab is hidden |
+| CN62 | `static/view-needs.mjs`: the wait with "Open the form"; the check that the form is served; the empty state. The page sends no command | CN59 | P | AC-CN1.37 to 1.41 | Red first: a form whose listener is gone shows a link. Then it says the form isn't served; a source rule finds no `POST` in C1's page code **Done 2026-12-21:** red first: a wait whose form isn't served drew the link. Then it reads "The form isn't being served, so there is no link to it.", and a link's address is checked against the loopback pattern before it is drawn. `test_the_page_sends_no_command` and its bad example `tests/bad_examples/sends_command.mjs` (AC-CN1.41) |
+| CN63 | `static/view-runs.mjs`: the list, the filter, its keys, the count in the top bar | CN59 | P | AC-CN1.43 to 1.47 | Red first on a list with two waiting runs. Then they are first, and the count is one beside the open run **Done 2026-12-21:** red first: the count was 2 with two waiting runs, one of them open. Then they are first and the count reads "1 other needs you". The list's keys (Escape, Up, Down, Return) are in `keys.mjs`. See [wave 6's record](#wave-6s-record-2026-12-21) |
+| CN64 | `static/attention.mjs`: the title, the tone, the notification, once for each wait | CN62 | P | AC-CN1.48 to 1.53 | Red first: a reload signals again. Then once; a notification's text holds no question; no permission is asked without a click **Done 2026-12-21:** red first: a module that kept no ids signalled the same waits again from the same store. Then once, with the newest 200 ids kept in the page's own store; a notification is "A run needs you" with "[run]: [kind of wait]"; the permission is asked only from the switch's click; the tone is made in the page |
+| CN65 | `static/announce.mjs`: the queue, the rate, the focus rule when a wait opens | CN62 | P | AC-CN5.19, 5.23, 5.24 | Red first: three waits in a second make three announcements. Then one; the focus stays in a text box **Done 2026-12-21:** red first: a queue that said each item as it came gave three. Then one, the newest, after a second's gathering; at most one each two seconds after that; the focus moves to the form's title only from nothing |
+| CN66 | `selfcheck.py` and the page's `?selfcheck=1` block | CN62, CN63 | S | AC-CN5.4 to 5.6 | With a Chrome: the three widths pass, and a stylesheet with the wide rule removed fails. Without: "no Chrome found", exit 0 **Done 2026-12-21:** red first: a judge that found nothing passed a page laid out without the wide rule. Run once with the installed Chrome: 1440, 1024 and 375 px pass, the copy without the wide rule fails at 1440 px, exit 0. Without a Chrome (a test): "no Chrome found", exit 0. It drives Chrome over its debugging pipe, not `--dump-dom`: see [wave 6's record](#wave-6s-record-2026-12-21) |
+| CN67 | The console's section in `tooling/ldatm-app/README.md`; the hand-over of C0 and C1 for the review session, with what was parked | All above | S | | The docs lint passes; the hand-over lists what the self-check did and names every parked task or "none" **Done 2026-12-21:** the README's section "The console"; [wave 6's record](#wave-6s-record-2026-12-21); the hand-over `track-c-wave6-handover.md` in the shared notes folder |
+| CN69 | **Gate.** The gates of `CN19`, and the self-check's result. Then the console's entry is added to `.claude/launch.json`, to the exact text of sheet item D1. **The unattended run stops here** | All | S | | All green, counts recorded; FF-32.4 and FF-32.13 pass again; the launch file differs from before by the sheet's entry and nothing else **Done 2026-12-21:** all green with no key, and the self-check passed; the counts are in [wave 6's record](#wave-6s-record-2026-12-21). The launch file's diff is the entry `ldatm-console` and the comma before it, and it parses |
 
 ---
 
@@ -1198,3 +1198,131 @@ No test starts a browser. Once, by hand, the server was run on a free port of `1
 12. **`follow.landed` is given the rows' keys without `WORKING`,** so the line that comes and goes is never counted as a new row.
 13. **`button` has a least height** from `layout.css` (44 px under 760 px, 40 px from there), and so have the step rows and the fold. `.panel-head` is as high as a control and its padding, so it doesn't grow when a button comes into it.
 14. **The run list's sentence.** AC-CN5.9 names the run list as the fourth place of an ending's sentence. Take the ending row's `sentence` unchanged, as `view-ending.mjs` does.
+
+## Wave 6's record (2026-12-21)
+
+Written by the build session of wave 6, the last build wave of C0 and C1. Tasks `CN60` to `CN67` and the gate `CN69` are done; nothing of this wave is parked. This wave builds Live (the device view's port, its route and the live pass-through), the Needs you panel with its link, the run list with its filter, keys and count, the attention signals, the announcements and the page's self-check. Waves 7 to 12 are closed behind `OG12` and `OG13`: nothing of them was built, and the page sends no command.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave6-5a74f4`, cut from wave 5's commit `76af041`.
+- **Commits:** one for the wave, then one for the console's entry in `.claude/launch.json`. Nothing is pushed.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is `76af041`, before any change. "After" is the wave's commit.
+
+| Check | Before, at `76af041` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | PASS: 213 Python tests and 128 page tests in 14 files | PASS: 247 Python tests and 170 page tests in 19 files |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+| The self-check, `selfcheck.py` | Not built | Exit 0: 1440, 1024 and 375 px pass; the copy without the wide rule fails at 1440 px |
+
+`npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The 34 new Python tests: 25 in `test_device_view.py`, 7 in `test_selfcheck.py`, and 2 in `test_static_rules.py` (AC-CN1.41 and its bad example). The 42 new page tests: 7 for the needs panel, 7 for the run list, 6 for attention, 5 for the announcements, 2 for the self-check's block, 2 more for the device view, 2 for `dom.mjs`, 1 for the keys and 10 for the wiring. No page test waits on a real clock, opens a socket or starts a browser. FF-32.4 (`test_writes_nothing.py`, now with every route of the table, the device view and Live among them, asked over a stand-in stream) and FF-32.13 (`test_page_structure.py`) pass again.
+
+### What was built
+
+| File | What it is | What it exports or serves |
+|---|---|---|
+| `device_view.py` | DR-CN6's port: which adapter a run's device gets, the iOS stream's adapter, the "none" adapter, and the live pass-through | `device_view(facts, port, wait_s)`, `for_page(view)`, `Live`, `Feed`, `frames(feed, check_s, pause)`, the five reasons |
+| `selfcheck.py` | The page's self-check. A tool a person runs: not a test, not in `test_gate` | `find_chrome()`, `judge(width, block)`, `block_in(markup)`, `without_wide_rule(css)`, `main()` |
+| `static/view-needs.mjs` | The Needs you panel: each open wait, newest first, with "Open the form" or the note that the form isn't served; the empty state | `needs(view, nowMs)`, `need(wait, nowMs)`, `formLink(address)` |
+| `static/view-runs.mjs` | The run's name as the list's button, the count, and the list: the box, the control, the groups. What a person set on the list, pure | `runButton`, `runList`, `othersWaiting`, `closed`, `toggle`, `close`, `filtered`, `showing`, `SHOWS` |
+| `static/attention.mjs` | The title, the tone, the notification and the two switches; what the page keeps in its own store. Pure but for the tone | `read`, `write`, `waitsOf`, `fresh`, `title`, `notice`, `ready`, `tone`, `controls`, `STORE` |
+| `static/announce.mjs` | The announcements' queue, its rate, DR-CN12's words and the focus rule. Pure | `quiet`, `add`, `dueAt`, `next`, `waitOpened`, `ended`, `NO_SIGNAL`, `LIVE_AGAIN`, `movesFocus` |
+| `static/selfcheck.mjs` | What the page measures of itself under `?selfcheck=1` | `asked(search)`, `measure(document, window, errors)` |
+| `tests/stand_in_stream.py` | A stand-in for the device's screen stream on `127.0.0.1`, in the tests' own files | `Stream`, `picture`, `part` |
+| `tests/stand_in_browser.mjs` | Stand-ins for the page's local store, the notification interface and the sound interface | `store`, `notices`, `sounds` |
+| `tests/bad_examples/leaky_pass.py` | A pass-through that writes each picture to a file and never ends its connection | for FF-32.16 |
+| `tests/bad_examples/sends_command.mjs` | Page code that sends a command four ways | for AC-CN1.41 |
+
+**Earlier files that changed.** `server.py`: the two routes, the refusal `no_live_screen`, a reply's `done` (run when a streamed reply ends, before its place is given back), the ports read again, and the server's `live`, `device_port`, `device_wait_s` and `live_check_s`. `limits.py` and `static/limits.mjs`: five limits (`DEVICE_PROBE_TIMEOUT_S = 2`, `LIVE_HEAD_BYTES = 4096`, `LIVE_FRAME_BYTES = 8388608`, `PORTS_READ_EVERY_S = 5`, `SIGNALLED_KEPT = 200`). `static/dom.mjs`: `letGo` takes a removed picture's `src` away; `target` and `rel` on a link, with their one value each; `placeholder` on an input; four readers (`controls`, `field`, `typed`, `title`). `static/main.mjs`: the device view and Live, the needs panel, the run list, attention, the announcements and the self-check's block. `static/index.html`: `#run-list` under the run's name and `#selfcheck`, hidden, at the end. `static/keys.mjs`: the run list's keys. `static/view-device.mjs`: Live's picture, "Looking for the device's screen" and the reason; `segmented` is exported. `static/view-timeline.mjs`: `WAITS` is exported. `static/parts.css`: the needs panel, the run list, the switches, Live's bezel.
+
+### The routes
+
+| Route | Serves | Refuses |
+|---|---|---|
+| `GET /api/runs/<run>/device` | `{"mode": "stream", "reason": null}` when the run's device is on this Mac and its screen stream answers as the device's stream; else `{"mode": "none", "reason": "..."}` with one of five reasons: nothing sends the screen on this Mac; the program on the port is not the stream; the console has no live view for this kind of device yet (an Android run gets this one); the run's files don't put its device on this Mac; the run's files don't name its device yet. Never a host or a port | A run name the guard refuses, or a run that isn't there: 404 `not_found`. Every other method: the guard's 405 |
+| `GET /api/runs/<run>/live` | `multipart/x-mixed-replace` with the boundary `frame`: each part a JPEG picture and nothing else, as the device's stream sends it, at most `LIVE_FRAME_BYTES` a picture. Two viewers share one connection to `127.0.0.1:9100`, which ends when the last leaves. No byte is written to disk | A third viewer: 429 `too_many_streams`. No live screen: 404 `no_live_screen`. A bad run: 404 `not_found`. The streams' cap of the server: as before. A device whose run file names another host: no connection is made at all. Nothing a viewer sends reaches the device |
+
+### Each difference between a board and the spec
+
+The design record on `docs-console-design` was read with `git show`: `runs-wide`, `runs-narrow`, `live-wide` and `empty-wide`. Each was built to the spec.
+
+1. **"Stop run" and "Start" in the top bar** (`runs-wide`, `live-wide`). They are C4's. Not built.
+2. **A run list row holds the wait's question** (`runs-wide`: "Author · Which "Save" button?"). AC-CN1.44 and DR-CN11's row hold no question. Built without it.
+3. **The list's foot is a line of keys** ("↑ ↓ move · Return open · Esc close"). DR-CN11 puts the two attention switches there. Built: the switches.
+4. **The list has a visible title, "Runs".** DR-CN11 names none. Built: the dialog is named "Runs" for a screen reader, with no visible title.
+5. **A caption under Live:** "The real screen, now. Taps here do nothing: the agent is using it." DR-CN11 gives Live the bezel and the "LIVE · View only" badge, and the caption to a saved step. Built: the badge, the bezel and no caption.
+6. **The empty Needs you panel reads "Nothing yet. A run asks here when it needs a person."** (`empty-wide`). AC-CN1.40: "Nothing needs you right now." Built to the spec, with DR-CN11's second line.
+7. **The Device header's switch between two kinds of device,** as wave 5 found. Built: the label.
+
+Where the spec gives no words and a board does, the board's were taken: the count, "1 other needs you" and "2 others need you", and the box's hint, "Find a run by id, app or device".
+
+### Choices made in this wave
+
+1. **Which port is the device's screen.** No run file names the stream's port. A run's device counts as on this Mac when its intake's `target.appium_url` names `127.0.0.1` or `localhost`; the port is then the spec's 9100 (`DEVICE_SCREEN_PORT`). A run whose file names another host gets `none` and no connection is made. The brief said "the port the run's own files name"; they name none.
+2. **What counts as the device's stream.** The program on the port must answer a `GET /` with status 200, a `multipart/x-mixed-replace` type with a boundary, and the server name the device's stream gives. Anything else is "not the device's screen stream". The probe waits `DEVICE_PROBE_TIMEOUT_S`.
+3. **One connection for two viewers.** The first viewer opens it; a second joins it; the newest picture is the one each viewer gets next. There is no time-out for a quiet stream: a still screen sends nothing. The server checks every `RUN_POLL_MS` whether a viewer is gone.
+4. **Each part is checked before it is passed on:** a boundary line, a `Content-Type: image/jpeg`, a `Content-Length` from 1 to `LIVE_FRAME_BYTES`, and a body that starts as a JPEG does. Anything else ends the feed.
+5. **The ports are read again** when a person turns Live on: the page asks `GET /api/health?ports=read`, and the server reads them at most once in `PORTS_READ_EVERY_S`. The access rule's row for the health route covers it; no route was added for it.
+6. **The page asks `/device` again every `RUN_LIST_POLL_S`** while Live is on and the tab is seen. A picture that breaks reads "The live screen stopped." until the device view says something else, or Live is turned on again. A removed picture lets go of its `src`, so the browser closes the stream (AC-CN1.35).
+7. **"Open the form" opens a new tab with `rel="noopener noreferrer"`.** A wait whose form isn't served, or whose address isn't a loopback one, shows one note and no link: "The form isn't being served, so there is no link to it."
+8. **The run list is asked every `RUN_LIST_POLL_S` for as long as the page is open,** not only until a run opens: the count and the signals need it. The tests of AC-CN1.46 and AC-CN1.21 grew by it (below).
+9. **The list's keys.** Escape closes it from a run or a control of it; Up and Down move between its runs; Return opens one. In its filter box no key of the page acts (AC-CN5.22), Escape included. Opening the list puts the focus in the box; closing it puts the focus back on the run's name. A run that is open already only closes the list.
+10. **A Close button in the list's head,** with an icon and the word. Under 760 px the list is the whole page and hides the run's name, and a phone has no Escape key. It is 44 px high there.
+11. **The list's height is capped to the window** at 760 px and up, so its foot can be reached.
+12. **When a run started** reads "started 2026-12-20 09:00 UTC": runs can be days apart.
+13. **The signals.** The title is "● Needs you · LDATm console" while any listed run, or the open run's rows, has a wait open. Each wait is signalled once: its id (`<run> <wait key>`) is kept in the page's local store, `ldatm-console-attention`, with the newest `SIGNALLED_KEPT`. A store that can't be read holds nothing; a browser with no store keeps the settings for the page's life. The store is read again before each signal, so a second tab doesn't signal a wait the first did.
+14. **Both switches start off.** Turning the sound on makes the page's sound interface on that click; the tone is one note made in the page, 880 Hz for 0.18 s. After a reload the browser may hold the sound until the person clicks the page: that is the browser's rule, and the title and the notification don't wait for it. Turning notifications on asks the browser's permission on that click, never on load. With no notification interface, or the permission refused, the switch is disabled and a note says which (AC-CN1.48).
+15. **A notification** is titled "A run needs you", with "[run id]: [kind of wait]" as its body and the wait's id as its tag, so a second one for the same wait replaces the first.
+16. **The announcements.** After a quiet spell an announcement waits one second to gather what comes with it; after that, at most one every `ANNOUNCE_EVERY_S`. Of several waiting, the newest of each kind (a wait, an ending, the signal) is said, in the order they came. A wait is said assertively, the rest politely. "No signal. Trying to reconnect." is said when the band shows; "Live again." only after it. A run's end is said only when the page saw the run going. A page that loads with a wait open says it once: DR-CN12's "once per wait" is kept per page.
+17. **The focus rule.** When a wait of the open run opens and the focus is on nothing (the page's body), it moves to the Needs you title. Otherwise it stays, in a text box or anywhere else (AC-CN5.19).
+18. **"Your earlier steps in this run"** under the panel is not built: it is about the answers a person sent, which C2 brings. `#needs-foot` stays empty and hidden.
+19. **The self-check talks to Chrome over its debugging pipe,** not with `--dump-dom` as the plan has it: a headless Chrome's window is never under 500 px wide, so 375 px can't be had from `--window-size`. Over the pipe (two file descriptors, no network port) it sets the page's width, loads `/?run=app-ask-open&selfcheck=1`, and reads the page's whole markup once the page has written its block. It also maps every host name but `127.0.0.1` to nothing. The page writes its block `RUN_LIST_POLL_S / 2` after the first list answer. A control less than 2 px across (the skip link while it waits) is not counted for AC-CN5.6. C1 has no Send button, so the block says `"send": null`.
+
+### Tests of earlier waves that changed
+
+Each change is tied to what this wave built.
+
+1. **`tests/test_server.py`, `test_the_route_table_is_c0s`:** the expected list grew by the device and live routes.
+2. **`tests/test_source_rules.py`, `BUILT`:** grew by `FF-32.16`.
+3. **`tests/bench.py`:** a served console's `device_port` is 0, so no test asks the port a real device's stream uses; `TOOLS` grew by `selfcheck.py`.
+4. **`tests/test_writes_nothing.py` (FF-32.4):** `call_every_route` asks the two new routes for each run and for bad names, with a stand-in stream for Live.
+5. **`tests/dom.test.mjs`:** `drawn` draws the needs panel, the device's two answers, the run's button and the list in three settings with the switches; `withMarkup`'s kept fields grew by `address` and `served`; FF-32.7's lists grew by the tags `h3`, `ul`, `input` and the attributes `aria-haspopup`, `aria-current`, `aria-checked`, `disabled`, `target`, `rel`, `value`, `placeholder`; a `src` may be a run's live route.
+6. **`tests/view-device.test.mjs`:** wave 5's Live test read "This page doesn't open the device's live view yet." with an answer `{state: "none"}`. It now reads "Looking for the device's screen" while the page asks, and the answer is the route's `{mode, reason}`.
+7. **`tests/main.test.mjs`:** AC-CN1.46's list of what the page asked grew by `/api/runs`; AC-CN1.21's last line asserted that the page stopped asking for the list once a run opened (`asked() === 4`). It now asserts that the list is asked on (8 times in that time) and that no second run is opened. AC-CN1.36's list grew by `/api/health` and the device view. `served()`'s `boot` takes the browser's stand-ins.
+8. **`tests/keys.test.mjs`:** its places and keys grew by the run list's.
+9. **Not changed:** `RUN_BY_PAGE_TESTS`, `test_page_structure.py`, `test_limits.py`, `test_tokens.py`, `stand_in_page.mjs`, `stand_in_world.mjs`.
+
+### Parked
+
+Nothing of this wave. The five items the brief listed stand as built, with the owner's word of 2026-12-21 as the driver relayed it:
+
+1. **DR-CN3's "the last row of the stage is `paused`"** (wave 2): decided 2026-12-21, for the fix session.
+2. **A failed replay step's words and screen** are empty at the source (waves 2 and 5): backlogged until after the first live run.
+3. **The chip of a finished stage that holds the run's ending** (wave 5): decided 2026-12-21, for the fix session.
+4. **A third place opens a device session without `wdaBindingIP`:** the replay script `author_stamp.py` stamps (wave 1): decided 2026-12-21, for the fix session.
+5. **The ports notice's sample outputs are hand-written and unproven against the real tools (wave 1); no committed folder has a step with a marker box (wave 5):** open. The driver's word named no decision for it.
+
+The driver's message named the failed replay step "point 3", and its brief listed it second; the items above are matched by what they say. The golden rows and the fixture folders have an empty diff.
+
+### The hard limits at this commit
+
+No live run: no model, simulator, emulator, Appium server, WebDriverAgent or launcher was started, and no address was called but `127.0.0.1`, apart from `npm ci`. The self-check started the installed Chrome headless, with a temporary profile folder it removed, pointed at the console's own server on a free port of `127.0.0.1` over copies of the fixture folders. No test starts a browser. The console was not pointed at the subjects workspace. `package.json` and the lock file: empty diff. `src/`, `test/`, `prompts/`, `viewer/` and the helpers' folder: empty diff. `.sdd/binding.toml`, the CI workflow, the access rule, the spec, the plan and every ADR: empty diff. `.claude/launch.json` differs by sheet item D1's entry and the comma before it. `prototype/`, the design folder, the screens folder and the design hand-off: not touched. The golden rows and the fixture folders: empty diff. Nothing was fetched or vendored: no sound, font or icon file; the tone is made in the page. The page names no outside address, has no inline script or style, and sends only `GET` requests to its own server. No provider and no model is named in a file of this wave. Nothing is pushed.
+
+### A look at the real page
+
+Once, by hand, the server was run on a free port of `127.0.0.1` over copies of the fixture folders and opened in the desktop app's browser pane. The title read "● Needs you · LDATm console", the run's name had "4 more need you" beside it (now "4 others need you"), and Needs you showed `app-ask-open`'s question with the note that its form isn't served. The run list opened under the name, its groups in order, `app-ask-open` marked "Open now"; its foot held the two switches, and the second said the browser blocks notifications. Two flaws were found and fixed then: a segment's words wrapped, and the list's foot was below the window at 1440 px. At 375 px the list was the whole page, which hid the run's name; the Close button was added, 44 px high, and it closes the list and puts the focus back on the name. No console message; nothing scrolled sideways. The server was stopped by its process id and the copies removed. This is no gate.
+
+### For the review session
+
+1. **Look first at `device_view.py`'s `Live` and `Feed`:** the lock around joining and leaving, the end of the device's connection when the last viewer leaves, and what happens when a viewer leaves while a picture is half sent. `test_device_view.py`'s `LiveRoute` holds the behaviour; FF-32.16 and its bad example hold the limits.
+2. **Then `main.mjs`,** which grew most: the run list's polling, the signals and the announcements are three loops on one page, with the device view's re-asking a fourth. `tests/main.test.mjs` drives them on a stepped clock.
+3. **`selfcheck.py`'s pipe to Chrome:** the descriptors, the end of Chrome when the check ends, and the name rule.
+4. **The choices above,** 1, 8, 13, 14 and 16 most: each is a reading of the spec where it leaves something open.

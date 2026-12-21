@@ -52,7 +52,7 @@ export function label(view) {
 }
 
 /** A named group of buttons, each saying whether it is pressed (DR-CN12). `options` are [key, icon or null, words]. */
-function segmented(name, intent, options, pressed) {
+export function segmented(name, intent, options, pressed) {
   return h(
     "div",
     { key: intent, class: "seg", role: "group", "aria-label": name },
@@ -120,17 +120,29 @@ function saved(view, ui) {
   ];
 }
 
+const LOOKING = "Looking for the device's screen";
+const NO_REASON = "The console gave no reason.";
+
+/** The console's own address of a run's live screen; null when the run's id is not one the server takes. */
+export function liveOf(run) {
+  return typeof run === "string" && RUN.test(run) && !DOTS.has(run) ? `/api/runs/${run}/live` : null;
+}
+
 /**
- * Live, as far as a page that opens no stream goes: the frame, its badge, and "No live screen" with the reason.
- * `answer` is what the device view answered, once a page asks it; its reason is the adapter's own words.
+ * Live (AC-CN1.28, AC-CN1.33): the frame and its badge, and in it the live picture when the device view answered
+ * "stream"; else "No live screen" with the reason the adapter gave, as text. `answer` is null while it is asked.
+ * The picture is view only: it is no control, so a click or a key on it does nothing.
  */
-function live(answer) {
-  const why = said(answer?.reason) ?? "This page doesn't open the device's live view yet.";
-  return [h("figure", { key: "frame", class: "frame is-live", "aria-label": "Live device screen, view only." }, h("span", { key: "badge", class: "badge" }, icon("live"), "LIVE · View only"), emptyBox("No live screen", why))];
+function live(view, answer) {
+  const address = answer?.mode === "stream" ? liveOf(view.id) : null;
+  const inside = answer === null ? emptyBox(LOOKING)
+    : address !== null ? h("div", { key: "shot", class: "shot" }, h("img", { key: address, class: "shot-picture", src: address, alt: "The device's screen, live." }))
+      : emptyBox("No live screen", said(answer?.mode === "none" ? answer.reason : null) ?? NO_REASON);
+  return [h("figure", { key: "frame", class: "frame is-live", "aria-label": "Live device screen, view only." }, h("span", { key: "badge", class: "badge" }, icon("live"), "LIVE · View only"), inside)];
 }
 
 /** The device panel's body: the mode, then what the mode shows. */
 export function device(view, ui, answer = null) {
   const mode = segmented("Screen", "mode", [...MODES].reverse().map((key) => [key, ...MODE_WORDS[key]]), ui.mode);
-  return [mode, ...(ui.mode === "live" ? live(answer) : saved(view, ui))].filter(Boolean);
+  return [mode, ...(ui.mode === "live" ? live(view, answer) : saved(view, ui))].filter(Boolean);
 }

@@ -17,7 +17,7 @@ import bench
 
 # The fitness functions of ADR 0032 that the waves built so far owe a test. A later wave adds its own.
 BUILT = (
-    "FF-32.1", "FF-32.2", "FF-32.3", "FF-32.4", "FF-32.5", "FF-32.6", "FF-32.7", "FF-32.8", "FF-32.9", "FF-32.10", "FF-32.11", "FF-32.12", "FF-32.13", "FF-32.17",
+    "FF-32.1", "FF-32.2", "FF-32.3", "FF-32.4", "FF-32.5", "FF-32.6", "FF-32.7", "FF-32.8", "FF-32.9", "FF-32.10", "FF-32.11", "FF-32.12", "FF-32.13", "FF-32.16", "FF-32.17",
 )
 LOOPBACK = "127.0.0.1"
 WAVE_3_MODULES = {"guard.py", "limits.py", "ports_notice.py", "project.py", "publish.py", "run_list.py", "screens.py", "server.py", "stage_state.py", "words.py"}

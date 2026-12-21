@@ -38,6 +38,231 @@
   overflow-wrap: anywhere;
 }
 
+/* AC-CN1.43, AC-CN1.47: the run's name is the button that opens the run list, with the count of the other runs
+   that need a person beside it. */
+.run-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.run-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--sp-2);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.run-button[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.run-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--ask);
+  color: var(--ask-ink);
+  font-family: var(--font);
+  font-weight: 700;
+}
+
+/* DR-CN11: the run list, a dialog under the run's name. In a narrow window it is the whole page. */
+.top {
+  position: relative;
+}
+
+.run-list-holder {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: auto;
+  background: var(--panel);
+}
+
+.run-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+
+.run-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.run-list-head .seg-button {
+  white-space: nowrap;
+}
+
+.run-close {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--touch);
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.run-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.run-groups,
+.run-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.run-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-1);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.run-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  text-align: start;
+  cursor: pointer;
+}
+
+.run-row.is-needs .run-open {
+  border-color: var(--ask-line);
+  background: var(--ask-bg);
+  color: var(--ask-text);
+}
+
+.run-open[aria-current="true"] {
+  border-color: var(--sel);
+}
+
+.run-id {
+  font-family: var(--mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.run-app,
+.run-device,
+.run-started {
+  overflow-wrap: anywhere;
+}
+
+.run-waiting {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.run-here {
+  margin-left: auto;
+  color: var(--sel);
+  font-weight: 700;
+}
+
+.run-row.is-needs .run-here {
+  color: inherit;
+}
+
+.run-none {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* DR-CN11: the attention controls in the run list's foot, each a switch with its state in words (AC-CN1.48). */
+.run-list-foot {
+  padding-top: var(--sp-3);
+  border-top: var(--line-w) solid var(--line);
+}
+
+.attention {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: var(--touch);
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  text-align: start;
+  cursor: pointer;
+}
+
+.switch-state {
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--sunken);
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.switch[aria-checked="true"] .switch-state {
+  background: var(--sel-bg);
+  color: var(--sel);
+}
+
+.switch:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.attention-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
 .connection {
   margin-left: auto;
 }
@@ -485,6 +710,12 @@
 .shot {
   border: var(--line-w) solid var(--control);
   border-radius: var(--r-md);
+}
+
+/* DR-CN11: Live has a heavy dark bezel. */
+.frame.is-live .shot {
+  border: calc(var(--ring-w) * 4) solid var(--bezel);
+  border-radius: var(--r-xl);
 }
 
 .shot-picture {
@@ -950,6 +1181,107 @@
   border-color: var(--ink);
 }
 
+/* DR-CN11: the Needs you panel. An open wait: the solid needs-you header with a hand icon, and a ring around the
+   panel; each wait in the soft fill, with what is asked, the time waiting, and "Open the form" or why there is none. */
+.region-needs:has(.needs-open) {
+  border-color: var(--ask-line);
+  box-shadow: 0 0 0 var(--ring-w) var(--ask);
+}
+
+.needs-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.needs-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--ask);
+  color: var(--ask-ink);
+  font-weight: 700;
+}
+
+.need {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: var(--line-w) solid var(--ask-line);
+  border-radius: var(--r-md);
+  background: var(--ask-bg);
+  color: var(--ask-text);
+}
+
+.need-what,
+.need-asked,
+.need-time,
+.need-note {
+  margin: 0;
+}
+
+.need-what {
+  font-weight: 700;
+}
+
+.need-asked {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.need-time,
+.need-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.need-time {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The dark link on the needs-you fill, as "Go to the form" is. */
+.need-go {
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--ask-ink);
+  color: var(--ask);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.needs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-3);
+  color: var(--muted);
+  text-align: center;
+}
+
+.needs-empty-title,
+.needs-empty-why {
+  margin: 0;
+}
+
+.needs-empty-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.needs-empty-why {
+  font-size: var(--fs-sm);
+}
+
 .needs-foot {
   padding: var(--sp-3) var(--sp-4);
   border-top: var(--line-w) solid var(--line);
@@ -959,6 +1291,19 @@
 
 /* From 760 px a chip shows all it has: its number, its name, its state's word, and its fact on a second line. */
 @media (min-width: 760px) {
+  .run-list-holder {
+    position: absolute;
+    inset: auto;
+    top: 100%;
+    left: var(--sp-4);
+    width: calc(var(--col-needs-max) + var(--col-device-max));
+    max-width: calc(100% - var(--sp-8));
+    max-height: calc(100vh - var(--control-h) * 2);
+    border: var(--line-w) solid var(--line);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-2);
+  }
+
   /* The top bar is one line here, so a long name is cut. On a narrow window it wraps and is shown whole. */
   .run-name {
     text-overflow: ellipsis;

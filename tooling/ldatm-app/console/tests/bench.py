@@ -33,7 +33,7 @@ for folder in (CONSOLE, TESTS):
         sys.path.insert(0, str(folder))
 
 
-TOOLS = ("run_tests.py",)  # run by a person or a gate, never by the server
+TOOLS = ("run_tests.py", "selfcheck.py")  # run by a person or a gate, never by the server
 
 
 def console_code() -> list[pathlib.Path]:
@@ -120,7 +120,8 @@ class Served:
         self.stack = contextlib.ExitStack()
         self.root = pathlib.Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         (self.root / "runs").mkdir()
-        parts = {"runs_root": self.root / "runs", "port": 0, "run": no_listeners, "log": self.lines.append, **self.parts}
+        # Port 0 for the device's screen: no test asks the port a real device's stream uses (DR-CN6).
+        parts = {"runs_root": self.root / "runs", "port": 0, "run": no_listeners, "log": self.lines.append, "device_port": 0, **self.parts}
         make = parts.pop("make", self.module.make_server)
         self.server = make(**parts)
         self.port = self.server.server_address[1]

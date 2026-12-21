@@ -118,6 +118,7 @@ class Shell(unittest.TestCase):
         self.assertEqual([(r.method, r.template) for r in srv.ROUTES], [
             ("GET", "/"), ("GET", "/static/<name>"), ("GET", "/api/health"),
             ("GET", "/api/runs"), ("GET", "/api/runs/<run>/rows"), ("GET", "/api/runs/<run>/stream"), ("GET", "/api/runs/<run>/screen/<name>"),
+            ("GET", "/api/runs/<run>/device"), ("GET", "/api/runs/<run>/live"),
         ])
         self.assertEqual(len({r.name for r in srv.ROUTES}), len(srv.ROUTES))
 
