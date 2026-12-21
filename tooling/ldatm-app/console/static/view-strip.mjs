@@ -48,9 +48,11 @@ export function strip(view) {
     // A state outside the table is shown as the row wrote it, as text, with the icon of something to look at.
     const drawn = Object.hasOwn(STATES, state) ? STATES[state] : { word: String(state), icon: "alert", tone: "unknown" };
     const line = second(row, view);
+    // DR-CN12: "Stage 3, Author: needs you. [what is asked]".
+    const label = `Stage ${at + 1}, ${NAMES[stage]}: ${drawn.word.toLowerCase()}.${line === null ? "" : ` ${line}`}`;
     return h(
       "li",
-      { key: `stage:${stage}`, class: `chip is-${drawn.tone}` },
+      { key: `stage:${stage}`, class: `chip is-${drawn.tone}`, "aria-label": label },
       h("span", { class: "chip-n" }, at + 1),
       h("span", { class: "chip-name" }, NAMES[stage]),
       h("span", { class: "chip-state" }, icon(drawn.icon), h("span", { class: "chip-word" }, drawn.word)),

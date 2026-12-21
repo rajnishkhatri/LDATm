@@ -156,14 +156,14 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN50 | `static/view-timeline.mjs`: a tree for each row kind of DR-CN4 | CN49 | S | AC-CN1.22, 1.23, 1.26, AC-CN5.30, 5.33 | Red first: the tree test fails on `app-ask-answered`. Then each kind's tree matches; no tree says the model is writing |
-| CN51 | `static/follow.mjs`: following, the 48 px rule, the count, the jump | CN50 | P | AC-CN1.24, 1.25 | Red first: a row arriving while scrolled up moves the position. Then it doesn't, and the count is one |
-| CN52 | Thinking folded with its sentence count; "The model is working". No reveal: the owner chose whole turns (W1) | CN50 | P | AC-CN5.31 | Red first on a folder whose newest row is a device step. Then the line shows, and goes when a turn lands |
-| CN53 | `static/view-device.mjs`: the saved screen, Before and After, the caption, the empty boxes, the markers | CN50 | S | AC-CN1.27, 1.29 to 1.32 | Red first: a missing screen shows the last one. Then the empty box; an observe step has no After; the frame's ratio is the picture's |
-| CN54 | Picking a step: the row, the header, "Follow newest", Escape, Live | CN53 | P | AC-CN1.36 | Red first: a new row replaces the picked screen. Then the pick holds until cleared |
-| CN55 | `static/keys.mjs` and the labels of DR-CN12 for chips, rows, markers and controls | CN54 | P | AC-CN5.20, 5.22, 5.25 | Red first: `End` in a text box jumps the timeline. Then it doesn't; each label matches DR-CN12 on a fixture |
-| CN56 | `static/view-ending.mjs`: the final block; the same sentence in the chip, "Running now" and the block; a failed replay step | CN50 | P | AC-CN5.9 to 5.11 | Red first: two places differ on `app-infra`. Then the three are equal for every ending fixture |
-| CN59 | **Gate.** As `CN19` | All | S | | All green, counts recorded |
+| CN50 | `static/view-timeline.mjs`: a tree for each row kind of DR-CN4 | CN49 | S | AC-CN1.22, 1.23, 1.26, AC-CN5.30, 5.33 | Red first: the tree test fails on `app-ask-answered`. Then each kind's tree matches; no tree says the model is writing **Done 2026-12-21:** red first: on a view that drew nothing, the tree test failed on `app-ask-answered`, every expected row against none. Then every row kind of DR-CN4 has a tree in every golden file, a refused call shows its field names and no value, and no tree says the model is writing |
+| CN51 | `static/follow.mjs`: following, the 48 px rule, the count, the jump | CN50 | P | AC-CN1.24, 1.25 | Red first: a row arriving while scrolled up moves the position. Then it doesn't, and the count is one **Done 2026-12-21:** red first: on a module that always follows, all five tests failed, one because a row that landed while scrolled up asked the page to go to the end. Then it asks for no move and the count is one; on the page, with the stand-in's scroll sizes, the position stays and the pill reads "Jump to latest · 1 new" |
+| CN52 | Thinking folded with its sentence count; "The model is working". No reveal: the owner chose whole turns (W1) | CN50 | P | AC-CN5.31 | Red first on a folder whose newest row is a device step. Then the line shows, and goes when a turn lands **Done 2026-12-21:** red first on `app-author-running`, whose newest row is device step 4: no line, and no way to unfold the thinking. Then the line is the last line, goes when a turn or its thinking lands, and is not shown while the stage waits for a person. Thinking is folded with its sentence count and unfolded only by a person |
+| CN53 | `static/view-device.mjs`: the saved screen, Before and After, the caption, the empty boxes, the markers | CN50 | S | AC-CN1.27, 1.29 to 1.32 | Red first: a missing screen shows the last one. Then the empty box; an observe step has no After; the frame's ratio is the picture's **Done 2026-12-21:** red first: a view that always shows the newest step's first picture showed one on `damaged`, where the screen is missing. Then the empty box, and no picture from another step; an observe step has no After; no tree and no rule gives the frame a ratio or a height; a picture's address is built only by `screenOf` from the row's name |
+| CN54 | Picking a step: the row, the header, "Follow newest", Escape, Live | CN53 | P | AC-CN1.36 | Red first: a new row replaces the picked screen. Then the pick holds until cleared **Done 2026-12-21:** red first: on the same stub a newer step replaced the picked step's screen. Then the pick holds through new rows; "Follow newest", Escape in the timeline and Live clear it; the header says which step the device shows. Live is the mode's button and the box "No live screen": the stream is wave 6's |
+| CN55 | `static/keys.mjs` and the labels of DR-CN12 for chips, rows, markers and controls | CN54 | P | AC-CN5.20, 5.22, 5.25 | Red first: `End` in a text box jumps the timeline. Then it doesn't; each label matches DR-CN12 on a fixture **Done 2026-12-21:** red first: a key map that ignores where the focus is gave "latest" for `End` in a text box. Then no key acts in a text box, each key acts only in its own place, and the page has no other key. The chip, the step row, the marker, the saved screen, the two segmented controls and Live have DR-CN12's labels, each matched on a fixture |
+| CN56 | `static/view-ending.mjs`: the final block; the same sentence in the chip, "Running now" and the block; a failed replay step | CN50 | P | AC-CN5.9 to 5.11 | Red first: two places differ on `app-infra`. Then the three are equal for every ending fixture **Done 2026-12-21, one part parked:** red first: a block that built its own sentence differed from the chip. Then the block takes the row's `sentence` unchanged. The three are equal for the four folders whose stage holds the ending (`app-crashed`, `app-failed-cap`, `app-infra`, `app-refused`). For the three whose stage is `done` (`app-pass`, `runner-made`, `app-replay-failed`) the line and the block are equal and the chip keeps DR-CN3's one fact: parked, see [wave 5's record](#wave-5s-record-2026-12-21). A failed replay step shows its number, "fail" and the cause |
+| CN59 | **Gate.** As `CN19` | All | S | | All green, counts recorded **Done 2026-12-21:** all green with no key; the counts are in [wave 5's record](#wave-5s-record-2026-12-21) |
 
 ### Wave 6 — Live, waits, the run list, attention
 
@@ -1045,3 +1045,156 @@ No live run: no model, simulator, emulator, Appium server or launcher was starte
 12. **`CN56`'s three equal sentences:** the chip and the "Running now" line already show the ending row's `sentence` unchanged. The final block must take the same field.
 13. **The live regions `#say-polite` and `#say-now` are in the page and nothing writes to them** until `CN65`.
 14. **A bad example made for a page test** is named in `RUN_BY_PAGE_TESTS` in `tests/test_static_rules.py`, because wave 1's check that every bad example is used reads only the Python tests.
+
+## Wave 5's record (2026-12-21)
+
+Written by the build session of wave 5. Tasks `CN50` to `CN55` and the gate `CN59` are done. `CN56` is done with one part parked: the chip of a finished stage that holds the run's ending. This wave builds the Run timeline and the Device panel: every row kind of DR-CN4 as a row of the timeline, following and "Jump to latest", thinking folded, "The model is working", the saved screen with Before and After and its marker, picking a step, the page's keys, DR-CN12's labels, and the final block. The live device stream, the forms, the run list and the announcements are wave 6's.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave5-86ffb2`, cut from wave 4's commit `0a85ec4`.
+- **One commit** holds the wave. Nothing is pushed.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is `0a85ec4`, before any change. "After" is the wave's commit.
+
+| Check | Before, at `0a85ec4` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | PASS: 210 Python tests and 67 page tests in eight files | PASS: 213 Python tests and 128 page tests in 14 files |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+
+`npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The 3 new Python tests are in `test_tokens.py`: the frame's shape, that rule's bad example, and the marker's halo. The 61 new page tests: 16 for the timeline, 14 for the device panel, 5 for the final block, 5 for following, 4 for the keys, 4 for what a person set, 10 for the wiring, 2 for the file that draws, and 1 for the chips' labels. No page test waits on a real clock, opens a socket or starts a browser.
+
+### What was built
+
+| File | What it is | What it exports |
+|---|---|---|
+| `static/view-timeline.mjs` | The timeline's rows, its header and the pill | `timeline(view, ui, nowMs)`, `header(view, ui, follow)`, `jump(follow)`, `blocks(view)`, `drawn(view)`, `working(view)`, `stepName(row)`, `WORKING` |
+| `static/follow.mjs` | Following the newest row. Pure | `start()`, `gap(sizes)`, `scrolled(state, gapPx)`, `landed(state, keys)`, `latest(state)`, `toEnd(before, after)` |
+| `static/view-device.mjs` | The device panel and the header's label | `device(view, ui, answer)`, `label(view)`, `shownRow(view, ui)`, `screenOf(run, name)` |
+| `static/pick.mjs` | What a person set. Pure. **Not in the plan:** see choice 1 | `start()`, `pick(ui, key)`, `clear(ui)`, `side(ui, key, to)`, `sideOf(ui, key)`, `mode(ui, to)`, `fold(ui, key)`, `unread(ui, address)`, `MODES` |
+| `static/keys.mjs` | DR-CN12's keys. Pure | `act(event, where)`, `KEYS` |
+| `static/view-ending.mjs` | The final block | `final(row, view)`, `KINDS` |
+| `tests/read_tree.mjs` | How a view's test reads a tree. Not page code | `all`, `words`, `has`, `classed`, `one`, `icons` |
+
+**Earlier files that changed.** `static/dom.mjs`: three more attributes and the helpers the wiring reads the page with (choice 14). `static/main.mjs`: six more places, the two new states, the clicks, the keys, the scroll and the picture's error. `static/index.html`: a head in the Device and the timeline panels with `#device-label` and `#timeline-head`, `#timeline-jump` beside the log, and seven icons (`x`, `chevron`, `eye`, `file`, `camera`, `live`, `model`). `static/state.mjs`: it exports `NAMES`, the stages' names. `static/view-strip.mjs`: each chip has DR-CN12's `aria-label`. `static/tokens.css`: one property made of others, `--marker-halo`. `static/layout.css` and `static/parts.css`: the new parts. `tests/stand_in_page.mjs`: events, the focus and scroll sizes.
+
+**The shapes.**
+
+- `ui`, from `pick.mjs`: `{picked, side, mode, open, unread}`. `picked` is a step's row key or null. `side` is `{key, to}` or null: Before or After, and the step it was chosen for. `mode` is `"saved"` or `"live"`. `open` holds the keys of the thinking rows a person unfolded. `unread` holds the addresses of pictures the browser couldn't load.
+- `follow`, from `follow.mjs`: `{following, fresh, added, keys}`. `fresh` is the count the pill shows. `added` is how many keys were new at the last drawing.
+- `where`, for `keys.act`: `{text, timeline, row, segmented}`, each true or false: the focus is in a text box, in the timeline (its log, its header or the pill), on a row of the log, on a button of a segmented control.
+- **A control's intent.** A control a person presses has `data-do`, and `data-key` where it is about a row. The intents today: `pick` and `fold` (with a row's key), `clear`, `latest`, `mode` (`saved` or `live`) and `side` (`before` or `after`). `main.mjs`'s `does(what)` is the one place that acts on them.
+
+**How the page is wired.** `draw` patches the device's label and body, then the rows, then asks `follow.landed` with the rows' keys and goes to the end only if `follow.toEnd` says so, then patches the header and the pill. A click on a control goes through `dom.intent` to `does`. A `keydown` on the document goes through `keys.act`; a key the page takes has its default stopped, and every other key is left alone. A `scroll` of the log sets whether the timeline follows. A picture's `error`, taken on its way down because it doesn't rise, puts the picture's address in `ui.unread`. Opening a run starts `ui` and `follow` again.
+
+### On-purpose breaks
+
+Each task's check was seen failing before the code was written.
+
+| Task | What was broken | What failed |
+|---|---|---|
+| `CN50` | A view that draws nothing | The tree test on `app-ask-answered`: every expected row against none |
+| `CN51` | A module that always follows | All five tests; a row that landed while scrolled up asked for the end |
+| `CN52` | No fold state and no line | The fold and the line's tests on `app-author-running`, whose newest row is device step 4: no fold to open, and no line |
+| `CN53` | A panel that always shows the newest step's first picture | 15 of the 17 tests of `CN53` and `CN54` together; on `damaged` a picture was shown for a missing screen |
+| `CN54` | The same stub, and transitions that change nothing | A newer step replaced the picked screen; the header said "Following" |
+| `CN55` | A key map that ignores where the focus is | All four tests; `End` in a text box gave "latest". The label tests failed with no label set |
+| `CN56` | A block that builds its own sentence | "CRASHED in author: the runner stopped on an error." against the chip's sentence |
+| The wiring | The page as wave 4 left it | Ten new wiring tests |
+| The frame's shape | An empty rule | Its bad example, `frame_fixed_shape.css`, was let through |
+
+### Each difference between a board and the spec
+
+The design record on `docs-console-design` was read with `git show`. Each was built to the spec.
+
+1. **A switch between the two kinds of device in the Device header.** The spec: a label with the device's own words. Built: a label.
+2. **A "writing…" badge, placeholder bars and a caret in a model bubble, and "the model is writing".** AC-CN5.31 and 5.33: one line, "The model is working", and never a turn shown as being written. Built: the line; no badge, bar or caret.
+3. **"31 events" in the timeline's header.** DR-CN11: the row count. Built: "12 rows".
+4. **"The choice sticks for the next step you click"** for Before and After. AC-CN1.31: an act opens on Before. Built: the choice holds for the step it was made for.
+5. **A model bubble headed "Model · turn N".** AC-CN5.30 wants the part too. Built: the part as a tag, and "segment N" from the second segment on.
+6. **A final block with bullets and a "See the log" button, headed by the ending's kind.** DR-CN11: an icon, the ending's word, the sentence, and what to do next; C1 has no command. Built: those four, and no button.
+7. **A failed replay row with the step's words, a sentence for the cause, and its screen.** The log holds none of the three (wave 2's parked item). Built: the number, "fail", the cause as the log gives it, and the empty box.
+8. **Labels that name the kind of device, as in "Live … screen".** DR-CN12: "Live device screen, view only." Built: DR-CN12's words.
+
+### Choices made in this wave
+
+1. **`pick.mjs` is a module the plan doesn't name.** What a person set (the picked step, Before or After, the mode, the open folds, the pictures that didn't load) needs one pure place beside the reducer's state, as wave 4's note 4 asked. It has its own tests.
+2. **A turn is one bubble.** A thinking row and a text row of the same stage, part, turn and segment that stand together are drawn as one bubble, keyed by the first of the two. The header counts what is drawn, so `app-author-running` reads "12 rows" for its 13 rows of DR-CN4. The line "The model is working" is not counted.
+3. **The thinking's text is in the page only while a person has it unfolded.** The fold is a button with `aria-expanded`; its state is the person's, in `pick.mjs`, so a row that lands doesn't close it.
+4. **"The model is working"** shows while the Author stage's row is `running` and the newest row of that stage is neither a turn nor its thinking. It is not shown while the stage waits for a person. It is shown while the "Running now" line reads "Quiet": the spec's rule has no clock in it.
+5. **Rows and the focus.** Every row has `tabindex="-1"`, so the log is one stop and Up and Down move between rows. A step's row and a replay step's row are buttons with `aria-pressed`. From the log itself, Up or Down goes to the newest row. Return on a model's row folds or unfolds its thinking: DR-CN12 gives Return to "show a row's screen", and a model's row has no screen.
+6. **Where a key acts.** "The timeline" is the log, its header and the pill. A `select` and an element with `contenteditable` count as text boxes beside `input` and `textarea`. A key held with Control, Command or Option, or pressed while an input method composes, is left alone.
+7. **Following is set by the log's scroll events,** and the page goes to the end only when a row was added while it follows, or on "Jump to latest" and `End`. So a person 30 px up is not pulled down each second.
+8. **"Following" in the header is about the timeline.** While a step is picked the header shows "Device shows step N" and "Follow newest" in its place, whether or not the timeline follows.
+9. **"Follow newest" clears the pick and scrolls nothing.** AC-CN1.36 asks no more.
+10. **A control that goes when it is pressed** (the pill, "Follow newest") leaves the focus on the log, not on nothing.
+11. **The newest step** is the newest `step` row, or the newest `replay` row that names a screen. No replay row names one today, so during Replay the panel stays on Author's last step.
+12. **The empty boxes.** "Nothing seen yet": no step, or an act's After that no row names. "This step's screen can't be read": the row marks the side missing, names no screen, names something that is no picture of the run's folder, or the browser couldn't load it.
+13. **A saved screen's words** are "What the agent saw at step 4, before the tap." The gesture is the first word of the row's `detail`; "act" when it has none. An observe step: "What the agent saw at step 1." A replay step: "The screen at replay step 3 of 6."
+14. **`dom.mjs` takes three more attributes:** `alt` on an `img`, `data-do` when it is one lower-case word, and `data-key` as text. Its new helpers (`intent`, `control`, `beside`, `rows`, `rowOf`, `inside`, `onPage`, `writtenIn`, `pictureOf`, `place`, `scrollTo`, `focus`) read only what the file drew itself: an element from elsewhere with the same attributes is not read.
+15. **The device's label** is the run row's `platform` as the row writes it, in a tag, then the device and the version. It is not written out in full, because a page file holds no platform word.
+16. **A marker** is drawn on Before of an act when the row's `box` is four numbers from 0 to 100, and is said as "Marker 1: [the target's text]". It is an outline with no numbered disc: DR-CN11 gives the disc to an ask, which is wave 6's. Its light halo is `--marker-halo`, a property made of two roles so it is white in both themes; DR-CN9 has no role that is.
+17. **The picture's size.** Its width and height are its own; it is no wider than its box and no higher than half the window (`50dvh`), and the box wraps it so a marker's percentages are the picture's. `test_tokens.py` holds that no rule gives the frame, the box or the picture a ratio or a height.
+18. **Live, as far as this wave goes:** the mode's button, the frame with DR-CN12's label, the badge "LIVE · View only", and the box "No live screen" with "This page doesn't open the device's live view yet." The page asks the server nothing for it. `device(view, ui, answer)` takes the device view's answer, and shows its reason as text. The heavy bezel is not drawn yet.
+19. **The final block's "Next:" lines are this wave's words;** DR-CN11 names the part and gives none. Pass: "Next: nothing. The verdict is in the report." Refused: "Next: fix what the sentence names, then start the run again." Failed: "Next: look at the last rows above to see where it failed." Infrastructure: "Next: fix the device or its connection before any other run." Crashed: "Next: read the runner's log for the error." Stopped: "Next: start a new run when you are ready." A kind the page doesn't know shows the row's word and sentence and no such line.
+20. **The timeline's other words are this wave's too:** the separators ("Author started", "Intake done · [the fact]", "Resolve skipped · [the reason]", "Author failed", "Resolve waits for you"), "Run started · agent … · loop … · model …", a wait's kind ("Approval", "Question", "Review", "Walkthrough", "Retry or stop"), "Yes, do this" for a confirming answer with no words, "Asked again", "Script", and "A row of a kind this page doesn't know".
+21. **A chip's label** is "Stage 3, Author: needs you. [the second line]", with the state's word in lower case.
+22. **Under 760 px the log is at most `70dvh` high,** so the timeline scrolls by itself at every width, as AC-CN1.24 needs.
+23. **`NAMES` is exported from `state.mjs`.** `view-strip.mjs` and `now.mjs` keep their own copies; they were not changed for it.
+
+### Tests of earlier waves that changed
+
+1. **`tests/dom.test.mjs`, the `drawn` function.** It now draws every view of this wave too, each in a place of its own, for every setting a person can make: each step picked on Before and on After, every fold open, and Live. So FF-32.7's two tests cover them.
+2. **`tests/dom.test.mjs`, `withMarkup`'s kept fields** grew by `verb`, `result`, `before`, `after`, `screen` and `missing`. They are the projection's own words, and the views branch on them, as they do on `state`.
+3. **`tests/dom.test.mjs`, FF-32.7's second test.** Its list of tags grew by `button`, `figure`, `figcaption` and `img`; its list of attributes by `aria-label`, `aria-pressed`, `aria-expanded`, `role`, `type`, `tabindex`, `data-do`, `data-key`, `src` and `alt`. The check that a value holds none of `< > " '` stays for every attribute but three that hold a run's own words as an attribute's text: `aria-label`, `alt` and `data-key`. Two checks were added: a `src` is the console's own screen route, and an `href` is a name inside the page.
+4. **`tests/main.test.mjs`:** no earlier test changed. `served()` builds its page from `PLACES`, which grew.
+5. **`tests/view-strip.test.mjs` and `tests/test_tokens.py`:** tests were added, none changed.
+6. **`tests/stand_in_page.mjs`,** a helper: it gained `addEventListener` and `send`, `focus` and `activeElement`, `contains`, and scroll sizes made up from a row's height.
+7. **Not changed:** `BUILT` (this wave's rows name no new fitness function), `RUN_BY_PAGE_TESTS` (no new bad example for a page test), `test_static_rules.py`, `test_source_rules.py`, `test_page_structure.py`, `test_limits.py`.
+
+### Parked
+
+1. **The chip of a finished stage that holds the run's ending** (`CN56`, AC-CN5.9). DR-CN5 says the ending's sentence is used in the chip's fact. DR-CN3 gives a finished stage's chip one fact, and AC-CN1.20's test holds it: `tests/view-strip.test.mjs`, `assert.deepEqual(pass.map((chip) => chip[4]), rows.map((row) => row.fact));`. That assertion is wave 4's and stays, so the chip was not changed. The rows: in `app-pass` and `runner-made`, `stage:report` is `done` with the fact "PASS" and the ending's sentence is "Run finished: PASS."; in `app-replay-failed`, `stage:replay` is `done` with "5 of 6 steps passed" and the sentence is "Failed in Replay: step 3 of 6 failed." There the chip also reads "Done" for the stage the run failed in. The "Running now" line and the final block say the sentence in all seven folders that ended. It needs the owner's word on which rule a finished stage's chip follows, or a stage state in the rows for a replay that failed.
+2. **Wave 2's two parked items stand.** A replay step's words and screen are empty at the source, so AC-CN5.11 is met in part: the row, the final block and the panel show the number, "fail" and the cause. The views show the words and the screen where a row has them, and a test holds that. DR-CN3's `needs_you` wording is as it was.
+
+The golden rows and the fixture folders have an empty diff. No committed folder has a step with a `box`, so the marker is tested with a box the test puts in the row.
+
+### The hard limits at this commit
+
+No live run: no model, simulator, emulator, Appium server or launcher was started, and no address was called but `127.0.0.1`, apart from `npm ci`. `package.json` and the lock file: empty diff. `src/`, `test/`, `prompts/`, `viewer/` and the helpers' folder: empty diff. `.sdd/binding.toml`, the CI workflow, `.claude/launch.json`, the access rule, the spec, the plan and every ADR: empty diff. `prototype/`, the design folder, the screens folder and the design hand-off: not touched, and no file was copied out of the prototype. The golden rows and the fixture folders: empty diff. Nothing was fetched or vendored; the seven new icons are drawn in `index.html`. The page names no outside address, has no inline script or style, and sends only `GET` requests to its own server. No provider and no model is named in a file of this wave. Nothing is pushed.
+
+### A look at the real page
+
+No test starts a browser. Once, by hand, the server was run on a free port of `127.0.0.1` over copies of the fixture folders in a temporary folder, one of them with a hand-written page source so step 2 had a box, and opened in the desktop app's browser pane. No console message. The timeline was at its end and read "Following"; picking step 2 showed its screen with the marker where the box says, and the header said so; Up, Return, Home, Escape, End and N did what DR-CN12 says; a picture kept its own ratio; at 375 px the log scrolled by itself and each control was 44 px high; `app-replay-failed` showed its final block and, for the picked failed step, the empty box. The server was stopped and the copies removed. This is no gate and is not `CN66`'s self-check.
+
+### For the owner
+
+1. **One thing to settle** (parked 1): for a stage that finished and holds the run's ending, does the chip show the stage's one fact, as now, or the ending's sentence? Today a run that failed in Replay has a Replay chip that reads "Done · 5 of 6 steps passed".
+2. **Eight places where a board and the spec differ** are listed above. Each was built to the spec.
+3. **Some of the page's words are this wave's,** where DR-CN11 names a part and gives no words: the "Next:" lines and the timeline's small words (choices 19 and 20).
+4. **Live reads "No live screen"** until wave 6 builds the stream.
+5. **A marker has not been seen on a real screen.** No committed folder has a step with a box.
+
+### What wave 6 must know
+
+1. **Live.** Build it inside `view-device.mjs`'s `live(answer)`: `main.mjs` passes the device view's answer as `device`'s third argument, and nothing passes one today. `dom.mjs` already lets an `img` have `src="/api/runs/<run>/live"`. Give the stream's picture the classes `shot` and `shot-picture`, so the shape rule of `test_tokens.py` covers it. The mode changes in `does()` in `main.mjs`: open and close the stream there, and when the tab is hidden (AC-CN1.35). The heavy bezel is `--bezel`.
+2. **An ask's markers.** A marker is `span.marker` with `role="img"`, an `aria-label` and `style` as four percentages, inside `div.shot` beside the picture. The numbered disc in the frame's gutter is not built. `--marker-halo` and `--bezel` are the two halos; any rule that uses a `--marker…` property needs "marker" in every part of its selector.
+3. **A new control** gets `data-do` with one lower-case word, and `data-key` if it is about a row; add its intent to `does()`. `dom.intent` reads only elements `dom.mjs` drew.
+4. **A new key or a new place for a key** goes in `keys.mjs`, with a new field of `where` (the run list will need one) that `main.mjs`'s `keyed` fills. `keys.test.mjs` holds that the page has no other key, so its lists grow with it.
+5. **What a person sets** goes in `pick.mjs`, or in a module like it. `open(run)` in `main.mjs` starts it again.
+6. **`N` moves the focus to `#needs-title`** already (`PLACES.needsTitle`). The places still empty are `#needs-body` and `#needs-foot`. `#say-polite` and `#say-now` are still unwritten: `CN65`.
+7. **A form's text boxes** are safe from the page's keys: `dom.writtenIn` knows `input`, `textarea`, `select` and `contenteditable`.
+8. **Every new view joins `drawn` in `tests/dom.test.mjs`,** and every new setting joins `settings` there. A field of a row that a view branches on, and that is the projection's own word, joins `withMarkup`'s kept list; a new tag or attribute joins the two lists of FF-32.7's second test.
+9. **The stand-in document now has** `send(kind, fields)` on an element (down to the target and up, with `preventDefault`), `focus()` and `document.activeElement`, `contains`, `document.addEventListener`, and a made-up layout: each element is `document.rowHeight` high (40), a place is as high as its children unless a test sets its `viewHeight`, and setting `scrollTop` sends `scroll`. It has no `closest`, no `querySelector` and no real layout.
+10. **`tests/read_tree.mjs`** reads a tree in a view's test: `words`, `one`, `classed`, `icons`, `has`, `all`.
+11. **The icons there are now:** wave 4's nineteen and `x`, `chevron`, `eye`, `file`, `camera`, `live`, `model`. `view-device.test.mjs` fails if a view of this wave uses an icon the page doesn't draw; a new view should join that test.
+12. **`follow.landed` is given the rows' keys without `WORKING`,** so the line that comes and goes is never counted as a new row.
+13. **`button` has a least height** from `layout.css` (44 px under 760 px, 40 px from there), and so have the step rows and the fold. `.panel-head` is as high as a control and its padding, so it doesn't grow when a button comes into it.
+14. **The run list's sentence.** AC-CN5.9 names the run list as the fourth place of an ending's sentence. Take the ending row's `sentence` unchanged, as `view-ending.mjs` does.

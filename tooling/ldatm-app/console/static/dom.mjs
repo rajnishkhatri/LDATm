@@ -25,6 +25,13 @@ const OWN_PICTURE = /^\/api\/runs\/([^/?#]+)\/(?:screen\/([^/?#]+)|live)$/;
 const DOTS = new Set([".", ".."]);
 // AC-CN1.30: a style is a marker's box, four percentages.
 const BOX = ["left", "top", "width", "height"];
+// What a control does when a person presses it, and the row it is about. The page reads them back; they are never run.
+const INTENT = "data-do";
+const ABOUT = "data-key";
+const INTENT_WORD = /^[a-z]+$/;
+// A box a person writes in: a key pressed there is theirs (AC-CN5.22). An input of one of these types is a button or a tick.
+const WRITTEN_IN = new Set(["input", "textarea", "select"]);
+const NOT_WRITTEN_IN = new Set(["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "image"]);
 
 const DROPPED = [];
 // What this file made, by element: the node's key, and the attributes and styles it set.
@@ -57,6 +64,9 @@ function allowed(tree) {
     else if (PLAIN.has(name) || ARIA.test(name)) attributes.set(name, String(value));
     else if (name === "href" && typeof value === "string" && (IN_PAGE.test(value) || (tree.tag === "a" && loopback(value)))) attributes.set(name, value);
     else if (name === "src" && tree.tag === "img" && typeof value === "string" && ownPicture(value)) attributes.set(name, value);
+    else if (name === "alt" && tree.tag === "img" && typeof value === "string") attributes.set(name, value);
+    else if (name === INTENT && typeof value === "string" && INTENT_WORD.test(value)) attributes.set(name, value);
+    else if (name === ABOUT && typeof value === "string") attributes.set(name, value);
     else DROPPED.push(`${tree.tag} ${name}`);
   }
   return { attributes, box };
@@ -150,4 +160,82 @@ export function patch(doc, host, trees) {
 export function shown(host, on) {
   if (on) host.removeAttribute("hidden");
   else host.setAttribute("hidden", "");
+}
+
+// What the page's wiring reads from the page, and the two things it does to it beside drawing: it moves the focus
+// and it scrolls a place. They are here so that this stays the one file that touches the page.
+
+const made = (node, name) => MADE.get(node)?.attributes.has(name) === true;
+
+/**
+ * What a person meant by a click or a key on a node: the nearest element, the node or above it, that this file
+ * drew with an intent. Gives the element, its intent and the key it is about, or null.
+ */
+export function intent(node) {
+  for (let at = node; at; at = at.parentNode) {
+    if (made(at, INTENT)) return { node: at, do: at.getAttribute(INTENT), key: at.getAttribute(ABOUT) };
+  }
+  return null;
+}
+
+/** The first control under a node, or the node itself, with this intent; or null. */
+export function control(node, does) {
+  if (made(node, INTENT) && node.getAttribute(INTENT) === does) return intent(node);
+  for (const child of node.childNodes) {
+    const found = MADE.has(child) && child.nodeType === 1 ? control(child, does) : null;
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** The control before or after this one in its group, with the same intent; or null at the group's end. */
+export function beside(node, step) {
+  const group = [...node.parentNode.childNodes].filter((one) => made(one, INTENT) && one.getAttribute(INTENT) === node.getAttribute(INTENT));
+  const next = group[group.indexOf(node) + step];
+  return next === undefined ? null : intent(next);
+}
+
+/** A place's rows: the children this file drew that take the focus. A line that is no row is not one. */
+export function rows(host) {
+  return [...host.childNodes].filter((node) => made(node, "tabindex"));
+}
+
+/** The row of a place that a node is, or is inside; or null. */
+export function rowOf(host, node) {
+  for (let at = node; at && at !== host; at = at.parentNode) {
+    if (at.parentNode === host) return made(at, "tabindex") ? at : null;
+  }
+  return null;
+}
+
+/** Whether a node is a place, or is inside it. */
+export const inside = (host, node) => host.contains(node);
+
+/** Whether a node is still on the page. */
+export const onPage = (doc, node) => doc.body.contains(node);
+
+/** Whether a node is a box a person writes in. */
+export function writtenIn(node) {
+  const tag = String(node?.tagName ?? "").toLowerCase();
+  if (WRITTEN_IN.has(tag)) return tag !== "input" || !NOT_WRITTEN_IN.has(String(node.getAttribute("type") ?? "").toLowerCase());
+  const editable = node?.getAttribute?.("contenteditable");
+  return editable !== null && editable !== undefined && editable !== "false";
+}
+
+/** The address of a picture this file drew, or null for any other node. */
+export function pictureOf(node) {
+  return MADE.get(node)?.tag === "img" && made(node, "src") ? node.getAttribute("src") : null;
+}
+
+/** How far a place is scrolled, and how much there is of it. */
+export const place = (host) => ({ scrollHeight: host.scrollHeight, scrollTop: host.scrollTop, clientHeight: host.clientHeight });
+
+/** Scroll a place to its end, or to its start. */
+export function scrollTo(host, end) {
+  host.scrollTop = end ? host.scrollHeight : 0;
+}
+
+/** Move the focus to a node. */
+export function focus(node) {
+  node.focus();
 }

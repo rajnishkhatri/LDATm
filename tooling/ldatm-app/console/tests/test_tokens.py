@@ -73,6 +73,11 @@ SIZED = re.compile(r"(?<![\w.#-])(\d*\.?\d+)(px|rem|em|ex|ch|pt|pc|cm|mm|in|ms|s
 VAR = re.compile(r"var\(\s*--([a-z0-9-]+)")
 WIDTH = re.compile(r"^@media \(min-width: (\d+)px\)$")
 MOTION = ("animation", "transition")
+# AC-CN1.32: the device's frame, the picture's box and the picture, by class; and what would give one a shape of its own.
+SHAPED = re.compile(r"\.(?:frame|shot|shot-picture)(?![\w-])")
+SHAPES = ("aspect-ratio", "object-fit", "block-size", "min-block-size", "max-block-size")
+HEIGHTS = ("height", "min-height", "max-height")
+PICTURE = ".shot-picture"
 
 
 def luminance(colour: str) -> float:
@@ -257,6 +262,28 @@ def marker_problems(paths: list[pathlib.Path]) -> list[str]:
     return problems
 
 
+def shape_problems(paths: list[pathlib.Path]) -> list[str]:
+    """AC-CN1.32: the device's frame takes its shape from the picture: no rule gives the frame, the picture's box or the picture a ratio or a height of its own."""
+    problems = []
+    pictures = []
+    for path in paths:
+        for rule in css.read(path):
+            parts = [part.strip() for part in rule.selector.split(",")]
+            if not any(SHAPED.search(part) for part in parts):
+                continue
+            picture = parts == [PICTURE]
+            pictures += [rule] if picture else []
+            for name, value in rule.declarations:
+                # A greatest height is the one size a picture may have, and only the picture: with a width of its own it keeps its shape.
+                limit = name == "max-height" and picture
+                if name in SHAPES or (name in HEIGHTS and value not in ("auto", "none") and not limit):
+                    problems.append(f"{path.name}: {rule.selector} sets {name} to {value}")
+    # The picture's width and height are its own, and it is never wider than its box.
+    if not any(rule.value("width") == "auto" and rule.value("height") == "auto" and rule.value("max-width") == "100%" for rule in pictures):
+        problems.append("no rule gives the picture its own width and height, inside its box")
+    return problems
+
+
 class Tokens(unittest.TestCase):
     def test_the_tokens(self) -> None:
         """AC-CN5.13 (ADR 0032): tokens.css holds DR-CN9's roles in both themes, its further values and its scales, and nothing with a value of its own beside them (AC-CN5.14)."""
@@ -297,6 +324,24 @@ class Tokens(unittest.TestCase):
         """AC-CN5.18 (ADR 0032): the marker colour is used for markers only."""
         self.assertEqual(marker_problems([LAYOUT, PARTS]), [])
 
+    def test_the_marker_halo(self) -> None:
+        """AC-CN1.30 (ADR 0032): a marker's light halo is white in both themes and its dark halo is dark in both, for a saved screen doesn't follow the page's theme."""
+        light, dark, _ = themes(TOKENS)
+
+        def worked_out(values: dict[str, str], name: str) -> str:
+            found = VAR.fullmatch(values[name].rstrip(")"))
+            return worked_out(values, found.group(1)) if found else values[name]
+
+        for theme in (light, dark):
+            self.assertEqual(worked_out(theme, "marker-halo"), "#ffffff")
+            self.assertGreaterEqual(contrast(worked_out(theme, "marker-halo"), worked_out(theme, "bezel")), limits.CONTRAST_TEXT)
+        marker = [rule for rule in css.read(PARTS) if rule.selector == ".marker::before"]
+        self.assertEqual(len(marker), 1)
+        self.assertEqual(marker[0].value("border"), "var(--ring-w) solid var(--marker)")
+        # The line is outside the element by the gap: its box is the gap and the line's own width beyond the element's.
+        self.assertEqual(marker[0].value("inset"), "calc(-1 * (var(--sp-1) + var(--ring-w)))")
+        self.assertEqual((light["sp-1"], light["ring-w"]), ("4px", "2px"))
+
     def test_the_marker_colour_bad_example(self) -> None:
         """AC-CN5.18 (ADR 0032): the marker rule fails on its bad example, a chip in the marker colour."""
         self.assertEqual(marker_problems([bench.BAD / "literal_values.css"]), ["literal_values.css: .chip uses the marker colour for border-color"])
@@ -319,6 +364,20 @@ class Stylesheets(unittest.TestCase):
             "literal_values.css: .now sets background with rgba(), not a custom property",
             "literal_values.css: .now sets transition-duration with 150ms, not a custom property",
             "literal_values.css: @media (min-width: 1024px) holds a size that is not one of the two width rules",
+        ])
+
+    def test_the_frame_has_no_shape_of_its_own(self) -> None:
+        """AC-CN1.32 (ADR 0032): the frame takes its shape from the picture: the picture's width and height are its own, inside its box, and no rule sets a ratio or a height."""
+        self.assertEqual(shape_problems([LAYOUT, PARTS]), [])
+
+    def test_the_frame_has_no_shape_of_its_own_bad_example(self) -> None:
+        """AC-CN1.32 (ADR 0032): the shape rule fails on its bad example: a frame with a least height, a box with a ratio, a picture stretched to fill it."""
+        self.assertEqual(shape_problems([bench.BAD / "frame_fixed_shape.css"]), [
+            "frame_fixed_shape.css: .frame sets min-height to 60dvh",
+            "frame_fixed_shape.css: .shot sets aspect-ratio to 9 / 19.5",
+            "frame_fixed_shape.css: .shot-picture sets height to 100%",
+            "frame_fixed_shape.css: .shot-picture sets object-fit to cover",
+            "no rule gives the picture its own width and height, inside its box",
         ])
 
     def test_the_layout(self) -> None:

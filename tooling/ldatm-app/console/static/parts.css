@@ -400,6 +400,556 @@
   padding: var(--sp-4);
 }
 
+.panel-head {
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.panel-head .panel-title {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.panel-more {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* A small tag: a step's verb, the part a turn belongs to, the kind of device as the run names it. */
+.tag,
+.bubble-part {
+  display: inline-block;
+  flex: none;
+  padding: 0 var(--sp-2);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+/* DR-CN11: the device panel. A full-width control, each choice with its words; the pressed one is raised and outlined. */
+.seg {
+  display: flex;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+
+.seg-button {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 0 var(--sp-2);
+  border: var(--line-w) solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seg-button[aria-pressed="true"] {
+  border-color: var(--control);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+}
+
+/* A saved screen has a thin outline and a camera badge with the step. */
+.badge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.frame.is-live .badge {
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+.shot {
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-md);
+}
+
+.shot-picture {
+  border-radius: inherit;
+}
+
+/* DR-CN11: the empty boxes, dashed. */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  padding: var(--sp-8) var(--sp-4);
+  border: var(--line-w) dashed var(--control);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty-title {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.empty-why {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The caption: the step in the selected colour, the step's words, then the result and the settle time. */
+.caption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.cap-step {
+  align-self: flex-start;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--sel-bg);
+  color: var(--sel);
+  font-weight: 700;
+}
+
+.cap-words {
+  overflow-wrap: anywhere;
+}
+
+.cap-result {
+  color: var(--muted);
+}
+
+/* DR-CN11: a marker: a line in the marker colour, outside the element by the gap, with a light and then a dark
+   halo on both sides, so it shows on any screen (AC-CN1.30, AC-CN5.18). */
+.marker::before {
+  position: absolute;
+  inset: calc(-1 * (var(--sp-1) + var(--ring-w)));
+  border: var(--ring-w) solid var(--marker);
+  border-radius: var(--r-sm);
+  box-shadow:
+    0 0 0 var(--ring-w) var(--marker-halo),
+    0 0 0 calc(var(--ring-w) * 2) var(--bezel),
+    inset 0 0 0 var(--ring-w) var(--marker-halo),
+    inset 0 0 0 calc(var(--ring-w) * 2) var(--bezel);
+  content: "";
+}
+
+/* DR-CN11: the timeline's header: the row count, and "Following" or "Device shows step N · Follow newest". */
+.head-follow,
+.head-device {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.head-device {
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--sel-bg);
+  color: var(--sel);
+  font-weight: 600;
+}
+
+.head-clear {
+  padding: 0 var(--sp-3);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The floating dark pill: "Jump to latest · N new". */
+.jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--primary);
+  box-shadow: var(--shadow-2);
+  color: var(--primary-ink);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jump:hover {
+  background: var(--primary-hover);
+}
+
+/* The timeline's rows. */
+.row {
+  min-width: 0;
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+/* A separator for a stage's start, end or skip, and for the run's start. */
+.sep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.sep::after {
+  flex: 1 1 var(--sp-4);
+  border-top: var(--line-w) solid var(--line);
+  content: "";
+}
+
+/* A model bubble on the left, a person's on the right. */
+.bubble {
+  max-width: 88%;
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.bubble.is-model {
+  align-self: flex-start;
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.bubble.is-person {
+  align-self: flex-end;
+  border-color: transparent;
+  background: var(--person);
+  color: var(--person-ink);
+}
+
+.bubble-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.bubble.is-person .bubble-who {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.bubble-cut {
+  font-style: italic;
+}
+
+.bubble-text {
+  margin: var(--sp-1) 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bubble-flag {
+  display: inline-block;
+  margin-top: var(--sp-1);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--ask-bg);
+  color: var(--ask-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+/* "Thinking · N sentences", folded. A person unfolds it; the icon turns to say which way it is. */
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+  padding: 0 var(--sp-3) 0 var(--sp-2);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fold[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.thinking {
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-3);
+  border-left: var(--ring-w) solid var(--control);
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* A device step, and a replay step: its number, a verb tag, the detail, and the result on the right, or under the
+   detail when space is short. A button: it shows its screen on the device. */
+.step {
+  display: block;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.step-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.step-n {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.step-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.step-result {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.replay.is-pass .step-result .icon {
+  color: var(--ok);
+}
+
+.replay.is-fail {
+  border-color: var(--err);
+}
+
+.replay.is-fail .step-result {
+  color: var(--err);
+  font-weight: 600;
+}
+
+/* A picked row, in the selected colour, with an eye icon. */
+.step.is-picked {
+  border-color: var(--sel);
+  background: var(--sel-bg);
+}
+
+.step.is-picked,
+.step.is-picked .step-n,
+.step.is-picked .step-result,
+.step.is-picked .step-result .icon {
+  color: var(--sel);
+}
+
+.step.is-picked .step-n {
+  font-weight: 700;
+}
+
+/* A refused call: the refusal in the error colour, and the names of the input's fields. */
+.refused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) solid var(--err);
+  background: var(--panel);
+}
+
+.refused-words {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  color: var(--err);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.refused-fields {
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* An open wait in the needs-you soft fill with a hand icon and the waiting time; a closed one quiet. */
+.wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) solid var(--line);
+  color: var(--muted);
+}
+
+.wait.is-open {
+  border-color: var(--ask-line);
+  background: var(--ask-bg);
+  color: var(--ask-text);
+}
+
+.wait-kind {
+  flex: none;
+  font-weight: 700;
+}
+
+.wait-asked {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wait-time {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A file row, and a note of what couldn't be shown. */
+.file,
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--line-w) dashed var(--control);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.file-name {
+  color: var(--ink);
+  font-family: var(--mono);
+}
+
+/* AC-CN5.31: the one line while the model works. */
+.working {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  color: var(--muted);
+}
+
+/* DR-CN11: the final block: an icon, the ending's word, the sentence, and what to do next. Its ground and its
+   text are the ending kind's pair, as the "Running now" line's are. */
+.final {
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--control);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--fs-md);
+}
+
+.final-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.final-word {
+  font-weight: 700;
+}
+
+.final-sentence,
+.final-next,
+.final-step {
+  margin: var(--sp-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.final-step {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 600;
+}
+
+.final-next {
+  font-size: var(--fs-sm);
+}
+
+.final.is-pass {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.final.is-failed,
+.final.is-crashed {
+  border-color: var(--err);
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.final.is-crashed {
+  border-style: dashed;
+}
+
+.final.is-infra {
+  border-color: var(--infra);
+  background: var(--infra-bg);
+  color: var(--infra);
+}
+
+.final.is-refused {
+  background: var(--sunken);
+}
+
+.final.is-stopped {
+  border-color: var(--ink);
+}
+
 .needs-foot {
   padding: var(--sp-3) var(--sp-4);
   border-top: var(--line-w) solid var(--line);
@@ -489,7 +1039,8 @@
     animation: pulse calc(var(--dur-slow) * 5) var(--ease) infinite;
   }
 
-  .chip.is-running .chip-state .icon {
+  .chip.is-running .chip-state .icon,
+  .working .icon {
     animation: turn calc(var(--dur-slow) * 4) linear infinite;
   }
 

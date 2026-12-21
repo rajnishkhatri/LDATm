@@ -10,8 +10,11 @@ import * as dom from "../static/dom.mjs";
 import { PERCENT } from "../static/limits.mjs";
 import * as state from "../static/state.mjs";
 import { h, icon } from "../static/tree.mjs";
+import * as pick from "../static/pick.mjs";
+import { device, label } from "../static/view-device.mjs";
 import { band, now, pill, runName } from "../static/view-now.mjs";
 import { strip } from "../static/view-strip.mjs";
+import { header, jump, timeline } from "../static/view-timeline.mjs";
 
 const GOLDEN = new URL("../fixtures/golden/", import.meta.url);
 const FOLDERS = readdirSync(GOLDEN).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)).sort();
@@ -29,14 +32,38 @@ function poisoned(value) {
   return value;
 }
 
-/** A row as the projection gives it, but for its texts: its key, kind, stage, state and times are the projection's own words. */
+/**
+ * A row as the projection gives it, but for its texts: its key, kind, stage, state and times are the projection's own
+ * words, and so are a step's verb, its result, the names of its saved screens and which of them are missing.
+ */
 function withMarkup(row) {
-  const kept = ["key", "kind", "stage", "src", "state", "ending", "wait", "at", "opened_at", "answered_at", "ended_at", "started_at", "order"];
+  const kept = [
+    "key", "kind", "stage", "src", "state", "ending", "wait", "at", "opened_at", "answered_at", "ended_at", "started_at", "order",
+    "verb", "result", "before", "after", "screen", "missing",
+  ];
   return { ...poisoned(row), ...Object.fromEntries(kept.filter((name) => name in row).map((name) => [name, row[name]])) };
 }
 
-/** Everything the page draws from a view in this wave, as trees. */
-const drawn = (view) => [...strip(view), now(view, NOW), runName(view), pill("live"), band("none")];
+/**
+ * What a person may have set, at its fullest: every step picked in turn, on Before and on After, every fold open,
+ * and Live. A view is drawn once for each, so a text that only one of them shows is checked too.
+ */
+function settings(view) {
+  const open = view.rows.filter((row) => row.kind === "thinking").reduce((ui, row) => pick.fold(ui, row.key), pick.start());
+  const steps = view.rows.filter((row) => row.kind === "step" || row.kind === "replay");
+  return [open, pick.mode(open, "live"), ...steps.flatMap((row) => ["before", "after"].map((side) => pick.side(pick.pick(open, row.key), row.key, side)))];
+}
+
+/** Everything the page draws from a view in this wave, as trees: one place of the page for each view and each setting. */
+function drawn(view) {
+  const away = { following: false, fresh: 1 };
+  const places = [strip(view), now(view, NOW), runName(view), pill("live"), band("none"), label(view), jump(away)];
+  for (const ui of settings(view)) places.push(timeline(view, ui, NOW), header(view, ui, away), device(view, ui, { state: "none", reason: view.run?.device ?? "" }));
+  return places.map((trees, at) => h("div", { key: `place:${at}` }, trees));
+}
+
+/** The attributes that hold a run's own words as text. */
+const TEXTS = new Set(["aria-label", "alt", "data-key"]);
 
 /** What a place of the page holds, as markup. */
 const inside = (host) => host.childNodes.map(written).join("");
@@ -70,10 +97,14 @@ test("FF-32.7 (ADR 0032): a run whose every text holds markup, its states and it
     const doc = page(["a"]);
     dom.patch(doc, doc.getElementById("a"), drawn(viewOf(rows)));
     for (const node of elements(doc.getElementById("a"))) {
-      assert.match(node.tagName, /^(li|span|svg|use|div|p|a|strong)$/, name);
+      assert.match(node.tagName, /^(li|span|svg|use|div|p|a|strong|button|figure|figcaption|img)$/, name);
       for (const [attribute, value] of node.attributes) {
-        assert.match(attribute, /^(class|aria-hidden|href)$/, name);
-        assert.ok(!/[<>"']/.test(value), `${name}: ${node.tagName} ${attribute} holds ${value}`);
+        assert.match(attribute, /^(class|aria-hidden|href|aria-label|aria-pressed|aria-expanded|role|type|tabindex|data-do|data-key|src|alt)$/, name);
+        // A label, a row's key and a picture's words are a run's text, kept as an attribute's text; every other attribute is the page's own word.
+        if (!TEXTS.has(attribute)) assert.ok(!/[<>"']/.test(value), `${name}: ${node.tagName} ${attribute} holds ${value}`);
+        // An address is the page's own, whatever a row says.
+        if (attribute === "src") assert.match(value, /^\/api\/runs\/run\/screen\/[A-Za-z0-9][A-Za-z0-9_.-]*\.png$/, name);
+        if (attribute === "href") assert.match(value, /^#[a-z-]+$/, name);
       }
     }
     assert.ok(doc.getElementById("a").textContent.includes(MARKUP), name);
@@ -183,4 +214,64 @@ test("AC-CN5.1 (ADR 0032): what was in a place before the page drew there is tak
   assert.ok(host.hasAttribute("hidden"));
   dom.shown(host, true);
   assert.ok(!host.hasAttribute("hidden"));
+});
+
+test("AC-CN5.1 (ADR 0032): a picture's words are an img's alone, an intent is one lower-case word, and what it is about is kept as text", () => {
+  const doc = page(["a"]);
+  const before = dom.dropped().length;
+  dom.patch(doc, doc.getElementById("a"), [
+    h("img", { src: "/api/runs/app-pass/screen/observe-0001.png", alt: 'What the agent saw at step 1. <b>"x"</b>' }),
+    h("span", { alt: "no" }),
+    h("button", { type: "button", "data-do": "pick", "data-key": 'step:1 <b>"x"</b>' }, "one"),
+    h("button", { type: "button", "data-do": "window.hit = 1" }, "two"),
+    h("button", { type: "button", "data-do": "Pick" }, "three"),
+    h("button", { type: "button", "data-run": "x", "data-do": 7, "data-key": 7 }, "four"),
+  ]);
+  assert.equal(inside(doc.getElementById("a")), [
+    '<img src="/api/runs/app-pass/screen/observe-0001.png" alt="What the agent saw at step 1. <b>&quot;x&quot;</b>"></img>', "<span></span>",
+    '<button type="button" data-do="pick" data-key="step:1 <b>&quot;x&quot;</b>">one</button>', '<button type="button">two</button>', '<button type="button">three</button>',
+    '<button type="button">four</button>',
+  ].join(""));
+  assert.deepEqual(dom.dropped().slice(before), ["span alt", "button data-do", "button data-do", "button data-run", "button data-do", "button data-key"]);
+});
+
+test("AC-CN5.22 (ADR 0032): what a person meant is read only from what the page drew: an intent on an element from elsewhere is not one", () => {
+  const doc = page(["a"]);
+  const host = doc.getElementById("a");
+  dom.patch(doc, host, [
+    h("button", { key: "one", type: "button", tabindex: "-1", "data-do": "pick", "data-key": "step:1" }, h("span", {}, "Step 1")),
+    h("div", { key: "two", tabindex: "-1" }, h("button", { type: "button", "data-do": "fold", "data-key": "thinking:3" }, "Thinking")),
+    h("div", { key: "line" }, "The model is working"),
+  ]);
+  const [one, two, line] = host.childNodes;
+  const inner = one.childNodes[0];
+  assert.deepEqual([dom.intent(inner).node, dom.intent(inner).do, dom.intent(inner).key], [one, "pick", "step:1"]);
+  assert.equal(dom.intent(line), null);
+  assert.deepEqual(dom.rows(host), [one, two]);
+  assert.deepEqual([dom.rowOf(host, inner), dom.rowOf(host, two.childNodes[0]), dom.rowOf(host, line), dom.rowOf(host, host), dom.rowOf(host, doc.body)], [one, two, null, null, null]);
+  assert.equal(dom.control(two, "fold").key, "thinking:3");
+  assert.equal(dom.control(two, "pick"), null);
+  assert.equal(dom.control(one, "pick").node, one);
+  // An element the page didn't draw, with the same attributes: a run can't put one there, and if anything did, it is not read.
+  const planted = doc.createElement("button");
+  planted.setAttribute("data-do", "pick");
+  planted.setAttribute("data-key", "step:9");
+  planted.setAttribute("tabindex", "-1");
+  host.appendChild(planted);
+  assert.equal(dom.intent(planted), null);
+  assert.deepEqual(dom.rows(host), [one, two]);
+  assert.equal(dom.rowOf(host, planted), null);
+  // A box a person writes in.
+  const box = (tag, attributes = {}) => {
+    const node = doc.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return node;
+  };
+  assert.deepEqual([box("input"), box("input", { type: "search" }), box("textarea"), box("select"), box("div", { contenteditable: "" }), box("div", { contenteditable: "true" })].map(dom.writtenIn), [true, true, true, true, true, true]);
+  assert.deepEqual([box("input", { type: "checkbox" }), box("input", { type: "BUTTON" }), box("button"), box("div"), box("div", { contenteditable: "false" }), doc.body].map(dom.writtenIn), [false, false, false, false, false, false]);
+  // A picture's address is read from a picture the page drew, and from nothing else.
+  dom.patch(doc, host, [h("img", { src: "/api/runs/app-pass/screen/observe-0001.png", alt: "" })]);
+  assert.equal(dom.pictureOf(host.childNodes[0]), "/api/runs/app-pass/screen/observe-0001.png");
+  const other = box("img", { src: "/api/runs/app-pass/screen/other.png" });
+  assert.equal(dom.pictureOf(other), null);
 });

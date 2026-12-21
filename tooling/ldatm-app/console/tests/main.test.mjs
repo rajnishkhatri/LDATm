@@ -178,3 +178,253 @@ test("AC-CN5.3 (ADR 0032): every place the wiring draws in is a place of the pag
   const text = readFileSync(INDEX, "utf8");
   for (const id of ["icons", ...Object.values(PLACES)]) assert.equal(text.split(`id="${id}"`).length - 1, 1, id);
 });
+
+// Wave 5: the timeline and the device panel, on the stand-ins. The stand-in document lays nothing out: every row is
+// 40 px high, and a test gives the timeline a height so it scrolls.
+const ROW_PX = 40;
+const VIEW_PX = 200;
+const AUTHOR_END = Date.parse("2026-12-20T09:01:16.700Z");
+const tagged = (host, tag) => elements(host).filter((node) => node.tagName === tag);
+const classed = (host, name) => elements(host).filter((node) => (node.getAttribute("class") ?? "").split(" ").includes(name));
+const rowOf = (w, key) => elements(w.at("rows")).find((node) => node.getAttribute("data-key") === key);
+const laterRow = (name, key, fields) => {
+  const rows = rowsOf(name);
+  const like = rows.find((row) => row.key === key);
+  return { ...like, order: [rows.at(-1).order[0] + 60, like.order[1], 99], ...fields };
+};
+const TURN = { key: "turn:99", kind: "turn", turn: 4, text: "I look again.", at: "2026-12-20T09:02:16Z" };
+
+/** A page that has an open run's rows, with a timeline short enough to scroll. */
+async function opened(name) {
+  const w = served({ open: name, runs: [name] });
+  w.now = AUTHOR_END + SECOND;
+  w.at("rows").viewHeight = VIEW_PX;
+  await w.boot();
+  await settle();
+  w.streams[0].opens();
+  w.lands = (row, count) => w.streams[0].sends("row", row, `${START}.${count}`);
+  return w;
+}
+
+test("AC-CN1.24 (ADR 0032): the timeline follows the newest row while the person is within 48 px of its end", async () => {
+  const w = await opened("app-author-running");
+  const rows = w.at("rows");
+  // 12 rows and the one line, at 40 px each: the page went to the end when the rows landed.
+  assert.equal(rows.childNodes.length, 13);
+  assert.equal(rows.scrollTop, 13 * ROW_PX - VIEW_PX);
+  assert.equal(w.at("timelineHead").textContent, "12 rowsFollowing");
+  assert.equal(w.at("jump").childNodes.length, 0);
+  // 40 px up is within the threshold: a row lands, and the page is at the end again.
+  rows.scrollTop -= ROW_PX;
+  assert.equal(w.at("timelineHead").textContent, "12 rowsFollowing");
+  w.lands(laterRow("app-author-running", "turn:13", TURN), 16);
+  assert.equal(rows.childNodes.length, 13, "the turn landed and the line went");
+  assert.equal(rows.scrollTop, 13 * ROW_PX - VIEW_PX);
+  assert.equal(w.at("timelineHead").textContent, "13 rowsFollowing");
+});
+
+test("AC-CN1.25 (ADR 0032): a row arriving while the person has scrolled up doesn't move the position, and the count is one", async () => {
+  const w = await opened("app-author-running");
+  const rows = w.at("rows");
+  rows.scrollTop = ROW_PX;
+  const reading = [...rows.childNodes].slice(0, 6);
+  assert.equal(w.at("timelineHead").textContent, "12 rows", "it follows no longer");
+  assert.equal(w.at("jump").textContent, "Jump to latest · 0 new");
+  w.lands(laterRow("app-author-running", "turn:13", TURN), 16);
+  assert.equal(rows.scrollTop, ROW_PX, "the position didn't move");
+  assert.deepEqual([...rows.childNodes].slice(0, 6), reading, "the rows being read are the same elements");
+  assert.equal(w.at("jump").textContent, "Jump to latest · 1 new");
+  // The clock's own drawing, each second, counts nothing and moves nothing.
+  await w.pass(3 * SECOND);
+  assert.deepEqual([rows.scrollTop, w.at("jump").textContent], [ROW_PX, "Jump to latest · 1 new"]);
+  // The pill: to the end, following again, and the pill is gone.
+  tagged(w.at("jump"), "button")[0].send("click");
+  assert.equal(rows.scrollTop, rows.scrollHeight - VIEW_PX);
+  assert.equal(w.at("jump").childNodes.length, 0);
+  assert.equal(w.at("timelineHead").textContent, "13 rowsFollowing");
+  assert.equal(w.document.activeElement, rows, "the focus doesn't fall off the page with the pill");
+});
+
+test("AC-CN1.36 (ADR 0032): a picked step's screen stays when a row lands; Follow newest, Escape in the timeline and Live clear the pick", async () => {
+  const w = await opened("app-author-running");
+  const badge = () => classed(w.at("device"), "badge")[0].textContent;
+  const picture = () => tagged(w.at("device"), "img").map((node) => node.getAttribute("src"));
+  assert.deepEqual([badge(), picture()], ["Step 4", ["/api/runs/app-author-running/screen/observe-0003.png"]]);
+  assert.equal(w.at("deviceLabel").textContent, "iosiPhone 16 · 18.0");
+  rowOf(w, "step:2").send("click");
+  assert.deepEqual([badge(), picture()], ["Step 2", ["/api/runs/app-author-running/screen/observe-0001.png"]]);
+  assert.equal(w.at("timelineHead").textContent, "12 rowsDevice shows step 2Follow newest");
+  assert.equal(rowOf(w, "step:2").getAttribute("aria-pressed"), "true");
+  // A newer step lands: the picked screen is not replaced.
+  const shown = tagged(w.at("device"), "img")[0];
+  w.lands(laterRow("app-author-running", "step:3", { key: "step:5", n: 5, before: "sources/observe-0005.png" }), 16);
+  assert.deepEqual([badge(), picture()], ["Step 2", ["/api/runs/app-author-running/screen/observe-0001.png"]]);
+  assert.equal(tagged(w.at("device"), "img")[0], shown, "the same picture element: nothing was loaded again");
+  // "Follow newest".
+  tagged(w.at("timelineHead"), "button")[0].send("click");
+  assert.deepEqual([badge(), picture()], ["Step 5", ["/api/runs/app-author-running/screen/observe-0005.png"]]);
+  assert.equal(w.at("timelineHead").textContent, "13 rowsFollowing");
+  assert.equal(w.document.activeElement, w.at("rows"));
+  // Escape, in the timeline.
+  rowOf(w, "step:2").send("click");
+  assert.equal(badge(), "Step 2");
+  assert.equal(rowOf(w, "step:1").send("keydown", { key: "Escape" }).defaultPrevented, true);
+  assert.equal(badge(), "Step 5");
+  // Escape outside the timeline is not the page's key.
+  rowOf(w, "step:2").send("click");
+  assert.equal(w.at("device").send("keydown", { key: "Escape" }).defaultPrevented, false);
+  assert.equal(badge(), "Step 2");
+  // Switching to Live.
+  const mode = (key) => elements(w.at("device")).find((node) => node.getAttribute("data-do") === "mode" && node.getAttribute("data-key") === key);
+  mode("live").send("click");
+  assert.equal(classed(w.at("device"), "empty-title")[0].textContent, "No live screen");
+  assert.deepEqual(picture(), []);
+  assert.equal(w.at("timelineHead").textContent, "13 rowsFollowing");
+  mode("saved").send("click");
+  assert.equal(badge(), "Step 5", "back on the newest step, not on the step picked before");
+  assert.ok(w.asked.every((request) => (request.options?.method ?? "GET") === "GET"), "AC-CN1.41: the page sent no command");
+  assert.deepEqual(w.asked.map((request) => request.url.split("?")[0]), ["/api/health", "/api/runs", "/api/runs/app-author-running/rows"], "and asked for nothing more");
+});
+
+test("AC-CN1.31 (ADR 0032): Before and After are pressed on the page, for the step shown, and the next step opens on Before", async () => {
+  const w = await opened("app-author-running");
+  const side = (key) => elements(w.at("device")).find((node) => node.getAttribute("data-do") === "side" && node.getAttribute("data-key") === key);
+  rowOf(w, "step:2").send("click");
+  assert.deepEqual([side("before").getAttribute("aria-pressed"), side("after").getAttribute("aria-pressed")], ["true", "false"]);
+  side("after").send("click");
+  assert.deepEqual(tagged(w.at("device"), "img").map((node) => [node.getAttribute("src"), node.getAttribute("alt")]), [
+    ["/api/runs/app-author-running/screen/observe-0003.png", "What the agent saw at step 2, after the tap."],
+  ]);
+  rowOf(w, "step:4").send("click");
+  assert.equal(side("before").getAttribute("aria-pressed"), "true");
+  rowOf(w, "step:1").send("click");
+  assert.equal(side("before"), undefined, "an observe step has no Before and no After");
+});
+
+test("AC-CN1.27 (ADR 0032): a picture the browser can't load becomes the empty box, and no other picture takes its place", async () => {
+  const w = await opened("app-author-running");
+  const picture = tagged(w.at("device"), "img")[0];
+  picture.send("error");
+  assert.deepEqual(tagged(w.at("device"), "img"), []);
+  assert.equal(classed(w.at("device"), "empty")[0].textContent, "This step's screen can't be read");
+  // Another step that names another picture still shows its own.
+  rowOf(w, "step:1").send("click");
+  assert.deepEqual(tagged(w.at("device"), "img").map((node) => node.getAttribute("src")), ["/api/runs/app-author-running/screen/observe-0001.png"]);
+});
+
+test("AC-CN5.22 (ADR 0032): End in a text box doesn't jump the timeline, and N in one moves no focus; outside a text box both act", async () => {
+  const w = await opened("app-author-running");
+  const rows = w.at("rows");
+  rows.scrollTop = 0;
+  assert.equal(w.at("jump").textContent, "Jump to latest · 0 new");
+  for (const tag of ["input", "textarea", "select"]) {
+    const box = w.document.createElement(tag);
+    rows.parentNode.appendChild(box); // a text box, wherever the page may come to have one
+    box.focus();
+    assert.equal(box.send("keydown", { key: "End" }).defaultPrevented, false, tag);
+    assert.equal(box.send("keydown", { key: "n" }).defaultPrevented, false, tag);
+    assert.deepEqual([rows.scrollTop, w.document.activeElement], [0, box], tag);
+    rows.parentNode.removeChild(box);
+  }
+  // A box a person writes in that is no form field.
+  const written = w.document.createElement("div");
+  written.setAttribute("contenteditable", "true");
+  rows.appendChild(written);
+  assert.equal(written.send("keydown", { key: "End" }).defaultPrevented, false);
+  rows.removeChild(written);
+  assert.equal(rows.scrollTop, 0);
+  // In the timeline, End jumps to the latest row and follows again.
+  const first = rows.childNodes[0];
+  assert.equal(first.send("keydown", { key: "End" }).defaultPrevented, true);
+  assert.equal(rows.scrollTop, rows.scrollHeight - VIEW_PX);
+  assert.equal(w.at("jump").childNodes.length, 0);
+  assert.equal(w.document.activeElement, rows.childNodes[11], "the focus is on the newest row");
+  // N, anywhere but a text box, moves the focus to the Needs you title.
+  assert.equal(w.at("stages").send("keydown", { key: "n" }).defaultPrevented, true);
+  assert.equal(w.document.activeElement, w.at("needsTitle"));
+  // A key that is not the page's is left alone, and so is one held with Command.
+  assert.equal(first.send("keydown", { key: "j" }).defaultPrevented, false);
+  assert.equal(first.send("keydown", { key: "End", metaKey: true }).defaultPrevented, false);
+});
+
+test("AC-CN5.20 (ADR 0032): Up and Down move between the timeline's rows, Home goes to the first, and Return shows a row's screen", async () => {
+  const w = await opened("app-author-running");
+  const rows = w.at("rows");
+  const at = () => [...rows.childNodes].indexOf(w.document.activeElement);
+  // From the timeline itself, the first press goes to the newest row; the line that is no row is passed over.
+  rows.focus();
+  rows.send("keydown", { key: "ArrowUp" });
+  assert.equal(at(), 11);
+  assert.equal(rows.childNodes[12].getAttribute("tabindex"), null);
+  w.document.activeElement.send("keydown", { key: "ArrowDown" });
+  assert.equal(at(), 11, "there is no row after the newest");
+  w.document.activeElement.send("keydown", { key: "ArrowUp" });
+  w.document.activeElement.send("keydown", { key: "ArrowUp" });
+  assert.equal(at(), 9);
+  assert.equal(w.document.activeElement.getAttribute("data-key"), "step:3");
+  // Return on a step shows its screen on the device.
+  assert.equal(w.document.activeElement.send("keydown", { key: "Enter" }).defaultPrevented, true);
+  assert.equal(classed(w.at("device"), "badge")[0].textContent, "Step 3");
+  assert.equal(at(), 9, "the focus stays on the row");
+  // Home goes to the first row, which is above the threshold, so the timeline stops following.
+  w.document.activeElement.send("keydown", { key: "Home" });
+  assert.deepEqual([at(), rows.scrollTop], [0, 0]);
+  assert.equal(w.at("jump").textContent, "Jump to latest · 0 new");
+  w.document.activeElement.send("keydown", { key: "ArrowUp" });
+  assert.equal(at(), 0, "there is no row before the first");
+  // Return on a model's row unfolds its thinking, and folds it again.
+  for (let step = 0; step < 4; step += 1) w.document.activeElement.send("keydown", { key: "ArrowDown" });
+  const bubble = w.document.activeElement;
+  assert.ok(bubble.textContent.startsWith("Model · turn 1"));
+  assert.equal(classed(bubble, "thinking").length, 0);
+  bubble.send("keydown", { key: "Enter" });
+  assert.equal(classed(bubble, "thinking")[0].textContent, rowsOf("app-author-running").find((row) => row.key === "thinking:3").text);
+  assert.equal(w.document.activeElement, bubble);
+  // The fold is a button too: a click folds it.
+  classed(bubble, "fold")[0].send("click");
+  assert.equal(classed(bubble, "thinking").length, 0);
+});
+
+test("AC-CN5.20 (ADR 0032): Left and Right change a segmented control's pick and move the focus with it", async () => {
+  const w = await opened("app-author-running");
+  const pressed = (intent) => elements(w.at("device")).filter((node) => node.getAttribute("data-do") === intent).map((node) => node.getAttribute("aria-pressed"));
+  const button = (intent, key) => elements(w.at("device")).find((node) => node.getAttribute("data-do") === intent && node.getAttribute("data-key") === key);
+  button("mode", "saved").focus();
+  assert.deepEqual(pressed("mode"), ["false", "true"]);
+  assert.equal(button("mode", "saved").send("keydown", { key: "ArrowLeft" }).defaultPrevented, true);
+  assert.deepEqual(pressed("mode"), ["true", "false"]);
+  assert.equal(w.document.activeElement, button("mode", "live"));
+  // There is nothing left of the first button: the pick stays.
+  assert.equal(button("mode", "live").send("keydown", { key: "ArrowLeft" }).defaultPrevented, true);
+  assert.deepEqual(pressed("mode"), ["true", "false"]);
+  button("mode", "live").send("keydown", { key: "ArrowRight" });
+  assert.deepEqual(pressed("mode"), ["false", "true"]);
+  // Before and After, on the newest step, an act.
+  button("side", "before").focus();
+  button("side", "before").send("keydown", { key: "ArrowRight" });
+  assert.deepEqual(pressed("side"), ["false", "true"]);
+  assert.equal(w.document.activeElement, button("side", "after"));
+  // Up and Down are the timeline's, and do nothing here.
+  assert.equal(button("side", "after").send("keydown", { key: "ArrowUp" }).defaultPrevented, false);
+});
+
+test("AC-CN1.33 (ADR 0032): a click or a key on the device's picture does nothing", async () => {
+  const w = await opened("app-author-running");
+  const before = w.at("device").textContent;
+  const picture = tagged(w.at("device"), "img")[0];
+  picture.send("click");
+  assert.equal(picture.send("keydown", { key: "Enter" }).defaultPrevented, false);
+  assert.equal(w.at("device").textContent, before);
+  assert.equal(tagged(w.at("device"), "img")[0], picture);
+});
+
+test("AC-CN1.36 (ADR 0032): opening another run starts from nothing picked", async () => {
+  const w = served({ search: "?run=app-pass", runs: ["app-pass"] });
+  w.at("rows").viewHeight = VIEW_PX;
+  await w.boot();
+  await settle();
+  assert.equal(w.at("timelineHead").textContent.endsWith("Following"), true);
+  // The run ended: the timeline's last row is the final block, and no line says the model is working.
+  assert.ok(w.at("rows").textContent.endsWith("PASSRun finished: PASS.Next: nothing. The verdict is in the report."));
+  assert.ok(!w.at("rows").textContent.includes("The model is working"));
+});

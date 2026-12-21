@@ -10,6 +10,8 @@
 // same events folded in any order, and more than once, give the same rows.
 
 export const STAGES = ["intake", "resolve", "author", "replay", "report"];
+/** Each stage's name as the page writes it. */
+export const NAMES = { intake: "Intake", resolve: "Resolve", author: "Author", replay: "Replay", report: "Report" };
 
 /** The state of a page that holds no row yet. `id` is the run's id, or null while no run is open. */
 export function initial(id = null) {

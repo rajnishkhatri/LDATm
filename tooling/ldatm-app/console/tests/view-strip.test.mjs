@@ -97,3 +97,19 @@ test("AC-CN1.25 (ADR 0032): each chip is keyed by its stage, so the page keeps i
     ["li", "stage:intake"], ["li", "stage:resolve"], ["li", "stage:author"], ["li", "stage:replay"], ["li", "stage:report"],
   ]);
 });
+
+test("AC-CN5.25 (ADR 0032): a stage chip's label is DR-CN12's: its number, its name, its state, then its second line", () => {
+  const labels = (name) => strip(viewOf(rowsOf(name))).map((chip) => chip.attrs["aria-label"]);
+  assert.deepEqual(labels("app-ask-open"), [
+    "Stage 1, Intake: done. approved by a person",
+    "Stage 2, Resolve: skipped. no walkthrough was asked for",
+    'Stage 3, Author: needs you. The agent asks about "New note" and "Welcome".',
+    "Stage 4, Replay: waiting.",
+    "Stage 5, Report: waiting.",
+  ]);
+  const ending = rowsOf("app-infra").find((row) => row.kind === "ending");
+  assert.deepEqual(labels("app-infra").slice(2), [`Stage 3, Author: stopped here. ${ending.sentence}`, "Stage 4, Replay: not reached.", "Stage 5, Report: not reached."]);
+  for (const name of FOLDERS) {
+    for (const label of labels(name)) assert.match(label, /^Stage [1-5], (Intake|Resolve|Author|Replay|Report): [a-z ]+\.( .+)?$/, name);
+  }
+});
