@@ -10,7 +10,7 @@ import { WAIT_POLL_MS } from "../src/wire/limits.js";
 import { passAll, stageRows } from "./support/advance-bench.js";
 import { CommandsBench, OPTIONS, withCommands } from "./support/commands-bench.js";
 import { fixtureDir } from "./support/run-fixtures.js";
-import { approves } from "./support/stand-in-helpers.js";
+import { approves, PROCESS_TEST_MS } from "./support/stand-in-helpers.js";
 
 // Spec ldatm-stage-runner, AC-SR7.9 (task SR55): `--wait`. The command keeps watching an open pause by the status
 // read, resumes when the pause closes, and ends `paused` when the cap passes. It is a loop around the advance, not a
@@ -96,7 +96,7 @@ test("SR55 (AC-SR7.9): the cap is the whole wait: a cap that is no whole number 
       if (bench.slept.length === 2) approves(runDir);
     };
     const began = bench.clock;
-    const result = await bench.commands().start({ test: "/subjects/tests/sample-flow.md", platform: "ios", options: OPTIONS(bench.subjects, { engine: "plain", waitSeconds: 10 }) });
+    const result = await bench.commands().start({ test: bench.prose, platform: "ios", options: OPTIONS(bench.subjects, { engine: "plain", waitSeconds: 10 }) });
     assert.deepEqual(result, { ending: "paused", run_id: "run-20261220-101214", run_dir: runDir, engine: "plain", pause: { stage: "author", kind: "ask", id: "ask-1", url: null } });
     assert.equal(bench.clock - began, 10_000, "the cap is counted from the first pause, over both pauses");
     assert.equal(bench.slept.length, 10);
@@ -105,15 +105,24 @@ test("SR55 (AC-SR7.9): the cap is the whole wait: a cap that is no whole number 
   });
 });
 
-test("SR55 (AC-SR7.9): a pause that closed and is found open again by the one resume is the caller's: the command ends paused and does not resume it again", async () => {
+// Review finding SRR13: with that return taken out of the command, it resumes the same pause without end. Nothing
+// sleeps, so the made-up clock never moves and the cap never passes, and this test used to run until it was stopped by
+// hand. Two things now end it: the Author stand-in throws on its third call, so a command that resumes again comes back
+// with a result that is not the pause, and the test has a time limit, as the tests that start a process have.
+test("SR55 (AC-SR7.9): a pause that closed and is found open again by the one resume is the caller's: the command ends paused and does not resume it again", { timeout: PROCESS_TEST_MS }, async () => {
   await withCommands(async (bench) => {
     const runDir = bench.copy("ios-06-ask-open");
     answers(runDir);
     let asked = 0;
-    bench.author = async () => ((asked += 1), ASK);
+    bench.author = async () => {
+      asked += 1;
+      if (asked > 2) throw new Error("the Author stage was resumed again for a pause it had already found open");
+      return ASK;
+    };
     const result = await bench.commands().resume({ runDir }, OPTIONS(bench.subjects, { engine: "plain", waitSeconds: 3_600 }));
-    assert.equal(result.ending, "paused");
+    assert.deepEqual(result, { ending: "paused", run_id: "ios-06-ask-open", run_dir: runDir, engine: "plain", pause: { stage: "author", kind: "ask", id: "ask-1", url: null } });
     assert.equal(asked, 2, "the first advance and one resume");
+    assert.equal(bench.engines.length, 2, "two advances, and no third");
     assert.deepEqual(bench.slept, []);
   });
 });

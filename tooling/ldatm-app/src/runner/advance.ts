@@ -21,7 +21,7 @@ import { observed } from "./with-contract.js";
  * 2. A stage function that did not come through `withContract` is the composition root's mistake: a throw (AC-SR2.8).
  * 3. The lock. A live runner in the same runs folder ends `refused` with `lock_held`, before any check or stage.
  * 4. `before`, when the caller has one: the `start` command makes the run folder here, under the lock.
- * 5. The stop watch starts: the run's own stop request, once a second, and the two signals.
+ * 5. The stop watch starts: the run's own stop request, once a second, and the three signals.
  * 6. The engine advances. Its ending becomes the result, which names the engine that ran.
  * 7. Always: the watch ends and the lock is released.
  *

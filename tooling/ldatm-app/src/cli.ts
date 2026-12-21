@@ -19,6 +19,7 @@ import { plainLoop } from "./adapters/plain-loop/engine.js";
 import { argvPrefix, readBinding, repositoryRoot } from "./binding.js";
 import { parseAuthorArgs, parseRunArgs, type AuthorArgs, type RunArgs } from "./args.js";
 import { defaultExecFile } from "./exec.js";
+import { staleRunFolder } from "./gate.js";
 import { ASK_MATCHER, READ_TURN_CAP, TURN_CAP, spendCap } from "./adapters/claude-sdk/options.js";
 import type { StageEngine } from "./ports/engine.js";
 import type { HelperRunner } from "./ports/helper-runner.js";
@@ -38,7 +39,7 @@ import type { ExecFileFn } from "./tools.js";
 import { runAuthorStage } from "./stages/author.js";
 import { contractCheck, type ContractCheck } from "./stages/contract.js";
 import { drive, portCard, type PauseRules } from "./stages/drive.js";
-import type { RowBody, RunCard } from "./wire/events.js";
+import { EVENTS_FILE, type RowBody, type RunCard } from "./wire/events.js";
 import { ENGINE_NAMES, LOOP_NAMES } from "./wire/limits.js";
 import { REASONS } from "./wire/reasons.js";
 
@@ -509,11 +510,14 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
     }
   };
   let routes: Routing | undefined;
+  /** The table's list of the Author's files, which the route and the fixture rule below both read. */
+  let authorFiles: ReadonlySet<string> = new Set();
   const routesNow = (): Routing => {
     if (routes !== undefined) return routes;
     const table = path.join(binding().helpers_dir, "schemas", "stage-contract.json");
     try {
-      return (routes = routing(authorFilesOf(table)));
+      authorFiles = new Set(authorFilesOf(table));
+      return (routes = routing(authorFiles));
     } catch (err) {
       throw new BadInput(`the stage contract table: ${err instanceof Error ? err.message : "unreadable"}`);
     }
@@ -556,6 +560,14 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
     if (facing.next === "intake" || facing.next === "author") {
       const tried = authorFor(facing.next === "author" ? (facing.mode ?? "start") : "start");
       if ("refused" in tried) return { refused: tried.refused };
+      // Review finding SRR6: the Author's gate takes a fixture run only in a folder with no Author file in it, and the
+      // events file is one of those. With intake still ahead, the runner's own intake rows will have put that file
+      // there by the Author's turn, so the gate would refuse after the form, the approval and the provisioning. With
+      // the Author stage next, the gate's own rule is asked about the folder as it is.
+      if (options.author.fixtureSource !== undefined) {
+        const stale = facing.next === "intake" ? `the runner's intake rows leave ${EVENTS_FILE} in the run folder before the Author stage, and a fixture run is refused in a folder that holds it` : staleRunFolder(run.runDir, authorFiles);
+        if (stale !== null) return { refused: `--fixture-source is not taken for this run: ${stale}` };
+      }
     }
     const ledger = path.join(options.subjectsRoot, "ledger", "authored.jsonl");
     const { withContract } = contracting({

@@ -20,7 +20,7 @@ import { approves } from "./support/stand-in-helpers.js";
 
 const STATUS_KEYS = ["live", "next", "pause", "run_dir", "run_id", "stop_requested", "why"];
 
-const START = (bench: CommandsBench, over: Partial<StartInput> = {}): StartInput => ({ test: "/subjects/tests/sample-flow.md", platform: "ios", options: OPTIONS(bench.subjects, { engine: "plain" }), ...over });
+const START = (bench: CommandsBench, over: Partial<StartInput> = {}): StartInput => ({ test: bench.prose, platform: "ios", options: OPTIONS(bench.subjects, { engine: "plain" }), ...over });
 
 const neverAuthor: StageFn = async () => {
   throw new Error("the Author stage was not expected to run");
@@ -170,7 +170,7 @@ test("SR53 (DR-SR8, plan §3): start names a new run folder by the second, makes
     assert.deepEqual(bench.names(), ["preflight", "start"]);
     const [preflight] = bench.calls;
     assert.equal(preflight?.helper, "intake_form.py");
-    assert.deepEqual(preflight?.args, ["preflight", "--subjects-root", bench.subjects, "--run-id", "run-20261220-101112", "--test", "/subjects/tests/sample-flow.md", "--platform", "ios", "--app", "/subjects/apps/Sample.app", "--env", "/subjects/sample.env", "--profile", "rehearsal"]);
+    assert.deepEqual(preflight?.args, ["preflight", "--subjects-root", bench.subjects, "--run-id", "run-20261220-101112", "--test", bench.prose, "--platform", "ios", "--app", "/subjects/apps/Sample.app", "--env", "/subjects/sample.env", "--profile", "rehearsal"]);
     assert.equal(preflight?.capMs, HELPER_CAPS_MS.preflight);
     assert.deepEqual(lockAtPreflight, { schema: 1, lock_id: "lock-4242-1", pid: 4242, run_id: "run-20261220-101112", since: "2026-12-20T10:11:12.000Z" });
     assert.deepEqual(stageRows(runDir), ["intake stage_started start", "intake paused approval", "intake stage_ended paused awaiting_approval"]);
@@ -184,7 +184,7 @@ test("SR53: start hands the helper only the arguments the caller gave, for eithe
   await withCommands(async (bench) => {
     const result = await bench.commands().start(START(bench, { platform: "android" }));
     assert.equal(result.ending, "paused");
-    assert.deepEqual(bench.calls[0]?.args, ["preflight", "--subjects-root", bench.subjects, "--run-id", "run-20261220-101112", "--test", "/subjects/tests/sample-flow.md", "--platform", "android"]);
+    assert.deepEqual(bench.calls[0]?.args, ["preflight", "--subjects-root", bench.subjects, "--run-id", "run-20261220-101112", "--test", bench.prose, "--platform", "android"]);
   });
 });
 
@@ -242,6 +242,36 @@ test("SR53 (AC-SR8.1): input that is not valid ends refused with bad_input befor
     assert.deepEqual(listing(bench.root), before);
     assert.deepEqual(bench.calls, []);
     assert.deepEqual(bench.engines, []);
+  });
+});
+
+test("SRR10 (AC-SR8.1; review finding SRR10): start with a test that names no file ends refused with bad_input before the lock and the preflight: no run folder is made and nothing is written", async () => {
+  await withCommands(async (bench) => {
+    const folder = path.join(bench.root, "tests");
+    const link = path.join(bench.root, "tests", "dangling.md");
+    fs.symlinkSync(path.join(bench.root, "tests", "gone.md"), link);
+    // A live runner holds the lock: an input refused before the lock is bad input, not a held lock.
+    bench.alive.add(5151);
+    bench.lockedBy(5151, "another-run");
+    const before = listing(bench.root);
+    const none: Array<[string, string]> = [
+      ["a path with no file", path.join(bench.root, "tests", "no-such-flow.md")],
+      ["a folder", folder],
+      ["a link to no file", link],
+      ["a path under a file", path.join(bench.prose, "flow.md")],
+    ];
+    for (const [what, test] of none) {
+      const result = await bench.commands().start(START(bench, { test }));
+      assert.deepEqual(result, { ending: "refused", why: "bad_input", detail: "--test does not name a file" }, what);
+      assert.equal(exitCodeOf(result), 2, what);
+    }
+    assert.deepEqual(listing(bench.root), before, "the runs folder and everything else is as it was");
+    assert.deepEqual(bench.calls, [], "no preflight and no other helper was run");
+    assert.deepEqual(bench.engines, []);
+    assert.equal(bench.composed, 0);
+    // The same start with a test that is a file gets as far as the lock.
+    const held = await bench.commands().start(START(bench, { test: bench.prose }));
+    assert.equal(held.ending === "refused" && held.why, "lock_held");
   });
 });
 

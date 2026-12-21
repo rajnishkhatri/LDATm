@@ -120,7 +120,7 @@ test("SR42 (AC-SR4.1): a file that would pass 16 KB is refused, and one just und
   assert.equal(CHECKPOINT_FILE_BYTES, 16_384);
 });
 
-test("SR42 (AC-SR4.4, DR-SR5): a write is whole: it goes to a temporary file in the same folder and is renamed, and what was written is read back", () => {
+test("SR42 (AC-SR4.4, DR-SR5): a write is whole: it goes to a temporary file in the same folder and is renamed, and what was written is read back", (t) => {
   const dir = runDir();
   const store = checkpointFiles({ runDir: dir, runId: RUN });
   assert.deepEqual(store.names(), []);
@@ -147,6 +147,31 @@ test("SR42 (AC-SR4.4, DR-SR5): a write is whole: it goes to a temporary file in 
   assert.throws(() => store.write(`cp-${ID}.json`, cp()));
   assert.equal(store.read(`cp-${ID}.json`), undefined);
   assert.deepEqual(fs.readdirSync(path.join(dir, CHECKPOINT_FOLDER)).filter((name) => name.endsWith(".tmp")), [], "a failed write leaves no temporary file");
+
+  // Review finding SRR12: the lines above hold for a store that writes its file in place too. What follows does not.
+  // A file that is there is never written to: a write that fails at its last step leaves the old file whole, and what
+  // had been written by then is the temporary file, with the whole new text in it.
+  const held = path.join(dir, CHECKPOINT_FOLDER, `w-${ID}.json`);
+  const old = fs.readFileSync(held, "utf8");
+  const renames: Array<{ from: string; to: string; text: string; targetThen: string }> = [];
+  const failing = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    renames.push({ from: String(from), to: String(to), text: fs.readFileSync(from, "utf8"), targetThen: fs.readFileSync(to, "utf8") });
+    throw new Error("the rename failed");
+  });
+  assert.throws(() => store.write(`w-${ID}.json`, writes([interruptWrite, resumeWrite])), /the rename failed/);
+  failing.mock.restore();
+  assert.deepEqual(renames, [{ from: `${held}.${process.pid}.tmp`, to: held, text: JSON.stringify(writes([interruptWrite, resumeWrite])), targetThen: old }], "the new text was whole in the temporary file, beside its target, while the target still held the old text");
+  assert.equal(fs.readFileSync(held, "utf8"), old, "the old file is whole after the failed write");
+  assert.deepEqual(store.read(`w-${ID}.json`), writes([interruptWrite]));
+  assert.deepEqual(fs.readdirSync(path.join(dir, CHECKPOINT_FOLDER)).filter((name) => name.endsWith(".tmp")), [], "the failed write leaves no temporary file");
+
+  // A write that works puts another file under the name, and does not need to write to the one that was there: a
+  // file that can't be written to is replaced all the same.
+  fs.chmodSync(held, 0o444);
+  const before = fs.statSync(held).ino;
+  store.write(`w-${ID}.json`, writes([interruptWrite, resumeWrite]));
+  assert.notEqual(fs.statSync(held).ino, before, "the name holds a new file, not the old one written over");
+  assert.deepEqual(store.read(`w-${ID}.json`), writes([interruptWrite, resumeWrite]));
 });
 
 test("SR42 (AC-SR4.2): a file that is cut short, not JSON or not a checkpoint's shape reads as absent, and a temporary file left behind changes no read", () => {

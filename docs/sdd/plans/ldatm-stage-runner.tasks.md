@@ -6,7 +6,9 @@ description: >-
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
   the same day. Waves 1 to 6 (SR10 to SR69) are done, 2026-12-20: the build is
   finished. The unit's code review session is done too, 2026-12-20: Phase 8,
-  at the end, has 19 findings, and the fix session is next. Two
+  at the end, has 19 findings. The unit's fix session is done too, 2026-12-20:
+  Phase 9, after it, says what happened to each of the 19, and lists what stays
+  the owner's. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -1218,3 +1220,164 @@ All in the session's scratch folder, outside the repository. Each used the built
 9. **What a helper sees of the tracing variables.** As run 1, under each engine.
 10. **A checkpoint folder that is a link or a file.** As run 1, under the LangGraph engine.
 11. **On-purpose breaks.** A copy of `tooling/ldatm-app` and the helpers' folder in the scratch folder. A script makes one change to `src/`, builds, runs the test files that belong to that change, and puts the change back. Unbroken, the copy's 32 stage runner test files pass; the 60 parity tests of `test/runner.test.ts` fail there because of where the copy is, and were left out. The 39 breaks, by what each did: the helper's group not ended; a release that removes any lock; any stop request obeyed; the route without the approval row, and without the walkthrough row; no `resumed` row; a wrapped stage wrapped again; the provision cap ten times longer; the replay following `script_path` as written, always asking for one run, with no ledger, and with one run's cap for a rehearsal; a stop file written with no live runner; the lock not released; a stale lock taken over without a word; the form served again on every resume; the report without its schema check; a step bound of 13; the tracing switch loaded for every engine; `--wait` resuming the same pause again; a stop that lets the next stage start; every claim checked as `done`; the exit check skipped; a start into a folder that is there; `blocked` exiting 3; dropped rows not carried; intake `done` whatever provisioning left; a checkpoint written in place; a helper cap that never fires; a live lock not looked for first; status showing any run's lock; the two interpreters swapped; another ledger path; `SIGTERM` not handled; the Author's flags not tried before the lock; a flag about asking handed to `provision`; checkpoints not written before the next step; a disagreeing checkpoint kept; any folder name taken as a run id.
+
+## Phase 9 — Review fixes (2026-12-20)
+
+**Source:** the unit's one fix session, on its own branch `claude/track-b-fixes-2f335e`, cut from `9be1e56` (the review's commit). It worked from [Phase 8](#phase-8--review-findings-2026-12-20)'s table. There is one fix session (tracks plan, R8), so what is not fixed here is listed for the owner under [What stays the owner's](#what-stays-the-owners). No live run was made: no model, simulator, emulator, Appium server or launcher was started, and no test or script read the subjects workspace or a real run folder. Every helper a test or a scratch script started was a stand-in, apart from `stage_contract.py`, which reads files only. Nothing here is approved on the owner's behalf, and no decision of the owner's reached this session, so none of the owner's seven was touched.
+
+**What changed:** six source files under `tooling/ldatm-app/src/` (`runner/stop.ts`, `runner/lock.ts`, `runner/commands.ts`, `cli.ts`, one word of `gate.ts`, one word of a comment in `runner/advance.ts`), six test files, one new test file, three files under `test/support/` (two of them new), the app's README, and this section. `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/claude-sdk/tools-sdk.ts`, the helpers' folder, `test/support/engine-suite.ts`, both golden files, `package.json` and the lock file have an empty diff. So have the spec, the plan, every ADR, the permission policy, every binding file, the CI workflow, the prototype and `.claude/launch.json`.
+
+**How each fix was done:** a test for the finding's own inputs first, run and seen to fail on the code as the review left it; then the fix; then the test passing. After that each fix was broken on purpose, one change at a time, and its test was seen to fail ([On-purpose breaks](#on-purpose-breaks-of-the-fixes)). For the three weak tests the order was the other way round, as their task is: the test was strengthened, seen to pass, and then seen to fail on the review's own break.
+
+### The gate, before and after
+
+Run with `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` unset and `CLAUDE_CONFIG_DIR` a fresh temporary folder.
+
+| Check | Before, at `9be1e56` | After |
+|---|---|---|
+| `npm ci --ignore-scripts` in `tooling/ldatm-app/` | `package.json` and the lock file unchanged | Neither file is in the diff |
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 728 tests: 726 pass, 0 fail, 2 todo | 743 tests: 741 pass, 0 fail, 0 skipped, 0 cancelled, 2 todo |
+| `viewer/test_build_viewer.py` | 41 tests, `OK` | 41 tests, `OK` |
+| `npm run typecheck` | exit 0 | exit 0 |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 183 files | 0 findings, the same 3 info, 0 stale rules, 186 files (the three new test files) |
+| `cas_guard_check.mjs` | 0 errors, 0 warnings, 183 files | 0 errors, 0 warnings, 186 files |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The fifteen new tests: seven in `runner-lock.test.ts`, three in `runner-cli.test.ts`, three in the new `runner-hangup.test.ts`, and one each in `runner-stop.test.ts` and `runner-commands.test.ts`. Two tests that were there were strengthened and keep their titles (`SRR12`, `SRR13`). The two `todo` tests are the two of Phase 8: `LL34 AC-LL7.4`, and `SR63 (AC-SR11.3)`, which is finding `SRR8` and the owner's.
+
+### The nineteen findings
+
+| Id | Outcome | The test (file, then title), the decision needed, or the reason |
+|---|---|---|
+| SRR1 | **Fixed** | `SIGHUP` is the third stop signal (`STOP_SIGNALS` in `src/runner/stop.ts`). `test/runner-stop.test.ts`: "SRR1 (AC-SR7.5; review finding SRR1): a hang-up signal, SIGHUP, does what a stop request does too, so a closed terminal ends the stage that is running and releases the lock". `test/runner-hangup.test.ts`, once for each of `SIGHUP`, `SIGTERM` and `SIGINT`: "SRR1 (AC-SR7.5, AC-SR7.6): a runner process that gets `<signal>` while a helper runs ends the helper, releases the lock and prints a stopped result, for provisioning and for the replay script; the next resume takes over no lock and starts the helper once". The README's stop paragraph names the signal |
+| SRR2 | **Fixed**, by another design than the review's, whose own has a gap ([below](#srr2-the-reviews-design-was-not-enough)) | `test/runner-lock.test.ts`, seven tests whose titles start "SRR2". The first: "SRR2 (AC-SR7.1, AC-SR7.2, FF-31.8): two takers that both read the same stale lock do not both take it: the one that replaced it first has it, and the other is refused and leaves that lock in place". The last: "SRR2 (AC-SR7.6, FF-31.8): after a stale lock was taken over, no lock and no file of the takeover is left when the advance ends done, paused or failed, or throws" |
+| SRR3 | **The owner's** | Should a resume refuse to go on while a helper that a dead runner started may still be running? |
+| SRR4 | **The owner's** | Should the report refuse a replay log that holds fewer runs than the run profile names? |
+| SRR5 | **The owner's**; the README sentence is written | When a person has answered the Author's end review, who applies the decision: the Author stage's resume, or a person running `review-status` by hand as today? |
+| SRR6 | **Fixed**, narrower than the review's words ([below](#srr6-a-narrow-refusal)) | `test/runner-cli.test.ts`: "SRR6 (AC-SR8.1; review finding SRR6): --fixture-source is refused by run start, and by run resume of a folder the Author's gate would refuse it for, as bad_input before the lock and with nothing written". It asserts the runs folder's listing is unchanged |
+| SRR7 | **The owner's**; the README sentence is written | Should a resume serve the intake form again when the form's process is no longer there? |
+| SRR8 | **The owner's** | Should AC-SR11.3 name the ending the code gives today, `gate_refused`, in place of `entry_check_failed`? |
+| SRR9 | **The owner's** | Should AC-SR9.1 say that dropped rows are counted "within one advance"? |
+| SRR10 | **Fixed** | `test/runner-commands.test.ts`: "SRR10 (AC-SR8.1; review finding SRR10): start with a test that names no file ends refused with bad_input before the lock and the preflight: no run folder is made and nothing is written". `test/runner-cli.test.ts`: "SRR10 (AC-SR8.1; review finding SRR10): run start --test with a path that names no file prints refused with bad_input, exits 2 and leaves the runs folder as it was". Both assert the runs folder's listing is unchanged |
+| SRR11 | **Fixed** (a test added) | `test/runner-cli.test.ts`: "SRR11 (AC-SR5.10; permission policy, row 6; review finding SRR11): with no helper runner handed in, the composition root builds its own from the app folder's binding: a helper is run by the binding's helper interpreter, from the binding's helpers folder, and the authored script by the binding's script interpreter" |
+| SRR12 | **Fixed** (a test strengthened) | `test/runner-checkpoint-files.test.ts`: "SR42 (AC-SR4.4, DR-SR5): a write is whole: it goes to a temporary file in the same folder and is renamed, and what was written is read back". It now makes the rename fail and asserts the old file is whole, that the whole new text was in the temporary file beside its target, and that a file which can't be written to is replaced by a new file |
+| SRR13 | **Fixed** (a test strengthened) | `test/runner-wait.test.ts`: "SR55 (AC-SR7.9): a pause that closed and is found open again by the one resume is the caller's: the command ends paused and does not resume it again". Its Author stand-in throws on a third call and the test has the process tests' time limit, so it fails and can't hang |
+| SRR14 | **Fixed**, in words only | The README's `--wait` paragraph. Checked by a scratch run ([below](#the-readmes-sentences-and-what-each-was-checked-against)) |
+| SRR15 | **The owner's** | Should a helper get a few seconds to end by itself before it is killed? |
+| SRR16 | **Left** | The review's reason: it needs a process id to be reused while the lock is still there, the refusal names the process, and the way out is one file to delete |
+| SRR17 | **Left** | The review's reason: the row is the record, and it is right |
+| SRR18 | **Left** | The review's reason: it is what switching tracing off in the process means |
+| SRR19 | **Left** | The review's reason: a result does not say the side, and a checker that can't be run is an infrastructure stop |
+
+Eight fixed, seven the owner's, four left, none parked.
+
+### SRR1: what was shown
+
+- **Red.** With `SIGHUP` in the signal's type and not in the list, `runner-stop` and `runner-hangup` gave 15 pass and 2 fail: the process test's runner was ended by the signal (`actual: 'SIGHUP'`), and the bench test found no `SIGHUP` in `STOP_SIGNALS`. The `SIGTERM` and `SIGINT` process tests passed on the old code. After the fix: 17 pass.
+- **The process tests are the composition root's own.** `test/support/own-helpers-child.ts` runs one command through `main` with the helper runner, the process and the signals the root builds itself. `test/support/bound-app.ts` gives it an app folder whose binding names a stand-in for each interpreter. The stand-in writes down how it was started and, when told to, never ends by itself.
+- **A closed terminal.** A scratch script destroyed the runner's two output pipes and then sent `SIGHUP`, on the provisioning folder and on the authored one. The runner ended by itself with exit 3, the helper was gone, no lock was left, and the rows were `stage_started` and `stage_ended` with `failed` and `run_stopped`. These were pipes, not a real terminal.
+- **One existing assertion's number changed.** In "SR52 (AC-SR7.5): SIGINT and SIGTERM do what a stop request does", `bench.listening()` is now 3 where it was 2. Its message, "one handler for each signal while the advance runs", is as it was: there is one more signal.
+
+### SRR2: the review's design was not enough
+
+The review's fix was: move the stale lock to a name of the taker's own, look at what was moved, and put it back if it was not the stale one. That was built first. It passed its tests and five on-purpose breaks, and then failed a run with real processes.
+
+| What was run | Old code | The review's design | The design that was kept |
+|---|---|---|---|
+| The two-taker test in `runner-lock.test.ts`, three runs | fails each time: the first taker is told it has the lock, and so is the second | passes | passes |
+| The five-taker test | fails each time: 5 holders | passes | passes |
+| Four processes on one stale lock, each holding until all have answered | two holders in 26 of 40 rounds | two holders in 1 of 40 rounds | 0 of 100 rounds |
+| Eight processes, the same | not run | two holders in 2 of 100 rounds | 0 of 150 rounds |
+
+The gap needs three runners. While a taker holds a moved lock, the lock's name is free, and a runner that comes then makes its lock by the exclusive create. A second taker that read the stale lock earlier moves that live lock away, sees it is not the stale one, and puts it back; in between, the name is free again for a third.
+
+**What was kept.** A taker never moves a lock. It first makes, by an exclusive create, a file named from a hash of the stale lock's text (`runner.lock.<16 hex digits>.stale`); only the holder of that file may remove a lock with that text. The holder reads the lock again, removes it only if it still has the text it read, makes its own lock by an exclusive create, and removes the `.stale` file. A taker that finds the `.stale` file there is refused, unless the process that made it is gone, in which case that file is taken over by the same rule. So the task's check "a taker that moved a lock that was not the stale one puts it back" is met a stronger way: no taker moves or removes a lock it did not read, and a test holds that ("SRR2 (AC-SR7.1): a taker never removes a lock it did not read…").
+
+In no round of either process run was there no holder, and nothing was left in the runs folder afterwards. The line "took over a stale runner lock" is now said only by the taker that got the lock.
+
+The interleaving in the tests is driven from the test: `afterStaleRead` in `runner-lock.test.ts` runs the second taker inside the first one's second read of the lock file, so the order is the same on every run.
+
+### SRR6: a narrow refusal
+
+The review's words were "`run start` and `run resume` refuse `--fixture-source`". An existing test, "SR54 (AC-SR11.2) … whichever loop they name", resumes a fresh adopted folder with `--fixture-source` and expects the run to reach the Author's gate, and its assertion may not change. So the refusal is the gate's own rule, asked before the lock:
+
+- `run start`, and a resume of any folder that has intake next, refuse the flag: the runner's intake rows will put `run-events.jsonl` in the folder before the Author's turn.
+- A resume of a folder that has the Author stage next asks the gate's rule about the folder as it is (`staleRunFolder` in `src/gate.ts`, which is now exported; no other change there). A folder that holds an Author file or a `.py` file is refused.
+- A resume in the Author's resume mode was refused before, and is.
+
+The review's own input is one of the test's five. With the refusal made wholesale as a break, the `SR54` test fails, which is what holds the narrow form.
+
+### SRR10: the test inputs that had to change
+
+`run start` now refuses a `--test` that is not a file (a missing path, a folder, a link to nothing, a path under a file), by a `stat` that follows links. Three existing tests started with `--test /subjects/tests/sample-flow.md`, which names no file. `test/support/commands-bench.ts` now makes a prose file outside the subjects root (`bench.prose`), and `runner-commands.test.ts`, `runner-wait.test.ts` and `runner-cli.test.ts` start with it. Two expected argument lists name it in place of the old path. No assertion's meaning changed: the helper is still asserted to get the path the command was given.
+
+### On-purpose breaks of the fixes
+
+Seventeen, each one change to `src/`, built, run against the fix's tests, and put back. Every one failed at least one test.
+
+| Fix | The break | What failed |
+|---|---|---|
+| SRR1 | The real process is not listened to for `SIGHUP` | The `SIGHUP` process test |
+| SRR2 | No look at the lock's text before it is removed | 3 tests |
+| SRR2 | The `.stale` file is not made exclusively | 1 test |
+| SRR2 | The `.stale` file is left behind | 7 tests |
+| SRR2 | A dead taker's `.stale` file is never taken over | 1 test |
+| SRR2 | The taker's lock is renamed over the name, not made exclusively | 2 tests |
+| SRR2 | A refused taker names a holder that is dead | 1 test |
+| SRR6 | The flag is taken with intake ahead | The `SRR6` test |
+| SRR6 | The gate's rule is not asked with the Author stage next | The `SRR6` test |
+| SRR6 | The flag is refused for every run | The `SRR6` test and "SR54 (AC-SR11.2)" |
+| SRR10 | A folder is taken as a test | The `SRR10` test of `runner-commands` |
+| SRR10 | A link to nothing is taken | The same |
+| SRR13 | The review's M16: the same pause is resumed again | The strengthened test, in normal time, with `runner_error` where it had hung |
+| SRR11 | The review's M37: the two interpreters swapped | The `SRR11` test, and the three process tests of `runner-hangup` |
+| SRR11 | The helpers looked for in the folder above | The `SRR11` test |
+| SRR12 | The review's M31: the checkpoint written in place | The strengthened test |
+| SRR12 | The temporary file copied over the target, not renamed | The strengthened test |
+
+Five more breaks were run against the first lock design before it was dropped.
+
+### The README's sentences, and what each was checked against
+
+| For | What the README now says | Checked against |
+|---|---|---|
+| SRR1 | The stop paragraph names `SIGHUP` and says what sends it. The lock paragraph says the lock is removed however the command ends, unless the runner is killed outright | The tests of `SRR1`, and the closed-pipe scratch run |
+| SRR2 | Of several commands that find the same stale lock, one takes it | The tests of `SRR2` |
+| SRR6 | Where `--fixture-source` is taken and where it is refused; that `--loop scripted`, `--script` and `--replay` need it | The `SRR6` test; `src/cli.ts`, where each of the three is refused without it |
+| SRR10 | `run start` refuses a `--test` that names no file | The `SRR10` tests |
+| SRR14 | `run stop` does not end a command that waits under `--wait`: it answers `not_running` and writes nothing. `SIGINT`, `SIGTERM` or `SIGHUP` ends it at once, with no result line and no lock left | A scratch run with a stand-in, once for each signal: a `run resume --wait 30` on a folder paused at the form held no lock, `run stop` printed `{"stop":"not_running"}` and wrote no file, the command was still there, and the signal ended it with nothing on standard output and no lock |
+| SRR5 | A review pause is not closed by the runner. `run status` says `answered: true` and every resume ends `paused`, until `review-status` is run by hand; when that has sealed the run, `run resume` goes on to replay. Writing `authored` by hand does not do it | See item 7 of [the unconfirmed items](#what-was-learned-on-the-seven-unconfirmed-items) |
+| SRR7 | A form whose server is gone is served again after `server-state.json` is deleted | A scratch run on the fixture folder `ios-02-form-served`, whose state file names no live form: two resumes ended `paused` with the old address and started no helper; with the file deleted, the next resume started `intake_form.py start`. By reading, the helper's `start` removes that file itself before it serves |
+
+### What was found that the review did not list
+
+1. **The review's design for `SRR2` leaves a gap with three runners** (above), measured at 1 round in 40 and 2 in 100.
+2. **A runner killed in the few milliseconds of taking a lock leaves a small file in the runs folder:** its own `runner.lock.<lock id>.tmp`, or a `.stale` file. A `.stale` file of a dead process is taken over by the next taker (a test holds it). A `.tmp` file is never read and never removed. Neither is a lock, and neither keeps a run from starting.
+3. **A command that waits under `--wait` and is ended by a signal prints no result line.** Between two advances it listens for no signal, so the signal ends the process at once. AC-SR8.4 says each command prints one line. The run is left paused and whole. It is the same kind of gap as unconfirmed item 1, and it is the owner's to weigh.
+4. **`--fixture-source` under `run` can still be refused by the Author's gate after the lock** for the gate's other reasons (its allow list, the intake's fields), by reading `src/gate.ts`. `SRR6`'s fix asks only the rule the finding named, the one the runner itself breaks.
+5. **Break M37 now fails four tests in two files**, since the process tests of `SRR1` use the root's own helper runner too.
+
+### What was learned on the seven unconfirmed items
+
+1. **A runner's own error with no stage prints no JSON line.** Not looked at. Still unconfirmed. Item 3 of the list above is a second case with no line.
+2. **`preflight` makes the run folder before it could refuse anything, and does not check `--test`.** Read again in `intake_form.py`, `cmd_preflight`: the folder is made before anything the command could refuse, and `--test` is taken as given. The helper was not run. `SRR10` closes the `--test` half at the runner. The other half is open: a `start` the helper refuses for another reason still leaves a folder.
+3. **`SRR1` and `SRR3` for the replay script.** `SRR1` is now shown for the replay script, with a stand-in, for all three signals (the second case of each process test, on the folder `ios-08-authored`). `SRR3`, a runner killed outright, was not run and is the owner's.
+4. **A short rehearsal log with three passes in a row.** Not looked at; `SRR4` is the owner's.
+5. **A killed replay script leaves its device session open.** Not run; no device was used.
+6. **A read between the form's two writes.** Not looked at.
+7. **After `review-status` is run by hand, `run resume` goes on to replay.** Shown as far as files and stand-ins can show it. On a copy of the fixture folder `ios-06-review-open`: `run status` says the Author stage is next with an open review; with a `review-decision.json` written, it says `answered: true` and still the Author stage; with `author-meta.json` set to `authored` by hand, it says replay is next and no pause, and `run resume` starts `flow.py` under the script interpreter. The real `stage_contract.py check replay entry`, which reads only, blocks that hand-edited folder with `replay.entry.sealed`, with a real ledger too, and passes the helpers' own sealed example. So the status alone is not enough, and the README says so. `review-status` itself was not run. By reading `author_observe_act.py`, an approval seals the folder, adds the ledger line and then writes `authored`.
+
+### What stays the owner's
+
+1. **`SRR3`.** Should a resume refuse to go on while a helper that a dead runner started may still be running?
+2. **`SRR4`.** Should the report refuse a replay log that holds fewer runs than the run profile names?
+3. **`SRR5`.** When a person has answered the Author's end review, who applies the decision?
+4. **`SRR7`.** Should a resume serve the intake form again when the form's process is no longer there?
+5. **`SRR8`.** Should AC-SR11.3 name `gate_refused`, the ending the code gives today? Its `todo` test waits on the answer.
+6. **`SRR9`.** Should AC-SR9.1 say that dropped rows are counted within one advance?
+7. **`SRR15`.** Should a helper get a few seconds to end by itself before it is killed?
+8. **New here.** Should a command that waits under `--wait` print a result line when a signal ends it between two advances?
+
+The review's advice stands: `SRR3`, `SRR4` and `SRR5` are worth deciding before a first live run more than before a pull request.

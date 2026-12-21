@@ -7,11 +7,13 @@ import { parseRunArgs } from "../src/args.js";
 import { main, type StagePorts } from "../src/cli.js";
 import { TRACING_VARIABLES } from "../src/adapters/langgraph/tracing-off.js";
 import type { ExecFileFn } from "../src/tools.js";
+import { EVENTS_FILE } from "../src/wire/events.js";
 import { ENGINE_NAMES, LOOP_NAMES, RUNNER_LOCK_FILE, RUNNER_STOP_FILE } from "../src/wire/limits.js";
 import { listing, passAll, stageRows } from "./support/advance-bench.js";
+import { BoundApp } from "./support/bound-app.js";
 import { CommandsBench, withCommands } from "./support/commands-bench.js";
 import { APP_DIR } from "./support/scripted-run.js";
-import { provisions } from "./support/stand-in-helpers.js";
+import { PROCESS_TEST_MS, provisions } from "./support/stand-in-helpers.js";
 
 // Spec ldatm-stage-runner, AC-SR8.4, AC-SR8.5, AC-SR8.7, AC-SR11.2, AC-SR12.1, AC-SR12.3 and AC-SR12.8 (task SR54):
 // the command line as one adapter of the command seam. The first argument `run` is the stage runner's; its four
@@ -140,7 +142,7 @@ test("SR54 (AC-SR8.5, DR-AP2): the exit code follows the result: 5 paused, 2 blo
 test("SR54 (AC-SR8.4): run start makes the run folder by the helper's preflight and prints the pause as one JSON line, exit 5, for either platform", async () => {
   await withCommands(async (bench) => {
     for (const platform of ["ios", "android"]) {
-      const ran = await run(bench, ["start", "--test", "/subjects/tests/sample-flow.md", "--platform", platform, "--profile", "single", ...flags(bench, "--engine", "plain")]);
+      const ran = await run(bench, ["start", "--test", bench.prose, "--platform", platform, "--profile", "single", ...flags(bench, "--engine", "plain")]);
       const runId = platform === "ios" ? "run-20261220-101112" : "run-20261220-101113";
       assert.deepEqual([ran.code, ran.out.length], [5, 1], platform);
       assert.deepEqual(ran.json(), { ending: "paused", run_id: runId, run_dir: path.join(bench.runsDir, runId), engine: "plain", pause: { stage: "intake", kind: "approval", id: "glance", url: "http://127.0.0.1:49200/" } });
@@ -253,6 +255,86 @@ test("SR54 (AC-SR11.2, AC-SR8.1): Author flags the loop's own start refuses are 
     const later = await run(bench, ["resume", "--run-dir", bench.copy("ios-09-replayed"), "--subjects-root", bench.subjects, "--model", "scripted", "--loop", "scripted", "--engine", "plain"]);
     assert.deepEqual([later.code, later.json().ending], [0, "done"]);
   });
+});
+
+test("SRR6 (AC-SR8.1; review finding SRR6): --fixture-source is refused by run start, and by run resume of a folder the Author's gate would refuse it for, as bad_input before the lock and with nothing written", async () => {
+  await withCommands(async (bench) => {
+    const page = path.join(bench.runsDir, "page.xml");
+    fs.writeFileSync(page, "<hierarchy/>\n");
+    const script = path.join(bench.subjects, "story.json");
+    fs.writeFileSync(script, JSON.stringify({ schema: 1, segments: [{ start: "first", steps: [{ finalize: true }] }] }));
+    const scripted = ["--model", "scripted", "--loop", "scripted", "--script", script, "--fixture-source", page];
+    const served = bench.copy("ios-02-form-served");
+    const pending = bench.copy("android-03a-provision-pending");
+    // A folder that is ready for the Author stage and holds the runner's own intake rows, as every run it started does.
+    const rowed = bench.copy("ios-05-intake-ready");
+    fs.writeFileSync(path.join(rowed, EVENTS_FILE), "");
+    // A live runner holds the lock: an input refused before the lock is bad input, not a held lock.
+    bench.alive.add(5151);
+    bench.lockedBy(5151, "another-run");
+    const before = listing(bench.root);
+    const refusals: Array<{ argv: string[]; says: RegExp }> = [
+      // The review's own input: the form would be served, a person would approve, the device would be provisioned, and
+      // only then would the Author's gate refuse the fixture run, on every resume.
+      { argv: ["start", "--test", bench.prose, "--platform", "ios", "--subjects-root", bench.subjects, ...scripted], says: /--fixture-source is not taken for this run: .*run-events\.jsonl/ },
+      { argv: ["start", "--test", bench.prose, "--platform", "android", "--subjects-root", bench.subjects, "--model", "model-m", "--fixture-source", page], says: /--fixture-source is not taken for this run/ },
+      { argv: ["resume", "--run-dir", served, "--subjects-root", bench.subjects, ...scripted], says: /--fixture-source is not taken for this run: .*run-events\.jsonl/ },
+      { argv: ["resume", "--run-dir", pending, "--subjects-root", bench.subjects, "--model", "model-m", "--fixture-source", page], says: /--fixture-source is not taken for this run/ },
+      { argv: ["resume", "--run-dir", rowed, "--subjects-root", bench.subjects, ...scripted], says: /--fixture-source is not taken for this run: fixture run folder is not fresh: it already holds run-events\.jsonl/ },
+    ];
+    for (const refusal of refusals) {
+      const ran = await run(bench, refusal.argv);
+      const what = refusal.argv.join(" ");
+      assert.deepEqual([ran.code, ran.out.length, ran.json().ending, ran.json().why], [2, 1, "refused", "bad_input"], what);
+      assert.match(String(ran.json().detail), refusal.says, what);
+    }
+    assert.deepEqual(listing(bench.root), before, "the runs folder and everything else is as it was");
+    assert.deepEqual(bench.calls, [], "no preflight, no form and no provisioning");
+    // The same commands with no fixture source get as far as the lock.
+    for (const argv of [["start", "--test", bench.prose, "--platform", "ios", ...flags(bench)], ["resume", "--run-dir", served, ...flags(bench)]]) {
+      const ran = await run(bench, argv);
+      assert.deepEqual([ran.code, ran.json().why], [2, "lock_held"], argv.join(" "));
+    }
+  });
+});
+
+test("SRR10 (AC-SR8.1; review finding SRR10): run start --test with a path that names no file prints refused with bad_input, exits 2 and leaves the runs folder as it was", async () => {
+  await withCommands(async (bench) => {
+    const before = listing(bench.root);
+    const ran = await run(bench, ["start", "--test", path.join(bench.root, "tests", "no-such-flow.md"), "--platform", "ios", ...flags(bench, "--engine", "plain")]);
+    assert.deepEqual([ran.code, ran.out.length], [2, 1]);
+    assert.deepEqual(ran.json(), { ending: "refused", why: "bad_input", detail: "--test does not name a file" });
+    assert.deepEqual(listing(bench.root), before);
+    assert.deepEqual(fs.readdirSync(bench.runsDir), [], "no run folder was made");
+    assert.deepEqual(bench.calls, []);
+  });
+});
+
+test("SRR11 (AC-SR5.10; permission policy, row 6; review finding SRR11): with no helper runner handed in, the composition root builds its own from the app folder's binding: a helper is run by the binding's helper interpreter, from the binding's helpers folder, and the authored script by the binding's script interpreter", { timeout: PROCESS_TEST_MS }, async (t) => {
+  const app = new BoundApp();
+  t.after(() => app.dispose());
+  /** One `run resume` through the real composition root, with the contract check and the output handed in and nothing else. */
+  const resume = async (runDir: string): Promise<Record<string, unknown>> => {
+    const out: string[] = [];
+    await main(["run", "resume", "--run-dir", runDir, "--subjects-root", app.subjects, "--model", "model-m", "--engine", "plain"], { appDir: app.appDir, log: () => undefined }, { check: passAll, out: (line) => out.push(line) });
+    return JSON.parse(out[0] ?? "null") as Record<string, unknown>;
+  };
+  const pending = app.copy("android-03a-provision-pending");
+  const authored = app.copy("ios-08-authored");
+  const replayed = app.copy("ios-09-replayed");
+  // Each stand-in writes down how it was started and ends, leaving nothing in the run folder: so each stage ends
+  // failed, which is not what this test is about, and the next folder gets the next stage.
+  assert.deepEqual([(await resume(pending)).stage, (await resume(authored)).stage, (await resume(replayed)).stage], ["intake", "replay", "report"]);
+  assert.deepEqual(
+    app.calls().map(({ label, file, args }) => ({ label, file, args })),
+    [
+      { label: "python", file: path.join(app.helpersDir, "intake_form.py"), args: ["provision", "--run-dir", pending, "--subjects-root", app.subjects] },
+      { label: "appium", file: path.join(authored, "flow.py"), args: ["--runs", "1", "--replay", "--ledger", path.join(app.subjects, "ledger", "authored.jsonl")] },
+      { label: "python", file: path.join(app.helpersDir, "report_build.py"), args: ["build", "--run-dir", replayed, "--subjects-root", app.subjects] },
+      { label: "python", file: path.join(app.helpersDir, "schema_check.py"), args: ["check", "verdict", path.join(replayed, "verdict.json")] },
+    ],
+  );
+  assert.equal(fs.existsSync(path.join(app.runsDir, RUNNER_LOCK_FILE)), false);
 });
 
 test("SR54 (AC-SR8.7): without the first argument run, the app's command is the Author command as before: run is not one of its flags, and a run command's flags are not the Author command's", async () => {

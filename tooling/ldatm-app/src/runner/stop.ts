@@ -5,14 +5,18 @@ import { RUNNER_STOP_FILE, STOP_POLL_MS } from "../wire/limits.js";
 
 /**
  * ADR 0031; spec ldatm-stage-runner, AC-SR7.3 to AC-SR7.5, AC-SR8.3 and DR-SR6 (task SR52). The stop request and the
- * two signals. A stop is one file in the run folder, written whole, that names the lock id of the runner it asks to
+ * signals. A stop is one file in the run folder, written whole, that names the lock id of the runner it asks to
  * stop. The runner reads it once a second while it advances, and a request that names another lock id is not its own.
  * The file is never deleted: a later stop overwrites it, and a later runner has another lock id. Stopping signals no
  * process (permission policy, row 13): the runner that reads its own lock id aborts the signal of its own stage.
+ *
+ * The signals are AC-SR7.5's two, `SIGINT` and `SIGTERM`, and the hang-up signal, `SIGHUP` (review finding SRR1): a
+ * terminal that is closed, or a remote shell that drops, sends it, and unhandled it would end the runner at once and
+ * leave its helper running and its lock behind.
  */
 
-export type SignalName = "SIGINT" | "SIGTERM";
-export const STOP_SIGNALS: readonly SignalName[] = ["SIGINT", "SIGTERM"];
+export type SignalName = "SIGINT" | "SIGTERM" | "SIGHUP";
+export const STOP_SIGNALS: readonly SignalName[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** Where the process's signals come from. `on` answers with what takes the handler away again. */
 export interface SignalSource {
@@ -81,7 +85,7 @@ export function requestStop(runDir: string, lockId: string, now: number): void {
 
 /**
  * Watches for a stop of the runner that holds `lockId`: its own stop request, read once in `STOP_POLL_MS`, or one of
- * the two signals. `onStop` is called once. The answer ends the watch: the timer is cleared and the handlers are taken
+ * the signals of `STOP_SIGNALS`. `onStop` is called once. The answer ends the watch: the timer is cleared and the handlers are taken
  * away.
  */
 export function watchStop(input: { runDir: string; lockId: string; watch: StopWatch; onStop: (by: "request" | SignalName) => void }): () => void {

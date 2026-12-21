@@ -19,8 +19,8 @@ import { readStop, requestStop, type StopWatch } from "./stop.js";
  * over the advance: `start`, `resume`, `stop` and `status` for one run. The command line is one adapter of it. What
  * the commands need of the composition root is handed in as `RunnerParts`; nothing here imports an adapter.
  *
- * - `start` names a new run folder by the second, as the intake helper does, takes the lock, makes the folder by the
- *   helper's `preflight`, and advances. It never runs `preflight` on a folder that is already there: `preflight`
+ * - `start` takes a test only when it names a file. It names a new run folder by the second, as the intake helper
+ *   does, takes the lock, makes the folder by the helper's `preflight`, and advances. It never runs `preflight` on a folder that is already there: `preflight`
  *   deletes an intake and its form's token, so on a folder a person approved it would delete the approval.
  * - `resume` advances a folder, whoever made it. It never runs `preflight`.
  * - `stop` writes the stop request for the live runner of the run, and signals nothing.
@@ -93,6 +93,16 @@ const ASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FORM_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\/$/;
 
 const isFolder = (dir: string): boolean => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** Whether a path names a file, a link to one included. A path that can't be looked at names none. */
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    // No such path, a part of it that is not a folder, or no permission: not a file this command can hand on.
+    return false;
+  }
+}
 
 /** `run-YYYYMMDD-HHMMSS` in UTC: the name the intake helper gives a run folder it names itself. */
 function runIdAt(now: number): string {
@@ -238,6 +248,9 @@ export function runCommands(parts: RunnerParts): RunCommands {
       const wrong = optionsWrong(input.options);
       if (wrong !== null) return refused("bad_input", wrong);
       if (typeof input.test !== "string" || input.test === "") return refused("bad_input", "start needs a test");
+      // Review finding SRR10: the helper's `preflight` takes any path, so a test that is not a file is refused here,
+      // before the lock and before a run folder is made for it. The path stays out of the result (AC-SR8.6).
+      if (!isFile(input.test)) return refused("bad_input", "--test does not name a file");
       const root = path.resolve(input.options.subjectsRoot);
       const runId = runIdAt(parts.process.now());
       const run = { runId, runDir: path.join(root, RUNS_FOLDER, runId) };

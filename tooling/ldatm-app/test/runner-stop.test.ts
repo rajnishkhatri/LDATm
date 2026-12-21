@@ -14,14 +14,14 @@ import { authorFilesOf, openPause, routing } from "../src/runner/route.js";
 import { intakeStage } from "../src/runner/stages/intake.js";
 import { replayStage } from "../src/runner/stages/replay.js";
 import { reportStage } from "../src/runner/stages/report.js";
-import { readStop, requestStop, stopFileOf } from "../src/runner/stop.js";
+import { readStop, requestStop, STOP_SIGNALS, stopFileOf } from "../src/runner/stop.js";
 import { contracting } from "../src/runner/with-contract.js";
 import { RUNNER_STOP_FILE, STOP_POLL_MS } from "../src/wire/limits.js";
 import { Bench, stageRows, withBench } from "./support/advance-bench.js";
 import { HELPERS_DIR, realCheck } from "./support/contract.js";
 import { copyFixture } from "./support/run-fixtures.js";
 
-// Spec ldatm-stage-runner, AC-SR7.3 to AC-SR7.5 and DR-SR6 (task SR52): the stop request and the two signals. A stop
+// Spec ldatm-stage-runner, AC-SR7.3 to AC-SR7.5 and DR-SR6 (task SR52): the stop request and the signals. A stop
 // is a file in the run folder that names the live runner's lock id; the runner reads it once a second while a stage
 // runs. Here the second is a timer a test fires, the signals are ones a test sends to a made-up source, and the slow
 // helper is a stand-in that ends only when the stage's signal is aborted. No process is started or signalled.
@@ -130,7 +130,7 @@ test("SR52 (AC-SR7.5): SIGINT and SIGTERM do what a stop request does", async ()
       const slow = slowIntake(bench);
       const running = bench.advance();
       await slow.started;
-      assert.equal(bench.listening(), 2, "one handler for each signal while the advance runs");
+      assert.equal(bench.listening(), 3, "one handler for each signal while the advance runs");
       bench.send(name);
       // A second signal while the stage ends changes nothing.
       bench.send(name);
@@ -138,6 +138,28 @@ test("SR52 (AC-SR7.5): SIGINT and SIGTERM do what a stop request does", async ()
       assert.deepEqual(bench.rows(), ["intake stage_started start", "intake stage_ended failed run_stopped person"], name);
       assert.deepEqual(bench.calls, ["intake"], name);
       assert.equal(fs.existsSync(bench.stopFile), false, "a signal writes no stop request");
+      assert.equal(bench.listening(), 0);
+      assert.equal(bench.polling(), 0);
+    });
+  }
+});
+
+test("SRR1 (AC-SR7.5; review finding SRR1): a hang-up signal, SIGHUP, does what a stop request does too, so a closed terminal ends the stage that is running and releases the lock", async () => {
+  for (const engine of [{ name: "plain" as const, engine: plainLoop() }, { name: "langgraph" as const, engine: langGraphEngine() }]) {
+    await withBench(["intake", "author"], async (bench) => {
+      const slow = slowIntake(bench);
+      const running = bench.advance({}, engine);
+      await slow.started;
+      assert.deepEqual(STOP_SIGNALS, ["SIGINT", "SIGTERM", "SIGHUP"]);
+      assert.equal(bench.listening(), 3, "one handler for each of the three signals while the advance runs");
+      bench.send("SIGHUP");
+      assert.deepEqual(await running, STOPPED_INTAKE(bench, engine.name), engine.name);
+      assert.deepEqual(bench.rows(), ["intake stage_started start", "intake stage_ended failed run_stopped person"], engine.name);
+      assert.deepEqual(bench.calls, ["intake"], "the route named the Author stage, and it was not run");
+      assert.equal(slow.calls.length, 1);
+      assert.deepEqual(bench.said, ["ldatm-app: stopping run run-1 (SIGHUP)"]);
+      assert.equal(fs.existsSync(bench.stopFile), false, "a signal writes no stop request");
+      assert.equal(bench.lock(), null);
       assert.equal(bench.listening(), 0);
       assert.equal(bench.polling(), 0);
     });

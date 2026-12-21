@@ -42,6 +42,8 @@ export class CommandsBench {
   readonly root = fs.mkdtempSync(path.join(os.tmpdir(), "sr-cmd-"));
   readonly subjects = path.join(this.root, "subjects");
   readonly runsDir = path.join(this.subjects, "runs");
+  /** A test's prose as a file that is there, outside the subjects root: `start` takes a test only when it names a file. */
+  readonly prose = path.join(this.root, "tests", "sample-flow.md");
   clock = Date.parse("2026-12-20T10:11:12Z");
   alive = new Set<number>([4242]);
   said: string[] = [];
@@ -69,6 +71,8 @@ export class CommandsBench {
 
   constructor() {
     fs.mkdirSync(this.runsDir, { recursive: true });
+    fs.mkdirSync(path.dirname(this.prose));
+    fs.writeFileSync(this.prose, "Open the editor.\nAdd a gallery block.\n");
   }
 
   dispose(): void {

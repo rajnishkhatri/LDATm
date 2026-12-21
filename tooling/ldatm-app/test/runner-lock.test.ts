@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
-import { lockFileOf, liveLock, readLock, takeLock } from "../src/runner/lock.js";
+import { lockFileOf, liveLock, readLock, takeLock, type LockTaken } from "../src/runner/lock.js";
 import { RUNNER_LOCK_FILE } from "../src/wire/limits.js";
 import { withBench } from "./support/advance-bench.js";
 
@@ -175,6 +175,251 @@ test("SR51 (DR-SR6): the lock is made whole and exclusively, a release removes o
     fs.rmSync(bench.lockFile);
     if (mine.taken) mine.release();
     assert.equal(bench.lock(), null);
+  });
+});
+
+// ---- review finding SRR2 (2026-12-20): two takers of one stale lock ----
+
+const STALE = { schema: 1, lock_id: "old", pid: 999, run_id: "run-0", since: "2026-12-19T08:00:00.000Z" };
+
+/**
+ * Runs `between` once, right after the taker that is running has read the lock file for the second time: its first
+ * read is the look for a live runner, and its second is the one it decides "stale" on, after its exclusive create
+ * found the name taken. So `between` runs after a taker read the stale lock and before it replaces it, which is where
+ * a second taker's whole takeover fits. `reset` starts the count again for the next taker.
+ */
+function afterStaleRead(t: TestContext, lockFile: string, between: () => void): { reset: () => void; restore: () => void } {
+  const read = fs.readFileSync;
+  let reads = 0;
+  const mocked = t.mock.method(fs, "readFileSync", ((file: fs.PathOrFileDescriptor, options?: unknown) => {
+    const held = read(file, options as never);
+    if (file === lockFile && (reads += 1) === 2) between();
+    return held;
+  }) as typeof fs.readFileSync);
+  return { reset: () => (reads = 0), restore: () => mocked.mock.restore() };
+}
+
+test("SRR2 (AC-SR7.1, AC-SR7.2, FF-31.8): two takers that both read the same stale lock do not both take it: the one that replaced it first has it, and the other is refused and leaves that lock in place", async (t) => {
+  await withBench([], async (bench) => {
+    for (const unreadable of [false, true]) {
+      bench.said = [];
+      fs.writeFileSync(bench.lockFile, unreadable ? "{\"schema\": 1, \"lock_id\": \"cut" : `${JSON.stringify(STALE)}\n`);
+      bench.alive.add(4243);
+      let second: LockTaken | undefined;
+      // The first taker has read the stale lock; before it replaces it, a second taker reads the same lock and takes it over.
+      const hook = afterStaleRead(t, bench.lockFile, () => (second = takeLock({ runId: "run-2", runDir: path.join(bench.runsDir, "run-2") }, bench.process(4243))));
+      const first = takeLock(bench.run, bench.process(4242));
+      hook.restore();
+      const what = unreadable ? "a lock that can't be read" : "a lock of a process that is gone";
+      assert.equal(second?.taken, true, `${what}: the taker that replaced the stale lock first has it`);
+      assert.equal(first.taken, false, `${what}: the taker that read the same stale lock does not have it too`);
+      assert.equal(!first.taken && first.holder?.pid, 4243, `${what}: it is told who holds the lock`);
+      assert.equal(bench.lock()?.lock_id, second?.taken === true ? second.lock.lock_id : "", `${what}: the holder's lock is the one in the file`);
+      assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE], `${what}: nothing is left beside the lock`);
+      assert.equal(bench.said.filter((line) => /stale/.test(line)).length, 1, `${what}: only the taker that got the lock says it took one over`);
+      if (second?.taken === true) second.release();
+      assert.equal(bench.lock(), null);
+    }
+  });
+});
+
+test("SRR2 (AC-SR7.1, FF-31.8): however many takers read one stale lock before any replaces it, one of them has it", async (t) => {
+  await withBench([], async (bench) => {
+    fs.writeFileSync(bench.lockFile, `${JSON.stringify(STALE)}\n`);
+    const taken: LockTaken[] = [];
+    let pid = 4242;
+    // Each taker reads the stale lock and, before it replaces it, lets the next one read it too.
+    const next = (): void => {
+      const mine = pid;
+      pid += 1;
+      bench.alive.add(mine);
+      hook.reset();
+      taken.push(takeLock(bench.run, bench.process(mine)));
+    };
+    const hook = afterStaleRead(t, bench.lockFile, () => {
+      if (pid < 4247) next();
+    });
+    next();
+    hook.restore();
+    assert.equal(taken.length, 5);
+    const holders = taken.filter((one) => one.taken);
+    assert.equal(holders.length, 1, "one taker, and no more, has the lock");
+    assert.equal(bench.lock()?.lock_id, holders[0]?.taken === true ? holders[0].lock.lock_id : "");
+    assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE]);
+  });
+});
+
+/** Every removal of the lock file while the watch is on, as the text the file held when it was removed. */
+function removals(t: TestContext, lockFile: string): { texts: string[]; restore: () => void } {
+  const texts: string[] = [];
+  const read = fs.readFileSync;
+  const seen = (file: fs.PathLike): void => {
+    if (file === lockFile && fs.existsSync(lockFile)) texts.push(read(lockFile, "utf8"));
+  };
+  const unlink = fs.unlinkSync;
+  const rename = fs.renameSync;
+  const rm = fs.rmSync;
+  const mocks = [
+    t.mock.method(fs, "unlinkSync", (file: fs.PathLike) => (seen(file), unlink(file))),
+    t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => (seen(from), seen(to), rename(from, to))),
+    t.mock.method(fs, "rmSync", (file: fs.PathLike, options?: fs.RmOptions) => (seen(file), rm(file, options))),
+  ];
+  return { texts, restore: () => mocks.forEach((mock) => mock.mock.restore()) };
+}
+
+test("SRR2 (AC-SR7.1): a taker never removes a lock it did not read: with two takers, and with five, on one stale lock, the only lock file ever removed is the stale one, once", async (t) => {
+  await withBench([], async (bench) => {
+    for (const takers of [2, 5]) {
+      const text = `${JSON.stringify(STALE)}\n`;
+      fs.writeFileSync(bench.lockFile, text);
+      let pid = 4242;
+      const next = (): void => {
+        const mine = pid;
+        pid += 1;
+        bench.alive.add(mine);
+        hook.reset();
+        takeLock(bench.run, bench.process(mine));
+      };
+      const hook = afterStaleRead(t, bench.lockFile, () => {
+        if (pid < 4242 + takers) next();
+      });
+      const watch = removals(t, bench.lockFile);
+      next();
+      watch.restore();
+      hook.restore();
+      assert.deepEqual(watch.texts, [text], `${takers} takers`);
+      fs.rmSync(bench.lockFile);
+    }
+  });
+});
+
+test("SRR2 (AC-SR7.1, AC-SR7.2): while one taker is replacing a stale lock, another that read the same lock is refused and removes nothing; a runner that made its lock as the stale one was removed is not written over", async (t) => {
+  await withBench([], async (bench) => {
+    const text = `${JSON.stringify(STALE)}\n`;
+    bench.alive.add(4243);
+
+    // The second taker comes by at the moment the first, which has the right to replace the lock, removes it.
+    fs.writeFileSync(bench.lockFile, text);
+    const unlink = fs.unlinkSync;
+    let second: LockTaken | undefined;
+    let during: string[] = [];
+    let mocked = t.mock.method(fs, "unlinkSync", (file: fs.PathLike) => {
+      if (file === bench.lockFile && second === undefined) {
+        second = takeLock(bench.run, bench.process(4243));
+        during = fs.readdirSync(bench.runsDir).filter((name) => name.endsWith(".stale"));
+        assert.equal(fs.readFileSync(bench.lockFile, "utf8"), text, "the stale lock is as it was");
+      }
+      unlink(file);
+    });
+    const first = takeLock(bench.run, bench.process(4242));
+    mocked.mock.restore();
+    assert.equal(first.taken, true);
+    assert.deepEqual(second, { taken: false, holder: null }, "refused, with no live holder to name yet");
+    assert.equal(during.length, 1, "the right to replace the stale lock is one file while it is held");
+    assert.equal(bench.lock()?.pid, 4242);
+    assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE]);
+    if (first.taken) first.release();
+
+    // A runner that came by while the name was free made its lock: the taker that removed the stale one is refused.
+    fs.writeFileSync(bench.lockFile, text);
+    const theirs = { schema: 1, lock_id: "theirs", pid: 4243, run_id: "run-2", since: "2026-12-20T10:00:01.000Z" };
+    mocked = t.mock.method(fs, "unlinkSync", (file: fs.PathLike) => {
+      unlink(file);
+      if (file === bench.lockFile) fs.writeFileSync(bench.lockFile, `${JSON.stringify(theirs)}\n`, { flag: "wx" });
+    });
+    const late = takeLock(bench.run, bench.process());
+    mocked.mock.restore();
+    assert.deepEqual(late, { taken: false, holder: theirs });
+    assert.deepEqual(bench.lock(), theirs);
+    assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE], "nothing of the refused taker is left");
+    assert.equal(bench.said.filter((line) => /stale/.test(line)).length, 1, "only the first taker took a lock over");
+  });
+});
+
+test("SRR2 (AC-SR7.2): a taker that died while it was replacing a stale lock does not keep the lock from being taken over: what it left is stale too, and the next taker replaces both", async (t) => {
+  await withBench([], async (bench) => {
+    fs.writeFileSync(bench.lockFile, `${JSON.stringify(STALE)}\n`);
+    // The first taker's process ends as it removes the stale lock: nothing after that runs, and it cleans up nothing.
+    bench.alive.add(4243);
+    const killed = [t.mock.method(fs, "unlinkSync", () => {
+      throw new Error("killed");
+    }), t.mock.method(fs, "rmSync", () => undefined)];
+    assert.throws(() => takeLock(bench.run, bench.process(4243)), /killed/);
+    killed.forEach((mock) => mock.mock.restore());
+    bench.alive.delete(4243);
+    const left = fs.readdirSync(bench.runsDir).sort();
+    assert.equal(left.filter((name) => name.endsWith(".stale")).length, 1, "the dead taker's right to replace the lock is left");
+    assert.equal(bench.lock()?.pid, 999, "and so is the stale lock");
+
+    const mine = takeLock(bench.run, bench.process(4242));
+    assert.equal(mine.taken, true);
+    assert.equal(bench.lock()?.pid, 4242);
+    assert.equal(bench.said.filter((line) => /stale/.test(line) && /999/.test(line)).length, 1);
+    // What is left is the dead taker's own temporary file, as a killed process leaves it. No right is left.
+    assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE, `${RUNNER_LOCK_FILE}.lock-4243-1.tmp`]);
+    if (mine.taken) mine.release();
+    assert.equal(bench.lock(), null);
+  });
+});
+
+test("SRR2: a lock that is gone again by the time a taker reads it, after its exclusive create found the name taken, is no takeover: the taker makes its lock by the exclusive create and says nothing", async (t) => {
+  await withBench([], async (bench) => {
+    fs.writeFileSync(bench.lockFile, `${JSON.stringify(STALE)}\n`);
+    // The lock is removed between the taker's failed create and its read, as its holder's release would remove it.
+    const link = fs.linkSync;
+    const mocked = t.mock.method(fs, "linkSync", (from: fs.PathLike, to: fs.PathLike) => {
+      try {
+        link(from, to);
+      } catch (error) {
+        if (to === bench.lockFile && fs.existsSync(bench.lockFile)) fs.rmSync(bench.lockFile);
+        throw error;
+      }
+    });
+    const mine = takeLock(bench.run, bench.process());
+    mocked.mock.restore();
+    assert.equal(mine.taken, true);
+    assert.equal(bench.lock()?.pid, 4242);
+    assert.deepEqual(bench.said, [], "nothing was taken over");
+    assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1", RUNNER_LOCK_FILE]);
+  });
+});
+
+test("SRR2 (AC-SR7.6, FF-31.8): after a stale lock was taken over, no lock and no file of the takeover is left when the advance ends done, paused or failed, or throws", async () => {
+  await withBench(["intake"], async (bench) => {
+    const stale = (): void => fs.writeFileSync(bench.lockFile, `${JSON.stringify(STALE)}\n`);
+    const clean = (what: string): void => assert.deepEqual(fs.readdirSync(bench.runsDir).sort(), ["run-1"], what);
+
+    stale();
+    assert.equal((await bench.advance()).ending, "done");
+    clean("done");
+
+    stale();
+    bench.todo = ["intake"];
+    bench.bodies.intake = async () => {
+      bench.open = { stage: "intake", kind: "approval", id: "glance" };
+      return { stage: "intake", outcome: "paused", pause: { kind: "approval", id: "glance" } };
+    };
+    assert.equal((await bench.advance()).ending, "paused");
+    clean("paused");
+
+    stale();
+    bench.open = null;
+    bench.bodies.intake = async () => ({ stage: "intake", outcome: "failed", reason: "provision_failed", class: "infra", checks: [] });
+    assert.equal((await bench.advance()).ending, "failed");
+    clean("failed");
+
+    stale();
+    bench.bodies = {};
+    let asked = 0;
+    bench.route = () => {
+      asked += 1;
+      if (asked > 2) throw new Error("the route broke");
+      return { next: "intake", mode: "start" };
+    };
+    const thrown = await bench.advance();
+    assert.equal(thrown.ending === "failed" && thrown.reason, "runner_error");
+    clean("a throw");
+    assert.equal(bench.said.filter((line) => /stale/.test(line)).length, 4, "each takeover was said");
   });
 });
 
