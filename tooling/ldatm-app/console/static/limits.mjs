@@ -30,3 +30,5 @@ export const DEVICE_CONTROL_PORT = 8100;
 export const DEVICE_SCREEN_PORT = 9100;
 export const PORTS_READ_TIMEOUT_S = 3;
 export const CONSOLE_PORT = 54714;
+export const ROW_VALUE_BYTES = 65536;
+export const PAGE_PROBE_TIMEOUT_MS = 250;

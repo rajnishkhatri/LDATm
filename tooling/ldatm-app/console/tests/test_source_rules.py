@@ -16,7 +16,7 @@ import unittest
 import bench
 
 # The fitness functions of ADR 0032 that the waves built so far owe a test. A later wave adds its own.
-BUILT = ("FF-32.1", "FF-32.2", "FF-32.3", "FF-32.17")
+BUILT = ("FF-32.1", "FF-32.2", "FF-32.3", "FF-32.9", "FF-32.17")
 LOOPBACK = "127.0.0.1"
 LISTEN_CALLS = {"bind", "listen", "create_server", "start_server", "start_unix_server"}
 OUT_CALLS = {"create_connection", "HTTPConnection", "connect", "connect_ex"}
@@ -281,7 +281,8 @@ class SourceRules(unittest.TestCase):
     def test_titles_bad_example(self) -> None:
         """AC-CN5.34 (ADR 0032): the title rule fails on its bad example."""
         titles = json.loads((bench.BAD / "titles.json").read_text(encoding="utf-8"))["titles"]
-        self.assertEqual(title_problems(titles, BUILT), [
+        # The bad example was written for the four functions wave 1 built; a later wave's additions to BUILT don't change it.
+        self.assertEqual(title_problems(titles, ("FF-32.1", "FF-32.2", "FF-32.3", "FF-32.17")), [
             "'FF-32.1: every route answers 403 to a foreign Host name' names a fitness function and not ADR 0032",
             "FF-32.2 has no test on a bad example",
             "FF-32.3 has no test",

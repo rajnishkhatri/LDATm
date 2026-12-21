@@ -1,0 +1,34 @@
+{
+  "ask_id": "ask-0001",
+  "step_index": 1,
+  "trigger": "T1",
+  "prose_step": "E",
+  "prose_text": "The app shows the editor.",
+  "phrase": "the editor",
+  "proposal": "The screen with the Title field is the editor.",
+  "reason": "No row says Editor.",
+  "rows": [
+    "noteTitle"
+  ],
+  "observe_path": "sources/observe-0001.xml",
+  "screens": {
+    "sources/observe-0001.xml": {
+      "screenshot": "sources/observe-0001.png",
+      "screenshot_reason": null
+    }
+  },
+  "items": {
+    "sources/observe-0001.xml": [
+      {
+        "number": 1,
+        "candidate_id": "c1",
+        "text": "Title",
+        "kind": "field",
+        "position_hint": "top",
+        "is_candidate": true,
+        "parts": [],
+        "also": []
+      }
+    ]
+  }
+}

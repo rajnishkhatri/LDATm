@@ -33,3 +33,5 @@ DEVICE_CONTROL_PORT = 8100  # AC-CN0.14: the device's control port
 DEVICE_SCREEN_PORT = 9100  # AC-CN0.14: the device's screen port
 PORTS_READ_TIMEOUT_S = 3  # AC-CN0.14: the longest one port-reading command may take
 CONSOLE_PORT = 54714  # the approval sheet's item D1: the port the console is served on by default
+ROW_VALUE_BYTES = 65536  # DR-CN4: the longest value a console row may hold, 64 KB
+PAGE_PROBE_TIMEOUT_MS = 250  # AC-CN1.38: the longest the server waits to see whether a form's page answers

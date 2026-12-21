@@ -8,6 +8,7 @@ import contextlib
 import http.client
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -17,7 +18,15 @@ CONSOLE = TESTS.parent
 STATIC = CONSOLE / "static"
 BAD = TESTS / "bad_examples"
 SAMPLES = CONSOLE / "fixtures" / "samples"
+RUNS = CONSOLE / "fixtures" / "runs"
+GOLDEN = CONSOLE / "fixtures" / "golden"
 ADR = "ADR 0032"
+# The plan's section 3: the eighteen fixture run folders, in its order.
+FOLDERS = (
+    "app-author-running", "app-ask-open", "app-ask-answered", "app-review-open", "app-pass", "app-failed-cap", "app-infra", "app-crashed",
+    "app-refused", "app-replay-failed", "skill-path-authored", "skill-path-ask-open", "android-author-running", "intake-waiting", "damaged",
+    "runner-made", "walkthrough-needed", "retry-waiting",
+)
 
 for folder in (CONSOLE, TESTS):
     if str(folder) not in sys.path:
@@ -48,6 +57,34 @@ def python_tests() -> list[pathlib.Path]:
 
 def page_tests() -> list[pathlib.Path]:
     return sorted(TESTS.glob("*.test.mjs"))
+
+
+def copy_of(name: str, into: pathlib.Path) -> pathlib.Path:
+    """A fixture run folder copied into a temporary runs root, with its pictures made. Tests work on the copy."""
+    import pictures
+
+    run_dir = pathlib.Path(into) / name
+    shutil.copytree(RUNS / name, run_dir)
+    pictures.make(name, run_dir)
+    return run_dir
+
+
+class Copies:
+    """Every fixture run folder, copied once into a temporary runs root: `with bench.Copies() as runs: runs / "app-pass"`."""
+
+    def __init__(self, names: tuple[str, ...] = FOLDERS):
+        self.names = names
+
+    def __enter__(self) -> pathlib.Path:
+        self.temp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.temp.name).resolve() / "runs"
+        root.mkdir()
+        for name in self.names:
+            copy_of(name, root)
+        return root
+
+    def __exit__(self, *exc: object) -> None:
+        self.temp.cleanup()
 
 
 class Reply:

@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "run_id": "app-pass",
+  "test_id": "tests/add-note.md",
+  "run_profile": "single",
+  "started_at": "2026-12-20T09:03:00Z",
+  "finished_at": "2026-12-20T09:03:01Z",
+  "duration_s": 1.0,
+  "verdict": "PASS",
+  "runs_executed": 1,
+  "pass_count": 1,
+  "amber_count": 0,
+  "fail_count": 0,
+  "pass_rate_pct": 100.0,
+  "amber_rate_pct": 0.0,
+  "fail_rate_pct": 0.0,
+  "three_consecutive_green": false,
+  "cause_breakdown": {
+    "runner": 0,
+    "test": 0,
+    "data": 0,
+    "environment": 0,
+    "infra": 0,
+    "app": 0,
+    "session_crash": 0
+  },
+  "evidence_gaps": [],
+  "wait_timeouts": {
+    "arrival_timeout": 0,
+    "finished_timeout": 0
+  },
+  "assists_fired": 0,
+  "assists_never_fired": [],
+  "rung_breakdown": {
+    "id": 6,
+    "text": 0,
+    "structural": 0,
+    "offset+under-tap": 0,
+    "vision_crop": 0
+  },
+  "stage_durations_s": {
+    "intake": 20.0,
+    "resolve": null,
+    "author": 40.0,
+    "replay_total": 30.0,
+    "replay_avg_per_run": 30.0,
+    "report": 1.0,
+    "pipeline_total": 91.0
+  },
+  "provenance": {
+    "agent": "ldatm-app/example",
+    "model": "model-x",
+    "skill_commit": "abc1234",
+    "script_name": "add_note.py",
+    "script_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "runtime_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "runtime_matches_author": true,
+    "skill_head": "abc1234",
+    "skill_tree_dirty": false,
+    "script_portable": true,
+    "seal": "sealed",
+    "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "build": {
+      "bundle_id": "org.example.notes",
+      "version": "1.0",
+      "build_number": "1",
+      "tree_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "authoring_window": {
+    "status": "ok",
+    "start": "2026-12-20T09:01:00Z",
+    "end": "2026-12-20T09:01:40Z",
+    "end_source": "author_meta_mtime",
+    "seconds": 40,
+    "reason": null,
+    "resolve_s": null,
+    "script_modified_after_end": null
+  }
+}

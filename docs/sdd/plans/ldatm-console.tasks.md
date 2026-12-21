@@ -117,14 +117,14 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN20 | The eighteen fixture run folders of the plan's §3 under `fixtures/runs/`, and the script that makes their pictures | CN19 | S | AC-CN5.28 | `schema_check.py` accepts each fixture's intake, meta and verdict files; `validateRow`'s rules, read from `src/wire/events.ts`, hold for every events row but the damaged folder's |
-| CN21 | `project.py`: the readers (the viewer's `read_events` and `read_lines`), the `run` row, the `note` rows, the order key | CN20 | S | AC-CN1.1 to 1.3, 1.5 to 1.7 | Red first: the damaged folder raises. Then it gives rows and one note with counts; the same folder projected twice gives equal rows |
-| CN22 | `stage_state.py`: DR-CN3 from rows, and from files where a stage has no row; the one fact | CN21 | S | AC-CN1.16, 1.19, 1.20 | Red first: a table test over all eighteen folders fails on an empty function. Then every row passes, the skill-path folders included |
-| CN23 | The `turn`, `thinking`, `step`, `refusal` and `file` rows; a step joined to its tool rows by call id | CN21 | P | AC-CN1.22, AC-CN5.30 | Red first on `app-author-running`. Then its rows match; a refused call shows field names and no value |
-| CN24 | The `wait` and `answer` rows from the pause files and the forms' files, and the two waits read from the files alone (`walkthrough_needed`, `retry_choice`); a page's address checked against the loopback pattern | CN21 | P | AC-CN1.26, 1.37, AC-CN5.12 | Red first on `app-ask-answered`. Then one wait, the answer marked "asked again", the next form's wait; an address on another host gives no link; `walkthrough-needed` gives one wait and `retry-waiting` gives one only while its page answers |
-| CN25 | `words.py`: DR-CN5's map and the plan's §4; the `replay` and `ending` rows | CN22 | P | AC-CN1.18, AC-CN5.9 to 5.11 | Red first: a code outside the map gives "unknown". Then it gives the code; each ending fixture gives its kind and sentence |
-| CN26 | The golden rows under `fixtures/golden/`, one file for each folder; the rule for what a row never holds | CN23 to CN25 | S | AC-CN1.7 | FF-32.9 passes; a row with a `token` key or a value over 64 KB fails the rule on its bad example |
-| CN29 | **Gate.** As `CN19` | All | S | | All green, counts recorded |
+| CN20 | The eighteen fixture run folders of the plan's §3 under `fixtures/runs/`, and the script that makes their pictures | CN19 | S | AC-CN5.28 | `schema_check.py` accepts each fixture's intake, meta and verdict files; `validateRow`'s rules, read from `src/wire/events.ts`, hold for every events row but the damaged folder's **Done 2026-12-20:** the eighteen folders are under `fixtures/runs/`: 109 files, written by hand, each named in `fixtures/README.md`. Red first: the picture test failed with no `pictures` module. `schema_check.py` accepts each intake, meta, verdict and trace file. The rules of `validateRow`, which the test reads from `src/wire/events.ts`, hold for every events row of the twelve folders with a whole events file, and the damaged folder's three faults are each checked. No picture is committed: `tests/pictures.py` makes them in a test's copy. Nine tests in `tests/test_fixtures.py` |
+| CN21 | `project.py`: the readers (the viewer's `read_events` and `read_lines`), the `run` row, the `note` rows, the order key | CN20 | S | AC-CN1.1 to 1.3, 1.5 to 1.7 | Red first: the damaged folder raises. Then it gives rows and one note with counts; the same folder projected twice gives equal rows **Done 2026-12-20:** red first: a reader that parsed every line raised `JSONDecodeError` on the damaged folder. Then the folder gives its rows and one note with counts; the same folder projected twice, and a second copy of it, give equal rows; a missing file leaves rows out. Seven tests, the class `Readers` of `tests/test_project.py` |
+| CN22 | `stage_state.py`: DR-CN3 from rows, and from files where a stage has no row; the one fact | CN21 | S | AC-CN1.16, 1.19, 1.20 | Red first: a table test over all eighteen folders fails on an empty function. Then every row passes, the skill-path folders included **Done 2026-12-20:** red first: the table failed on a function that returned nothing. Then all eighteen folders pass, the two skill-path folders included. `deferred_android` counts as provisioned, and the replay log's lines are counted against the profile. **One row of DR-CN3 is parked** with its exact difference, see [wave 2's record](#wave-2s-record-2026-12-20). Eight tests in `tests/test_stage_state.py` |
+| CN23 | The `turn`, `thinking`, `step`, `refusal` and `file` rows; a step joined to its tool rows by call id | CN21 | P | AC-CN1.22, AC-CN5.30 | Red first on `app-author-running`. Then its rows match; a refused call shows field names and no value **Done 2026-12-20:** red first on `app-author-running`. Then its rows match. A step is joined to its call by the result row's reference to the step file's line, else by the call's time. A refused call shows field names and no value. A screen that isn't in the folder is said in its row and counted in the note. The target's box stays empty until `CN33` reads the page source. Eight tests, the class `Rows` |
+| CN24 | The `wait` and `answer` rows from the pause files and the forms' files, and the two waits read from the files alone (`walkthrough_needed`, `retry_choice`); a page's address checked against the loopback pattern | CN21 | P | AC-CN1.26, 1.37, AC-CN5.12 | Red first on `app-ask-answered`. Then one wait, the answer marked "asked again", the next form's wait; an address on another host gives no link; `walkthrough-needed` gives one wait and `retry-waiting` gives one only while its page answers **Done 2026-12-20:** red first on `app-ask-answered`. Then one wait for each turn of the ask's form, the answer marked asked again, and the next form's wait. An address that is not this Mac's own with a port and one slash is left out of the row and is never asked. `walkthrough-needed` gives one wait; `retry-waiting` gives one only while its page answers. A test with an audit hook shows that no token file, nothing under `runner-checkpoint/`, no `.env` file and nothing under a `secrets` folder is opened. Eight tests, the class `Waits` |
+| CN25 | `words.py`: DR-CN5's map and the plan's §4; the `replay` and `ending` rows | CN22 | P | AC-CN1.18, AC-CN5.9 to 5.11 | Red first: a code outside the map gives "unknown". Then it gives the code; each ending fixture gives its kind and sentence **Done 2026-12-20:** red first: a code outside the map gave "unknown". Then it gives the code, and each of the seven fixtures that ended gives its kind and sentence. Every one of the 25 failed codes of `src/wire/reasons.ts` and of the contract table has its words in the plan's §4, so none got the fallback. **Parked in part:** a replay row has no words of the step and no screen, see [wave 2's record](#wave-2s-record-2026-12-20). Four tests in `tests/test_words.py` and five in the class `Endings` |
+| CN26 | The golden rows under `fixtures/golden/`, one file for each folder; the rule for what a row never holds | CN23 to CN25 | S | AC-CN1.7 | FF-32.9 passes; a row with a `token` key or a value over 64 KB fails the rule on its bad example **Done 2026-12-20:** the eighteen golden files hold 205 rows, typed by hand from the fixture folders and the spec. The first comparison found two differences, both the code's fault by the spec, and both were fixed in the code; see [wave 2's record](#wave-2s-record-2026-12-20). FF-32.9 passes, and fails on its bad example. A row with a `token` key or a value over 64 KB fails the row rule on its bad example. Four tests in `tests/test_golden.py`, and one in the class `Damage` that feeds the projection files of other shapes |
+| CN29 | **Gate.** As `CN19` | All | S | | All green, counts recorded **Done 2026-12-20:** all green with no key. The counts are in [wave 2's record](#wave-2s-record-2026-12-20) |
 
 ### Wave 3 — serving rows
 
@@ -546,3 +546,166 @@ None.
 8. **No request has a time limit.** A client that declares a body and never sends it holds one thread until it closes. Only a page that already holds the token can do that to a command.
 9. **`tests/bench.py`** has `Served`: a server on a free port with a temporary subjects root, its log lines kept, and `ask` and `command`.
 10. **The findings 8 and 9 above** are what the fixture folders of `CN20` and the stage table of `CN22` are written from.
+
+
+## Wave 2's record (2026-12-20)
+
+Written by the build session of wave 2. Tasks `CN20` to `CN26` and the gate `CN29` are done. Two things are parked, both because the real files can't give what the spec's wording asks; neither stopped a task. This wave starts step C1: eighteen fixture run folders, and the projection from a run folder to console rows. There is still no page to look at and no route that serves a row. No live run was made, no package was added, and no question was put to the owner.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave2-d97a4e`, cut from wave 1's commit `645c809`.
+- **One commit** for the wave. Nothing is pushed.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is `645c809`, before any task. "After" is the wave's commit.
+
+| Check | Before, at `645c809` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | PASS: 73 Python tests and 2 page tests in one file | PASS: 127 Python tests and the same 2 page tests |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+
+`npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The 54 new Python tests: 9 for the fixtures, 29 for the projection, 8 for the stage table, 4 for the words, 4 for the golden rows. The console's tests now take about 14 seconds; about 6 of them are one test that feeds the projection some 7,000 files of other shapes.
+
+### What was built
+
+All under `tooling/ldatm-app/console/`.
+
+| File | What it holds |
+|---|---|
+| `fixtures/runs/` | The eighteen run folders of the plan's §3: 109 files, written by hand. `fixtures/README.md` says what each is |
+| `fixtures/golden/` | One file of rows for each folder: 205 rows, written by hand |
+| `tests/pictures.py` | The script that makes each folder's screens, one colour each, in a test's copy. No picture is committed |
+| `project.py` | `read`, one read of a run folder; `project(run_dir, answers)`, the rows in order; `page_answers`, the real probe; `loopback`, the address check |
+| `stage_state.py` | `stages(facts, retry_open)`: five stages, each in one state of DR-CN3, from rows or from files |
+| `words.py` | DR-CN5's map, the plan's §4, the sentences, and what each wait asks |
+| `limits.py`, `static/limits.mjs` | Two more numbers: `ROW_VALUE_BYTES` (65,536) and `PAGE_PROBE_TIMEOUT_MS` (250) |
+| `tests/bench.py` | `RUNS`, `GOLDEN`, `FOLDERS`, `copy_of` and `Copies`: a temporary runs root with every fixture copied and its pictures made |
+| `tests/test_fixtures.py`, `test_project.py`, `test_stage_state.py`, `test_words.py`, `test_golden.py` | The wave's 54 tests |
+| `tests/bad_examples/golden_drift.json`, `row_holds.json` | The bad examples of FF-32.9 and of the row rule |
+
+**FF-32.9** is in `BUILT`. Its test is `test_the_golden_rows` and its bad-example test is `test_the_golden_rows_bad_example`, both in `tests/test_golden.py`.
+
+### The eighteen folders
+
+| Folder | What it is for |
+|---|---|
+| `app-author-running` | An app run in the Author stage: thinking, three turns, a refused call, four device steps. The folder most row kinds are first checked on |
+| `app-ask-open` | A wait that is open: one ask, its form's address, the page answering or not |
+| `app-ask-answered` | An ask answered over three turns: free text, asked again, confirmed; then the run went on |
+| `app-review-open` | A review wait of three items, and a stamped script |
+| `app-pass` | The `pass` ending; a step joined to its call by the result's reference |
+| `app-failed-cap` | The `failed` ending: the limit of turns |
+| `app-infra` | The `infra` ending: the device stopped answering |
+| `app-crashed` | The `crashed` ending: the runner stopped on an error |
+| `app-refused` | The `refused` ending: the entry check named a rule and no model call was made |
+| `app-replay-failed` | A verdict of fail: step 3 of 6 missed, with the log's cause |
+| `skill-path-authored` | A skill-path run with no events file: every row from the files, a walkthrough that was done |
+| `skill-path-ask-open` | A skill-path run stopped at a signed question, with no meta file |
+| `android-author-running` | An Android run. Its intake's provisioning is `deferred_android` |
+| `intake-waiting` | Only the Glance form's state file and its token: the approval wait read from the files |
+| `damaged` | A row of an unknown type, a row of an unknown schema, a cut last line, and a step whose screen isn't there |
+| `runner-made` | A run the stage runner made: intake rows before the run card, and rows for replay and report. It also holds `runner-checkpoint/` and `runner-stop.json`, which the projection must not open |
+| `walkthrough-needed` | The first wait read from the files alone |
+| `retry-waiting` | The second: a wait only while the retry page answers |
+
+Every value in them is made up: the agents are `ldatm-app/example`, `coding-agent` and `ldatm-app/runner`; the models are `model-x`, `model-y` and `none`; the app is `/subjects/apps/Notes.app` or `notes.apk`; a token file holds `made-up-…-not-a-secret`. `intake-approved.sha256` is the hash of the folder's own `intake.json`, a stand-in and not the helper's own hash. A test holds that no file names this Mac's home folder, a `/Users/` path or a secret-like value.
+
+### How the golden rows were written
+
+By hand, in two steps, and never from the code's output.
+
+1. The rows of each folder were typed from the fixture folder itself, DR-CN3, DR-CN4, DR-CN5 and the plan's §4: every key, time, order key, state, fact, word and sentence. A short script outside the repository held the typed values and wrote them as JSON, one row a line. It imports nothing of the console.
+2. `test_the_golden_rows` then compared the projection with them. It found **two differences, and both times the code was wrong:**
+   - **A row with no time sorted before the row that led to it.** A waiting stage's row took the time of the newest row before it and then won the tie by its rank. By DR-CN4 rows are shown by `order`, so a waiting Replay chip sat above the last device step. Fixed in the code: a row with no time of its own now sorts after every timed row of that time (choice 4).
+   - **A files-only Author stage with no meta file had no start,** so its row came after its own steps. Fixed in the code: its start is the first time in the step file.
+
+   After the two fixes the eighteen files matched with no change to a golden value.
+
+The test that feeds the projection files of other shapes then found two places where a value of an unexpected shape raised an error, and one case where the run's row was not first. Reading the code for the same fault found seven more places. All were fixed in the code, and the golden rows still match.
+
+### The two differences wave 1 found
+
+- **`deferred_android`.** It counts as provisioned, so an Android intake reads `done`. DR-CN3's words are "approved and provisioned", and it names the stage runner's DR-SR1 as its source; the runner's route counts `ready` and `deferred_android` (`src/runner/route.ts`), and the intake helper writes `deferred_android` when it defers. `pending`, `failed` and any other word are "not ready": the intake reads `running`, or `needs_you` while the retry page answers. No spec text was changed and nothing is parked.
+- **The replay log's shape.** The log has one line for each replay run, each with a `steps` list. DR-CN3's "fewer rows than the profile asks" counts **lines**, as the helpers' own contract check does: `single` is 1 and `rehearsal` is 20, and a line marked `replay: false` is not counted. Those two numbers are in `stage_contract.py` and not in the contract table, so `stage_state.py` holds a copy and a test compares it with the helper's text. DR-CN4's `replay` row is one row for each entry of a line's `steps`. **One part can't hold and is parked:** the words and the screen of a replay step (below).
+
+### Choices made in this wave
+
+Each is where the spec, the plan or the task list left room.
+
+1. **The probe is handed in.** `project(run_dir, answers)` takes a function that says whether a page answers at an address. The rows are a pure function of the files and of what it says. The server's own probe is `page_answers`: it connects to `127.0.0.1` at the address's port, waits at most 250 ms, and asks nothing for an address that is not this Mac's. The golden rows are for a probe that says yes.
+2. **Keys.** `run`; `stage:<name>`; `turn:<seq>`, `thinking:<seq>` and `refusal:<seq>` by the events row's sequence number; `step:<line>` by the line of the step file; `wait:<kind>:<id>:<turn>` and `answer:<kind>:<id>:<turn>`; `file`; `replay:<run>:<n>` by the line of the log and the step's place; `ending`; `note:unread` and `note:no_events`.
+3. **Fields beyond the common six.**
+
+   | Kind | Fields |
+   |---|---|
+   | `run` | `run_id` (the folder's name), `app` (the file name of the app's path), `platform`, `device`, `version`, `agent`, `loop`, `model`, `fixture`, `started_at` |
+   | `stage` | `state`, `fact`, `reason`, `class`, `rules`, `ms`, `ended_at`. `at` is the stage's start |
+   | `turn` | `part`, `turn`, `segment`, `text`, `cut`, `stop_reason` |
+   | `thinking` | `part`, `turn`, `segment`, `text`, `cut`, `sentences` |
+   | `refusal` | `part`, `turn`, `segment`, `tool`, `refusal`, `fields` |
+   | `step` | `n`, `verb`, `detail`, `result`, `settle_s`, `before`, `after`, `missing`, `target` (`id`, `text`), `box`, `call_id`, `turn` |
+   | `wait` | `wait` (the kind), `id`, `turn`, `form`, `opened_at`, `asked`, `address`, `served`, `state`, `answered_at` |
+   | `answer` | `wait`, `id`, `turn`, `answer`, `words`, `asked_again` |
+   | `file` | `name`, `steps` |
+   | `replay` | `run`, `n`, `of`, `words`, `result`, `cause`, `screen` |
+   | `ending` | `ending` (the kind), `word`, `reason`, `class`, `rules`, `words`, `sentence`. `stage` is the stage it ended in |
+   | `note` | `what`, `counts`, `text` |
+
+4. **The order key** is `[seconds since 1970, a rank, a line]`. The ranks: run 0, stage 1, the events file's rows 2, step 3, wait 4, answer 5, file 6, replay 7, note 8, ending 9. A row with no time of its own (a waiting stage, a replay step, a note) takes the newest time among the rows of its stage and of the stages before it, and its rank becomes 10 for each stage's place plus 10 plus its kind's rank, so it sorts after what led to it and a later stage's row sorts after an earlier stage's. The run's row is always first. The ending's time lends itself to no other row.
+5. **A time that can't be read** leaves `at` empty; the row is then placed as a row with no time.
+6. **A stage's state from rows** reads only the four stage rows: `stage_started`, `stage_ended`, `paused`, `resumed`. `check_unavailable` is "on entry", so a refusal, only for the Author stage and only when its segment holds no row between its start and its end; otherwise it is an infrastructure stop.
+7. **An intake with no approval mark is `waiting`,** as DR-SR1's row 3 reads `intake-approved.sha256`.
+8. **Replay is `done`** when the log is complete, or when a log is there with both verdict files. After a failed Author stage, Replay is `skipped` ("the Author stage failed") once a verdict is there, and `not_reached` before. That is how DR-CN3's `skipped` row and AC-CN1.16 both hold.
+9. **The Author stage's fact** is "N model turns, N device steps, N questions". Model turns are the sum of `usage.turns` over the stage's end rows; device steps are the observe and act lines of the step file; questions are the distinct ask ids. A skill-path run has no count of model turns, so its fact has the other two.
+10. **A step is joined to its call** by the result row's `ref` (the step file and a line) where it has one. No row of today's app code writes `ref`, so the fallback does the work: the call of the same tool whose time, from its call row to its result row, holds the line's time. A line with neither has no call.
+11. **A step's words.** Observe: "N elements seen". Act: the gesture and the target's words on the screen seen before it, as `tap "New note"`. A typed value is never read: the detail says `type [typed] into "Title"`. An act's screen before is the last screen seen before it; its screen after is the next one seen before the next act. A screen's name is kept only when it is a picture directly in the run's `sources` folder.
+12. **A wait's state has two values,** as DR-CN4 says: `open`, and `answered` for any wait that is no longer open. `answered_at` is empty where no file or row says when. An ask gives one wait for each turn of its form. The address is in the row only while the wait is open and only when it passes AC-CN1.37; it stays in the row when the page doesn't answer, with `served` false.
+13. **The approval has no answer row.** DR-CN4 reads an answer from a form's answer file, and the Glance form has none; the Intake chip's fact says "approved by a person". Read from the files alone, the approval is a wait only while it is open.
+14. **A needed walkthrough stays as an answered wait** once the trace is there. **The retry wait is a row only while its page answers,** as DR-CN4 says; the helper never removes `unreachable-choice.json`, so the file alone can't say the page is open.
+15. **A review's answer row holds the decision and the reason,** and not the reviewer's name.
+16. **The ending** is the first stage that ended, else the report's verdict. `PASS_WITH_DEVIATION` is a pass under its own word. `AMBER`, or any other verdict that is not a pass, is shown as failed in Replay with the verdict's word, so nothing that is not a pass is drawn as one. DR-CN5 names only pass and fail. See "For the owner".
+17. **A files-only failure's class** comes from the contract table, with its code.
+18. **No row holds a text longer than 16,384 characters.** A longer one is cut and ends with ` […]`. Four bytes a character at most, so no value passes 64 KB.
+19. **A replay line marked `replay: false` is left out,** as the report leaves it out.
+20. **The rule for what a row never holds** (`row_problems` in `tests/test_golden.py`): no key named like a token, a secret, a password, a credential, a cookie or a call's input; no bytes; no value over 64 KB; no value that starts like a picture or a page source.
+
+### A test of wave 1 that changed
+
+`test_titles_bad_example` in `tests/test_source_rules.py` checked its bad example against `BUILT`. Adding FF-32.9 to `BUILT`, which this wave owes, made it expect one more line. It now checks the bad example against the four ids wave 1 built, written out. One line changed and one comment was added; no other earlier test changed.
+
+### Parked
+
+1. **DR-CN3's `needs_you` from rows: "The last row of the stage is `paused`."** The app writes a `paused` row and then a `stage_ended` row with outcome `paused` (`src/runner/with-contract.ts`, `src/stages/author.ts`), so the last row of a paused stage is the end row, and no row of DR-CN3's table names that outcome. Built as: the last stage row is `paused`, or is the `stage_ended` row with outcome `paused` that follows it. The spec's text was not changed. The words need the owner's correction.
+2. **AC-CN5.11 and DR-CN4's `replay` row: "the words of the step" and "that step's screen".** A line of `replay-log.jsonl` holds, for each step, `authored_rung`, `resolving_rung`, `amber` and `missed`. It holds no words, no result of its own, no cause of its own and no screen; a failed line names one page source, which a row must not hold. So `words` and `screen` are empty in every replay row, a step's result is read from `missed` and `amber`, and the cause is the line's. Showing the words needs either the helpers to write them or a rule that joins a replay step to an authored step. Neither is this unit's to decide.
+
+### The hard limits at this commit
+
+No live run. `package.json` and the lock file: empty diff. `src/`, `test/`, `prompts/`, `viewer/` and the helpers' folder: empty diff. `.sdd/binding.toml`, the CI workflow, `.claude/launch.json`, the access rule, the spec, the plan and every ADR: empty diff. Nothing from a run folder or the subjects workspace is in the repository, and no test reads either. The console's code writes nothing under a runs root. No provider and no model is named in any file of this wave.
+
+### For the owner
+
+1. **DR-CN3's `needs_you` wording** (parked 1) doesn't match the order the app writes its rows in.
+2. **A replay step has no words and no screen in the log** (parked 2), so AC-CN5.11 can be met only in part today.
+3. **A verdict of `AMBER` or `PASS_WITH_DEVIATION`** has no row in DR-CN5 (choice 16).
+4. **The folder is trusted.** The projection opens files by the names the helpers use, inside the run folder. It does not check that such a name is a plain file and not a link to somewhere else. `CN33` checks links for screens; nothing checks them for the JSON files.
+
+### What wave 3 must know
+
+1. **Call `project.project(run_dir, project.page_answers)`.** One call reads every file of the folder again; nothing is kept between calls. `project.read` gives the `Facts` if a caller wants them without rows.
+2. **A row can vanish between two calls.** The retry wait is there only while its page answers; the two notes come and go with what the reader finds; a wait's `served` and the Intake chip's `needs_you` for a retry depend on the probe and not on a file. The publisher must take a key away, not only add and replace, and must project a run with an open wait again even when no file changed.
+3. **A row with no time moves.** A waiting stage's row and a replay step's row take the time of the newest row before them, so their `order` changes as the run goes on. Publish them again under their keys.
+4. **A rows-based stage stays `needs_you` after its answer file lands,** until the `resumed` row is written. The wait itself reads `answered` at once.
+5. **Show a link only when `address` is not empty and `served` is true** (AC-CN1.37, 1.38).
+6. **`box` is empty in every step row.** `CN33` fills it from the page source. `target` has the element's id and its words.
+7. **A step's key is its line in the step file as `read_lines` returns it,** which skips a line that can't be parsed. A step file with a damaged line in the middle would shift the keys after it. The viewer's reader gives no line numbers, and the viewer's code is not this unit's to change.
+8. **The `ending` row's `sentence` is the one sentence** for the chip, the "Running now" line, the final block and the run list (AC-CN5.9).
+9. **The fixtures are copied for every test.** Use `bench.Copies()` for all eighteen or `bench.copy_of(name, into)` for one. A test that needs a served page for a wait can open a listening socket of its own on `127.0.0.1`: the source rule on listening covers the console's own modules, not its tests.
+10. **A new server module must keep to the literal rule:** 1000, 65536 and the like are names. `project.py` writes the highest port as `0xFFFF`.
+11. **`stage_state.PROFILE_RUNS` is a copy** of the helpers' two numbers, and a test fails if the helper's line changes.
