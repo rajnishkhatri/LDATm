@@ -242,3 +242,17 @@ Each follows from an answer above. The owner was shown the seven one by one and 
 ### R6. What the revisions did not change
 
 The packages and their versions (P1 to P5). The `package.json` text (D1). The note proposed for ADR 0021 (A1, A2). The card's place in the events file (A3). The answers E1, E2, E4, E5, E6, E8 and E9. The order against track A, step 2 (X1). No file was renamed or moved.
+
+### R7. After the build: the sixth change to DR-SR3 (2026-12-20)
+
+**The owner accepted the sixth change to DR-SR3 on screen on 2026-12-20 ("Accept the change"),** asked by the session that drives the waves, after waves 2, 3 and 5 of the build found the point. It is not part of the text the owner confirmed above; it was accepted on its own, after wave 6.
+
+| What | Was | Is now |
+|---|---|---|
+| Changes to the first-cut rules (DR-SR3) | Five | Six. The new row: `replay.exit.*` and `report.exit.*` are checked for a claimed `done` only, because a replay or report that failed on a helper fault, or was stopped, has no full log or verdict, and its own reason must stand |
+| `schemas/stage-contract.json` | The three exit rules of replay and the three of report were checked for every claimed outcome | Each of the six carries `"claimed": "done"`, the field intake's exit rules already carry. No other rule changed |
+| `stage_contract.py` | | One more selftest case, seen failing on the old table. No check function changed |
+| A replay or report that was stopped, or whose helper could not run | Recorded as `exit_check_failed`, class `contract` | Recorded with its own reason: `run_stopped` (AC-SR7.3) or `helper_unavailable` (AC-SR5.1) |
+| The helpers' folder (C1) | Changed in wave 2 only | Changed again by this commit. The owner's one eval version is cut after it |
+
+The spec's risk table still says "DR-SR3 lists five changes found by reading". It was left, since the accepted text changes nothing else in the spec. Row A6 and R1 above count the first draft and its revision, and are unchanged. The task list's [record of the change](ldatm-stage-runner.tasks.md#after-wave-6-the-sixth-change-to-dr-sr3-2026-12-20) has the tests.

@@ -283,13 +283,10 @@ test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped intak
 });
 
 // The two tests below state what AC-SR7.3 asks of a stopped replay and a stopped report that the runner's own wrapper
-// records. They are `todo`: today the contract table checks replay's and report's exit rules for every claimed outcome,
-// so the wrapper records a stopped stage that left no full log or no verdict as `exit_check_failed` (AC-SR2.3), and
-// `run_stopped` is lost from the row and from the result. The advance still says `stopped: true`. It is the open point
-// of DR-SR3 that wave 3 found for `helper_unavailable`, and its answer is the owner's. No rule was changed here.
-const OWNERS = "the owner's: DR-SR3. The table checks this stage's exit rules for a claimed failed too, so the wrapper records exit_check_failed (AC-SR2.3) where AC-SR7.3 says run_stopped";
-
-test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped replay ends failed with run_stopped, in the row and in the result", { todo: OWNERS }, async () => {
+// records. They were `todo` from wave 5 until the owner accepted the sixth change to DR-SR3 on 2026-12-20: the table's
+// exit rules of replay and report are checked for a claimed `done` only, so a stopped stage that left no full log or
+// no verdict keeps `run_stopped` in its row and in the result. Their assertions are as wave 5 wrote them.
+test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped replay ends failed with run_stopped, in the row and in the result", async () => {
   await withBench([], async (bench) => {
     for (const platform of ["ios", "android"] as const) {
       const run = { runId: `${platform}-08-authored`, runDir: copyFixture(`${platform}-08-authored`, bench.runsDir) };
@@ -300,7 +297,7 @@ test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped repla
   });
 });
 
-test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped report ends failed with run_stopped, in the row and in the result", { todo: OWNERS }, async () => {
+test("SR52 (AC-SR7.3): through the advance and the real checker, a stopped report ends failed with run_stopped, in the row and in the result", async () => {
   await withBench([], async (bench) => {
     for (const platform of ["ios", "android"] as const) {
       const run = { runId: `${platform}-09-replayed`, runDir: copyFixture(`${platform}-09-replayed`, bench.runsDir) };

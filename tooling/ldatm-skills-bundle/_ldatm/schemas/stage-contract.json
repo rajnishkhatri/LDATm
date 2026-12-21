@@ -527,7 +527,8 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "rows_for_profile",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "replay.exit.every_row_has_outcome",
@@ -536,7 +537,8 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "rows_have_outcome",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "replay.exit.failures_have_cause",
@@ -545,7 +547,8 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "failures_have_cause",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         }
       ]
     },
@@ -582,7 +585,8 @@
           "file": "verdict.json",
           "kind": "verdict",
           "check": "kind_valid",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "report.exit.log_unchanged",
@@ -591,7 +595,8 @@
           "file": "replay-log.jsonl",
           "kind": null,
           "check": "log_unchanged",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         },
         {
           "id": "report.exit.page_present",
@@ -600,7 +605,8 @@
           "file": "verdict.html",
           "kind": null,
           "check": "file_present",
-          "applied": true
+          "applied": true,
+          "claimed": "done"
         }
       ]
     }

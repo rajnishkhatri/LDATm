@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`), wave 4 (`SR40` to `SR49`), wave 5 (`SR50` to `SR59`) and wave 6 (`SR60` to `SR69`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20), [wave 4](#wave-4-2026-12-20), [wave 5](#wave-5-2026-12-20) and [wave 6](#wave-6-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed. The build is finished: [after wave 6](#after-wave-6) come one code review session and one fix session.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`), wave 4 (`SR40` to `SR49`), wave 5 (`SR50` to `SR59`) and wave 6 (`SR60` to `SR69`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20), [wave 4](#wave-4-2026-12-20), [wave 5](#wave-5-2026-12-20) and [wave 6](#wave-6-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed. The build is finished: [after wave 6](#after-wave-6) come one code review session and one fix session. After wave 6's commit, the owner's [sixth change to DR-SR3](#after-wave-6-the-sixth-change-to-dr-sr3-2026-12-20) was applied in a commit of its own, and the four `todo` tests that waited on it pass.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -81,6 +81,8 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 | G4 | H2, P1 to P3, D1: the engine choice, the packages, the `package.json` text | Wave 4 | H2: "LangGraph 1.8.1". P1: "Accept 1.8.1". P2: "Accept 1.5.6". P3: "Accept 1.2.3". D1: "Accept that text". With E10, "Build both" |
 | G5 | C1: the eval version the helpers' change starts | Wave 2 | "Accept, one version after wave 3" |
 | G6 | S5: the permission policy approved | Wave 5 | "Approve the policy", and G0 for the revised rows |
+
+**After the build, 2026-12-20: the sixth change to DR-SR3.** The owner accepted the sixth change to DR-SR3 on screen on 2026-12-20 ("Accept the change"), asked by the session that drives the waves, after waves 2, 3 and 5 found the point: replay's and report's exit rules are checked for a claimed `done` only. It was applied to the letter in a commit of its own after wave 6. [The record](#after-wave-6-the-sixth-change-to-dr-sr3-2026-12-20).
 
 **When the build starts.** Not now. By the owner's answer X1 ("Yes, that order") it comes after the build, review and fixes of track A, step 2.
 
@@ -962,6 +964,8 @@ Five words are both an SDK option's name and a name of the runner's own: `model`
 
 ### Six `todo` tests
 
+**Since this wave's second commit, two.** The four of DR-SR3 pass as written, after the owner's [sixth change](#after-wave-6-the-sixth-change-to-dr-sr3-2026-12-20). What follows is the state at the wave's first commit, `df292bf`.
+
 Five as they were, untouched: the parked case of track A (`LL34 AC-LL7.4`), wave 3's two (`SR36 (AC-SR5.1): wrapped, …`) and wave 5's two (`SR52 (AC-SR7.3): through the advance and the real checker, …`). The four of this unit are the owner's: DR-SR3. No message with accepted text for it came during this session.
 
 **DR-SR3 in this wave's cases.** No chaos case and no adopted case has a wanted ending the table overrides today: none stops a replay or a report, and none makes a helper unavailable. So none had to be marked for it. The red of `SR61` does meet the point: the second replay of the double ends `failed`, because the real checker blocks the doubled log. That test asserts the count of device effects and that a second replay segment was started, and does not assert `exit_check_failed`.
@@ -1037,3 +1041,64 @@ Nothing. Every chaos point was reached from the test's own composition, and neit
 7. Wave 5's nine points stand, less its point 5, which choice 1 answers.
 
 The unit's hand-over for the review session is `track-b-handover.md` in the shared notes folder. It is not in the repository.
+
+## After wave 6: the sixth change to DR-SR3 (2026-12-20)
+
+A second commit of the wave 6 session, on the same branch, after the wave's own commit `df292bf`. It holds this change and nothing else.
+
+**What was accepted.** The owner accepted the sixth change to DR-SR3 on screen on 2026-12-20 ("Accept the change"), asked by the session that drives the waves, after waves 2, 3 and 5 found the point. The driver sent the accepted text to this session, and it was applied to the letter:
+
+1. **The spec,** under "DR-SR3 The three stages' rules, as applied": "with these five changes to the first cut" reads "with these six changes to the first cut", and the table has one more row at its end: `replay.exit.*` and `report.exit.*`, "Checked for a claimed `done` only", "A replay or report that failed on a helper fault, or was stopped, has no full log or verdict, and its own reason must stand". Nothing else in the spec changed.
+2. **The table,** `tooling/ldatm-skills-bundle/_ldatm/schemas/stage-contract.json`: `"claimed": "done"` on six rules and no other: `replay.exit.rows_for_profile`, `replay.exit.every_row_has_outcome`, `replay.exit.failures_have_cause`, `report.exit.verdict_valid`, `report.exit.log_unchanged` and `report.exit.page_present`. Each of the six rules gains the one field, and its `"applied": true` line a comma: 12 lines added and 6 removed.
+3. **The checker,** `stage_contract.py`: one more selftest case and no other line. No check function and no line of `check` changed: the field is the one intake's exit rules already carry.
+
+**Red first.** The selftest case was written before the table changed and run on the old table: 9 failures. A replay that left no log and claims `failed` was blocked by all three of its exit rules, and so was a report that left no verdict; a call that names no claim checked the rules instead of listing them as not checked; and no rule of the two stages named a claimed outcome. With the table changed, the selftest passes. The case holds, for replay and for report: a claimed `failed` or `paused` on a folder the stage left nothing in is not blocked; a claimed `done` on the same folder is blocked by all three rules; a claimed `done` on the stage's good example passes with nothing left unchecked; with no claim named, the three rules are listed as not checked; and the six exit rules, and no entry rule, name `done`.
+
+**The four `todo` tests pass as written.** The `todo` mark was taken off each, and no assertion changed:
+
+| Test | File |
+|---|---|
+| `SR36 (AC-SR5.1): wrapped, a replay script that can't be started or passes its cap ends the stage failed with helper_unavailable` | `test/runner-stages.test.ts` |
+| `SR36 (AC-SR5.1): wrapped, a report helper that can't be started or passes its cap ends the stage failed with helper_unavailable` | `test/runner-stages.test.ts` |
+| `SR52 (AC-SR7.3): through the advance and the real checker, a stopped replay ends failed with run_stopped, in the row and in the result` | `test/runner-stop.test.ts` |
+| `SR52 (AC-SR7.3): through the advance and the real checker, a stopped report ends failed with run_stopped, in the row and in the result` | `test/runner-stop.test.ts` |
+
+In the two files, the comment above each pair now says when and why they stopped being `todo`, and the constant that held the `todo` reason is gone.
+
+**No other existing test changed.** The whole suite was run on the changed table before any other test was touched: nothing failed. No test or selftest line of waves 2 to 5 asserted the old behavior for a claimed `failed`. The tests that expect `exit_check_failed` from replay or report all claim `done` (a short log, a miscounted verdict, a missing verdict), and still do. `SR23 (AC-SR2.3)` in `test/runner-with-contract.test.ts` uses a stand-in check, not the table, and is unchanged: the wrapper still asks the exit check for every claim, and it is the table that now lists nothing for a failed replay or report.
+
+**Wave 6's own cases.** None had a wanted ending the table overrode, so none was marked `todo` for it and none changes. The red of `SR61` is a replay that claims `done` on a doubled log, which the table still blocks.
+
+### The gate at this commit
+
+With no key and a fresh config folder. All exit 0.
+
+| Gate | At `df292bf` | At this commit |
+|---|---|---|
+| Helpers' self-tests | PASS, 16 helpers | PASS, 16 helpers |
+| App tests | 728: 722 pass, 0 fail, 6 todo | 728: 726 pass, 0 fail, 0 skipped, 2 todo |
+| Viewer tests | 41 OK | 41 OK |
+| `skill_sync.py check` | 12 families, 0 drifted | 12 families, 0 drifted, 0 shadow |
+| Typecheck | exit 0 | exit 0 |
+| `cas_ap_check` | 0 findings, 3 info, 183 files | 0 findings, the same 3 info, 183 files |
+| `cas_guard_check` | 0 errors, 183 files | 0 errors, 0 warnings, 183 files |
+| OKF lint | 2 bundles, 0 failures | 2 bundles, 0 warnings, 0 failures |
+
+### Two `todo` tests are left, not one
+
+1. `LL34 AC-LL7.4`, track A's parked case, as it was.
+2. `SR63 (AC-SR11.3): an Android run whose next stage is the Author ends failed with entry_check_failed and the check author.entry.platform_supported: …`, in `test/runner-adopted.test.ts`. It is not DR-SR3's and this change does not touch it: the Author's gate (`src/gate.ts`, called from `src/stages/drive.ts`) refuses before the entry check is asked, so the run ends with `gate_refused`. `drive.ts` must keep an empty diff in this unit, so it stays `todo` for the review and fix sessions.
+
+### What this commit changed, and what it left
+
+Changed: the spec (two lines), the table, `stage_contract.py` (the selftest case), `test/runner-stages.test.ts` and `test/runner-stop.test.ts` (the `todo` marks and their comments), the app's README (the sentence that named DR-SR3's endings as differing, and one sentence on what a stop records), the approval sheet (R7), and this file. `src/`, `package.json`, the lock file, the golden files, the viewer, the plan, the permission policy and every ADR have an empty diff.
+
+**Left as they are,** because the accepted text says to change nothing else:
+
+- The spec's risk table, which still reads "DR-SR3 lists five changes found by reading".
+- This file's row for `SR21` ("the five changes of DR-SR3") and wave 2's choice 1 ("The five changes are five fields a rule may carry"), which record what wave 2 built. The sixth change uses one of those five fields, `claimed`.
+- A comment in `stage_contract.py`'s selftest, "the five changes to the first cut, each on a folder", above the five cases of wave 2. The sixth case follows them with its own comment.
+- The approval sheet's row A6 and R1, which count the first draft's six and the revision's five.
+- The plan and ADR 0029 hold no sentence that counts the changes.
+
+**For the owner.** The helpers' folder changed again in this commit, so the one eval version of sheet C1 is cut after it. One point for the review session: with no claim named, `stage_contract.py check replay exit` and `check report exit` now list their three rules as not checked, where they checked them before. The runner's wrapper always names a claim, and so does every test; a person who runs the checker by hand should pass `--claimed done`.

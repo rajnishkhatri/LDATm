@@ -817,6 +817,26 @@ def selftest() -> int:
         expect(answer is not None and answer["warned"] == ["author.entry.fresh"], f"DR-SR3 (fresh): a folder with step rows did not warn: {answer}")
         expect({"run-events.jsonl", "helper-calls.jsonl"} <= set(table["stages"]["author"]["files"]),
                "DR-SR1: the table's list of Author files still holds the events file and helper-calls.jsonl")
+        # 6. The claimed-outcome filter for replay and report (the sixth change, accepted 2026-12-20): a replay or report
+        # that failed on a helper fault, or was stopped, has no full log or verdict, and its own reason must stand. Only
+        # a claimed `done` is held to the exit rules, and it is held to all of them.
+        replay_exit = ["replay.exit.rows_for_profile", "replay.exit.every_row_has_outcome", "replay.exit.failures_have_cause"]
+        report_exit = ["report.exit.verdict_valid", "report.exit.log_unchanged", "report.exit.page_present"]
+        for stage, bare, full, rules in (("replay", "authored", "replayed", replay_exit), ("report", "replayed", "reported", report_exit)):
+            # The bare folder: the stage before has ended, and this stage has left nothing.
+            run, ledger = lay(bare, None)
+            for claim, blocked, skipped in (("failed", [], []), ("paused", [], []), ("done", rules, []), (None, [], rules)):
+                answer = check(table, stage, "exit", run, claimed=claim, ledger=str(ledger))
+                expect(answer is not None and answer["blocked"] == blocked and answer["not_checked"] == skipped,
+                       f"DR-SR3 (claimed): a {stage} that left nothing and claims {claim} gave {answer}")
+            run, ledger = lay(full, None)
+            answer = check(table, stage, "exit", run, claimed="done", ledger=str(ledger))
+            expect(answer is not None and answer["blocked"] == [] and answer["not_checked"] == [],
+                   f"DR-SR3 (claimed): a {stage} that left its files and claims done gave {answer}")
+        claimed_done = sorted(rule["id"] for name in ("replay", "report") for rule in table["stages"][name]["exit"] if rule.get("claimed") == "done")
+        expect(claimed_done == sorted(replay_exit + report_exit), f"DR-SR3 (claimed): the replay and report exit rules that speak of done only: {claimed_done}")
+        expect(not any("claimed" in rule for name in ("replay", "report") for rule in table["stages"][name]["entry"]),
+               "DR-SR3 (claimed): an entry rule of replay or report names a claimed outcome")
 
         # ADR 0029 FF-29.2: all five stages have both lists, and each boundary's two sides name the same file and kind.
         expect(boundary_gaps(table) == [], f"ADR 0029 FF-29.2: {boundary_gaps(table)}")

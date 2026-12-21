@@ -430,14 +430,11 @@ test("SR36 (AC-SR5.1, AC-SR5.2): wrapped, an intake helper that can't be started
   });
 });
 
-// The two tests below state what AC-SR5.1 asks of a wrapped replay and a wrapped report. They are `todo`: today the
-// contract table checks replay's and report's exit rules for every claimed outcome, so the wrapper records a stage that
-// claims `failed` and left no full log or no verdict as `exit_check_failed` (AC-SR2.3), and the helper's reason is lost.
-// The change that lets the reason stand is `claimed: done` on those six rules: a sixth change to DR-SR3 and a change in
-// the helpers' folder, so it is the owner's. No rule was changed to make these pass.
-const OWNERS = "the owner's: DR-SR3. The table checks this stage's exit rules for a claimed failed too, so the wrapper records exit_check_failed (AC-SR2.3) where AC-SR5.1 says helper_unavailable";
-
-test("SR36 (AC-SR5.1): wrapped, a replay script that can't be started or passes its cap ends the stage failed with helper_unavailable", { todo: OWNERS }, async () => {
+// The two tests below state what AC-SR5.1 asks of a wrapped replay and a wrapped report. They were `todo` from wave 3
+// until the owner accepted the sixth change to DR-SR3 on 2026-12-20: the table's exit rules of replay and report are
+// checked for a claimed `done` only, so a stage that claims `failed` and left no full log or no verdict keeps the
+// helper's reason. Their assertions are as wave 3 wrote them.
+test("SR36 (AC-SR5.1): wrapped, a replay script that can't be started or passes its cap ends the stage failed with helper_unavailable", async () => {
   await inTemp(async (dir) => {
     for (const platform of PLATFORMS) {
       for (const fault of ["spawn", "timeout"] as const) {
@@ -450,7 +447,7 @@ test("SR36 (AC-SR5.1): wrapped, a replay script that can't be started or passes 
   });
 });
 
-test("SR36 (AC-SR5.1): wrapped, a report helper that can't be started or passes its cap ends the stage failed with helper_unavailable", { todo: OWNERS }, async () => {
+test("SR36 (AC-SR5.1): wrapped, a report helper that can't be started or passes its cap ends the stage failed with helper_unavailable", async () => {
   await inTemp(async (dir) => {
     for (const platform of PLATFORMS) {
       for (const fault of ["spawn", "timeout"] as const) {

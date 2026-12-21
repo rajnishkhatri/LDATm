@@ -409,7 +409,7 @@ The first draft had a fifth kind, `walkthrough`, for resolve. It went with the r
 
 ### DR-SR3 The three stages' rules, as applied
 
-The table's rules for intake, replay and report become `applied: true`, with these five changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
+The table's rules for intake, replay and report become `applied: true`, with these six changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
 
 | Rule | Change | Why |
 |---|---|---|
@@ -418,6 +418,7 @@ The table's rules for intake, replay and report become `applied: true`, with the
 | `intake.exit.device_ready` | `ready` or `deferred_android` passes | The helper defers Android provisioning today |
 | `report.entry.replay_ended` and `report.entry.or_author_failed` | One passing is enough: a rule group, `any_of` | The first cut wrote two blocking rules for an either-or |
 | `author.entry.fresh` and its check `no_author_output` | The events file and `helper-calls.jsonl` are not Author output | The runner writes intake rows before the Author stage starts |
+| `replay.exit.*` and `report.exit.*` | Checked for a claimed `done` only | A replay or report that failed on a helper fault, or was stopped, has no full log or verdict, and its own reason must stand |
 
 The ten checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the eleventh, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`.
 
