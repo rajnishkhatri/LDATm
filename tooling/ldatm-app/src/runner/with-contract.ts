@@ -55,6 +55,20 @@ export function selfContracted<F extends StageFn>(fn: F): F {
   return mark(fn);
 }
 
+/**
+ * A contracted stage function with one listener for what it reports, for the advance (AC-SR2.8, task SR50). It throws
+ * for a function that is not contracted, and what it answers with is contracted too, so the engine is handed nothing
+ * else. It checks and records nothing itself, and the listener can't change the outcome.
+ */
+export function observed(stage: StageName, fn: StageFn, seen: (outcome: StageOutcome) => void): StageFn {
+  if (!isContracted(fn)) throw new Error(`the ${stage} stage function did not come through withContract`);
+  return mark(async (run, signal) => {
+    const outcome = await fn(run, signal);
+    seen(outcome);
+    return outcome;
+  });
+}
+
 /** A stage with no model has no usage (AC-SR9.3). */
 const NO_USAGE = { turns: 0, usd: 0, tool_calls: 0 };
 

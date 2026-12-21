@@ -100,3 +100,20 @@ export const CHECKPOINT_STATE_CHANNELS: readonly string[] = ["run_id", "stage", 
 export const CHECKPOINT_BOOKKEEPING_PREFIXES: readonly string[] = ["__", "branch:"];
 /** DR-SR5: a run id a checkpoint may name. It is the checkpoint's thread (AC-SR4.7). */
 export const RUN_ID_PATTERN = "^[A-Za-z0-9._-]{1,200}$";
+
+/**
+ * Spec ldatm-stage-runner, AC-SR12.1 and AC-SR12.3; plan §3: the engines `--engine` can name. The first is the one
+ * that runs when the command names none (the owner's answers H2 and N1).
+ */
+export const ENGINE_NAMES = ["langgraph", "plain"] as const;
+
+/**
+ * Spec ldatm-stage-runner, DR-SR6. The runner lock, one file in the folder that holds the run folders, and the stop
+ * request, one file in a run folder. The runner reads the stop request once in `STOP_POLL_MS` while a stage runs.
+ */
+export const RUNNER_LOCK_FILE = "runner.lock";
+export const RUNNER_STOP_FILE = "runner-stop.json";
+export const STOP_POLL_MS = 1_000;
+
+/** AC-SR7.9: how often `--wait` reads the status of an open pause. */
+export const WAIT_POLL_MS = 1_000;

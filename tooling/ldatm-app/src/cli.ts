@@ -13,18 +13,34 @@ import { PROFILES_FILE, isLoopbackHost, loadProfiles, type Profile } from "./ada
 import { REPLAY_PROFILE, parseReplay, replayFetch } from "./adapters/lean/replay.js";
 import { fileStore } from "./adapters/lean/state.js";
 import { SCRIPTED_LABEL, SCRIPTED_MODEL, parseScript, scriptedLoop, type Script } from "./adapters/scripted/loop.js";
+import { checkpointFiles } from "./adapters/checkpoint-file/files.js";
+import { helperExec } from "./adapters/helper-exec/runner.js";
+import { plainLoop } from "./adapters/plain-loop/engine.js";
 import { argvPrefix, readBinding, repositoryRoot } from "./binding.js";
-import { parseAuthorArgs, type AuthorArgs } from "./args.js";
+import { parseAuthorArgs, parseRunArgs, type AuthorArgs, type RunArgs } from "./args.js";
 import { defaultExecFile } from "./exec.js";
 import { ASK_MATCHER, READ_TURN_CAP, TURN_CAP, spendCap } from "./adapters/claude-sdk/options.js";
-import type { AdmittedRun } from "./ports/stage.js";
+import type { StageEngine } from "./ports/engine.js";
+import type { HelperRunner } from "./ports/helper-runner.js";
+import type { EngineName, RunOptions, RunnerStage } from "./ports/run-commands.js";
+import type { AdmittedRun, StageFn, StageOutcome } from "./ports/stage.js";
 import { systemPrompt } from "./prompts.js";
+import { refused } from "./runner/advance.js";
+import { BadInput, engineNamed, exitCodeOf, runCommands, type RunnerParts } from "./runner/commands.js";
+import { thisProcess, type RunnerProcess } from "./runner/lock.js";
+import { authorFilesOf, openPause, routing, type Routing } from "./runner/route.js";
+import { intakeStage } from "./runner/stages/intake.js";
+import { replayStage } from "./runner/stages/replay.js";
+import { reportStage } from "./runner/stages/report.js";
+import { thisStopWatch, type StopWatch } from "./runner/stop.js";
+import { contracting, selfContracted } from "./runner/with-contract.js";
 import type { ExecFileFn } from "./tools.js";
 import { runAuthorStage } from "./stages/author.js";
 import { contractCheck, type ContractCheck } from "./stages/contract.js";
 import { drive, portCard, type PauseRules } from "./stages/drive.js";
 import type { RowBody, RunCard } from "./wire/events.js";
-import { LOOP_NAMES } from "./wire/limits.js";
+import { ENGINE_NAMES, LOOP_NAMES } from "./wire/limits.js";
+import { REASONS } from "./wire/reasons.js";
 
 /** What a caller may hand the composition in place of the real thing: the tests' fakes. No key, device or model. */
 export interface RunPorts {
@@ -43,6 +59,32 @@ export interface RunPorts {
   env?: Readonly<Record<string, string | undefined>>;
   /** The profile table the lean loop reads: the repository's `.ldatm/model-profiles.json` unless a test hands a file. */
   profilesPath?: string;
+}
+
+/** The Author stage of one loop, built and ready to run: what the Author command runs once, and the runner at each Author stage. */
+export type AuthorStageRun = (run: { runId: string; runDir: string }, signal: AbortSignal) => Promise<{ outcome: StageOutcome; exit: number }>;
+
+/**
+ * What a caller may hand the composition in place of the real thing, beyond `RunPorts`: the contract check, and for the
+ * stage runner (the first argument `run`) the tests' stand-ins for its helpers, its process, its signals and timer, its
+ * wait, and where a command's one JSON line goes.
+ */
+export interface StagePorts {
+  check?: ContractCheck;
+  /** Where a `run` command prints its one JSON line: standard output unless a test keeps it. */
+  out?: (line: string) => void;
+  /** The runner's helper runner: the helpers as processes unless a test hands stand-ins. */
+  helpers?: HelperRunner;
+  process?: RunnerProcess;
+  stopWatch?: StopWatch;
+  /** The wait between two status reads of `--wait`. */
+  sleep?: (ms: number) => Promise<void>;
+  /**
+   * The builder of the Author stage, in place of the one that reads the flags. It is a port of this root like the
+   * others here: the root's own builder is what every command line gets. The whole-run test hands its scripted
+   * segment, which may resume; from the command line the scripted loop never does (ADR 0028, rule 12).
+   */
+  authorStage?: (args: AuthorArgs) => AuthorStageRun | { refused: string };
 }
 
 /** DR-CA3: the labels of the loops this root can build, so a pause names the loop that wrote it. */
@@ -93,11 +135,14 @@ export function claudeRun(args: AuthorArgs, ports: RunPorts = {}, rows: (row: Ro
 }
 
 /**
- * The composition root (ADR 0028, rule 6): the only file under `src/` that may import from `src/adapters/`. It reads
- * the arguments, picks the loop by `--loop`, builds the events writer and the loop's run, and runs the author stage.
- * Every refusal before a run exits 2. It hands the lean loop Node's own `fetch` and never calls it (FF-30.3).
+ * The composition root (ADR 0028, rule 6): the only file under `src/` that may import from `src/adapters/`. With the
+ * first argument `run` it is the stage runner's command line (ADR 0031, rule 10; AC-SR8.7). Without it, it is the
+ * Author command as before: it reads the arguments, picks the loop by `--loop`, builds the events writer and the
+ * loop's run, and runs the author stage. Every refusal before a run exits 2. It hands the lean loop Node's own `fetch`
+ * and never calls it (FF-30.3).
  */
-export async function main(argv: string[], ports: RunPorts = {}, stagePorts: { check?: ContractCheck } = {}): Promise<number> {
+export async function main(argv: string[], ports: RunPorts = {}, stagePorts: StagePorts = {}): Promise<number> {
+  if (argv[0] === "run") return runCommand(argv.slice(1), ports, stagePorts);
   const log = ports.log ?? ((line: string) => console.error(line));
   let args;
   try {
@@ -106,38 +151,45 @@ export async function main(argv: string[], ports: RunPorts = {}, stagePorts: { c
     log(err instanceof Error ? err.message : "usage error");
     return 2;
   }
+  const built = authorStageOf(args, ports, stagePorts, log);
+  if ("refused" in built) return refuse(log, built.refused);
+  return (await built({ runId: path.basename(path.resolve(args.runDir)), runDir: args.runDir }, new AbortController().signal)).exit;
+}
+
+/**
+ * The Author stage of the loop the arguments name, or the line that refuses them (AC-SR11.2). The Author command runs
+ * it once; the stage runner builds it at each Author stage, from the same flags. Building it starts nothing.
+ */
+function authorStageOf(args: AuthorArgs, ports: RunPorts, stagePorts: StagePorts, log: (line: string) => void): AuthorStageRun | { refused: string } {
   // AC-AP4.3: an unknown loop is refused before any process is spawned.
   const loop = args.loop ?? LOOP_NAMES[0];
-  if (loop === undefined || !LOOP_NAMES.includes(loop)) {
-    log(`--loop ${String(args.loop)}: no such loop; the loops are ${LOOP_NAMES.join(", ")}`);
-    return 2;
-  }
+  if (loop === undefined || !LOOP_NAMES.includes(loop)) return { refused: `--loop ${String(args.loop)}: no such loop; the loops are ${LOOP_NAMES.join(", ")}` };
   // AC-LL1.6: only the lean loop plays a replay file.
-  if (args.replay !== undefined && loop !== "lean") return refuse(log, `--replay goes with --loop lean, not --loop ${loop}`);
+  if (args.replay !== undefined && loop !== "lean") return { refused: `--replay goes with --loop lean, not --loop ${loop}` };
   if (loop === "scripted") return scripted(args, ports, stagePorts, log);
   if (loop === "lean") return lean(args, ports, stagePorts, log);
-  const runDir = args.runDir;
-  // The driver's own rows (tools, model turns) go to the run's events file, once the stage has opened it: the owner's
-  // answer of 2026-12-20, "wire AP52's rows".
-  let events: EventsWriter | undefined;
-  const claude = claudeRun(args, { ...ports, log }, (row) => events?.write(row));
-  const stage = await runAuthorStage({ runId: path.basename(path.resolve(runDir)), runDir }, new AbortController().signal, {
-    openEvents: (run) => (events = new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" })),
-    card: claude.card,
-    run: async (admit, signal) => {
-      try {
-        return await claude.run(admit, signal);
-      } catch (err) {
-        // The stage reads the throw: before `admit` it is a refusal (exit 2), after it a runner fault (exit 1).
-        log(err instanceof Error ? err.message : "runner failed");
-        throw err;
-      }
-    },
-    mode: args.resume === true ? "resume" : "start",
-    check: stagePorts.check ?? helpersCheck(ports.appDir),
-    ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
-  });
-  return stage.exit;
+  return async (run, signal) => {
+    // The driver's own rows (tools, model turns) go to the run's events file, once the stage has opened it: the owner's
+    // answer of 2026-12-20, "wire AP52's rows".
+    let events: EventsWriter | undefined;
+    const claude = claudeRun(args, { ...ports, log }, (row) => events?.write(row));
+    return runAuthorStage(run, signal, {
+      openEvents: (one) => (events = new EventsWriter({ runDir: one.runDir, runId: one.runId, stage: "author" })),
+      card: claude.card,
+      run: async (admit, stop) => {
+        try {
+          return await claude.run(admit, stop);
+        } catch (err) {
+          // The stage reads the throw: before `admit` it is a refusal (exit 2), after it a runner fault (exit 1).
+          log(err instanceof Error ? err.message : "runner failed");
+          throw err;
+        }
+      },
+      mode: args.resume === true ? "resume" : "start",
+      check: stagePorts.check ?? helpersCheck(ports.appDir),
+      ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
+    });
+  };
 }
 
 /**
@@ -146,49 +198,50 @@ export async function main(argv: string[], ports: RunPorts = {}, stagePorts: { c
  * counted as a real model's. The script is the operator's own file, read from under the subjects root. Every refusal
  * here comes before any process is spawned, and exits 2.
  */
-async function scripted(args: AuthorArgs, ports: RunPorts, stagePorts: { check?: ContractCheck }, log: (line: string) => void): Promise<number> {
-  if (args.model !== SCRIPTED_MODEL) return refuse(log, `--loop scripted takes --model ${SCRIPTED_MODEL}, not ${args.model}`);
-  if (args.resume === true) return refuse(log, "--loop scripted does not take --resume: a scripted run resumes only inside the tests");
-  if (args.fixtureSource === undefined) return refuse(log, "--loop scripted needs --fixture-source: it never runs on a device");
-  if (args.script === undefined) return refuse(log, "--loop scripted needs --script <file>");
+function scripted(args: AuthorArgs, ports: RunPorts, stagePorts: StagePorts, log: (line: string) => void): AuthorStageRun | { refused: string } {
+  if (args.model !== SCRIPTED_MODEL) return { refused: `--loop scripted takes --model ${SCRIPTED_MODEL}, not ${args.model}` };
+  if (args.resume === true) return { refused: "--loop scripted does not take --resume: a scripted run resumes only inside the tests" };
+  if (args.fixtureSource === undefined) return { refused: "--loop scripted needs --fixture-source: it never runs on a device" };
+  if (args.script === undefined) return { refused: "--loop scripted needs --script <file>" };
   const script = readScript(args.script, args.subjectsRoot);
-  if ("error" in script) return refuse(log, `--script: ${script.error}`);
+  if ("error" in script) return { refused: `--script: ${script.error}` };
   const appDir = ports.appDir ?? appDirFromHere();
   let binding;
   try {
     binding = readBinding(appDir);
   } catch (err) {
-    return refuse(log, `the helpers' binding: ${err instanceof Error ? err.message : "unreadable"}`);
+    return { refused: `the helpers' binding: ${err instanceof Error ? err.message : "unreadable"}` };
   }
   const runDir = args.runDir;
-  const loop = scriptedLoop(script);
-  let writer: EventsWriter | undefined;
   const caps = { turns: TURN_CAP, readTurns: READ_TURN_CAP, spendCap };
-  const stage = await runAuthorStage({ runId: path.basename(path.resolve(runDir)), runDir }, new AbortController().signal, {
-    openEvents: (run) => (writer = new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" })),
-    card: () => portCard({ runDir, fixture: true, label: SCRIPTED_LABEL, loopName: "scripted", model: args.model, appDir, caps }),
-    run: drive({
-      args,
-      loop,
-      loopName: "scripted",
-      helpers: {
-        execFile: ports.execFile ?? defaultExecFile,
-        allowlistPath: ports.allowlistPath ?? path.join(repositoryRoot(appDir), ".ldatm", "subjects-allowlist.txt"),
-        pythonCmd: binding.python_cmd,
-        appiumPython: binding.appium_python,
-        helpersDir: binding.helpers_dir,
-      },
-      caps,
-      rows: (row) => writer?.write(row),
-      pauses: { labels: LOOP_LABELS, unlabelled: false },
-      log,
-      ...(ports.now !== undefined ? { now: ports.now } : {}),
-    }),
-    mode: "start",
-    check: stagePorts.check ?? helpersCheck(ports.appDir),
-    ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
-  });
-  return stage.exit;
+  return async (run, signal) => {
+    const loop = scriptedLoop(script);
+    let writer: EventsWriter | undefined;
+    return runAuthorStage(run, signal, {
+      openEvents: (one) => (writer = new EventsWriter({ runDir: one.runDir, runId: one.runId, stage: "author" })),
+      card: () => portCard({ runDir, fixture: true, label: SCRIPTED_LABEL, loopName: "scripted", model: args.model, appDir, caps }),
+      run: drive({
+        args,
+        loop,
+        loopName: "scripted",
+        helpers: {
+          execFile: ports.execFile ?? defaultExecFile,
+          allowlistPath: ports.allowlistPath ?? path.join(repositoryRoot(appDir), ".ldatm", "subjects-allowlist.txt"),
+          pythonCmd: binding.python_cmd,
+          appiumPython: binding.appium_python,
+          helpersDir: binding.helpers_dir,
+        },
+        caps,
+        rows: (row) => writer?.write(row),
+        pauses: { labels: LOOP_LABELS, unlabelled: false },
+        log,
+        ...(ports.now !== undefined ? { now: ports.now } : {}),
+      }),
+      mode: "start",
+      check: stagePorts.check ?? helpersCheck(ports.appDir),
+      ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
+    });
+  };
 }
 
 /**
@@ -303,20 +356,21 @@ export function leanRun(args: AuthorArgs, start: LeanStart, ports: RunPorts = {}
 }
 
 /** `--loop lean`: the start's refusals, then the lean run through the author stage. */
-async function lean(args: AuthorArgs, ports: RunPorts, stagePorts: { check?: ContractCheck }, log: (line: string) => void): Promise<number> {
+function lean(args: AuthorArgs, ports: RunPorts, stagePorts: StagePorts, log: (line: string) => void): AuthorStageRun | { refused: string } {
   const start = leanStart(args, ports, ports.appDir ?? appDirFromHere());
-  if ("refused" in start) return refuse(log, start.refused);
-  let writer: EventsWriter | undefined;
-  const built = leanRun(args, start, { ...ports, log }, (row) => writer?.write(row));
-  const stage = await runAuthorStage({ runId: path.basename(path.resolve(args.runDir)), runDir: args.runDir }, new AbortController().signal, {
-    openEvents: (run) => (writer = new EventsWriter({ runDir: run.runDir, runId: run.runId, stage: "author" })),
-    card: built.card,
-    run: built.run,
-    mode: args.resume === true ? "resume" : "start",
-    check: stagePorts.check ?? helpersCheck(ports.appDir),
-    ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
-  });
-  return stage.exit;
+  if ("refused" in start) return { refused: start.refused };
+  return async (run, signal) => {
+    let writer: EventsWriter | undefined;
+    const built = leanRun(args, start, { ...ports, log }, (row) => writer?.write(row));
+    return runAuthorStage(run, signal, {
+      openEvents: (one) => (writer = new EventsWriter({ runDir: one.runDir, runId: one.runId, stage: "author" })),
+      card: built.card,
+      run: built.run,
+      mode: args.resume === true ? "resume" : "start",
+      check: stagePorts.check ?? helpersCheck(ports.appDir),
+      ledger: path.join(args.subjectsRoot, "ledger", "authored.jsonl"),
+    });
+  };
 }
 
 /**
@@ -391,6 +445,155 @@ function helpersCheck(appDir: string | undefined): ContractCheck {
       return { kind: "unavailable", why: `the helpers' binding: ${err instanceof Error ? err.message : "unreadable"}` };
     }
     return check(request);
+  };
+}
+
+// ---- the stage runner's command line (ADR 0031, rule 10; spec ldatm-stage-runner, DR-SR8; task SR54) ----
+
+/**
+ * `run start|resume|stop|status`: the command line as one adapter of the command seam (AC-SR8.4). Each command prints
+ * one JSON line on standard output, its result. `start` and `resume` exit with DR-AP2's code (AC-SR8.5); `stop` and
+ * `status` exit 0. Arguments that can't be taken print `refused` with `bad_input` and exit 2, with nothing written
+ * (AC-SR8.1). The runner holds no option, tool list or permission mode of the Author's loop: it calls the Author stage
+ * this root builds from the flags (AC-SR11.2; permission policy, row 3).
+ */
+async function runCommand(argv: string[], ports: RunPorts, stagePorts: StagePorts): Promise<number> {
+  const log = ports.log ?? ((line: string) => console.error(line));
+  const out = stagePorts.out ?? ((line: string) => console.log(line));
+  const print = (value: unknown, code: number): number => {
+    out(JSON.stringify(value));
+    return code;
+  };
+  const badInput = (detail: string): number => print(refused("bad_input", detail), 2);
+  let args: RunArgs;
+  try {
+    args = parseRunArgs(argv);
+  } catch (err) {
+    return badInput(err instanceof Error ? err.message : "usage error");
+  }
+  const commands = runCommands(runnerParts(ports, stagePorts, log));
+  try {
+    if (args.command === "stop") return print(await commands.stop({ runDir: args.runDir }), 0);
+    if (args.command === "status") return print(await commands.status({ runDir: args.runDir }), 0);
+    // AC-SR12.1: an engine outside the list is refused here, before the seam is asked for anything.
+    const engine = engineNamed(args.options.engine);
+    if (engine === null) return badInput(`--engine ${String(args.options.engine)}: no such engine; the engines are ${ENGINE_NAMES.join(", ")}`);
+    const options: RunOptions = { subjectsRoot: args.options.subjectsRoot, engine, author: args.options.author, ...(args.options.waitSeconds !== undefined ? { waitSeconds: args.options.waitSeconds } : {}) };
+    const result =
+      args.command === "resume"
+        ? await commands.resume({ runDir: args.runDir }, options)
+        : await commands.start({ test: args.test, platform: args.platform, options, ...(args.app !== undefined ? { app: args.app } : {}), ...(args.env !== undefined ? { env: args.env } : {}), ...(args.profile !== undefined ? { profile: args.profile } : {}) });
+    return print(result, exitCodeOf(result));
+  } catch (err) {
+    if (err instanceof BadInput) return badInput(err.message);
+    // The runner's own error, with no stage to report it against: no result can say it, so the line goes to the
+    // error stream and the exit code is DR-AP2's 1.
+    log(`ldatm-app: run ${args.command} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+}
+
+/**
+ * What the commands need of the composition root: the route over the contract table's Author file list, the two
+ * engines, the four stage functions, the checkpoint store, the helper runner and the process. Nothing is read or
+ * started until a command asks: the helpers' binding is read at the first route or helper call, and one that can't be
+ * read is bad input, as it is a refusal for the Author command.
+ */
+function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string) => void): RunnerParts {
+  const appDir = ports.appDir ?? appDirFromHere();
+  const binding = (): ReturnType<typeof readBinding> => {
+    try {
+      return readBinding(appDir);
+    } catch (err) {
+      throw new BadInput(`the helpers' binding: ${err instanceof Error ? err.message : "unreadable"}`);
+    }
+  };
+  let routes: Routing | undefined;
+  const routesNow = (): Routing => {
+    if (routes !== undefined) return routes;
+    const table = path.join(binding().helpers_dir, "schemas", "stage-contract.json");
+    try {
+      return (routes = routing(authorFilesOf(table)));
+    } catch (err) {
+      throw new BadInput(`the stage contract table: ${err instanceof Error ? err.message : "unreadable"}`);
+    }
+  };
+  // The runner's five helper commands start as processes of the binding's two interpreters (permission policy, row 6).
+  let started: HelperRunner | undefined;
+  const helpers: HelperRunner = (call, signal) => {
+    if (stagePorts.helpers !== undefined) return stagePorts.helpers(call, signal);
+    if (started === undefined) {
+      const bound = binding();
+      started = helperExec({ python: argvPrefix(bound.python_cmd), scriptPython: argvPrefix(bound.appium_python), helpersDir: bound.helpers_dir });
+    }
+    return started(call, signal);
+  };
+  const check = stagePorts.check ?? helpersCheck(ports.appDir);
+  const buildAuthor = stagePorts.authorStage ?? ((args: AuthorArgs) => authorStageOf(args, ports, stagePorts, log));
+
+  const engine = async (name: EngineName): Promise<StageEngine> => {
+    if (name === "langgraph") {
+      // AC-SR12.7: the LangGraph adapter is loaded here and nowhere else, so `--engine plain` loads no file of it.
+      const { langGraphEngine } = await import("./adapters/langgraph/engine.js");
+      return langGraphEngine();
+    }
+    return plainLoop();
+  };
+
+  const stages = (run: { runId: string; runDir: string }, options: RunOptions): Record<RunnerStage, StageFn> | { refused: string } => {
+    const routesHere = routesNow();
+    const modeOf = (runDir: string): "start" | "resume" => routesHere.routeOf(runDir).mode ?? "start";
+    /** The Author stage for a mode, from the command's flags. The runner sets the run folder and `--resume` itself. */
+    const authorFor = (mode: "start" | "resume"): AuthorStageRun | { refused: string } => {
+      const args: AuthorArgs = { runDir: run.runDir, subjectsRoot: options.subjectsRoot, ...options.author, ...(mode === "resume" ? { resume: true } : {}) };
+      // The Author command's own rule for `--resume`, which its parser holds.
+      if (args.resume === true && args.fixtureSource !== undefined) return { refused: "--resume does not take --fixture-source: a fixture run has no device to rebuild" };
+      return buildAuthor(args);
+    };
+    // The flags are tried before the lock and before any stage, where the Author stage is still ahead: a start that
+    // would be refused after provisioning is refused now (AC-SR8.1). A folder past the Author stage needs none of them.
+    const facing = fs.existsSync(run.runDir) ? routesHere.routeOf(run.runDir) : { next: "intake" as const, mode: "start" as const };
+    if (facing.next === "intake" || facing.next === "author") {
+      const tried = authorFor(facing.next === "author" ? (facing.mode ?? "start") : "start");
+      if ("refused" in tried) return { refused: tried.refused };
+    }
+    const ledger = path.join(options.subjectsRoot, "ledger", "authored.jsonl");
+    const { withContract } = contracting({
+      check,
+      mode: modeOf,
+      openEvents: (one, stage) => new EventsWriter({ runDir: one.runDir, runId: one.runId, stage }),
+      openPause,
+      ledger,
+    });
+    // AC-SR2.7: the Author stage checks and records itself, so it is marked and handed on as built.
+    const author = selfContracted(async (one, signal) => {
+      const built = authorFor(modeOf(one.runDir));
+      if ("refused" in built) {
+        // The flags were fine for the mode the folder showed before the advance, and are refused for this one: the
+        // Author command's refusal, exit 2, with no row, as that command writes none.
+        log(built.refused);
+        return { stage: "author", outcome: "failed", reason: "gate_refused", class: REASONS.gate_refused.class, checks: [] };
+      }
+      return (await built(one, signal)).outcome;
+    });
+    return {
+      intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot })),
+      author,
+      replay: withContract("replay", replayStage({ helpers, subjectsRoot: options.subjectsRoot })),
+      report: withContract("report", reportStage({ helpers, subjectsRoot: options.subjectsRoot })),
+    };
+  };
+
+  return {
+    route: (runDir) => routesNow().routeOf(runDir),
+    openPause,
+    engine,
+    stages,
+    checkpoints: (run) => checkpointFiles(run),
+    helpers,
+    process: stagePorts.process ?? { ...thisProcess(), say: log },
+    stopWatch: stagePorts.stopWatch ?? thisStopWatch(),
+    sleep: stagePorts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   };
 }
 

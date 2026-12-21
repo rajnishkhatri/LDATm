@@ -636,3 +636,93 @@ test("ADR 0031 FF-31.7 (AC-SR10.2): every file of the LangGraph adapter that imp
   assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import "./tracing-off.js";\nimport { StateGraph } from "@langchain/langgraph";\n')]), []);
   assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import type { StageEngine } from "../../ports/engine.js";\n')]), []);
 });
+
+// --- ADR 0031 FF-31.1, third part (AC-SR12.7; task SR54): the composition root loads the LangGraph adapter only
+// inside its own branch. ---
+
+/**
+ * FF-31.1, third part: outside `adapters/langgraph/`, a file names a module of that folder only in an `import(…)`
+ * call that sits inside the branch taken when the engine's name is `langgraph`: the `then` part of an `if` whose
+ * condition compares with the text `"langgraph"` by `===`. So a process that runs another engine loads no file of the
+ * adapter. A static import, a type import, a re-export, a load outside such a branch, a load in the `else` part, and
+ * an `import(…)` whose target can't be read from the source are all findings. Pure: it reads the text it is handed.
+ */
+export function langgraphBranchRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  const names = (file: string, spec: string): boolean => {
+    const to = target(file, spec);
+    return to !== null && under(to, LANGGRAPH);
+  };
+  const comparesEngine = (condition: ts.Expression): boolean =>
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    [condition.left, condition.right].some((side) => ts.isStringLiteralLike(side) && side.text === "langgraph");
+  /** Whether a node sits in the `then` part of an `if` on the engine's name, with no function boundary between. */
+  const inBranch = (node: ts.Node): boolean => {
+    for (let child: ts.Node = node, parent = node.parent; parent !== undefined; child = parent, parent = parent.parent) {
+      if (ts.isIfStatement(parent) && parent.thenStatement === child && comparesEngine(parent.expression)) return true;
+      if (ts.isFunctionLike(parent)) return false;
+    }
+    return false;
+  };
+  for (const source of files) {
+    if (under(source.file, LANGGRAPH) || source.text === undefined) continue;
+    const sf = ts.createSourceFile(source.file, source.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        if (names(source.file, node.moduleSpecifier.text)) out.push(`${source.file} names ${node.moduleSpecifier.text} in a static import`);
+      } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+        if (names(source.file, node.argument.literal.text)) out.push(`${source.file} names ${node.argument.literal.text} in a type import`);
+      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const arg = node.arguments[0];
+        if (arg === undefined || !ts.isStringLiteralLike(arg)) {
+          // Only the composition root may load an adapter at all, so only there can an unread target be the engine.
+          if (source.file === "cli.ts") out.push(`${source.file} loads a module whose name can't be read from the source`);
+        } else if (names(source.file, arg.text) && !inBranch(node)) {
+          out.push(`${source.file} loads ${arg.text} outside the branch for the engine named langgraph`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  return out;
+}
+
+test("ADR 0031 FF-31.1 (AC-SR12.7): the composition root loads the LangGraph adapter only by import() inside the branch for the engine named langgraph, and no other file outside the adapter names it", () => {
+  const tree = readTree();
+  assert.deepEqual(langgraphBranchRule(tree), []);
+  // The rule has something to hold: the root does load the adapter, once, and names it nowhere else.
+  const root = tree.find((item) => item.file === "cli.ts");
+  assert.ok(root !== undefined);
+  assert.deepEqual(root.imports.filter((spec) => spec.includes("adapters/langgraph")), ["./adapters/langgraph/engine.js"]);
+  assert.equal((root.text ?? "").split('await import("./adapters/langgraph/engine.js")').length, 2);
+
+  const load = 'const { langGraphEngine } = await import("./adapters/langgraph/engine.js");';
+  const outside = "cli.ts loads ./adapters/langgraph/engine.js outside the branch for the engine named langgraph";
+  // Bad examples: a made-up root that names the adapter in each wrong way.
+  const bad: Array<[string, string]> = [
+    ['import { langGraphEngine } from "./adapters/langgraph/engine.js";\nexport const engine = langGraphEngine();', "cli.ts names ./adapters/langgraph/engine.js in a static import"],
+    ['import type { FileSaver } from "./adapters/langgraph/saver.js";', "cli.ts names ./adapters/langgraph/saver.js in a static import"],
+    ['export { langGraphEngine } from "./adapters/langgraph/engine.js";', "cli.ts names ./adapters/langgraph/engine.js in a static import"],
+    ['let saver: import("./adapters/langgraph/saver.js").FileSaver;', "cli.ts names ./adapters/langgraph/saver.js in a type import"],
+    [load, outside],
+    [`async function engine(name: string) {\n  ${load}\n  return name === "langgraph" ? langGraphEngine() : plainLoop();\n}`, outside],
+    [`async function engine(name: string) {\n  if (name === "langgraph") return plainLoop();\n  else {\n    ${load}\n    return langGraphEngine();\n  }\n}`, outside],
+    [`async function engine(name: string) {\n  if (name === "plain") {\n    ${load}\n    return langGraphEngine();\n  }\n  return plainLoop();\n}`, outside],
+    [`async function engine(name: string) {\n  if (name !== "langgraph") {\n    ${load}\n    return langGraphEngine();\n  }\n  return plainLoop();\n}`, outside],
+    // A branch on the name, and the load in a function the branch only defines: it can be called from anywhere.
+    [`if (name === "langgraph") {\n  later = async () => {\n    ${load}\n    return langGraphEngine();\n  };\n}`, outside],
+    ['const file = "./adapters/langgraph/engine.js";\nconst loaded = await import(file);', "cli.ts loads a module whose name can't be read from the source"],
+  ];
+  for (const [text, found] of bad) assert.deepEqual(langgraphBranchRule([madeUp("cli.ts", text)]), [found], text);
+  assert.deepEqual(langgraphBranchRule([madeUp("runner/made-up.ts", `if (name === "plain") {\n  ${load.replace("./adapters", "../adapters")}\n}`)]), ["runner/made-up.ts loads ../adapters/langgraph/engine.js outside the branch for the engine named langgraph"]);
+
+  // What passes: the load inside the branch, in either order of the comparison; the adapter's own files; and a root
+  // that loads another module any way it likes.
+  for (const condition of ['name === "langgraph"', '"langgraph" === name', "name === `langgraph`"]) {
+    assert.deepEqual(langgraphBranchRule([madeUp("cli.ts", `async function engine(name: string) {\n  if (${condition}) {\n    ${load}\n    return langGraphEngine();\n  }\n  return plainLoop();\n}`)]), [], condition);
+  }
+  assert.deepEqual(langgraphBranchRule([madeUp("adapters/langgraph/engine.ts", 'import { stageGraph } from "./graph.js";\nimport { FileSaver } from "./saver.js";')]), []);
+  assert.deepEqual(langgraphBranchRule([madeUp("cli.ts", 'import { plainLoop } from "./adapters/plain-loop/engine.js";\nconst lean = await import("./adapters/lean/loop.js");')]), []);
+});

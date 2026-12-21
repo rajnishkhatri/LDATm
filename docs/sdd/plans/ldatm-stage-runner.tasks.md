@@ -4,8 +4,8 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. Waves 1 to 4 (SR10 to SR49) are done, 2026-12-20; waves 5
-  and 6 are not started. Two
+  the same day. Waves 1 to 5 (SR10 to SR59) are done, 2026-12-20; wave 6
+  is not started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`) and wave 4 (`SR40` to `SR49`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20) and [wave 4](#wave-4-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 5 and 6 are not started.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`), wave 4 (`SR40` to `SR49`) and wave 5 (`SR50` to `SR59`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20), [wave 4](#wave-4-2026-12-20) and [wave 5](#wave-5-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and wave 6 is not started.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -142,14 +142,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR50 | `src/runner/advance.ts`: lock, route, wrapped stages, engine, result | G6, SR49 | S | AC-SR2.8, 6.1, 6.3 | Red first: an unwrapped stage function is accepted. Then it is refused; a blocked folder ends `blocked` and the folder's listing is unchanged |
-| SR51 | `src/runner/lock.ts` and `test/runner-lock.test.ts` | SR50 | P | AC-SR7.1, 7.2, 7.6 | Red first: two advances run at once. Then the second ends `lock_held`; a lock with a dead process id is taken over; no lock is left after done, paused, failed or a throw |
-| SR52 | `src/runner/stop.ts`, the signals, and `run_stopped` | SR50 | P | AC-SR7.3 to 7.5 | Red first: a stop file is ignored. Then a slow stand-in is aborted, its end row says `run_stopped`, no further stage runs; a stop naming another lock id does nothing |
-| SR53 | `src/runner/commands.ts`: `RunCommands`, with `status` | SR51, SR52 | S | AC-SR8.1 to 8.3, 8.6 | Red first on `status`. Then a status call leaves the folder's listing and times unchanged; `stop` with no runner writes nothing |
-| SR54 | `src/cli.ts` and `src/args.ts`: the first argument `run`, its four subcommands, `--engine` and `ENGINE_NAMES` | SR53 | S | AC-SR8.4, 8.5, 8.7, 11.2, 12.1, 12.3, 12.7, 12.8 | Red first: `run status` is an unknown flag. Then each command prints one JSON line with the exit code of DR-AP2; no `--engine` runs `langgraph` and the result says so; `--engine other` ends `bad_input`; a source rule finds the LangGraph adapter imported only inside its branch; every existing command test passes unchanged |
-| SR55 | `--wait` | SR54 | P | AC-SR7.9 | Red first. Then with a fake clock: a pause that closes is resumed once; a pause that doesn't ends `paused` at the cap |
-| SR56 | `test/runner-e2e.test.ts`: one whole run on stand-ins and the scripted Author loop, over separate processes, with two pauses, once for each engine; the counting stand-in; the golden file, the same for both | SR54 | S | AC-SR3.2, 9.5, 12.4, FF-31.5 | Red first: the golden file differs. Then the rows match, every device effect is counted once, and a resume with nothing answered changes no count |
-| SR59 | **Gate.** As `SR49` | All | S | | All green, counts recorded |
+| SR50 | `src/runner/advance.ts`: lock, route, wrapped stages, engine, result | G6, SR49 | S | AC-SR2.8, 6.1, 6.3 | Red first: an unwrapped stage function is accepted. Then it is refused; a blocked folder ends `blocked` and the folder's listing is unchanged **Done 2026-12-20:** red seen (an unwrapped stage function was accepted: "Missing expected rejection"). `advance.ts` takes the lock, watches for a stop, routes, hands the engine the wrapped stages and maps the ending to a `RunResult`. An unwrapped stage function is a throw before the lock, the engine and any row. A blocked folder ends `blocked` with its listing and times unchanged. 10 tests in `test/runner-advance.test.ts`. [The record](#wave-5-2026-12-20) |
+| SR51 | `src/runner/lock.ts` and `test/runner-lock.test.ts` | SR50 | P | AC-SR7.1, 7.2, 7.6 | Red first: two advances run at once. Then the second ends `lock_held`; a lock with a dead process id is taken over; no lock is left after done, paused, failed or a throw **Done 2026-12-20:** red seen (a second advance ran beside the first). Then the second ends `lock_held` and writes nothing; a lock that names a dead process, or can't be read, is taken over and said on the error stream; no lock is left after done, paused, failed, blocked, refused or a throw. 8 tests in `test/runner-lock.test.ts`. [The record](#wave-5-2026-12-20) |
+| SR52 | `src/runner/stop.ts`, the signals, and `run_stopped` | SR50 | P | AC-SR7.3 to 7.5 | Red first: a stop file is ignored. Then a slow stand-in is aborted, its end row says `run_stopped`, no further stage runs; a stop naming another lock id does nothing **Done 2026-12-20:** red seen (a stop file was ignored: no poll). Then a stop request that names the running lock, `SIGINT` and `SIGTERM` each abort the stage's signal once, the end row says `run_stopped` for intake, no further stage runs, and a request naming another lock id does nothing. 13 tests in `test/runner-stop.test.ts`, 2 of them `todo`, the owner's: DR-SR3 (a stopped replay and a stopped report, through the advance and the real checker). [The record](#wave-5-2026-12-20) |
+| SR53 | `src/runner/commands.ts`: `RunCommands`, with `status` | SR51, SR52 | S | AC-SR8.1 to 8.3, 8.6 | Red first on `status`. Then a status call leaves the folder's listing and times unchanged; `stop` with no runner writes nothing **Done 2026-12-20:** red seen on `status` and the three others ("not built"). Then `status` reads files only, through no engine and no helper, and leaves the folder's listing and times unchanged; `stop` with no live runner of this run answers `not_running` and writes nothing; `start` and `resume` refuse bad input with nothing written. AC-SR8.2 is met for intake as worded; nothing is parked. 18 tests in `test/runner-commands.test.ts`. [The record](#wave-5-2026-12-20) |
+| SR54 | `src/cli.ts` and `src/args.ts`: the first argument `run`, its four subcommands, `--engine` and `ENGINE_NAMES` | SR53 | S | AC-SR8.4, 8.5, 8.7, 11.2, 12.1, 12.3, 12.7, 12.8 | Red first: `run status` is an unknown flag. Then each command prints one JSON line with the exit code of DR-AP2; no `--engine` runs `langgraph` and the result says so; `--engine other` ends `bad_input`; a source rule finds the LangGraph adapter imported only inside its branch; every existing command test passes unchanged **Done 2026-12-20:** red seen (`run status` exited 2, a usage error). Then each command prints one JSON line with DR-AP2's code; no `--engine` runs `langgraph` and the result says so; `--engine other` ends `bad_input`; FF-31.1's third source rule holds on `cli.ts` and fails on twelve made-up bad examples; every existing command test passes with an empty diff. 11 tests in `test/runner-cli.test.ts` and 1 more in `test/import-rules.test.ts`. [The record](#wave-5-2026-12-20) |
+| SR55 | `--wait` | SR54 | P | AC-SR7.9 | Red first. Then with a fake clock: a pause that closes is resumed once; a pause that doesn't ends `paused` at the cap **Done 2026-12-20:** red seen (nothing waited: no status read). Then, on a made-up clock: a pause that closes is resumed once and the run goes on; a pause that doesn't ends `paused` when the cap passes, with one advance, a status read each second, no helper and no lock held while waiting. 7 tests in `test/runner-wait.test.ts`. [The record](#wave-5-2026-12-20) |
+| SR56 | `test/runner-e2e.test.ts`: one whole run on stand-ins and the scripted Author loop, over separate processes, with two pauses, once for each engine; the counting stand-in; the golden file, the same for both | SR54 | S | AC-SR3.2, 9.5, 12.4, FF-31.5 | Red first: the golden file differs. Then the rows match, every device effect is counted once, and a resume with nothing answered changes no count **Done 2026-12-20:** red seen twice (no golden file; then one changed row of it, which showed as a difference). Then, for each engine, one whole run over ten processes (six that advance and four status reads) with two pauses: the stage rows equal `test/fixtures/runner-golden.jsonl`, written by hand before the first run and the same file for both; provisioning and the replay are each counted once; a resume with nothing approved or nothing answered changes no count. 7 tests in `test/runner-e2e.test.ts`. `test/fixtures/events-golden.jsonl` has an empty diff. [The record](#wave-5-2026-12-20) |
+| SR59 | **Gate.** As `SR49` | All | S | | All green, counts recorded **Done 2026-12-20:** all exit 0 with no key. 16 helpers; app tests 625 (550 and 75), 620 pass, 0 fail, 5 todo; viewer 39; typecheck; both `cas` checkers over 165 files; skill sync; the docs lint. Every empty diff of the hard limits holds. [The record](#wave-5-2026-12-20) |
 
 ## Wave 6 — chaos, adopted runs, the readers, the close
 
@@ -750,3 +750,107 @@ Nothing. One point went to the driver and was ruled: [the golden file's row](#fo
 - **A stop.** Neither engine looks at the signal; a stage that was stopped reports `run_stopped`, and the route then names the next stage. "No further stage runs" is `SR52`'s to add.
 - **`test/support/engine-world.ts`** gives a scripted run over real checkpoint files in a few lines: `new World(["author", "replay"])`, `world.asks`, `world.answer()`, `world.advance(engine)`.
 - **The two `todo` tests of DR-SR3 and the parked one of track A are as they were.** No message with accepted text for DR-SR3 came during this session, and no helper file or spec text was touched.
+
+## Wave 5 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave5-7f5c3b`, cut from wave 4's second commit `99a5c82`, in one commit. The owner was asked nothing, and no message was sent to the driver session. No model, simulator, emulator, Appium server or launcher was started and no key was read. The only network use was one `npm ci --ignore-scripts` before the first task, which left `git status` empty. No test calls a network address. Every helper in a test is a stand-in, apart from `stage_contract.py`, which reads files only. The Author stage in a test is the scripted loop or a stand-in stage function. No test waits on a real clock for a cap: the stop's poll and `--wait` run on a made-up clock. No LangGraph code was written in this wave: `cli.ts` calls wave 4's `langGraphEngine()` and nothing else of the packages.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0.
+
+| Gate | Before, on `99a5c82` | After |
+|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 550 tests: 547 pass, 0 fail, 0 skipped, 3 todo | 625 tests: 620 pass, 0 fail, 0 skipped, 5 todo |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | 12 families, 0 drifted, 0 shadow | 12 families, 0 drifted, 0 shadow |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | 0 findings, 3 info, 150 files | 0 findings, the same 3 info, 0 stale rules, 165 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | 150 files, 0 errors | 165 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | 2 bundles, 0 failures | 2 bundles, 0 warnings, 0 failures |
+
+**The 75 new app tests:** 10 in `test/runner-advance.test.ts`, 8 in `test/runner-lock.test.ts`, 13 in `test/runner-stop.test.ts` (2 of them `todo`), 18 in `test/runner-commands.test.ts`, 11 in `test/runner-cli.test.ts`, 7 in `test/runner-wait.test.ts`, 7 in `test/runner-e2e.test.ts` and 1 more in `test/import-rules.test.ts`. The suite now takes about 40 seconds, 24 before: the whole-run test starts 37 processes and takes about 20 of them.
+
+**What changed.** Five files that existed: `src/cli.ts` (284 lines added, 81 removed), `src/args.ts` (88 added: `parseRunArgs` and its types), `src/wire/limits.ts` (17 added: `ENGINE_NAMES`, the lock's and the stop request's file names, the two poll intervals), `src/runner/with-contract.ts` (14 added: `observed`, [choice 4](#choices-made-in-this-wave-4)) and `test/import-rules.test.ts` (90 added: one rule and its test, nothing removed). New: `src/runner/lock.ts` (124 lines), `stop.ts` (110), `advance.ts` (168) and `commands.ts` (282); the seven new test files above; `test/support/advance-bench.ts`, `commands-bench.ts`, `whole-run.ts` and `whole-run-child.ts`; and `test/fixtures/runner-golden.jsonl` (21 rows, by hand).
+
+**The 81 lines `cli.ts` lost** are the three places that ran the Author stage, one for each loop. Each now builds the stage and returns it, and `main` runs what was built: the same refusals in the same order with the same words, the same stage call. That is what lets the run command call the Author stage the flags name (AC-SR11.2). Every existing command test passes with an empty diff: `test/cli-loop.test.ts`, `test/e2e-scripted.test.ts`, `test/e2e-lean.test.ts` and the rest.
+
+**The empty diffs of the hard limits hold.** `git status` shows nothing for `package.json`, the lock file, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/`, the whole helpers' folder (`intake_form.py` with it), `test/support/engine-suite.ts`, `test/fixtures/events-golden.jsonl`, the viewer, `prototype/`, `.claude/`, both binding files, the CI workflow, the spec, the plan, the permission policy or any ADR. Of the tests that existed, only `test/import-rules.test.ts` changed, and by added lines only. No provider and no model is named in a file this wave wrote. No test moves, renames or deletes a real run folder or reads the subjects workspace: every test works under a temporary folder.
+
+### Intake's `status` and `preflight`
+
+**`status` (AC-SR8.2).** The criterion says `status` "may run the helpers' read-only status commands". It doesn't say it must. So `status` runs no helper at all and reads files: the route, the open pause, the runner lock and the stop request. That is the reading the wording supports, and AC-SR8.2 is met for intake as worded with `intake_form.py` unchanged; nothing is parked. Whether an open pause was answered is read from the form's own answer file:
+
+| The open pause | `answered` |
+|---|---|
+| The intake form (`approval`) | `false`. The approval closes the pause, so an open one is not answered |
+| The Author's review | `true` when `review-decision.json` is there |
+| The Author's ask | `true` when the newest form's `asks/<id>.answer.json` is there (`asks/<id>.t<n>.answer.json` from the second turn on) |
+| A pause the Author could not serve (`unavailable`), or an id that is no ask's id | `null`: the files don't say |
+
+The Author's `ask-status` command is not run either. It is not one of the five helper commands the permission policy lets the runner start, and it is not read only when an answer text waits to be read.
+
+**`preflight`.** The helper's `preflight` deletes an `intake.json` and a token it finds in the folder it is given, and makes the folder if there is none. So the runner never gives it a folder that is there. `start` picks the run id itself, in the helper's own form (`run-YYYYMMDD-HHMMSS`, UTC), takes the lock, refuses with `bad_input` if a folder of that name exists, and only then runs `preflight` with `--run-id`. `resume` never runs `preflight`. No approval can be deleted by either command. `--run-id` is one argument more than the plan's §3 lists for `preflight`; the helper has it, and nothing of the helper changed.
+
+### Five `todo` tests
+
+Three as they were: the parked case of track A (`LL34`), and wave 3's two (`SR36 (AC-SR5.1): wrapped, …`). Two new, in `test/runner-stop.test.ts`, the owner's for the same reason as wave 3's:
+
+| Test | What it asserts | What happens today |
+|---|---|---|
+| `SR52 (AC-SR7.3): through the advance and the real checker, a stopped replay ends failed with run_stopped, in the row and in the result` | The stage's end row and the result say `run_stopped` | Both say `exit_check_failed`, class `contract`, with `replay.exit.rows_for_profile` among the checks, and `stopped: true` |
+| The same for a stopped report | The same | The same, with the report's exit rules |
+
+The contract table checks replay's and report's exit rules for every claimed outcome, a claimed `failed` too. A stopped stage has not left its files, so the rules block and the wrapper records `exit_check_failed` (AC-SR2.3), where AC-SR7.3 says `run_stopped`. That is DR-SR3's open point. No message with accepted text for it came during this session, so no helper file and no spec text was touched, and no test asserts `exit_check_failed` as the wanted result. For intake the table checks exit rules only for a claimed `done`, so a stopped intake does say `run_stopped`, and that is tested as passing, through the advance and the real checker. On the stage function itself a stopped replay and a stopped report report `run_stopped` too, tested as passing for both platforms; it is the wrapper's exit check that turns the reason. And whatever the reason, a stopped replay or report is marked `stopped` in the result, has its end row, and is the last stage run: tested as passing.
+
+### Choices made in this wave
+
+1. **Whether a lock's process is alive** is asked with signal 0, which sends nothing. The gap: a process id the system gave to another program makes a dead runner's lock read as held, until a person removes the file.
+2. **A lock file that can't be read names no process,** so it is stale: taken over and said. A stale lock is taken over by a whole temporary file renamed over it and read back. Two runners that take over the same stale lock in the same instant is a narrow gap that stays.
+3. **A refused lock writes nothing:** the live lock is read before any write. The runner makes no folder for its lock; a runs folder that isn't there is `bad_input`.
+4. **An unwrapped stage function is a throw,** not a result: it is the composition root's mistake. `observed` in `with-contract.ts` is how the advance checks the mark and sees each stage's outcome; it adds no row and no check.
+5. **A stop.** Once the signal is aborted, the route the engine is handed answers `blocked`, so no further stage runs and no exception is used for control flow. The result is `failed` with the stopped stage's own recorded outcome and `stopped: true`, so the row and the result agree. A stage that ended `done` as the stop came gives `failed` with `run_stopped`. A stop as a stage pauses, or with the run done, changes nothing. For the Author stage the code is the Author's own, as DR-SR4's stated gap says.
+6. **A throw that leaves the engine** after a stage was named becomes `failed` with `runner_error` for that stage, and its message goes to the error stream only. Before any stage is named it stays a throw: the command prints no JSON line for it and exits 1, because DR-SR8's results have no shape for a failure with no stage.
+7. **The exit code of a result with `check_unavailable`** is 4: a result does not say which side the check was on, and both sides map to 4.
+8. **The form's address is shown only when it is `http://127.0.0.1:<port>/`.** Anything else a file holds is left out of the result.
+9. **Platform and profile are checked in `args.ts`,** not in `src/runner/`: wave 3's word rule lets no platform's name into the runner.
+10. **The Author's flags are tried before the lock** where the Author stage is still ahead: a start, or a folder whose next stage is intake or the Author. A refusal is the loop's own line, as `bad_input`. A folder past the Author stage needs none of them. If the flags fit the mode the folder showed and are refused for the mode it shows at the stage call, the stage ends `failed` with `gate_refused` and no row, as the Author command writes none for a refusal.
+11. **The run command never resumes the scripted loop,** as the Author command never does (ADR 0028, rule 12): the same refusal, tested.
+12. **The seal ledger** the wrapper and the Author stage are handed is `<subjects root>/ledger/authored.jsonl`, where the Author command already looks.
+13. **An engine's name is checked twice:** in `cli.ts` before the command seam is asked for anything, and in the seam, for a caller that is not the command line.
+14. **`--wait`.** The cap is counted from the first pause, over every pause the run comes to. The status is read once a second. A pause is closed when the files no longer show it or show its answer. After the one resume, a different pause is watched for what is left of the cap. **The same pause found open again ends the command `paused`:** resuming it once more would start the stage again for nothing, and for the Author stage that is a segment that spends. A resume the wait makes that is refused is the result.
+15. **FF-31.1's third rule.** Outside `adapters/langgraph/`, a file may name a module of that folder only in an `import(…)` call inside the `then` part of an `if` whose condition compares with the text `langgraph` by `===`, with no function boundary between. A static import, a type import, a re-export, a load in the `else` part or under another name, and an `import(…)` in `cli.ts` whose target can't be read from the source are findings. It holds on the real `cli.ts`, and fails when the branch's name is changed or a static import is added.
+16. **`StagePorts.authorStage`.** The composition root takes a builder of the Author stage in place of its own, beside the contract check, the helper runner, the process, the stop watch and the wait, which it already took or takes now. The whole-run test needs it: from the command line the scripted loop can't resume, and a fixture run is refused in a folder that has an events file. The test's process, its stand-ins and its clock are in `test/support/`, not in `src/`.
+17. **The golden file.** The stage rows are the four row types of AC-SR9.2, for all four stages. Set aside: `at`, a stage's `ms`, and `seq`. Everything else is compared, the run's id too, which is the same every time because the test's processes are handed the clock. Order numbers are checked beside it: they run on by one over all six processes and both writers. The file was written by hand from the spec's row rules before the first run, and matched at the first run, for both engines.
+18. **The whole run's finalize stand-in** lays down the checker's own `authored` example, its intake with it, as `test/e2e-scripted.test.ts` does. So the intake the person approved is what intake's exit and the Author's gate read, and the example's is what the seal, the replay and the report read.
+19. **A process of the whole run inherits five variables** and no other: `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`. So no key and no tracing variable reaches it, and the four tracing variables say which adapter it loaded: all `"false"` after an advance under `langgraph`, all unset after an advance under `plain` and after every `status`.
+
+### Parked
+
+Nothing. The two `todo` tests above are DR-SR3's, which is the owner's and open.
+
+### For the review session
+
+1. **The lock's two gaps** (choices 1 and 2): a reused process id, and two takers of one stale lock.
+2. **A runner's own error with no stage prints no JSON line** (choice 6). AC-SR8.4 says each command prints one. DR-SR8 would need a result for it.
+3. **`--wait` and the same pause** (choice 14): the spec says "resume when the pause closes" and does not say what a second closing is.
+4. **`--run-id` to `preflight`** (above): one argument beyond the plan's list.
+5. **`StagePorts.authorStage`** (choice 16) against `SR60`'s rule that no test hook is under `src/`. It is a port the root takes, like `RunPorts.query` and `StagePorts.check`; it ends no process and is not named for a test. The rule will have to say which of these it means.
+6. **`status` and a review:** `answered` is whether `review-decision.json` is there. A decision the helper has not applied yet reads as answered.
+7. **The Author stage refused at the stage call** (choice 10) writes no row, so that advance leaves nothing in the events file.
+8. **Loading the default engine sets the four tracing variables,** and a helper the runner starts afterwards inherits them (wave 4's point 8). Under `plain` they are untouched; the whole-run test shows both.
+9. **The whole-run test's time:** about 20 seconds, most of it process starts and the checker.
+
+### What wave 6 must know
+
+- The worktree has `node_modules` from `npm ci --ignore-scripts`. It is not committed.
+- The counts to start from: 16 helpers, 625 app tests with 5 todo, 39 viewer tests, 165 files for both `cas` checkers, 136 package entries in the lock file (unchanged).
+- **The command line.** `run start --test <file> --platform ios|android [--app] [--env] [--profile single|rehearsal]`, `run resume --run-dir`, both with `--subjects-root`, `--model` and the Author's other flags, `[--engine langgraph|plain]` and `[--wait <seconds>]`; `run stop --run-dir`; `run status --run-dir`. One JSON line each. `parseRunArgs` in `src/args.ts`, `runCommand` and `runnerParts` in `src/cli.ts`.
+- **The seam.** `runCommands(parts)` in `src/runner/commands.ts` takes `RunnerParts`: the route, `openPause`, the engine by name, the stages, the checkpoint store, the helper runner, the process, the stop watch and the wait. A test that needs its own checkpoint store or its own stage (`SR60`) can compose at this level, as `test/support/commands-bench.ts` does; `StagePorts` of `main` takes no checkpoint store.
+- **A whole run in a few lines:** `withWholeRun(engine, (run) => { run.start(); run.personApproves(); run.resume(); run.personAnswers(); run.resume(); })` from `test/support/whole-run.ts`. `run.command([...])` takes any argument list, so a run can be resumed under the other engine (`SR63`). `run.calls()` is the counting stand-in; `run.rows()` and `stageRows()` are the events file. `test/support/whole-run-child.ts` is the process; `SR60`'s `runner-child.ts` can start from it.
+- **The child must not import a module that imports the LangGraph adapter.** `test/support/commands-bench.ts` imports both engines; a child that imports it sets the tracing variables itself and the AC-SR12.7 check fails. It did, once, in this wave.
+- **`SR64`.** The runner-made events file exists only in a test's temporary folder. Nothing from a run folder enters the repository, so the viewer's and the tally's cases need the file made at test time, or written by hand as the golden file is.
+- **Where the files are.** The lock is `runner.lock` in the runs folder, beside the run folders. The stop request is `runner-stop.json` in the run folder. A stop request that names a lock no longer held is left where it is and stops nothing.
+- **A stop** ends an advance through the route, not through the engine: neither engine looks at the signal.
+- **The two `todo` tests of this wave, wave 3's two and the parked one of track A are as they are.** No message with accepted text for DR-SR3 came during this session, and no helper file or spec text was touched.
