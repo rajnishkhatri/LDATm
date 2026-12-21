@@ -1,0 +1,32 @@
+// The console's numbers, for the page (spec ldatm-console, DR-CN13 and AC-CN5.35; ADR 0032).
+// `limits.py` holds the same names with the same values, and a test keeps the two equal (FF-32.17).
+// Each line is one name and one plain number.
+
+// DR-CN13's table, in its order.
+export const COMMAND_BODY_BYTES = 65536;
+export const OPEN_STREAMS = 8;
+export const ROWS_PER_REPLY = 2000;
+export const RUN_POLL_MS = 500;
+export const RUN_LIST_POLL_S = 5;
+export const STREAM_COMMENT_S = 15;
+export const RECONNECTING_AFTER_S = 2;
+export const NO_SIGNAL_AFTER_S = 15;
+export const FALLBACK_REQUEST_S = 2;
+export const QUIET_S = 120;
+export const RUNS_LISTED = 100;
+export const LIVE_VIEWERS = 2;
+export const FOLLOW_THRESHOLD_PX = 48;
+export const ANNOUNCE_EVERY_S = 2;
+export const COMMAND_FIRST_ANSWER_S = 3;
+export const RUN_WAIT_S = 3600;
+export const STOP_CONFIRM_S = 5;
+export const OLD_FORM_STOPS_WITHIN_S = 5;
+
+// Numbers the criteria themselves name, outside DR-CN13's table.
+export const RUN_ID_MAX_CHARS = 200;
+export const SESSION_TOKEN_BYTES = 32;
+export const START_MARK_BYTES = 4;
+export const DEVICE_CONTROL_PORT = 8100;
+export const DEVICE_SCREEN_PORT = 9100;
+export const PORTS_READ_TIMEOUT_S = 3;
+export const CONSOLE_PORT = 54714;

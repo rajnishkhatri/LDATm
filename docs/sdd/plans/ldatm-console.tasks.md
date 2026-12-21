@@ -99,15 +99,15 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN10 | Re-ground (tracks plan, R9). Run the baseline gates and record the counts. Read what the earlier units left: the rows in `src/wire/events.ts`, the reasons list, whether `run` is in `cli.ts`. Check each file of the spec's §3.4 against the helpers' schemas and selftests. Write what differs into the wave's hand-over | OG1 to OG4 | S | | The counts are recorded; every difference is listed or "none" |
-| CN11 | `limits.py` and `static/limits.mjs` with DR-CN13's numbers; `run_tests.py`; `tests/test_limits.py` | CN10 | S | AC-CN5.35 | Red first: the parity test fails with one number changed. Then equal (FF-32.17) |
-| CN12 | `guard.py`: `admit` with DR-CN2's ten rows in order, and the headers | CN11 | S | AC-CN0.1 to 0.6, 0.8, 0.11 | Red first: one test for each row fails on an `admit` that admits all. Then each sees its status and `error` (FF-32.2) |
-| CN13 | `server.py`: `make_server` on `127.0.0.1`, the route table of DR-CN1 with C0's routes, every route through `admit`; `GET /api/health` | CN12 | S | AC-CN0.9, 0.10 | Red first: a route added without the guard makes the every-route test fail. Then FF-32.1 and FF-32.3 pass |
-| CN14 | The session token; `GET /` with the token in a `meta` tag; `GET /static/<name>` from a list made at start | CN13 | S | AC-CN0.3, 0.12, 0.13 | Red first: a POST with a wrong token gets 200 on a stand-in route. Then 403; the token is in the page and in no file or log line; a static name outside the list gets 404 |
-| CN15 | `tests/test_source_rules.py`: one listening socket, no outbound address but loopback, imports from the standard library and the viewer only; every fitness function's test title names its id and ADR 0032 | CN13 | P | AC-CN0.16, AC-CN5.34, 5.36 | Each rule fails on its committed bad example and passes on the code |
-| CN16 | `ports_notice.py`: the two readings through a handed-in command runner, with sample outputs under `fixtures/samples/`; the line in `/api/health` | CN13 | P | AC-CN0.14 | Red first on a sample where both ports listen on every interface. Then the line is given; a failed reading gives "not known"; the commands' arguments are fixed lists |
-| CN17 | `wdaBindingIP` with `127.0.0.1` in the capabilities `intake_form.py` and `author_observe_act.py` build; one case in each helper's selftest. The owner accepted G0-2 | CN10 | P | AC-CN0.15 | Red first: the selftest case fails. Then it passes and `run_selftests.py` passes |
-| CN19 | **Gate.** The baseline `test_gate` and `check_gate`, `run_tests.py`, the typecheck, the docs lint. Then line 9 of `.sdd/binding.toml` and the CI workflow's new step are set to the exact text of sheet items D2 and D3, and `test_gate` is run once more as changed | All | S | | All green, counts recorded; the hard limits' empty diffs hold; the two files differ from before by the sheet's text and nothing else |
+| CN10 | Re-ground (tracks plan, R9). Run the baseline gates and record the counts. Read what the earlier units left: the rows in `src/wire/events.ts`, the reasons list, whether `run` is in `cli.ts`. Check each file of the spec's §3.4 against the helpers' schemas and selftests. Write what differs into the wave's hand-over | OG1 to OG4 | S | | The counts are recorded; every difference is listed or "none" **Done 2026-12-20:** the baseline was run on the merge commit `c9ac4cb`, with no key, and its counts are in [wave 1's record](#wave-1s-record-2026-12-20). Fifteen differences are listed there. None needed a change to the plan or to a task row; four are things later waves must know, and two are facts for the owner |
+| CN11 | `limits.py` and `static/limits.mjs` with DR-CN13's numbers; `run_tests.py`; `tests/test_limits.py` | CN10 | S | AC-CN5.35 | Red first: the parity test fails with one number changed. Then equal (FF-32.17) **Done 2026-12-20:** red first, with `QUIET_S` set to 121 in the page's file the parity test named it. Both files hold the same 25 names and numbers: DR-CN13's eighteen and seven the criteria name. `run_tests.py` runs the Python tests and then `node --test`. Five Python tests and two page tests |
+| CN12 | `guard.py`: `admit` with DR-CN2's ten rows in order, and the headers | CN11 | S | AC-CN0.1 to 0.6, 0.8, 0.11 | Red first: one test for each row fails on an `admit` that admits all. Then each sees its status and `error` (FF-32.2) **Done 2026-12-20:** red first, all ten row tests and the order test failed on an `admit` that returned nothing. That `admit` is kept as a bad example, and each row's check is run on it at every gate and must fail. 24 tests in `tests/test_guard.py` |
+| CN13 | `server.py`: `make_server` on `127.0.0.1`, the route table of DR-CN1 with C0's routes, every route through `admit`; `GET /api/health` | CN12 | S | AC-CN0.9, 0.10 | Red first: a route added without the guard makes the every-route test fail. Then FF-32.1 and FF-32.3 pass **Done 2026-12-20:** red first with no server. The every-route check fails on the committed bad example, a handler that answers `/api/health` by a method of its own. Every method, known or not, and every request the standard library can't parse goes through one function and gets the headers |
+| CN14 | The session token; `GET /` with the token in a `meta` tag; `GET /static/<name>` from a list made at start | CN13 | S | AC-CN0.3, 0.12, 0.13 | Red first: a POST with a wrong token gets 200 on a stand-in route. Then 403; the token is in the page and in no file or log line; a static name outside the list gets 404 **Done 2026-12-20:** red first, seen another way: on the server of `CN13`, which made no token and served no page, the tests of the token, the page and the static list failed. The guard had row 8 since `CN12`, so a wrong token never got 200. Then all pass. 21 tests in `tests/test_server.py`, with `CN13`'s. The page file is a shell until wave 4; see [wave 1's record](#wave-1s-record-2026-12-20) |
+| CN15 | `tests/test_source_rules.py`: one listening socket, no outbound address but loopback, imports from the standard library and the viewer only; every fitness function's test title names its id and ADR 0032 | CN13 | P | AC-CN0.16, AC-CN5.34, 5.36 | Each rule fails on its committed bad example and passes on the code **Done 2026-12-20:** seven rules, each a function that lists problems: the one listening socket, the guard before every route, no outbound address, the imports of the server and its tests, the imports of the page, the log lines, and the tests' titles. Each is empty on the code and not on its bad example. 15 tests. Eight faults put into `server.py` on purpose each failed a test |
+| CN16 | `ports_notice.py`: the two readings through a handed-in command runner, with sample outputs under `fixtures/samples/`; the line in `/api/health` | CN13 | P | AC-CN0.14 | Red first on a sample where both ports listen on every interface. Then the line is given; a failed reading gives "not known"; the commands' arguments are fixed lists **Done 2026-12-20:** red first, on a reader that never gave the line. Twelve hand-written sample outputs. Two commands, each a fixed list, through a runner that is handed in; the server reads once at start. 8 tests. The page's half of AC-CN0.14 is owed by waves 4 and 6; see [wave 1's record](#wave-1s-record-2026-12-20) |
+| CN17 | `wdaBindingIP` with `127.0.0.1` in the capabilities `intake_form.py` and `author_observe_act.py` build; one case in each helper's selftest. The owner accepted G0-2 | CN10 | P | AC-CN0.15 | Red first: the selftest case fails. Then it passes and `run_selftests.py` passes **Done 2026-12-20:** red first, both new cases failed. The capability reaches a session through three lines, not two: one in the set and one in each of the two boot scripts. The replay script opens its own session and does not carry it; see [wave 1's record](#wave-1s-record-2026-12-20) |
+| CN19 | **Gate.** The baseline `test_gate` and `check_gate`, `run_tests.py`, the typecheck, the docs lint. Then line 9 of `.sdd/binding.toml` and the CI workflow's new step are set to the exact text of sheet items D2 and D3, and `test_gate` is run once more as changed | All | S | | All green, counts recorded; the hard limits' empty diffs hold; the two files differ from before by the sheet's text and nothing else **Done 2026-12-20:** all exit 0 with no key: `test_gate` as it was, and once more as changed. 16 helpers; app tests 743, 741 pass, 0 fail, 2 todo as before; viewer 41; the console's own 73 Python tests and 2 page tests; `check_gate`; the typecheck; the docs lint. Both files were as items D2 and D3 assumed, so both halves were applied, and each differs by the sheet's text only. Every empty diff of the hard limits holds. Nothing is parked. See [wave 1's record](#wave-1s-record-2026-12-20) |
 
 ---
 
@@ -361,3 +361,188 @@ Read-only. The branch now holds the stage runner's accepted documents, merged fr
 | MEDIUM | The design's boards are outside Git, so the build can't see them | The spec's DR-CN9 to DR-CN12 carry what the build needs. Sheet K2 |
 | MEDIUM | The laid-out page is checked only where a Chrome is installed | The plan's §5; sheet U4 |
 | LOW | Fourteen sessions against the tracks plan's estimate of about twelve | The plan's §6 |
+
+---
+
+## Wave 1's record (2026-12-20)
+
+Written by the build session of wave 1. Tasks `CN10` to `CN19` are done; nothing is parked. Step C0, the guard, is built: a server that listens on this Mac only, with one guard in front of every route, and no page to look at yet. No live run was made, no package was added, and no question was put to the owner.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave1-41902c`, cut from `claude/track-b-fixes-2f335e` at `cdd7af2`, the end of the stage runner's build (pull request 19, not merged).
+- **Two commits:** the merge of `claude/spec-c-console-6cd0ed` at `9cd221c`, which brought in this unit's accepted documents (`c9ac4cb`); then one commit for the wave. Nothing is pushed.
+- **The merge's one conflict** was in `docs/architecture/log.md`, where both sides had added entries at the top. Every entry of both sides is kept, the console's two newest first. No other file conflicted. The stage runner's and the lean loop's documents are byte for byte what they were at `cdd7af2`.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is the merge commit, before any task. "After" is the wave's commit.
+
+| Check | Before, at `c9ac4cb` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | No such file | PASS: 73 Python tests and 2 page tests in one file |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+
+`test_gate` was run twice at the end: once as line 9 stood, and once more after `CN19` changed it, when its fourth command is the console's tests. Both exit 0. `npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The two `todo` tests are the earlier units' two and were not touched. The page self-check is wave 6's and was not run.
+
+### What re-grounding found (`CN10`)
+
+Read against the code as it stands at `c9ac4cb`. Each line says what differs from what this unit's spec, plan or Stage-4 record assumed. No difference needed a change to the plan or to a task row, so nothing was replanned.
+
+1. **The stage runner is built.** `run start`, `resume`, `stop` and `status` are in `src/cli.ts` and `src/args.ts`; the result shapes are in `src/ports/run-commands.ts`. Gate `OG9` and the Stage-4 record say its code is not built. This is a fact for the owner. Waves 11 and 12 stay closed behind `OG13`, and nothing about them was changed.
+2. **Runner-made runs now have stage rows for intake, replay and report,** written by `src/runner/with-contract.ts`. The spec's §3.4 expected this once the runner was built. The `runner-made` fixture of wave 2 is the folder for it.
+3. **The lean loop is built.** The spec's §3.2 calls it accepted and not built. What it writes is as that section says: one `model_turn` row for each whole reply.
+4. **The reasons list has 31 codes:** 2 for a finished stage, 4 for a wait, 25 failures. The plan's §4 names all 25. The contract table holds the same list. No difference.
+5. **The events file is as assumed:** schema 1, ten row types, four pause kinds.
+6. **The viewer grew:** 1,023 lines and 41 tests, where the Stage-4 record has 984 and 33. `read_json`, `read_events`, `read_lines`, `Images` and `quiet_for` keep their names; their lines moved (now 97, 172, 211, 756 and 793). The server is at 942 and its Host check at 949.
+7. **The runner leaves three things the spec doesn't name.** `runner-checkpoint/` inside a run folder, which AC-CN1.6 already tells the projection not to read. `runner-stop.json` inside a run folder, which no criterion of C1 reads. `runner.lock` in the runs folder, with at times a `runner.lock.<hex>.stale` or `.tmp` beside it: all are files, so the guard's row 5 and the run list never take one for a run.
+8. **The files of the spec's §3.4 all exist under the names the spec uses.** What wave 2 needs and the spec leaves unnamed:
+   - The forms' state files: `server-state.json` for the Glance form; `asks/<stem>.server.json` and `review-server.json` for an ask and a review; `resolve-server-state.json` for the resolve studio. Each holds `url`, `port` and `pid`.
+   - The request and answer files: `asks/<stem>.json` and `asks/<stem>.answer.json`; `review-request.json` and `review-decision.json`.
+   - The token files `glance-csrf.token`, `asks/<stem>.token` and `review.token`. The projection must never read them: a row holds no form token (DR-CN4).
+   - "Both verdict files" are `verdict.json` and `verdict.html`. `verdict.md` is a third.
+   - `replay-log.jsonl` has one line for each replay run, with a `steps` list in it. DR-CN4's `replay` row, one for each step, comes from that list. DR-CN3's count against the profile counts lines.
+   - `unreachable-choice.json` holds `url` and nothing else, and no helper removes it.
+   - `author-meta.json`'s `failure_code` is written by the app only. A skill-path run has `failure_reason` alone, as DR-CN3 allows for.
+9. **`provision.status` has four values:** `pending`, `ready`, `deferred_android` and `failed`. The runner's route counts `deferred_android` as provisioned (`src/runner/route.ts`). DR-CN3 says "its provision is not ready". `CN22` should follow the runner here, since DR-CN3 names the runner's table as its source.
+10. **The stage runner's fixture run folders exist,** under `tooling/ldatm-app/test/support/fixtures/runs/`. The plan's choice 10 expected they might not. The choice stands: the console's fixtures are its own, and `CN125` compares the two.
+11. **A session's capabilities are not sent as one set.** `intake_form.py` builds the set, and two generated boot scripts each copy named keys from it: the provision probe in `intake_form.py` and the authoring boot in `author_observe_act.py`. So `CN17` needed three lines, not two. See "The helper change" below.
+12. **A third place opens a session:** the replay script that `author_stamp.py` stamps (`build_driver`, in its script template). It builds its own options and does not read the set. `CN17` names two files, so this one was not changed. It is a fact for the owner; see "For the owner".
+13. **The spec's line references into the helpers still hold.** The lines it points at in `intake_form.py` (369, 704, 921, 1414) are where it says. `CN17` added lines to that file from line 1433 on, below every line the spec points at.
+14. **`package.json` has three more packages,** the stage runner's. This unit adds none and changes neither file.
+15. **The two owner's files are as sheet items D2 and D3 assumed.** Line 9 of `.sdd/binding.toml` was the sheet's text without its last command, and "Run the Author app's tests" was the workflow's last step.
+
+### What was built
+
+All under `tooling/ldatm-app/console/`.
+
+| File | What it holds |
+|---|---|
+| `limits.py`, `static/limits.mjs` | One name and one number a line. DR-CN13's eighteen, and seven the criteria name |
+| `guard.py` | `admit`, with DR-CN2's ten rows in order; the six headers; `Route`, `Rules`, `Request` |
+| `server.py` | `make_server` on `127.0.0.1`; the route table with C0's three routes; the session token; the page; the static list; `main` |
+| `ports_notice.py` | The two readings, through a runner that is handed in |
+| `static/index.html` | A shell: a head with the token's tag, and an empty body |
+| `run_tests.py` | The Python tests, then `node --test` over `tests/*.test.mjs` |
+| `tests/` | `bench.py` (shared), five Python test files, one page test file, and twelve bad examples under `bad_examples/` |
+| `fixtures/samples/` | Twelve hand-written command outputs, and a note on what they are |
+
+### Which test covers each fitness function
+
+| Id | Test file | On the code | On a bad example |
+|---|---|---|---|
+| FF-32.1 | `tests/test_server.py`, `tests/test_source_rules.py` | Every route answers 403 to a foreign Host name; one server is made, in `server.py`, on `127.0.0.1`; one function asks the guard and then calls the route | `bypass_server.py`, `second_socket.py` |
+| FF-32.2 | `tests/test_guard.py`, `tests/test_server.py` | Each row of DR-CN2, by `admit` and again over the wire, 24 and 21 tests in the two files; the order of the rows; a refused command changes no file | `admit_all.py` |
+| FF-32.3 | `tests/test_server.py` | DR-CN2's headers on fourteen kinds of reply and on four requests that are not HTTP; no `Access-Control-` header | `reply_headers.json` |
+| FF-32.17 | `tests/test_limits.py`, `tests/limits.test.mjs` | The two files equal, DR-CN13's rows all there; no limit repeated as a literal | `limits_changed.mjs`, `limit_literal.py`, `limit_literal.mjs` |
+
+The rules that are not fitness functions have a bad example too: `outbound.py` (AC-CN0.16), `outside_import.py` and `outside_import.mjs` (AC-CN5.36), `chatty.py` (AC-CN0.13) and `titles.json` (AC-CN5.34). A test fails if a file under `bad_examples/` is named by no test.
+
+### On-purpose breaks
+
+Each was put into `server.py`, seen to fail a test, and taken out again.
+
+| Break | Tests that failed |
+|---|---|
+| The server bound to every interface | The source rule (2), and the listening test (1) |
+| `/api/health` answered before `admit` | 2 |
+| The guard's headers not sent | 3 |
+| The request's path in the log line | 2 |
+| The token in `/api/health` | 1 |
+| A static name read from the folder and not from the list | 1 |
+| The standard library's own error page left in | 2 |
+| A `print` of the path in the handler | 1 |
+
+The first break, run through the listening test, bound a free port of this Mac on every interface for under a second. It was this session's own trial and no test does it.
+
+### Choices made in this wave
+
+Each is where the documents left a choice open. The spec's wording is given where it decided.
+
+1. **The page file in wave 1 is a shell.** `CN14` needs a page for the token, and `CN40` of wave 4 builds the page and starts from "an empty page". So `static/index.html` holds a head and an empty body. The token goes into `<meta name="ldatm-console-token" content="">`. A page file without that tag, exactly once, stops the server at its start.
+2. **`index.html` is not in the static list,** so `/static/index.html` answers 404 and the page is served at `/` only. The list is the plain files directly in `static/` with one of five endings (`.css`, `.mjs`, `.svg`, `.png`, `.json`). A link, a folder and a hidden file are left out. The list is made at start; a file's bytes are read when it is asked for.
+3. **"The server's own" origin** (row 2) is `http://127.0.0.1:<port>` or `http://localhost:<port>`, with the port the server listens on. Row 1 checks the Host's name and not its port, as DR-CN2 words it.
+4. **"A folder directly under the runs root"** (row 5) is an entry of the folder's own listing with exactly that name, which is a folder and not a link. So `..`, a link to a folder, and the same name in other capitals are `run_unknown`.
+5. **The ninth stream is refused** (row 10). AC-CN0.8 says "more than eight"; DR-CN13 says 8 and `CN32` says the ninth gets 429. The guard reads a count the server keeps, `open_streams`. Nothing counts yet: wave 3 does.
+6. **A command's body.** Its declared length is checked before a byte is read. A length that is missing, a word or below zero is read as no body, which is `invalid_json`. JSON nested too deep for the parser is `invalid_json`.
+7. **Every method goes through the guard,** one the server never heard of included: it answers 405, not the standard library's 501. A request the standard library can't parse answers `{"error": "bad_request"}` with the headers. A route that raises answers 500 with `server_error`. Those two words are not in DR-CN2, which lists the guard's refusals only.
+8. **A refused command's body is read and dropped after the reply,** up to 64 KB, so the reply isn't lost when the connection closes on unread bytes.
+9. **A log line** is `<time in UTC> <route name> <status>`. Where no route was reached, every refusal among them, the name is `-`. A connection that breaks logs `- dropped`.
+10. **Seven numbers beside DR-CN13's eighteen,** by AC-CN5.35 ("every number a check uses"): a run id's 200 characters, the token's 32 bytes, the start mark's 4 bytes, ports 8100 and 9100, the console's port 54714 of sheet item D1, and one that is new: 3 seconds as the longest a port-reading command may take.
+11. **FF-32.17's second half is narrower than its words.** "No other file of the console holds one of them as a literal" is checked over the server's and the page's modules, not over the tests. A limit of two digits or more is caught anywhere, in each unit a file might write it in. A single digit (2, 3, 5, 8) can't be told from a count, so it is caught only as the value of a constant or of an argument named like a time or a cap. The review session should judge this.
+12. **The ports notice.**
+    - Two commands, as the access rule's row 2 says: one `lsof` for both ports, in its field form, and the firewall tool's `--getglobalstate`.
+    - A port "answers on the network" when it listens on any address that is not this Mac's own. That covers every interface, and one network address too.
+    - AC-CN0.14 gives no words for "not known". The line is "Whether the device's ports answer on the network is not known."
+    - Either reading failing gives "not known", even when the other one alone would say closed. That is AC-CN0.14, word for word.
+    - A firewall state of 1 or 2 is on.
+    - The sample outputs were written by hand from what the two tools are known to print. They were not checked against the real tools on this Mac, by the hard limit. If a real output differs, the page says "not known".
+13. **The server reads the ports once, when it starts,** and keeps the result in memory. `ConsoleServer.read_ports()` reads again; wave 6 calls it when Live is turned on.
+14. **`--serve` is required.** Without it the command prints one line and exits 2. `--port` defaults to `PORT`, then 54714. With `--serve` it prints `{"serving": "http://localhost:<port>/"}`.
+15. **`make_server` has no default for the command runner.** Only `main` hands in the one that starts real commands, and a test fails if a test file names it.
+16. **A test's title is the first line of its docstring** (Python) or its name (Node). A test that holds a fitness function starts with its id and "(ADR 0032)". Other tests start with their criterion.
+17. **The viewer's folder is on the server's import path from wave 1,** as the plan's §3 says, though nothing imports the viewer until wave 2.
+
+### The helper change (`CN17`)
+
+- `intake_form.py`: the capability set gains `"wda_binding_ip": "127.0.0.1"`, and the provision probe's script gains `opts.set_capability("appium:wdaBindingIP", …)`. The set's other keys are in the same snake case.
+- `author_observe_act.py`: the authoring boot's script gains the same line.
+- One selftest case in each. Each runs the helper's own boot script against stand-ins for the Appium client and reads what the session is sent. The stand-ins are one function, `_selftest_sent_capabilities`, in `intake_form.py`, which both cases use.
+- `set_capability` and its `appium:` prefix were read in the installed client's source (version 6.1.6), read-only. Nothing was run against it.
+- The two files changed by 110 added lines and no removed line. No other file of the helpers' folder changed.
+
+### The owner's two files (`CN19`)
+
+`.sdd/binding.toml`, line 9, is now the text of sheet item D2:
+
+```toml
+test_gate          = "python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py && env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR=\"$(mktemp -d)\" npm --prefix tooling/ldatm-app test && python3 -B tooling/ldatm-app/viewer/test_build_viewer.py && python3 -B tooling/ldatm-app/console/run_tests.py"
+```
+
+`.github/workflows/ldatm-selftests.yml` has the step of sheet item D3 after "Run the Author app's tests":
+
+```yaml
+      # The console's tests (spec ldatm-console). No key, no device, no browser.
+      - name: Run the console's tests
+        run: python3 -B tooling/ldatm-app/console/run_tests.py
+```
+
+Each file differs from before by that text and nothing else. Line 3 of `.sdd/binding.toml`, a comment that lists what `test_gate` chains, does not name the console's tests; it is not in the sheet's text, so it was left.
+
+### The hard limits at this commit
+
+- `tooling/ldatm-app/package.json` and the lock file: empty diff.
+- `tooling/ldatm-app/src/`, `test/`, `prompts/` and `viewer/`: empty diff.
+- The helpers' folder: `intake_form.py` and `author_observe_act.py` only, for `CN17`.
+- `.claude/launch.json`, the access rule, the spec, the plan and every ADR: empty diff. This task list changed by the tasks' marks and this record; `OG9`'s row is as it was.
+- No file names a provider or a model. No fixture holds a secret's value. No test reads the subjects workspace or a run folder, and none starts a real port-reading command.
+
+### Parked
+
+None.
+
+### For the owner
+
+1. **`OG9` is out of date.** The stage runner's code is built, on the branch this unit is stacked on. `OG13` still needs your word before C4.
+2. **The replay script's session does not carry the capability.** `CN17` covers the two helpers the accepted task names. The script `author_stamp.py` stamps opens its own session with its own options. If a replay's session is the one that starts WebDriverAgent, the control port is bound as before. Adding the line there changes a third helper file and every script stamped after it.
+3. **`CN17` changed three lines, not two,** for the reason in finding 11.
+4. **The eval version is yours to cut.** Wave 1 changed two helpers. Sheet item C1 has the first cut after C0 and C1 are built, before the live run. No file of the subjects workspace was touched.
+5. **Whether the capability closes the port is still your probe** (`lsof` on port 8100, sheet item G0-2), and whether the two real commands print what the samples assume shows at the console's first start.
+
+### What wave 2 must know
+
+1. **Run the console's tests by `python3 -B tooling/ldatm-app/console/run_tests.py`.** They are in `test_gate` now.
+2. **A route is a row of `ROUTES` in `server.py`:** a name, a method, a path with `<run>` or `<name>`, and a handler `(server, request, names) -> Reply`. `test_the_route_table_is_c0s` holds the list of rows; add each new row there. Stand-in routes for later steps are in `tests/test_server.py`.
+3. **Only `_send` writes a reply,** and a source rule holds that. The stream of wave 3 needs its own writer; extend the rule with it, and keep the guard's headers on it.
+4. **Wave 3 counts streams.** `server.open_streams` is a plain number the guard reads. Taking a place and checking the cap must be one step, or two streams can pass the check together.
+5. **A new number goes into both limits files.** In the server's and the page's modules, write 200 and 500 as `http.HTTPStatus` names, and a percentage's 100 as a name in the limits files: the literal rule refuses each.
+6. **A new fitness function's id goes into `BUILT`** in `tests/test_source_rules.py`, with a test on a bad example under `tests/bad_examples/`.
+7. **The page's half of AC-CN0.14 has no task row.** `GET /api/health` gives `ports.line`. Wave 4's page should show it when it is not null, and wave 6 should call `read_ports()` when Live is turned on.
+8. **No request has a time limit.** A client that declares a body and never sends it holds one thread until it closes. Only a page that already holds the token can do that to a command.
+9. **`tests/bench.py`** has `Served`: a server on a free port with a temporary subjects root, its log lines kept, and `ask` and `command`.
+10. **The findings 8 and 9 above** are what the fixture folders of `CN20` and the stage table of `CN22` are written from.

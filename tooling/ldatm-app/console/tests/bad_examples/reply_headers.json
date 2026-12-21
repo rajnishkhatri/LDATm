@@ -1,0 +1,81 @@
+{
+ "what": "Bad examples for FF-32.3 (ADR 0032): reply headers the check must refuse.",
+ "one_dropped": [
+  [
+   "Content-Security-Policy",
+   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  ],
+  [
+   "X-Content-Type-Options",
+   "nosniff"
+  ],
+  [
+   "Cross-Origin-Resource-Policy",
+   "same-origin"
+  ],
+  [
+   "Referrer-Policy",
+   "no-referrer"
+  ],
+  [
+   "Cache-Control",
+   "no-store"
+  ]
+ ],
+ "policy_loosened": [
+  [
+   "Content-Security-Policy",
+   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  ],
+  [
+   "X-Content-Type-Options",
+   "nosniff"
+  ],
+  [
+   "Cross-Origin-Resource-Policy",
+   "same-origin"
+  ],
+  [
+   "Referrer-Policy",
+   "no-referrer"
+  ],
+  [
+   "X-Frame-Options",
+   "DENY"
+  ],
+  [
+   "Cache-Control",
+   "no-store"
+  ]
+ ],
+ "cross_origin_added": [
+  [
+   "Content-Security-Policy",
+   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  ],
+  [
+   "X-Content-Type-Options",
+   "nosniff"
+  ],
+  [
+   "Cross-Origin-Resource-Policy",
+   "same-origin"
+  ],
+  [
+   "Referrer-Policy",
+   "no-referrer"
+  ],
+  [
+   "X-Frame-Options",
+   "DENY"
+  ],
+  [
+   "Cache-Control",
+   "no-store"
+  ],
+  [
+   "Access-Control-Allow-Origin",
+   "*"
+  ]
+ ]
+}

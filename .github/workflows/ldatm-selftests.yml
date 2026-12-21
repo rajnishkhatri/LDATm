@@ -31,3 +31,6 @@ jobs:
       - name: Run the Author app's tests
         run: npm test
         working-directory: tooling/ldatm-app
+      # The console's tests (spec ldatm-console). No key, no device, no browser.
+      - name: Run the console's tests
+        run: python3 -B tooling/ldatm-app/console/run_tests.py
