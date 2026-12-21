@@ -296,7 +296,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN1.37** IF a form's address is not `http://127.0.0.1:<port>/` or `http://localhost:<port>/`, THEN the page shall show no link for it.
 - **AC-CN1.38** IF nothing answers at the form's address, THEN the page shall say that the form isn't being served and shall show no link.
 - **AC-CN1.39** WHEN a wait opens, the stage chip, the "Running now" line and the "Needs you" panel shall turn to the needs-you state together, and the panel shall show what is asked and one link, "Open the form", that opens the old form in a new tab.
-- **AC-CN1.40** WHILE no wait is open, the "Needs you" panel shall read "Nothing needs you right now."
+- **AC-CN1.40** WHILE no wait is open, the "Needs you" panel shall read "Nothing needs you right now.", except WHILE a stage is `needs_you` and its newest wait is answered, when it shall read "Your answer is saved. The run goes on when whatever started it resumes it." and show no link.
 - **AC-CN1.41** In C1 the page shall send no command.
 
 **The run list.**
@@ -305,7 +305,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 - **AC-CN1.43** The run list shall open from the run's name in the top bar and shall add no column to the layout.
 - **AC-CN1.44** The list shall show, for each run: its id, the app, the platform and device as the run's own files name them, the stage and state, when it started, and whether it needs a person.
 - **AC-CN1.45** The list shall put runs that need a person first, then runs that are going, then ended runs, newest first inside each group. It shall hold the newest 100 runs and every run that needs a person, and a box shall filter what is listed by id, app or device.
-- **AC-CN1.46** WHEN the page opens with no run named, it shall open the run that needs a person the longest, else the newest run that is going, else the newest run.
+- **AC-CN1.46** WHEN the page opens with no run named, it shall open the run whose wait opened most recently, else the newest run that is going, else the newest run.
 - **AC-CN1.47** WHEN another run needs a person, the top bar shall show a count beside the run's name.
 
 **Attention (G5-a).**
@@ -392,7 +392,7 @@ Failure paths first in every group. "The server" is the console server. "The pag
 
 **Failure states.**
 
-- **AC-CN5.9** Every ending shall be shown as one of the six kinds of DR-CN5, in the stage chip, the "Running now" line, a final block in the timeline and the run list, with the same sentence in each.
+- **AC-CN5.9** Every ending shall be shown as one of the six kinds of DR-CN5, in the stage chip, the "Running now" line, a final block in the timeline and the run list. The "Running now" line, the final block and the run list shall give the same sentence; a finished stage's chip shall give its one fact, as AC-CN1.20 says.
 - **AC-CN5.10** An ending's sentence shall say the stage, the reason in plain words, and for an infrastructure stop that it is not the test's fault and that no more runs should start until it is fixed.
 - **AC-CN5.11** A failed replay step shall show its step number, the words of the step, "fail", the cause the replay log gives, and that step's screen.
 - **AC-CN5.12** A free-text answer that the run's agent couldn't read shall appear as the person's row marked "Asked again", followed by the next form of the ask.
@@ -486,7 +486,7 @@ The state comes from the stage's own rows when the run has them, and from the fi
 |---|---|---|
 | `waiting` | No row of the stage, and no later stage has started | As the stage runner's DR-SR1 routes: the stage is next or later |
 | `running` | The last row of the stage is `stage_started` or `resumed` | Intake: `intake.json` is approved and its provision is not ready. Author: Author files, a status of `draft`, no open wait. Replay: `replay-log.jsonl` with fewer rows than the profile asks and no verdict |
-| `needs_you` | The last row of the stage is `paused` | Intake: a Glance form is served and there is no `intake.json`; or `unreachable-choice.json` is there and its page answers. Resolve: a walkthrough is wanted and there is no `navigation-trace.json`. Author: `pause-state.json`, or a status of `awaiting_review` |
+| `needs_you` | The last row of the stage is `paused`, or `stage_ended` with outcome `paused` | Intake: a Glance form is served and there is no `intake.json`; or `unreachable-choice.json` is there and its page answers. Resolve: a walkthrough is wanted and there is no `navigation-trace.json`. Author: `pause-state.json`, or a status of `awaiting_review` |
 | `done` | `stage_ended` with outcome `done` | Intake: approved and provisioned. Resolve: the trace file is there. Author: status `authored`. Replay: the log is complete. Report: both verdict files |
 | `skipped` | — | Resolve: the intake doesn't ask for a walkthrough. Replay: the Author stage failed |
 | An ending kind of DR-CN5 | `stage_ended` with outcome `failed`, by its reason and class | Author: status `attempted_and_failed`, by its `failure_code`, else by the code the contract table maps its `failure_reason` to |
@@ -554,6 +554,7 @@ def device_view(run: RunFacts) -> DeviceView: ...
 ```
 
 - The page gets `mode` and `reason` only. It never gets a host or a port: it asks the console server for `…/live`.
+- A run that has an `ending` row, or no stage that is `running` or `needs_you`, gets `{"mode": "none", "reason": "This run isn't running, so there is no live screen."}`.
 - **Built:** the adapter for Appium's stream on an iOS simulator (port 9100 on this Mac, checked by its `Server` reply header), and the adapter that answers "none".
 - **Designed, not built (F12):** an adapter for the Android driver's stream, and one that asks the Appium session for a fresh screenshot (the gate's G6-b). The second calls the session the run is using, so its cost to a run must be measured first.
 - An adapter may connect to `127.0.0.1` only.
