@@ -4,8 +4,8 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. Waves 1 to 5 (SR10 to SR59) are done, 2026-12-20; wave 6
-  is not started. Two
+  the same day. Waves 1 to 6 (SR10 to SR69) are done, 2026-12-20: the build is
+  finished, and the unit's code review session is next. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`), wave 4 (`SR40` to `SR49`) and wave 5 (`SR50` to `SR59`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20), [wave 4](#wave-4-2026-12-20) and [wave 5](#wave-5-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and wave 6 is not started.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`), wave 4 (`SR40` to `SR49`), wave 5 (`SR50` to `SR59`) and wave 6 (`SR60` to `SR69`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20), [wave 4](#wave-4-2026-12-20), [wave 5](#wave-5-2026-12-20) and [wave 6](#wave-6-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed. The build is finished: [after wave 6](#after-wave-6) come one code review session and one fix session.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -155,14 +155,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR60 | `test/support/runner-child.ts`: runs an advance in a child process with a stage or a checkpoint store that ends the process at a named point. The hook is in the test's own composition, not in `src/` | SR59 | S | AC-SR7.7 | A source rule finds no test hook under `src/`; the harness ends a child at point 1 and reports its exit |
-| SR61 | The chaos fixtures at DR-SR7's five points, after each stage where the point applies: points 1 to 3 for both engines, points 4 and 5 for LangGraph | SR60 | S | AC-SR7.7, 2.6 | Red first, with the node's route check removed in a test double: replay's device effect is counted twice. Then every case counts each device effect once |
-| SR62 | The checkpoint deleted, damaged and stale at each pause; the events file unwritable for a whole run | SR60 | P | AC-SR4.2, 4.3, 4.8, 9.1 | FF-31.6 passes; the unwritable run ends as the writable one does |
-| SR63 | Adopted runs: the three skill-path folders of `SR14` resumed to their ends; a run started by the runner, taken on by the Author command, and resumed by the runner; a run paused under one engine and resumed under the other, both ways; the walkthrough-wanted folder, blocked, then resumed once its trace file is there | SR60 | P | AC-SR1.9, 6.1 to 6.5, 12.6 | Each ends as its fixture expects; no file but the events file and the checkpoint folder is new; the engine change counts each device effect once (FF-31.13) |
-| SR64 | The viewer's and the tally's tests on the runner-made events file of `SR56` | SR56 | P | AC-SR9.6 | One new case in each Python test passes with no change to `build_viewer.py` or `stage_tally.py` |
-| SR65 | The policy's offline probe: a test that the card's tool list is the loop's own, that the Author stage isn't started without the approval file, and that the runner's own code holds no SDK option | SR56 | P | AC-SR11.2 | Each of the three fails on its bad example and passes on the code |
-| SR66 | The close: the app's README section for `run`, the unit's hand-over for the review session, what was parked | All above | S | | The hand-over names every parked task or "none"; the docs lint passes |
-| SR69 | **Gate.** The full `test_gate`, `check_gate`, the typecheck, both `cas` checkers, the docs lint | All | S | | All green, counts recorded against the baseline below |
+| SR60 | `test/support/runner-child.ts`: runs an advance in a child process with a stage or a checkpoint store that ends the process at a named point. The hook is in the test's own composition, not in `src/` | SR59 | S | AC-SR7.7 | A source rule finds no test hook under `src/`; the harness ends a child at point 1 and reports its exit **Done 2026-12-20:** red seen: with a line put into `src/runner/advance.ts` that ends the process when a variable is set, the rule fails with three findings; the file was put back. The rule reads every file of `src/` and is shown 13 bad examples. `test/support/runner-child.ts` composes at `runCommands(parts)` from the root's own parts and ends its own process with `SIGKILL` at one of six named places; the harness ends a child at point 1 after replay and reports the signal, the lock it left and the open start row. With no point named, a whole run through it gives the golden rows and the app's helper calls, for both engines. 5 tests. [The record](#wave-6-2026-12-20) |
+| SR61 | The chaos fixtures at DR-SR7's five points, after each stage where the point applies: points 1 to 3 for both engines, points 4 and 5 for LangGraph | SR60 | S | AC-SR7.7, 2.6 | Red first, with the node's route check removed in a test double: replay's device effect is counted twice. Then every case counts each device effect once **Done 2026-12-20:** red seen: an engine double that trusts its checkpoint and whose node asks no route runs replay twice after a death at point 2 (`provision` 1, `replay` 2). With the node's check back in the double, and with the app's engine, once. Then 46 cases, each one death, a resume by the app's own command, and on to the run's end: point 1, 12 (six stage endings, both engines); points 2 and 3 under the plain loop, where they are one point, 6; point 2 under LangGraph, 6; point 3, 4; point 4, 2; point 5, 16. In every case `provision` and `replay` are counted once, so are the Author's ask, resume and finalize, and the rows have no gap but point 1's open start row. 49 tests in three files. [The record](#wave-6-2026-12-20) |
+| SR62 | The checkpoint deleted, damaged and stale at each pause; the events file unwritable for a whole run | SR60 | P | AC-SR4.2, 4.3, 4.8, 9.1 | FF-31.6 passes; the unwritable run ends as the writable one does **Done 2026-12-20:** red seen with on-purpose breaks in a copy of the app: an engine that resumes a waiting checkpoint without comparing it with the open pause fails both stale-pause cases, and a store that throws on a file it can't read fails every case under LangGraph. At each of the two pauses, seven changes to the checkpoint: deleted, the newest file cut short, the newest file missing, every file not JSON, every file empty, one that waits on the other pause, and the checkpoint of the finished run. After each the run ends as the untouched one does, with each device effect once. A whole run whose events file can't be written (a folder is at its path) has the same endings, the same helper calls and the same files as the writable one, for both engines. 17 tests in two files. [The record](#wave-6-2026-12-20) |
+| SR63 | Adopted runs: the three skill-path folders of `SR14` resumed to their ends; a run started by the runner, taken on by the Author command, and resumed by the runner; a run paused under one engine and resumed under the other, both ways; the walkthrough-wanted folder, blocked, then resumed once its trace file is there | SR60 | P | AC-SR1.9, 6.1 to 6.5, 12.6 | Each ends as its fixture expects; no file but the events file and the checkpoint folder is new; the engine change counts each device effect once (FF-31.13) **Done 2026-12-20:** the three skill-path folders: the intake-ready one is resumed to its end through one ask; the authored one ends `failed` at replay's entry, because no fixture is sealed (wave 1's choice 13), and a sealed folder of the same shape, made at test time, is replayed and reported; the replayed one is reported. A run the runner started is taken on at its ask by the Author stage outside the runner, and the runner's resume then replays and reports, with the order numbers carried on. A run paused under one engine and resumed under the other, at either pause, both ways and back again, has the helper calls and the rows of a run under one engine. A walkthrough-wanted folder is blocked and, with its trace file there, goes on. New in a folder are only the stages' own files, the events file and the checkpoint folder. 28 tests in two files, one of them `todo` (AC-SR11.3, [below](#six-todo-tests)). [The record](#wave-6-2026-12-20) |
+| SR64 | The viewer's and the tally's tests on the runner-made events file of `SR56` | SR56 | P | AC-SR9.6 | One new case in each Python test passes with no change to `build_viewer.py` or `stage_tally.py` **Done 2026-12-20:** two cases in `viewer/test_build_viewer.py`, on a run made at test time in a temporary folder by `test/support/runner-made-run.ts`. The viewer reads all 28 rows of the runner-made events file and skips none; the tally finds one card, no start without an end, no dropped row, no torn line and no unknown type. Neither reader changed, and nothing is parked. The tally's case lives in the viewer's test file, since the tally's only test is the self-test inside `stage_tally.py`. Red seen with an on-purpose break: a pause written as a row type no reader knows fails both cases. [The record](#wave-6-2026-12-20) |
+| SR65 | The policy's offline probe: a test that the card's tool list is the loop's own, that the Author stage isn't started without the approval file, and that the runner's own code holds no SDK option | SR56 | P | AC-SR11.2 | Each of the three fails on its bad example and passes on the code **Done 2026-12-20:** `test/runner-policy-probe.test.ts`, 4 tests, no model and no key. (1) The card of a run the runner drives is, field for field, the card the Author stage writes with no runner, its tool list the loop's own, and no row of the runner's holds a tool list; five bad examples. (2) With no approval file the Author stage is not started, for the two folders written without it and the nine whose next stage is the Author with the file taken away, under both engines; the bad example is a route that skips row 3, which starts it. (3) No file of the runner's own code imports the SDK or holds the name of one of the 70 members of the installed SDK's `Options` type, read from its type file at test time; ten bad examples. The package and its adapter's folder are named through the app's own lists, so the test file names no vendor. Red seen on the code too: the first run found `resume` in three files not yet listed. [The record](#wave-6-2026-12-20) |
+| SR66 | The close: the app's README section for `run`, the unit's hand-over for the review session, what was parked | All above | S | | The hand-over names every parked task or "none"; the docs lint passes **Done 2026-12-20:** the README's section for `run`, with the test file that holds each statement; the map from FF-31.1 to FF-31.13 to their tests, in the record; `track-b-handover.md` in the shared notes folder. Parked: none. The docs lint passes. [The record](#wave-6-2026-12-20) |
+| SR69 | **Gate.** The full `test_gate`, `check_gate`, the typecheck, both `cas` checkers, the docs lint | All | S | | All green, counts recorded against the baseline below **Done 2026-12-20:** all exit 0 with no key. 16 helpers (16 at the Stage-4 baseline); app tests 728 (335 at the baseline, 625 before this wave, 103 new), 722 pass, 0 fail, 6 todo; viewer 41 (33 at the baseline, 39 before); typecheck; both `cas` checkers over 183 files (86 at the baseline); skill sync, 12 families; the docs lint, 2 bundles. Every empty diff of the hard limits holds, and `src/` has an empty diff. [The record](#wave-6-2026-12-20) |
 
 ## After wave 6
 
@@ -854,3 +854,186 @@ Nothing. The two `todo` tests above are DR-SR3's, which is the owner's and open.
 - **Where the files are.** The lock is `runner.lock` in the runs folder, beside the run folders. The stop request is `runner-stop.json` in the run folder. A stop request that names a lock no longer held is left where it is and stops nothing.
 - **A stop** ends an advance through the route, not through the engine: neither engine looks at the signal.
 - **The two `todo` tests of this wave, wave 3's two and the parked one of track A are as they are.** No message with accepted text for DR-SR3 came during this session, and no helper file or spec text was touched.
+
+## Wave 6 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave6-1b0bb3`, cut from wave 5's commit `249dc5c`, in one commit. This is the last build wave. The owner was asked nothing, and no message was sent to the driver session. No model, simulator, emulator, Appium server or launcher was started and no key was read. The only network use was one `npm ci --ignore-scripts` before the first task, which left `git status` empty. No test calls a network address. Every helper in a test is a stand-in, apart from `stage_contract.py` and `stage_tally.py`, which read files only. The Author stage in a test is the scripted loop, or a stand-in stage function where a test only counts its starts.
+
+**This wave wrote tests and documents only.** `src/` has an empty diff: no file of the runner's code changed, and none of any earlier wave's code. No LangGraph code went into `src/`. The one test double that calls LangGraph (`test/support/trusting-engine.ts`) is built on the adapter's own `stageGraph` and `FileSaver`, and its two calls, `invoke(new Command({ resume }))` and `invoke(null, config)`, were read in the installed package's own type file (`node_modules/@langchain/langgraph/dist/pregel/index.d.ts`), not written from memory.
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder. All exit 0. The first column is the [Stage-4 baseline](#baseline), from before the unit's first wave.
+
+| Gate | Stage-4 baseline | Before, on `249dc5c` | After |
+|---|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 335 tests, all pass | 625 tests: 620 pass, 0 fail, 0 skipped, 5 todo | 728 tests: 722 pass, 0 fail, 0 skipped, 6 todo |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 33 tests, OK | 39 tests, OK | 41 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | 12 families, exit 0 | 12 families, 0 drifted, 0 shadow | 12 families, 0 drifted, 0 shadow |
+| `npm --prefix tooling/ldatm-app run typecheck` | exit 0 | exit 0 (wave 5's record; not run again before the first task) | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | 0 findings, 3 info, 86 files | 0 findings, 3 info, 165 files (wave 5's record) | 0 findings, the same 3 info, 0 stale rules, 183 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | 0 errors, 86 files | 0 errors, 165 files (wave 5's record) | 183 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | 2 bundles, 0 warnings, 0 failures | 2 bundles, 0 failures (wave 5's record) | 2 bundles, 0 warnings, 0 failures |
+
+Over the unit's six waves the app's tests went from 335 to 728 and the viewer's from 33 to 41, with 16 helpers throughout.
+
+**The 103 new app tests:** 5 in `test/runner-child.test.ts`, 15 in `test/runner-chaos.test.ts`, 16 in `test/runner-chaos-ended.test.ts`, 18 in `test/runner-chaos-writes.test.ts`, 10 in `test/runner-chaos-checkpoint.test.ts`, 7 in `test/runner-chaos-checkpoint-ask.test.ts`, 21 in `test/runner-adopted.test.ts` (one of them `todo`), 7 in `test/runner-engine-change.test.ts` and 4 in `test/runner-policy-probe.test.ts`. The two new Python cases are in `viewer/test_build_viewer.py`. The app's suite now takes about two minutes (117 seconds at the gate, the compile with it), about 40 seconds before: the new cases start several hundred short processes, and each chaos case runs a whole run to its end after its one death.
+
+**What changed.** Three files that existed: `tooling/ldatm-app/README.md` (67 lines added: the section for `run` and one line that points at it), `test/support/whole-run-child.ts` (wave 5's support file: its stand-ins moved, unchanged, to `test/support/child-stand-ins.ts`, so the chaos child and the Author child use the same ones; 8 lines added, 91 removed, no assertion in it or in any test changed, and `test/runner-e2e.test.ts` passes with an empty diff) and `viewer/test_build_viewer.py` (98 lines added: one class with two cases, nothing removed). New: the nine test files above and nine files under `test/support/`: `runner-child.ts`, `chaos.ts`, `chaos-cases.ts`, `chaos-checkpoint-cases.ts`, `trusting-engine.ts`, `adopted.ts`, `author-child.ts`, `child-stand-ins.ts` and `runner-made-run.ts`. 2,295 lines in the eighteen.
+
+**The empty diffs of the hard limits hold.** `git status` shows nothing for `package.json`, the lock file, all of `src/` (so `src/stages/`, `src/tools.ts`, `src/plan-schema.ts` and `src/adapters/claude-sdk/tools-sdk.ts`), `prompts/`, the whole helpers' folder (so `stage_tally.py`; no message with accepted text for DR-SR3 came), `viewer/build_viewer.py`, `test/support/engine-suite.ts`, `test/fixtures/events-golden.jsonl`, `test/fixtures/runner-golden.jsonl`, every test file that existed, `prototype/`, `.claude/`, both binding files, the CI workflow, the spec, the plan, the permission policy or any ADR. No provider and no model is named in a file this wave wrote. No test moves, renames or deletes a real run folder or reads the subjects workspace: every test works under a temporary folder, and the adopted runs are copies of wave 1's hand-written fixture folders.
+
+### The chaos cases, by point and engine
+
+`test/support/runner-child.ts` is the app's `run start` and `run resume` in a process of its own, composed at `runCommands(parts)` from the same parts the composition root uses: the real route, the real wrapper and checker, the real stage functions, the real checkpoint files and both real engines. A test names one place for it to end its own process with `SIGKILL`. Each case is one death and then the app's own `run resume` (through `test/support/whole-run-child.ts`, with no chaos in it), on to the run's end with the person's two acts. A "stage ending" is one of six: intake paused, intake done, the Author paused, the Author done, replay done, report done.
+
+| DR-SR7's point | Plain loop | LangGraph | Result |
+|---|---|---|---|
+| 1. After a stage function returned, before `stage_ended` | 6 endings | 6 endings | 12 pass |
+| 2. After `stage_ended`, before the checkpoint write | 6 endings. The plain loop keeps no checkpoint, so points 2 and 3 are one point there | 6 endings | 12 pass |
+| 3. After the checkpoint write, before the next stage's entry check | with point 2 | 4, the endings that are `done`. After a pause the next write is point 4's | 4 pass |
+| 4. After a `paused` row, before the interrupt's checkpoint write | does not apply | 2, the endings that are pauses | 2 pass |
+| 5. In the middle of a checkpoint write | does not apply | 16: a temporary file left beside the writes file, at 6 endings; a checkpoint file cut short, at 6; and the other two pairings after replay and after the Author's pause | 16 pass |
+
+46 cases. In each: the child died by the signal at the place named; its lock was left and names the dead process; the resume says it took over a stale lock; `provision` and `replay` are each counted once over the whole run, and so are `preflight`, `start`, `build`, `schema_check` and the Author's ask, resume and finalize; and the rows have continuous order numbers, one start row at the head of each segment, one end row at its tail, no failed end and no stage done twice. The one gap allowed is point 1's own: the segment that died has a start row and no end row, and the stage is then seen done by the files.
+
+**The red (three more tests).** With the app's engine no death makes a device effect run twice, so the red needs a double. `test/support/trusting-engine.ts` trusts its checkpoint: it goes on from whatever the checkpoint says without asking the files. With the node's route check removed, a death at point 2 after replay runs replay again: `provision` 1, `replay` 2. With the node's check back in the same double, once. With the app's engine in the same composition, once.
+
+### On-purpose breaks
+
+Eleven breaks of the runner's code, each made in a copy of the app outside the repository (so the working tree's `src/` never changed), compiled, and run against the new tests. A first, coarser round was made in the working tree and put back; `git status` showed nothing under `src/` after it.
+
+| Break | Run against | Result |
+|---|---|---|
+| The engine goes on from a checkpoint that waits on nothing, and the node asks no route | the 49 chaos tests | 8 fail, among them `replay` counted twice after point 2 |
+| The same, with the node still asking the route | the same | 0 fail. Either guard alone holds for these deaths |
+| A stale lock is not taken over | the same | 49 fail: the resume exits 2 |
+| The store throws on a file that is there and not JSON | the same | 7 fail, the cut-file cases of point 5 |
+| The events writer starts its order numbers at 1 in every process | the 45 tests of `SR62` and `SR63` | 30 fail |
+| A wanted walkthrough blocks even with its trace file there | the same | 4 fail, the walkthrough cases |
+| The engine resumes a waiting checkpoint without comparing it with the open pause | the same | 3 fail: both stale-pause cases and one engine change |
+| The store throws on any file it can't read, a missing one too | the same | 30 fail, every case that runs under LangGraph |
+| The route does not ask for the approval file | the policy probe and the adopted runs, 25 tests | 6 fail: two of the probe, four not-approved folders |
+| The wrapper writes a pause as a row type no reader knows | the viewer's 41 tests | 2 fail, the two new cases: the tally counts one unknown type |
+| The runner's advance holds a permission mode and a tool list | the policy probe | 1 fails, the source rule |
+
+### The adopted runs
+
+Each is a copy of a fixture folder in a temporary runs folder, resumed by the app's own `run resume`, under each engine unless said.
+
+| Case | Result |
+|---|---|
+| The skill path's intake-ready folder | Pass. Resumed to its end through one ask. New in the folder: the Author's, the replay's and the report's own files, the events file, and the checkpoint folder under LangGraph |
+| The skill path's authored folder | Pass. It ends `failed` at replay's entry with `entry_check_failed` and `replay.entry.sealed`, exit 2, and no helper is called: no fixture is sealed (wave 1's choice 13) |
+| A sealed folder of the skill path's shape, made at test time from the checker's own example | Pass. Replayed and reported; a second resume writes nothing |
+| The skill path's replayed folder (Android) | Pass. Reported. New: the two verdict files and the runner's own |
+| The two not-approved folders and the Author-interrupted one | Pass. `blocked`, exit 2, and the folder holds the same files with the same text as before |
+| The walkthrough-wanted folder | Pass. `blocked` with `walkthrough_needed` and nothing written; with `navigation-trace.json` there, the Author stage starts and the run goes to its end |
+| The Android walkthrough-wanted folder | Pass, as far as the route: blocked, then on to the Author stage, which does not start there. What that ending should say is the `todo` below |
+| A run the runner started, taken on at its ask by the Author stage outside the runner, then resumed by the runner | Pass. Replay and report run, each device effect once over the whole run, the order numbers carry on from the other writer's (AC-SR6.4), and the checkpoint, now stale, is thrown away |
+| A run paused under one engine and resumed under the other: at the approval and at the ask, both ways, and there and back again (7 tests) | Pass. The same endings, helper calls and stage rows as a run under one engine; `provision` and `replay` once |
+
+### The viewer and the tally on the runner's rows (`SR64`)
+
+`test/support/runner-made-run.ts` makes a whole run in a temporary folder at test time: start, the person's approval, resume, the person's answer, resume. Its events file has 28 rows: 6 `stage_started`, 6 `stage_ended`, 2 `paused`, 2 `resumed`, 1 `run_card`, 2 `model_turn`, 4 `tool_call`, 4 `tool_result` and 1 `thinking`.
+
+- **The viewer** lists the run and reads all 28 rows: it skips none for an unknown type, a schema or a parse fault. It shows six segments, with a stage line, a pause line and a resume line for each stage that has them.
+- **The tally** names the stage `report`, finished, and counts one card, no start without an end, no dropped row, no torn line and no unknown type.
+
+Neither reader needed a change, so nothing is parked. The cases fail, and do not skip, when the app has not been built.
+
+### The policy's offline probe (`SR65`)
+
+Loaded `cas-guard` and `cas-eval` first. No policy text changed; the probe is three checks of the [permission policy](ldatm-stage-runner.permission-policy.md)'s rows 1 and 3, in `test/runner-policy-probe.test.ts`. The installed SDK is 0.3.337; its `Options` type has 70 members, read from the package's own type file by the test.
+
+```
+Seams: the runner passes no function to the SDK: no tool handler, no hook, no canUseTool, no options, no result handler. That absence is what the third check holds.
+Typecheck: npm --prefix tooling/ldatm-app run typecheck → exit 0 (tests included: yes)
+Tier: env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$(mktemp -d)" npm --prefix tooling/ldatm-app test → exit 0; 722 pass, 6 todo, 0 fail
+Anti-patterns: exit 0; in this wave's files: none; pre-existing: none (3 info)
+Guard checker: exit 0; in this wave's files: none; pre-existing: none
+Probe: node --test dist/test/runner-policy-probe.test.js → exit 0; 4 pass
+Live run: not run: this unit makes no live run
+Status: provisional: the policy's live run is the owner's first run through the runner
+```
+
+Five words are both an SDK option's name and a name of the runner's own: `model` (the Author command's flag, handed on unread), `resume` (the command, a stage's mode, and LangGraph's field), `env` (the intake's env file and the tracing switch), `stderr` and `agent` (the label in a `resumed` row). The test lists each with the files that may hold it; a use in another file is a finding, and so is a listed file that no longer holds the word.
+
+### Six `todo` tests
+
+Five as they were, untouched: the parked case of track A (`LL34 AC-LL7.4`), wave 3's two (`SR36 (AC-SR5.1): wrapped, …`) and wave 5's two (`SR52 (AC-SR7.3): through the advance and the real checker, …`). The four of this unit are the owner's: DR-SR3. No message with accepted text for it came during this session.
+
+**DR-SR3 in this wave's cases.** No chaos case and no adopted case has a wanted ending the table overrides today: none stops a replay or a report, and none makes a helper unavailable. So none had to be marked for it. The red of `SR61` does meet the point: the second replay of the double ends `failed`, because the real checker blocks the doubled log. That test asserts the count of device effects and that a second replay segment was started, and does not assert `exit_check_failed`.
+
+One new, in `test/runner-adopted.test.ts`:
+
+| Test | What it asserts | What happens today |
+|---|---|---|
+| `SR63 (AC-SR11.3): an Android run whose next stage is the Author ends failed with entry_check_failed and the check author.entry.platform_supported: …` | The spec's ending | The run ends `failed` with `gate_refused`, exit 2, and no row. The Author's gate (`decide` in `src/gate.ts`, called from `src/stages/drive.ts` before the entry check) refuses first: the fixture's provision status is the deferred one, and the gate would refuse the platform too |
+
+The fix is in `src/gate.ts` or `src/stages/drive.ts`, which are not this unit's files; `drive.ts` has an empty diff by the hard limits. So the test is left `todo` for the review and fix sessions, as the session's rules say. The exit code is the same either way.
+
+### Which test covers each fitness function
+
+| | What it says | Test files |
+|---|---|---|
+| FF-31.1 | Only the LangGraph adapter imports `@langchain/*`; the runner and the ports import no adapter; the root imports it only inside its branch | `import-rules.test.ts` |
+| FF-31.2 | Each stage function runs with no engine; every stage the engine gets is wrapped | `runner-stages.test.ts`, `runner-advance.test.ts` |
+| FF-31.3 | The routing table, every row twice, and agreement with `stage_tally.py` | `runner-route.test.ts` |
+| FF-31.4 | A checkpoint holds only DR-SR5's keys, under 16 KB; a write is whole or absent; `discard` touches only its folder | `runner-checkpoint.test.ts` |
+| FF-31.5 | Each device effect once across every pause and resume; a resume for another run or pause is refused | `runner-e2e.test.ts` |
+| FF-31.6 | With the checkpoint deleted, damaged or stale, the same stages run | `runner-chaos-checkpoint.test.ts`, `runner-chaos-checkpoint-ask.test.ts`; also `runner-resume.test.ts` and the three chaos files |
+| FF-31.7 | With tracing asked for by the shell, no tracer and no outbound call | `runner-tracing.test.ts`, `import-rules.test.ts` |
+| FF-31.8 | A second runner is refused while one is live; a paused run holds no lock | `runner-lock.test.ts` |
+| FF-31.9 | No node of the compiled graph has a retry policy | `runner-graph.test.ts` |
+| FF-31.10 | `dependencies` is exactly DR-SR9's list | `packages.test.ts` |
+| FF-31.11 | The chaos fixtures of DR-SR7 | `runner-chaos.test.ts`, `runner-chaos-ended.test.ts`, `runner-chaos-writes.test.ts`, with the harness in `runner-child.test.ts` |
+| FF-31.12 | The golden file of stage rows | `runner-e2e.test.ts` |
+| FF-31.13 | Both engines pass the shared suite; a run that changes engine at a pause has the same effects | `runner-engines.test.ts`, `runner-engine-change.test.ts` |
+
+### What the tests found in earlier waves' code
+
+No bug was fixed: `src/` has an empty diff.
+
+1. **AC-SR11.3: the Author's gate answers before the entry check** on a platform with no device adapter. The `todo` above.
+2. **Dropped rows are not counted across processes (AC-SR9.1).** The count of rows that could not be written is kept in memory for one advance. In the unwritable whole run, each process drops its rows and ends; when the file is writable again, the next process's first row says `dropped_rows: 0` and its order numbers start at 1. The spec's wording covers one writer and leaves the case over processes open, so no test asserts either way. For the review session.
+3. **A change from LangGraph to the plain loop leaves the checkpoint folder where it is.** The plain loop reads and deletes no checkpoint. Going back to LangGraph, the stale checkpoint is thrown away and the files decide; that is tested.
+4. **The node's route check and the engine's comparison each hold alone** for the deaths of DR-SR7 (the second break above). The spec asks for both; the red of `SR61` therefore needs a double that drops both.
+
+### Choices made in this wave
+
+1. **What a test hook under `src/` is.** Code that ends its own process at a point, or that does something else when a test asks for it by a variable, an argument or a name. The source rule of `SR60` reads every file of `src/`, comments left out, for four things: an end of the process outside the three command entry files; a signal sent anywhere but the helper runner's group kill and the lock's signal 0, or sent to the process itself; in the runner's own files, a use of the process outside a closed list (the lock's process id, signal 0 and error stream, the stop's two handlers and process id, the process id in a temporary file's name, and the tracing switch's assignments); and a name a test hook is known by (`chaos`, `die at`, `fault inject`, `for test`, and the like). A port the composition root is handed, such as `StagePorts.authorStage`, is a seam and not a hook: every caller uses it, the app's own part is its default, and it is a parameter, not a question the code asks about where it runs. That answers wave 5's point 5 for the review session.
+2. **The chaos child composes at `runCommands(parts)`,** below the composition root, because the root's ports take no checkpoint store. The parts are the root's own, so what dies is the app's code. A whole run through the child with no point named gives the golden rows, which is how the test knows the composition is the app's.
+3. **How the child dies:** it writes one line to a notes file and sends itself `SIGKILL`, so no handler, no `finally` and no lock release runs.
+4. **Where the points are hooked,** all in the child's own composition. Point 1: a wrapper around the stage function, inside the contract wrapper; for the Author stage, which wraps itself, the exit check it asks for once its loop has returned. Points 2 and 3 under the plain loop: a wrapper outside the contract wrapper, so `stage_ended` is written and nothing else has happened. Point 2 under LangGraph: the engine's next write to the store, asked for and not done. Point 3: the checkpoint that follows the stage's node is on disk. Point 4: the interrupt is handed to the store and not written. Point 5: inside the store's write, leaving half of it in the store's temporary file with no target, or half of it as the target.
+5. **Each case goes on to the run's end,** more than "one death, one resume": a device effect run twice would otherwise show only if it fell in the first resume.
+6. **Point 3 is tried after the four `done` endings, point 4 after the two pauses** (the table above). Point 5 is tried on both kinds of file and both ways a write can be left.
+7. **The chaos cases are in three files and the checkpoint cases in two,** so the test runner runs them side by side.
+8. **`whole-run-child.ts` shares its stand-ins** with the two new children through `child-stand-ins.ts`. Wave 5's file lost lines and no behavior: `runner-e2e.test.ts` and the golden file are unchanged and pass.
+9. **"Damaged" is four changes** (the newest file cut short, the newest file missing, every file not JSON, every file empty) **and "stale" is two** (a checkpoint that waits on the run's other pause, and the checkpoint of the finished run).
+10. **The unwritable whole run begins with `run resume`** on a folder made as `preflight` leaves it, with a folder at the events file's path, because `run start` refuses a run folder that is already there. "Ends as the writable one does" is: the same three endings, the same helper calls and the same files, the events file aside.
+11. **"Resumed to their ends" for the authored skill-path folder** is its failed ending at replay's entry, since it can't be sealed in a repository, with a sealed folder of the same shape made at test time beside it.
+12. **"Taken on by the Author command" is the Author stage in a process of its own,** with the runner nowhere in it (`test/support/author-child.ts`). The command line itself refuses to resume the scripted loop (ADR 0028, rule 12), and the hard limits allow no other loop in a test.
+13. **An adopted copy changes two paths of its intake** to point into the temporary subjects root, and writes the approval hash again for the changed file. Nothing else of a fixture is changed, and the fixture folders themselves have an empty diff.
+14. **"No file but the events file and the checkpoint folder is new" is read as the runner's own writing.** The stages' helpers leave their own files, as they do on the skill path. The test names every new file and lets the runner have only those two.
+15. **The engine-change cases are a new file,** `runner-engine-change.test.ts`; `runner-engines.test.ts` is unchanged.
+16. **The tally's case lives in the viewer's Python test file.** The tally's only test is the self-test inside `stage_tally.py`, which must keep an empty diff, and a new file in the helpers' folder was not needed. The run is made at test time by a script of the app's tests; nothing from a run folder is in the repository.
+17. **The policy probe's "runner's own code"** is `src/runner/`, the runner's five port files and its four adapters. `src/wire/` and the Author loop's ports are shared with the Author stage, which names its own tools and prompt there.
+18. **The README says what is not yet run** (no live run) and names the two endings that differ from the spec.
+
+### Parked
+
+Nothing. Every chaos point was reached from the test's own composition, and neither reader needed a change.
+
+### For the review session
+
+1. **AC-SR11.3** (the `todo`): the gate before the entry check on a platform with no device adapter.
+2. **Dropped rows over processes** (finding 2).
+3. **The source rule's closed list** (choice 1) names files and uses. A new use of the process in the runner's code will fail the rule until the list says why it is there.
+4. **A runner killed while a helper is still running** is not one of DR-SR7's points and has no test. The helper is in its own process group and is not ended by the runner's death.
+5. **The suite's time,** about two minutes. Most is process starts and the checker. The chaos and checkpoint files could run fewer endings if the time matters more than the coverage.
+6. **`test/support/trusting-engine.ts` calls LangGraph directly,** as wave 4's tests do (its choice 27). It is the only new file that does.
+7. Wave 5's nine points stand, less its point 5, which choice 1 answers.
+
+The unit's hand-over for the review session is `track-b-handover.md` in the shared notes folder. It is not in the repository.
