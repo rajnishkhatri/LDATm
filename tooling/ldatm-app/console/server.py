@@ -9,6 +9,7 @@ It listens on 127.0.0.1 only. Every request passes `guard.admit` before any rout
 guard's headers. A log line holds a time, a route name and a status, and nothing of a request or of a run.
 
 The server keeps no state on disk and writes no file. It holds the one listening socket of the console's code.
+A run's rows are worked out from its folder each time they are asked for, and kept in memory only (`publish.py`).
 """
 from __future__ import annotations
 
@@ -22,8 +23,12 @@ import os
 import pathlib
 import re
 import secrets
+import select
 import sys
-from typing import Callable
+import threading
+import time
+import urllib.parse
+from typing import Callable, Iterator
 
 HERE = pathlib.Path(__file__).resolve().parent
 # Isolated mode (-I) leaves the script's folder off the import path, so the server adds its own and the viewer's.
@@ -35,11 +40,19 @@ if str(HERE.parent / "viewer") not in sys.path:
 import guard  # noqa: E402
 import limits  # noqa: E402
 import ports_notice  # noqa: E402
+import project  # noqa: E402
+import publish  # noqa: E402
+import run_list  # noqa: E402
+import screens  # noqa: E402
 
 STATIC = HERE / "static"
 JSON = "application/json; charset=utf-8"
 PAGE = "index.html"
 PAGE_TYPE = "text/html; charset=utf-8"
+EVENTS = "text/event-stream; charset=utf-8"
+PICTURE = "image/png"
+# AC-CN0.7: what the screen route answers for any name it does not serve, whatever the reason.
+FILE_REFUSED = guard.Refusal(http.HTTPStatus.NOT_FOUND, "file_refused")
 # The page file holds this tag with nothing in it. The server puts the session token in as it serves the page.
 TOKEN_TAG = '<meta name="ldatm-console-token" content="">'
 STATIC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -52,11 +65,17 @@ STATIC_TYPES = {
 }
 
 
+Pause = Callable[[float], bool]
+
+
 @dataclasses.dataclass(frozen=True)
 class Reply:
+    """What a route answers. A stream has `frames` in place of a body: given a pause, it gives the frames one by one."""
+
     status: int
     kind: str
     body: bytes
+    frames: Callable[[Pause], Iterator[bytes]] | None = None
 
 
 def as_json(value: object, status: int = http.HTTPStatus.OK) -> Reply:
@@ -111,12 +130,55 @@ def health(server: "ConsoleServer", request: guard.Request | None, names: dict[s
     return as_json({"start": server.start_mark, "ports": server.notice.as_json()})
 
 
-# DR-CN1, the rows of the steps built so far. A path outside this table answers 404 (AC-CN0.10).
-ROUTES: tuple[guard.Route, ...] = (
+def runs(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: the run list, with the run a page opens when it names none (AC-CN1.44 to 1.46)."""
+    return as_json(server.run_list.listing())
+
+
+def after_in(query: str) -> str | None:
+    """The cursor a request's query names under `after`, when it names exactly one."""
+    found = [value for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True) if key == "after"]
+    return found[0] if len(found) == 1 else None
+
+
+def rows(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: console rows after a cursor, at most 2,000, and the new cursor. Another start's cursor gets `reset` first (AC-CN1.8)."""
+    return as_json(server.publisher.reply(names["run"], after_in(request.query)))
+
+
+def stream(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: the same rows as server-sent events. A page that comes back names the last id it saw, and gets what came after (AC-CN1.10)."""
+    cursor = request.header("Last-Event-ID") or after_in(request.query)
+
+    def frames(pause: Pause) -> Iterator[bytes]:
+        return publish.frames(server.publisher, names["run"], cursor, server.clock, pause)
+
+    return Reply(http.HTTPStatus.OK, EVENTS, b"", frames)
+
+
+def screen(server: "ConsoleServer", request: guard.Request, names: dict[str, str]) -> Reply:
+    """DR-CN1: one saved screen a row of the run names, from inside the run's folder (AC-CN0.7). The name is taken as written."""
+    body = screens.picture(server.rules.runs_root / names["run"], names["name"], server.publisher.rows(names["run"]))
+    return refused(FILE_REFUSED) if body is None else Reply(http.HTTPStatus.OK, PICTURE, body)
+
+
+# DR-CN1, the rows of step C0.
+C0_ROUTES: tuple[guard.Route, ...] = (
     guard.Route("page", "GET", "/", page),
     guard.Route("static", "GET", "/static/<name>", static_file),
     guard.Route("health", "GET", "/api/health", health),
 )
+
+# DR-CN1, the rows of step C1 that are built.
+C1_ROUTES: tuple[guard.Route, ...] = (
+    guard.Route("runs", "GET", "/api/runs", runs),
+    guard.Route("rows", "GET", "/api/runs/<run>/rows", rows),
+    guard.Route("stream", "GET", "/api/runs/<run>/stream", stream, stream=True),
+    guard.Route("screen", "GET", "/api/runs/<run>/screen/<name>", screen),
+)
+
+# The table the server serves. A path outside it answers 404 (AC-CN0.10).
+ROUTES: tuple[guard.Route, ...] = C0_ROUTES
 
 
 def now() -> str:
@@ -126,6 +188,19 @@ def now() -> str:
 def to_stderr(line: str) -> None:
     sys.stderr.write(line + "\n")
     sys.stderr.flush()
+
+
+def still_there(connection: object, seconds: float) -> bool:
+    """Wait at most `seconds`, and say whether a stream's page is still at the other end.
+
+    A stream's page sends nothing after its request. So a connection with something to read has closed, or is not
+    a stream's page.
+    """
+    try:
+        readable, _, _ = select.select([connection], [], [], seconds)
+    except (OSError, ValueError):  # the connection is already closed on this side
+        return False
+    return not readable
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -148,11 +223,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send("-", refused(refusal))
                 return
             route, names = guard.route_of(request, self.server.rules)
+            if route.stream and not self.server.take_stream():
+                # DR-CN2's row 10 once more, as one step with taking the place: the guard read the count, and
+                # another request may have taken the last place since (AC-CN0.8).
+                self._send("-", refused(guard.TOO_MANY_STREAMS))
+                return
             try:
-                reply = route.handler(self.server, request, names)
-            except Exception:  # a route that fails answers 500; what failed is told to no reply and no log line (AC-CN0.13)
-                reply = as_json({"error": "server_error"}, http.HTTPStatus.INTERNAL_SERVER_ERROR)
-            self._send(route.name, reply)
+                try:
+                    reply = route.handler(self.server, request, names)
+                except Exception:  # a route that fails answers 500; what failed is told to no reply and no log line (AC-CN0.13)
+                    reply = as_json({"error": "server_error"}, http.HTTPStatus.INTERNAL_SERVER_ERROR)
+                self._send(route.name, reply)
+            finally:
+                if route.stream:
+                    self.server.give_stream()  # however the stream ended
         finally:
             # A refused command's body is still on its way. It is read and dropped, so the reply isn't lost to a reset.
             request.discard(limits.COMMAND_BODY_BYTES)
@@ -163,13 +247,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         status = int(reply.status)
         self.send_response(status)
         self.send_header("Content-Type", reply.kind)
-        self.send_header("Content-Length", str(len(reply.body)))
+        if reply.frames is None:
+            self.send_header("Content-Length", str(len(reply.body)))
         for key, value in guard.HEADERS:
             self.send_header(key, value)
         self.server.log_line(route_name, status)  # before the reply leaves, so a line is there when its reply is read
         self.end_headers()
-        if self.command != "HEAD":
+        if reply.frames is not None:
+            self._stream(reply.frames)
+        elif self.command != "HEAD":
             self.wfile.write(reply.body)
+
+    def _stream(self, frames: Callable[[Pause], Iterator[bytes]]) -> None:
+        """A stream's body, after `_send` wrote its status and the guard's headers: each frame as it is made.
+
+        It ends when the page goes, or at the first step after the server closes.
+        """
+        def pause(seconds: float) -> bool:
+            return self.server.pause(self.connection, seconds) and not self.server.closing
+
+        try:
+            for frame in frames(pause):
+                self.wfile.write(frame)
+        except OSError:
+            return  # the page went away while a frame was being written: the stream is over
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """What the standard library answers by itself, to a request it can't parse: the same shape as a refusal."""
@@ -182,10 +283,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class ConsoleServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
+    closing = False
+
     def __init__(self, address: tuple[str, int], handler: type, *, runs_root: pathlib.Path, run: ports_notice.Runner,
-                 log: Callable[[str], None], routes: tuple[guard.Route, ...], static_dir: pathlib.Path):
+                 log: Callable[[str], None], routes: tuple[guard.Route, ...], static_dir: pathlib.Path,
+                 clock: publish.Clock = time.monotonic, answers: project.Answers = project.page_answers,
+                 pause: Callable[[object, float], bool] = still_there):
         super().__init__(address, handler)
         try:
+            self.clock, self.pause = clock, pause
             self._log = log
             self._run = run
             self.read_ports()
@@ -196,12 +302,32 @@ class ConsoleServer(http.server.ThreadingHTTPServer):
             self.static = static_list(static_dir)
             page_text(static_dir)  # a page with no place for the token is found now, not at the first request
             self.open_streams = 0
+            self.streams = threading.Condition()
+            self.publisher = publish.Publisher(runs_root, self.start_mark, clock, answers)
+            self.run_list = run_list.RunList(runs_root, clock, answers)
             port = self.server_address[1]
             self.rules = guard.Rules(routes=routes, origins=frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}"}), token=self.token,
                                      runs_root=runs_root, open_streams=lambda: self.open_streams)
         except BaseException:
             self.server_close()
             raise
+
+    def take_stream(self) -> bool:
+        """AC-CN0.8: the cap is checked and a place taken in one step, so two requests can't both take the last place."""
+        with self.streams:
+            if self.open_streams >= limits.OPEN_STREAMS:
+                return False
+            self.open_streams += 1
+            return True
+
+    def give_stream(self) -> None:
+        with self.streams:
+            self.open_streams -= 1
+            self.streams.notify_all()
+
+    def server_close(self) -> None:
+        self.closing = True  # each open stream ends at its next step
+        super().server_close()
 
     def read_ports(self) -> None:
         """AC-CN0.14: read how the device's ports listen and the firewall's state. Done at start, and when Live is turned on."""
@@ -215,12 +341,13 @@ class ConsoleServer(http.server.ThreadingHTTPServer):
 
 
 def make_server(*, runs_root: pathlib.Path, port: int, run: ports_notice.Runner, log: Callable[[str], None] = to_stderr,
-                routes: tuple[guard.Route, ...] = ROUTES, static_dir: pathlib.Path = STATIC) -> ConsoleServer:
+                routes: tuple[guard.Route, ...] = ROUTES, static_dir: pathlib.Path = STATIC, **parts: object) -> ConsoleServer:
     """The console server on this Mac only (AC-CN0.9). Port 0 asks the system for a free one.
 
     `run` starts the two port-reading commands. It has no default: only `main` hands in the one that starts real commands.
+    `parts` may hand in a clock, a page probe and a stream's pause, for a test that steps them by hand.
     """
-    return ConsoleServer(("127.0.0.1", port), Handler, runs_root=runs_root, run=run, log=log, routes=routes, static_dir=static_dir)
+    return ConsoleServer(("127.0.0.1", port), Handler, runs_root=runs_root, run=run, log=log, routes=routes, static_dir=static_dir, **parts)
 
 
 def serve_until_stopped(server: ConsoleServer) -> None:

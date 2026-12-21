@@ -37,6 +37,30 @@ PICTURES: dict[str, dict[str, tuple[str, tuple[int, int, int]]]] = {
 }
 
 
+# A screen's page source, written by hand and as short as one can be: the element that holds the screen's size,
+# and one element on it. A phone's is in points, twice its picture's width and height in pixels halved; a tablet's
+# is in pixels, eight times its picture's. No fixture folder holds one: a test writes one into its own copy
+# (`page_source`), so the golden rows, which have no box, stay as they are.
+PAGE_SOURCES = {
+    "phone": ('<?xml version="1.0" encoding="UTF-8"?>\n<AppiumAUT>\n'
+              '  <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Notes" label="Notes" enabled="true" visible="true" x="0" y="0" width="390" height="844">\n'
+              '    <XCUIElementTypeButton type="XCUIElementTypeButton" name="newNoteButton" label="New note" enabled="true" visible="true" x="310" y="760" width="60" height="44"/>\n'
+              '  </XCUIElementTypeApplication>\n</AppiumAUT>\n'),
+    "tablet": ('<?xml version="1.0" encoding="UTF-8"?>\n<hierarchy rotation="0">\n'
+               '  <android.widget.FrameLayout index="0" package="com.example.notes" class="android.widget.FrameLayout" bounds="[0,0][1600,2560]">\n'
+               '    <android.widget.Button index="0" text="New note" resource-id="com.example.notes:id/new_note" class="android.widget.Button" bounds="[1380,2360][1540,2480]"/>\n'
+               '  </android.widget.FrameLayout>\n</hierarchy>\n'),
+}
+
+
+def page_source(shape: str, run_dir: pathlib.Path, rel: str = "sources/observe-0001.xml") -> pathlib.Path:
+    """Write a hand-written page source of the given shape into a test's copy of a folder, and give its path."""
+    path = pathlib.Path(run_dir) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(PAGE_SOURCES[shape], encoding="utf-8")
+    return path
+
+
 def chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 

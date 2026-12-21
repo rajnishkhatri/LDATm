@@ -130,14 +130,14 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN30 | `publish.py`: the rows in memory, the cursor, `GET …/rows` with `reset` | CN29 | S | AC-CN1.8, 1.10, 1.12 | Red first: a cursor from another start mark gets a partial list. Then it gets `reset` and every row; a second page's rows equal the first's |
-| CN31 | The poll with a handed-in clock: changed files only; a changed row published again under its key | CN30 | S | AC-CN1.11, 1.13 | Red first: a line appended to a fixture's copy isn't published. Then it is within one step; an unchanged folder publishes nothing |
-| CN32 | `GET …/stream`: ids, `Last-Event-ID`, the comment line, the cap on streams | CN31 | S | AC-CN0.8, 1.10, 1.14 | Red first: a reconnect with an id gets every row. Then only the later ones; the ninth stream gets 429 |
-| CN33 | `screens.py` and `GET …/screen/<name>`: only a file a row names, inside the run folder, links followed; marker boxes in percent from the page source | CN30 | P | AC-CN0.7, 1.30 | Red first: a link inside the folder to a file outside it is served. Then 404 with `file_refused`; a box's four percentages match a hand-worked case |
-| CN34 | `run_list.py` and `GET /api/runs`: the order, the 100 and every run that needs a person, an unreadable folder, the run to open | CN30 | P | AC-CN0.6, 1.42, 1.44 to 1.46 | Red first on a runs root with 120 stand-in folders. Then 100 and the two that wait; the pick is the longest-waiting run |
-| CN35 | The "Running now" state as one pure function of the rows and the time; quiet | CN30 | P | AC-CN1.17, 1.21 | Red first: an open stage with a record 121 seconds old reads "running". Then "quiet" with the time |
-| CN36 | `tests/test_writes_nothing.py` and the write rule in `test_source_rules.py` | CN32 to CN34 | S | AC-CN1.4, AC-CN5.29 | FF-32.4: names, sizes, hashes and change times equal after every route. FF-32.5 fails on its bad example |
-| CN39 | **Gate.** As `CN19` | All | S | | All green, counts recorded |
+| CN30 | `publish.py`: the rows in memory, the cursor, `GET …/rows` with `reset` | CN29 | S | AC-CN1.8, 1.10, 1.12 | Red first: a cursor from another start mark gets a partial list. Then it gets `reset` and every row; a second page's rows equal the first's **Done 2026-12-20, but for its row in the served table (parked 1 of [wave 3's record](#wave-3s-record-2026-12-21)):** red first: a publisher that didn't read the start mark gave a cursor from another start a partial list. Then such a cursor gets `reset` and every row, and so does a cursor that can't be read; a second page's rows equal the first's, and 4,501 rows come as 2,000, 2,000 and 501 |
+| CN31 | The poll with a handed-in clock: changed files only; a changed row published again under its key | CN30 | S | AC-CN1.11, 1.13 | Red first: a line appended to a fixture's copy isn't published. Then it is within one step; an unchanged folder publishes nothing **Done 2026-12-20:** red first: with a poll that never saw a change, a line appended to a fixture's copy was not published. Then it is, within one step of the handed-in clock. An unchanged folder is not read again and publishes nothing; a changed row goes out again under its key; a vanished row goes out as `gone` (wave 2's points 2 and 3) |
+| CN32 | `GET …/stream`: ids, `Last-Event-ID`, the comment line, the cap on streams | CN31 | S | AC-CN0.8, 1.10, 1.14 | Red first: a reconnect with an id gets every row. Then only the later ones; the ninth stream gets 429 **Done 2026-12-20, but for its row in the served table (parked 1 of [wave 3's record](#wave-3s-record-2026-12-21)):** red first, three times: a stream that ignored the id sent `reset` and every row; a server that took no place held 0 streams with 8 open; a place taken without the check let two requests both take the last one. Then a reconnect gets only the later rows, the ninth stream gets 429, a place is given back however a stream ends, and of two requests at once for the last place one gets 429 |
+| CN33 | `screens.py` and `GET …/screen/<name>`: only a file a row names, inside the run folder, links followed; marker boxes in percent from the page source | CN30 | P | AC-CN0.7, 1.30 | Red first: a link inside the folder to a file outside it is served. Then 404 with `file_refused`; a box's four percentages match a hand-worked case **Done 2026-12-21, but for its row in the served table (parked 1 of [wave 3's record](#wave-3s-record-2026-12-21)):** red first: a route that opened the name it was given served a link's file from outside the folder with 200. Then that link gets 404 with `file_refused` and the file is not opened. Thirty names that try a way around are each refused; the list is in the record. A box's four percentages match the hand-worked case: 79.487, 90.047, 15.385 and 5.213 |
+| CN34 | `run_list.py` and `GET /api/runs`: the order, the 100 and every run that needs a person, an unreadable folder, the run to open | CN30 | P | AC-CN0.6, 1.42, 1.44 to 1.46 | Red first on a runs root with 120 stand-in folders. Then 100 and the two that wait; the pick is the longest-waiting run **Done 2026-12-21, but for its row in the served table (parked 1 of [wave 3's record](#wave-3s-record-2026-12-21)):** red first on 120 folders: a list of the newest 100 left out the two older runs that wait. Then it holds 102, those two first, and the run to open is the one that waits the longest. A folder that can't be read is listed as such and the list goes on. `runner.lock`, a link and a folder of another name are not runs, and nothing under `runner-checkpoint`, no `runner-stop.json` and no token file is opened |
+| CN35 | The "Running now" state as one pure function of the rows and the time; quiet | CN30 | P | AC-CN1.17, 1.21 | Red first: an open stage with a record 121 seconds old reads "running". Then "quiet" with the time **Done 2026-12-21:** red first: with no quiet state, a running stage whose newest record was 121 seconds old read "running". Then it reads "quiet" with since when, from 120 seconds on and not before. The function is `runningNow(rows, nowMs)` in `static/now.mjs` |
+| CN36 | `tests/test_writes_nothing.py` and the write rule in `test_source_rules.py` | CN32 to CN34 | S | AC-CN1.4, AC-CN5.29 | FF-32.4: names, sizes, hashes and change times equal after every route. FF-32.5 fails on its bad example **Done 2026-12-21:** after every route was called on a copy of all eighteen folders, 365 requests, each name, size, hash, change time, status time and mode under the runs root is what it was, and no file there was opened for writing. FF-32.4 fails on its bad example, four routes that write; FF-32.5 passes on the server's modules and fails on its bad example with 19 lines |
+| CN39 | **Gate.** As `CN19` | All | S | | All green, counts recorded **Done 2026-12-21:** all green with no key. The counts are in [wave 3's record](#wave-3s-record-2026-12-21) |
 
 ### Wave 4 — the page's shell
 
@@ -709,3 +709,164 @@ No live run. `package.json` and the lock file: empty diff. `src/`, `test/`, `pro
 9. **The fixtures are copied for every test.** Use `bench.Copies()` for all eighteen or `bench.copy_of(name, into)` for one. A test that needs a served page for a wait can open a listening socket of its own on `127.0.0.1`: the source rule on listening covers the console's own modules, not its tests.
 10. **A new server module must keep to the literal rule:** 1000, 65536 and the like are names. `project.py` writes the highest port as `0xFFFF`.
 11. **`stage_state.PROFILE_RUNS` is a copy** of the helpers' two numbers, and a test fails if the helper's line changes.
+
+## Wave 3's record (2026-12-21)
+
+Written by the build session of wave 3. Tasks `CN30` to `CN36` and the gate `CN39` are done, with one thing parked: **the four new routes are built and tested, and are not yet in the table the server serves.** Putting them there makes two of wave 1's tests fail, and this session may not change those tests' assertions. The four lines that switch the routes on are under [Parked](#parked-2). This wave serves the rows: the publisher, the poll, the stream, the screens, the run list, the "Running now" state, and the proof that the console writes nothing. There is still no page to look at. No live run was made, no package was added, and no question was put to the owner.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave3-b42459`, cut from wave 2's commit `de462ff`.
+- **One commit** for the wave. Nothing is pushed.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is `de462ff`, before any task. "After" is the wave's commit.
+
+| Check | Before, at `de462ff` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | PASS: 127 Python tests and 2 page tests in one file | PASS: 182 Python tests and 12 page tests in two files |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+
+`npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The 55 new Python tests: 16 for the publisher and the rows route, 13 for the stream, 10 for the screens and the boxes, 11 for the run list, 2 for the write-nothing check, and 3 in the source rules. The 10 new page tests are the "Running now" state's. The console's tests now take about 25 seconds. About 7 of them are the write-nothing check, which makes 365 requests; no test waits on a real clock but the one named below.
+
+**The one real-time test** is `test_a_row_reaches_an_open_stream_within_a_second` in `tests/test_stream.py` (AC-CN1.13). It has a cap of two seconds. Every other test hands in its clock and steps it by hand.
+
+### What was built
+
+All under `tooling/ldatm-app/console/`.
+
+| File | What it holds |
+|---|---|
+| `publish.py` | `Publisher`: for each run that is asked about, the rows as last read and the list of what was published. `stamp`, `read` and `changed` say whether a folder must be read again. `frames` is a stream's frames |
+| `screens.py` | `picture`, the bytes of a saved screen a row names, or nothing; `screen_box`, a screen's size from a page source; `percent`, a marker's box |
+| `run_list.py` | `RunList.listing()`: the run folders, each run's line, the order, and the run to open |
+| `static/now.mjs` | `runningNow(rows, nowMs)`: the "Running now" state. `span(ms)`: a time as `m:ss` |
+| `server.py` | The four handlers and `C1_ROUTES`; a reply that is a stream; `take_stream` and `give_stream`; a clock, a probe and a pause that a test can hand in |
+| `project.py` | A step row's `box`, which wave 2 left empty |
+| `limits.py`, `static/limits.mjs` | Three more numbers: `UNWATCHED_RUN_S` (300), `PERCENT` (100) and `PERCENT_PLACES` (3) |
+| `tests/pictures.py` | Two hand-written page sources, a phone's and a tablet's, that a test can put into its copy. No fixture folder gets one unasked, so the golden rows are as they were |
+| `tests/test_publish.py`, `test_stream.py`, `test_screens.py`, `test_run_list.py`, `test_writes_nothing.py`, `now.test.mjs` | The wave's tests |
+| `tests/bad_examples/own_stream.py`, `writing_route.py`, `writes.py` | The bad examples of the stream writer's rule, of FF-32.4 and of FF-32.5 |
+
+**FF-32.4 and FF-32.5** are in `BUILT`. FF-32.4's tests are `test_every_route_leaves_the_runs_root_as_it_was` and `test_a_route_that_writes_bad_example` in `tests/test_writes_nothing.py`. FF-32.5's are `test_no_write_call` and `test_no_write_call_bad_example` in `tests/test_source_rules.py`.
+
+### The routes
+
+`server.C1_ROUTES` holds the four. Every one is a `GET` behind the guard, so each also refuses what DR-CN2 refuses: a foreign Host name or origin with 403, another method with 405, and a `<run>` that is not a folder directly under the runs root with 404 `run_unknown`. A test serves them with `routes=srv.C0_ROUTES + srv.C1_ROUTES`.
+
+| Route | What it serves | What it refuses |
+|---|---|---|
+| `GET /api/runs` | `{"runs": [line, …], "open": run id or null, "total": N}`. `total` counts every run folder; `runs` holds the newest 100 and every run that needs a person. A line is under [the run list](#the-run-list) | Nothing of its own. A runs root that is not there gives an empty list |
+| `GET /api/runs/<run>/rows` and `?after=<cursor>` | `{"start": start mark, "cursor": "<start mark>.<count>", "more": true or false, "events": […]}`. An event is `{"event": "reset", "data": {}}`, or `{"id": cursor after it, "event": "row", "data": the row}`, or `{"id": …, "event": "gone", "data": {"key": …}}`. At most 2,000 rows and removals in one reply; `more` says to ask again with `cursor` | Nothing of its own. A cursor it can't use is answered with `reset` and every row, not with an error |
+| `GET /api/runs/<run>/stream` | 200 as `text/event-stream`, with no length. The same events as frames: `id:` (not for `reset`), `event:`, `data:` on one line. `: keep-alive` when nothing else was sent for 15 seconds. The cursor is the `Last-Event-ID` header, else `?after=` | The ninth stream: 429 `too_many_streams` |
+| `GET /api/runs/<run>/screen/<name>` | 200 as `image/png`: the bytes of `sources/<name>` | Everything else: 404 `file_refused` |
+
+**A page folds the events in order.** `reset` means "drop what you hold for this run". `row` replaces the row with that key, or adds it. `gone` takes the key away. A page that was away sends the last id it saw and gets only what came after. `reset` comes first in a reply whenever the reply starts at the run's first row: with no cursor, with a cursor of another start, with one that can't be read, and with one from before the run left the server's memory.
+
+### The ways around the screen route
+
+Each was tried against a served copy of a fixture, and each is held by a test in `tests/test_screens.py`. An audit hook shows that no refused file was opened.
+
+| Tried | Result |
+|---|---|
+| `..` in the name: `..`, `%2e%2e`, `..%2F..%2Fintake.json`, `..%2Fsources%2Fobserve-0001.png`, `%2E%2E%2Fintake.json`, `..%5Cintake.json` | 404 `file_refused` |
+| An absolute name: `%2Fetc%2Fhosts`, a real file's whole path encoded, `%2F%2Fetc%2Fhosts` | 404 `file_refused` |
+| An encoded separator or an odd end: `sources%2Fobserve-0001.png`, the same encoded twice, a trailing `%2F`, a `%00` at the end and in the middle | 404 `file_refused` |
+| The right name written another way: `%6fbserve-0001.png`, `observe-0001%2Epng`, a trailing space, `;x`, a trailing dot, `:Zone` | 404 `file_refused`. The name is taken as written and never decoded |
+| A name that differs only by case: `OBSERVE-0001.PNG`, `Observe-0001.png`, `observe-0001.PNG` | 404 `file_refused`, on a disk that would have opened the file under any of the three |
+| A file no row names: another picture in `sources`, the page source, `intake.json`, the step file, a missing number, `.png`, `a.png` | 404 `file_refused` |
+| A real separator: `../../intake.json`, `/etc/hosts`, `sources/observe-0001.png`, `a/../observe-0001.png`, an empty name | 404 `not_found` from the guard: the path is no row of the table |
+| Another run's screen by this run's name; a run that isn't there; `..` as the run | 404 `file_refused`; 404 `run_unknown`; 404 `run_unknown` |
+| A named screen that is a link to: a file outside the runs root, another run's screen, a file of the run that is not a screen, a picture of the run outside `sources`, a token file, nothing, itself | 404 `file_refused` each, and the file it leads to is not opened |
+| A link to a link that leads outside; a link by a relative name that leads outside | 404 `file_refused` |
+| A second hard name for a file outside, which is no link and can't be followed | 404 `file_refused`, by its count of names |
+| The whole `sources` folder as a link to a folder outside | 404 `file_refused` |
+| A named screen that is missing, is a folder, or does not start as a picture | 404 `file_refused` |
+| A link inside `sources` to another screen inside `sources` | Served. It stays inside the folder |
+
+The red: a route that opened the name it was given answered 200 with the bytes of the file outside.
+
+### The run list
+
+A line of `GET /api/runs` always holds the same fifteen names:
+
+`run_id`, `app`, `platform`, `device`, `version`, `started_at`, `stage`, `state`, `group`, `needs_you`, `waits`, `waiting_since`, `ending`, `sentence`, `unreadable`.
+
+- `group` is `needs_you`, `going`, `ended` or `unreadable`, and the list is in that order, the newest first inside each. A run is placed by `started_at`; a run with no start time in any file is placed by when a file of it last changed.
+- `stage` and `state` say where the run is: where it ended, with the ending's kind as the state; else the stage that waits for a person; else the stage that is running; else the next stage to run, with the state `waiting`.
+- `waits` is the open waits, each `{"key", "kind", "since"}`. `waiting_since` is the oldest `since` that is a time.
+- `ending` is the ending's kind and `sentence` its one sentence, the same as the `ending` row's (AC-CN5.9).
+- A folder that can't be listed, or whose files the projection can't take, has `unreadable: true`, the state `unreadable`, and nothing else but its id.
+- `open` is the run that needs a person the longest; else the newest run that is going; else the newest run. A wait with no known opening time counts as shorter than any wait with one.
+
+The runs root is listed again at most every five seconds. A run whose files and form pages are as they were is not projected again.
+
+### Choices made in this wave
+
+Each is where the spec, the plan or the task list left room.
+
+1. **One list of events for the rows route and the stream.** Both are made by `Publisher.after`. The cap of 2,000 counts rows and removals; the `reset` marker is not counted.
+2. **A removal is an event of its own, `gone`,** with the row's key. Wave 2's point 2 asked for it; DR-CN1 names only rows.
+3. **"Changed files only" is decided for the folder, not for each file.** A run is read again only when a name, a size or a change time in its folder, its `asks` folder or its `sources` folder differs, or a form's page answers differently. Then the projection reads the folder whole, as wave 2 built it. Nothing under `runner-checkpoint` is looked at.
+4. **Every stream of a run looks at the same moments.** A reply says how long until the folder is looked at next, so a row reaches each open stream within one step of the poll.
+5. **A run nobody asked about for five minutes leaves the server's memory** (the plan's §3). Its count stays, so its ids go on, and a page that comes back gets `reset` and every row.
+6. **The stream takes `?after=` as well as `Last-Event-ID`.** The header wins. A page's first stream can then start from a cursor the rows route gave it.
+7. **The guard's row 10 still only reads the count.** The check and the taking of a place are one step in `ConsoleServer.take_stream`, under a lock, called in `_serve` before the route. It answers the same 429. `give_stream` is in a `finally`.
+8. **One writer of the status and the headers.** `_send` writes them for both kinds of reply and then calls `_stream` for the frames. The source rule now fails on any other write to the connection, and has a bad example.
+9. **`<name>` of the screen route is the picture's file name alone.** A row names `sources/observe-0001.png`; the page asks for `observe-0001.png`.
+10. **More is checked for a screen than the spec names.** The resolved file must be a plain file directly in the run's own resolved `sources` folder, must have one name on the disk, and must start as a picture. Every refusal of the route is 404 `file_refused`, so a caller can't tell a missing file from a refused one.
+11. **A box is `{"left", "top", "width", "height"}`,** each a percentage to three places. The element's box is the step file's, in the observe line the act refers to. The screen's size is the box of the first element of that screen's page source that has one. Where either is missing, or the element is not wholly on the screen, `box` is empty: no size is assumed.
+12. **The page source is read by the standard library's parser, up to the first element with a box,** and a source with a document type declaration is not read at all.
+13. **The "Running now" state is a module of the page, `static/now.mjs`,** and not a field of a row. A run turns quiet with no new row, so the page must work the state out again as its own clock moves; the projection is pure of the time. The plan's `view-now.mjs` draws what it returns.
+14. **What `runningNow` returns:** `{state, stage, since, ms, sentence}`. `since` is the moment the shown time counts from, as the rows write it, and `ms` is that time. Running: since the stage started. Needs you: since the oldest open wait opened. Quiet: since the newest record. Finished: `since` is the ending's time and `ms` is how long the run took. Idle: both empty.
+15. **The order of the five states:** an ending gives finished; else an open wait or a stage that needs a person gives needs you, however long it has waited; else a running stage gives running, or quiet when the newest time in any row is 120 seconds old or more; else idle. A run between two stages is idle, with "Nothing is running. Report is next."
+16. **The quiet sentence is said as a guess:** "Quiet in Author: no new record for 2:01. The run may be slow, or it may have stopped." The moment is in `since`, for the view to write as a time of day.
+17. **"No new record" is read from the rows' times,** not from the files' change times, which a row does not hold (the spec's line on quiet names the files).
+18. **FF-32.5 is wider than its wording.** It reads names, so it can't know where a path leads. It allows no call that makes, changes, moves or deletes a file anywhere in the server's modules, no file opened in a mode other than reading, and no import of `shutil` or `tempfile`. The only writes it lets through are to the connection and to the log's line.
+19. **FF-32.4 compares more than its wording names:** each entry's kind, size, hash, change time, status time and mode, and the folders too. An audit hook also shows that nothing under the runs root was opened for writing, and that no token file, `runner.lock`, `runner-stop.json` or file under `runner-checkpoint` was opened at all.
+
+### Parked
+
+1. **The four routes are not in the served table.** `server.ROUTES` is still `C0_ROUTES`, so `server.py --serve` serves the page shell, the static files and the health route, as after wave 1. Two tests of wave 1 in `tests/test_server.py` forbid more, and the brief lets this session change only the expected list of `test_the_route_table_is_c0s`:
+   - `test_a_path_outside_the_table_is_not_found` asserts that `/api/runs`, `/api/runs/run-a/rows` and `/api/runs/run-a/stream` answer 404 `not_found` on the default table. With the routes on it fails: `(200, {'runs': [], 'open': None, 'total': 0}) != (404, {'error': 'not_found'})`.
+   - `test_each_refusal_over_the_wire` serves `srv.ROUTES + STAND_INS`. With the routes on, the real stream route comes before the stand-in for the same path, the test reads a stream that never ends, and it stops with `TimeoutError: timed out`.
+
+   Both failures were seen, with the routes switched on for one run and then put back. **The four lines that switch the routes on:**
+   1. `server.py`: `ROUTES: tuple[guard.Route, ...] = C0_ROUTES + C1_ROUTES`.
+   2. `test_the_route_table_is_c0s`: the expected list grows by `("GET", "/api/runs")`, `("GET", "/api/runs/<run>/rows")`, `("GET", "/api/runs/<run>/stream")` and `("GET", "/api/runs/<run>/screen/<name>")`.
+   3. `test_a_path_outside_the_table_is_not_found`: take the first three paths out of its list. This is a change to an assertion of wave 1.
+   4. `with_stand_ins()`: `return served(routes=STAND_INS + srv.ROUTES)`, so a stand-in is found first. This is a change to a helper of wave 1's tests.
+
+   Lines 3 and 4 need the driver's or the owner's word. Until then every test of the new routes hands in the table itself.
+2. **Wave 2's two parked items stand** as they were: DR-CN3's `needs_you` wording, and a replay step's words and screen.
+
+### The hard limits at this commit
+
+No live run. `package.json` and the lock file: empty diff. `src/`, `test/`, `prompts/`, `viewer/` and the helpers' folder: empty diff. `.sdd/binding.toml`, the CI workflow, `.claude/launch.json`, the access rule, the spec, the plan and every ADR: empty diff. `prototype/`, the design folder, the screens folder and the design hand-off: not touched. The golden rows: empty diff. No assertion of a test of waves 1 and 2 changed; `tests/test_source_rules.py` gained three tests, two ids in `BUILT`, and two more checks in the guard-first rule, and `tests/pictures.py` gained the page sources. Nothing from a run folder or the subjects workspace is in the repository, and no test reads either. The console's code writes nothing under a runs root and opens no token file. No provider and no model is named in any file of this wave.
+
+### For the owner
+
+1. **The routes wait for a word on two of wave 1's tests** (parked 1).
+2. **"Quiet" is worked from the rows' times** (choice 17). A run whose files change with no new row would still read quiet.
+3. **Screens are served as pictures only when they start as a PNG.** The observe helper writes PNG today. Another format would be refused until the check learns it.
+4. **Hard links.** A screen with a second name on the disk is refused (choice 10), because a hard link to a file outside can't be told from the file. A tool that copies a run folder with hard links would make every screen of the copy refused.
+
+### What wave 4 must know
+
+1. **Hand in the table.** Until parked 1 is settled, a test or a preview that needs the new routes makes its server with `routes=srv.C0_ROUTES + srv.C1_ROUTES`. `make_server` also takes `clock`, `answers` and `pause`.
+2. **The reducer's input is the event list** of [the routes](#the-routes): `reset`, `row`, `gone`. Fold `row` by key and sort by `order`; FF-32.10's "any order, and twice" holds for `row` events, and a `gone` must be folded after the `row` it removes, so keep each event's place by its id.
+3. **An event's id is a cursor.** The count in it goes up by one for each row or removal, with no gaps inside one start. Ask the rows route with `?after=<cursor>` until `more` is false, then open the stream with that cursor.
+4. **A new start mark means `reset`.** The page need not compare marks itself: any cursor of another start is answered with `reset` first. `start` is in every rows reply and in `GET /api/health`.
+5. **The stream's comment is `: keep-alive`.** AC-CN1.15's two timers count from the last event or comment.
+6. **Call `runningNow(rows, Date.now())` on a timer** as well as when a row lands. It takes the rows in any order and changes none.
+7. **A marker's box is ready to be a style:** `left`, `top`, `width` and `height` in percent. It is empty for an observe step, for a step whose screen has no page source in the folder, and in every fixture as committed. `pictures.page_source("phone", run_dir)` gives a test's copy one.
+8. **Ask for a screen by its file name alone,** the part of the row's `before`, `after` or `screen` after `sources/`.
+9. **A page module must keep to the literal rule:** `static/now.mjs` writes 1000 and 60 because neither is one of the limits' numbers, and takes 120 from `limits.mjs`.
+10. **A new module of the server must keep to the write rule** (choice 18): no `write` call but on the connection and the log's line. From C2 the rule needs an entry for the helpers' accept functions.
+11. **The run list keeps one line for each run in memory,** and the publisher keeps the rows of each run that was asked about in the last five minutes. Nothing else is kept.

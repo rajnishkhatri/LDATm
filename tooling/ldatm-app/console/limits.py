@@ -35,3 +35,6 @@ PORTS_READ_TIMEOUT_S = 3  # AC-CN0.14: the longest one port-reading command may 
 CONSOLE_PORT = 54714  # the approval sheet's item D1: the port the console is served on by default
 ROW_VALUE_BYTES = 65536  # DR-CN4: the longest value a console row may hold, 64 KB
 PAGE_PROBE_TIMEOUT_MS = 250  # AC-CN1.38: the longest the server waits to see whether a form's page answers
+UNWATCHED_RUN_S = 300  # the plan's section 3: a run nobody watches is dropped from memory after five minutes
+PERCENT = 100  # AC-CN1.30: a marker's box is given in percent of the picture
+PERCENT_PLACES = 3  # AC-CN1.30: the digits after the point in each of a box's four percentages

@@ -32,3 +32,6 @@ export const PORTS_READ_TIMEOUT_S = 3;
 export const CONSOLE_PORT = 54714;
 export const ROW_VALUE_BYTES = 65536;
 export const PAGE_PROBE_TIMEOUT_MS = 250;
+export const UNWATCHED_RUN_S = 300;
+export const PERCENT = 100;
+export const PERCENT_PLACES = 3;

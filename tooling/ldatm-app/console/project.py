@@ -7,8 +7,9 @@ nothing, and a file that is missing or damaged leaves rows out and raises nothin
 What it reads: the events file, the step file, the intake and its approval mark, the Author's meta and pause files,
 an ask's and a review's request, answer and state files, the replay log, the verdict, the walkthrough's trace, and
 the state files of the intake form, the resolve studio and the retry page. What it never reads: a token file,
-anything under `runner-checkpoint/`, a `.env` file, anything under a `secrets` folder, a screen's bytes or a page
-source. A screen is named in a row and looked for by name; it is not opened.
+anything under `runner-checkpoint/`, a `.env` file, anything under a `secrets` folder, or a screen's bytes. A screen
+is named in a row and looked for by name; it is not opened. Of a screen's page source it has `screens.py` read the
+head, for the screen's size alone: a row holds a target's box in percent, and nothing of the source.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ if str(HERE.parent / "viewer") not in sys.path:
 
 import build_viewer as viewer  # noqa: E402
 import limits  # noqa: E402
+import screens  # noqa: E402
 import stage_state  # noqa: E402
 import words  # noqa: E402
 
@@ -467,6 +469,18 @@ def target_of(line: dict, seen: dict | None) -> dict | None:
     return {"id": fit(chosen), "text": fit(words) if words else None}
 
 
+def target_box(facts: Facts, line: dict, seen: dict | None) -> dict | None:
+    """The target's box in percent of the screen it was seen on (DR-CN4): its box from the step file, and the
+    screen's size from that screen's page source. None when either is missing."""
+    shown = seen.get("candidates") if seen and isinstance(seen.get("candidates"), list) else []
+    bounds = next((item.get("bounds") for item in shown if isinstance(item, dict) and item.get("candidate_id") == line.get("candidate_id")), None)
+    source = seen.get("page_source_path") if seen else None
+    prefix = screens.FOLDER + "/"
+    if bounds is None or not isinstance(source, str) or not source.startswith(prefix) or source[len(prefix):] not in facts.sources:
+        return None
+    return screens.percent(bounds, screens.screen_box(facts.run_dir, source[len(prefix):]))
+
+
 def act_detail(line: dict, target: dict | None) -> str:
     """What an act did, in words. What was typed is never shown: the step file holds a stand-in, and so does this."""
     gesture = text_of(line.get("gesture"))
@@ -498,7 +512,7 @@ def step_rows(facts: Facts) -> tuple[list[dict], int]:
     rows, gone, seen = [], set(), None
     for index, line in enumerate(lines):
         call = joined.get(line["_line"], {})
-        own: dict = {"n": index + 1, "verb": line["phase"]}
+        own: dict = {"n": index + 1, "verb": line["phase"], "box": None}
         if line["phase"] == "observe":
             seen = line
             shown = whole(line.get("candidate_count"))
@@ -511,12 +525,13 @@ def step_rows(facts: Facts) -> tuple[list[dict], int]:
             settle = line.get("settle_wait_s")
             target = target_of(line, seen)
             own.update(detail=act_detail(line, target), result=act_result(line), before=screen_of(seen), after=screen_of(after), target=target,
+                       box=target_box(facts, line, seen) if target else None,
                        settle_s=settle if isinstance(settle, (int, float)) and not isinstance(settle, bool) else None)
         missing = [side for side in ("before", "after") if own[side] and SCREEN.fullmatch(own[side]).group(1) not in facts.sources]
         gone |= {own[side] for side in missing}
         rows.append(row(f"step:{line['_line']}", "step", line.get("started_at"), "author", "files", line=line["_line"], n=own["n"], verb=own["verb"],
                         detail=own["detail"], result=own["result"], settle_s=own["settle_s"], before=own["before"], after=own["after"], missing=missing,
-                        target=own["target"], box=None, call_id=call.get("call_id"), turn=call.get("turn")))
+                        target=own["target"], box=own["box"], call_id=call.get("call_id"), turn=call.get("turn")))
     return rows, len(gone)
 
 
