@@ -95,11 +95,12 @@ def shown(seen: list[Seen]) -> list[Seen]:
 
 
 def to_open(listed: list[Seen]) -> str | None:
-    """AC-CN1.46: the run that needs a person the longest; else the newest run that is going; else the newest run."""
+    """AC-CN1.46 (decided 2026-12-21, CNR5): the run whose wait opened most recently; else the newest run that is
+    going; else the newest run."""
     waiting = [one for one in listed if one.entry["group"] == "needs_you"]
     if waiting:
-        # A wait whose opening time no file gives comes after every wait that has one.
-        return min(waiting, key=lambda one: (one.since is None, one.since or 0.0, one.at, one.entry["run_id"])).entry["run_id"]
+        # A wait whose opening time no file gives comes after every wait that has one; of equal times, the newer run.
+        return max(waiting, key=lambda one: (one.since is not None, one.since or 0.0, one.at, one.entry["run_id"])).entry["run_id"]
     return next((one.entry["run_id"] for group in ("going", "ended") for one in listed if one.entry["group"] == group), None)
 
 

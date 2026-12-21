@@ -145,11 +145,12 @@ class Lines(Bench):
         self.assertEqual((reply["total"], len(reply["runs"])), (120, limits.RUNS_LISTED + 2))
         self.assertEqual(self.ids(reply)[:2], ["old-ask", "old-review"])
         self.assertEqual(self.ids(reply)[2:], [f"run-{n:03d}" for n in range(119, 19, -1)])
-        # Both wait since the same time of day in their own files; the review's wait opened ten seconds after the ask's.
-        self.assertEqual(reply["open"], "old-ask")
+        # Both wait since the same time of day in their own files; the review's wait opened ten seconds after the ask's,
+        # so it is the wait that opened most recently (AC-CN1.46 as decided 2026-12-21, CNR5).
+        self.assertEqual(reply["open"], "old-review")
 
     def test_the_run_to_open(self) -> None:
-        """AC-CN1.46 (ADR 0032): the run to open is the one that needs a person the longest; else the newest run that is going; else the newest run."""
+        """AC-CN1.46 (ADR 0032; CNR5, decided 2026-12-21): the run to open is the one whose wait opened most recently; else the newest run that is going; else the newest run."""
         self.assertEqual(self.list.listing(), {"runs": [], "open": None, "total": 0})
         copy_as(self.runs, "app-pass", "ended-old", 1)
         copy_as(self.runs, "app-infra", "ended-new", 2)
@@ -163,8 +164,12 @@ class Lines(Bench):
         copy_as(self.runs, "walkthrough-needed", "waits-since-0900-20", 9)
         copy_as(self.runs, "intake-waiting", "waits-since-no-known-time", None)
         reply = self.again()
-        self.assertEqual(reply["open"], "waits-since-0900-20", "the longest wait, not the newest run and not the oldest run")
+        self.assertEqual(reply["open"], "waits-since-0901-19", "the wait that opened most recently, not the longest wait, not the newest run and not one whose time is not known")
         self.assertEqual(self.ids(reply, "needs_you"), ["waits-since-no-known-time", "waits-since-0900-20", "waits-since-0901-19"])
+        # A wait whose opening time no file gives is opened only when no wait's time is known.
+        for name in ("waits-since-0900-20", "waits-since-0901-19"):
+            os.rename(self.runs / name, self.runs.parent / name)
+        self.assertEqual(self.again()["open"], "waits-since-no-known-time")
 
     def test_a_folder_that_cant_be_read(self) -> None:
         """AC-CN1.42 (ADR 0032): a run folder that can't be read is listed by its id as one that can't be read, and the list goes on."""

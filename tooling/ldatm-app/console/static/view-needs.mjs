@@ -41,8 +41,23 @@ function need(wait, nowMs) {
   );
 }
 
-/** The panel's body: every open wait, the newest first, under the needs-you header; or the empty state (AC-CN1.40). */
+// AC-CN1.40, decided 2026-12-21 (CNR4): a stage still needs a person, and its newest wait has its answer.
+const SAVED = "Your answer is saved. The run goes on when whatever started it resumes it.";
+
+/** Whether a stage is `needs_you` and its newest wait is answered: the answer waits for the run to be resumed (AC-CN1.40). */
+export function answerSaved(view) {
+  return view.stages.some((stage) => stage !== null && stage.state === "needs_you"
+    && view.rows.filter((row) => row.kind === "wait" && row.stage === stage.stage).at(-1)?.state === "answered");
+}
+
+/**
+ * The panel's body: every open wait, the newest first, under the needs-you header; with none open, the answer that
+ * is saved, or the empty state (AC-CN1.40).
+ */
 export function needs(view, nowMs) {
+  if (view.waits.length === 0 && answerSaved(view)) {
+    return h("div", { key: "saved", class: "needs-empty needs-saved" }, icon("check-circle"), h("p", { class: "needs-empty-title" }, SAVED));
+  }
   if (view.waits.length === 0) {
     return h(
       "div",

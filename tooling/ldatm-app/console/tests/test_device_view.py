@@ -187,6 +187,20 @@ class Port(unittest.TestCase):
             self.assertNotIn(OTHER_KIND, streams)
             self.assertNotIn("intake-waiting", streams)
 
+    def test_a_run_that_isnt_running(self) -> None:
+        """DR-CN6 (ADR 0032; CNR3, decided 2026-12-21): a run with an ending, or with no stage running or needing a person, gets "none" with its reason, though a stream is there, and nothing is asked."""
+        not_running = ["app-crashed", "app-failed-cap", "app-infra", "app-pass", "app-refused", "app-replay-failed", "runner-made", "skill-path-authored"]
+        self.assertEqual(device_view.NOT_RUNNING, "This run isn't running, so there is no live screen.")
+        with Stream() as device, bench.Copies() as runs:
+            for name in bench.FOLDERS:
+                view = device_view.device_view(project.read(runs / name), port=device.port, wait_s=QUIET_S)
+                if name in not_running:
+                    self.assertEqual(view, {"mode": "none", "reason": device_view.NOT_RUNNING}, name)
+                else:
+                    self.assertNotEqual(view.get("reason"), device_view.NOT_RUNNING, name)
+            self.assertEqual(device.accepted, len([name for name in bench.FOLDERS if name not in not_running and name not in (OTHER_KIND, "intake-waiting")]))
+            self.assertEqual(device_view.device_view(project.read(runs / RUNNING), port=device.port, wait_s=QUIET_S)["mode"], "stream")
+
     def test_the_request_is_fixed(self) -> None:
         """AC-CN1.33 (ADR 0032): what the console sends the device's stream is one fixed request, written out in the module."""
         self.assertEqual(device_view.REQUEST, b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
@@ -234,6 +248,22 @@ class DeviceRoute(unittest.TestCase):
             self.assertEqual(device.accepted, 0)
             self.assertEqual(set(CONNECTED), {"127.0.0.1"}, "the test's own requests to the console, and nothing else")
             self.assertTrue(wait_for_streams(s, 0))
+
+    def test_a_run_that_isnt_running(self) -> None:
+        """DR-CN6 (ADR 0032; CNR3, decided 2026-12-21): an ended run, and one with no stage running or needing a person, get "none" from the device route and no stream from the live route, while the device's stream is there and watched."""
+        with Stream() as device, served(device) as s:
+            for name in (RUNNING, "app-pass", "skill-path-authored"):
+                bench.copy_of(name, s.root / "runs")
+            viewer = Viewer(s)
+            self.assertTrue(device.wait_for(1))
+            for run in ("app-pass", "skill-path-authored"):
+                view, live = s.ask("GET", f"/api/runs/{run}/device"), s.ask("GET", f"/api/runs/{run}/live")
+                self.assertEqual((view.status, view.json()), (200, {"mode": "none", "reason": device_view.NOT_RUNNING}), run)
+                self.assertEqual((live.status, live.json()), (404, {"error": "no_live_screen"}), run)
+            self.assertEqual(s.server.live.viewers, 1, "the running run's viewer only")
+            self.assertEqual(s.ask("GET", f"/api/runs/{RUNNING}/device").json(), {"mode": "stream", "reason": None})
+            viewer.close()
+            self.assertTrue(device.wait_for(0))
 
     def test_a_run_that_is_not_there(self) -> None:
         """AC-CN0.6 (ADR 0032): both routes are behind the guard's run rule, and take GET only."""
@@ -342,10 +372,11 @@ class LiveRoute(unittest.TestCase):
         """AC-CN1.34 (ADR 0032): at most two viewers: a third is refused, whichever run it asks for, and is admitted once a place is given back."""
         with Stream() as device, served(device) as s:
             bench.copy_of(RUNNING, s.root / "runs")
-            bench.copy_of("app-pass", s.root / "runs")
-            one, two = Viewer(s), Viewer(s, "app-pass")
+            # A second run that is going (a person is asked): an ended run gets no live screen (CNR3, decided 2026-12-21).
+            bench.copy_of("app-ask-open", s.root / "runs")
+            one, two = Viewer(s), Viewer(s, "app-ask-open")
             self.assertEqual(s.server.live.viewers, limits.LIVE_VIEWERS)
-            for run in (RUNNING, "app-pass"):
+            for run in (RUNNING, "app-ask-open"):
                 third = s.ask("GET", f"/api/runs/{run}/live")
                 self.assertEqual((third.status, third.json()), (429, {"error": "too_many_streams"}))
                 self.assertEqual(header_problems(third.headers), [])

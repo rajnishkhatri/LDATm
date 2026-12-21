@@ -60,14 +60,38 @@ test("AC-CN1.37 (ADR 0032): a form's address is checked against this Mac's patte
 });
 
 test("AC-CN1.40 (ADR 0032): while no wait is open, the panel reads Nothing needs you right now, and says it turns amber when something does", () => {
-  for (const name of ["app-pass", "app-author-running", "app-ask-answered", "intake-waiting"]) {
-    const view = name === "intake-waiting" ? changed(name, "wait:approval:glance:1", { state: "answered" }) : viewOfRun(name);
-    const made = needs(view, NOW);
+  for (const name of ["app-pass", "app-author-running", "app-ask-answered"]) {
+    const made = needs(viewOfRun(name), NOW);
     assert.equal(words(one(made, "needs-empty-title")), "Nothing needs you right now.", name);
     assert.equal(words(one(made, "needs-empty-why")), "This panel turns amber when a run needs you.", name);
     assert.deepEqual([links(made), one(made, "needs-head")], [[], null], name);
   }
+  // An approval answered while its stage still reads needs_you: since the owner's decision of 2026-12-21 (CNR4) the
+  // panel says the answer is saved, with no link and no needs-you header, in place of "Nothing needs you right now.".
+  const answered = needs(changed("intake-waiting", "wait:approval:glance:1", { state: "answered" }), NOW);
+  assert.equal(words(answered), "Your answer is saved. The run goes on when whatever started it resumes it.");
+  assert.deepEqual([links(answered), one(answered, "needs-head")], [[], null]);
   assert.equal(words(one(needs(state.view(state.initial(null)), NOW), "needs-empty-title")), "Nothing needs you right now.");
+});
+
+test("AC-CN1.40 (ADR 0032; CNR4, decided 2026-12-21): while a stage needs a person and its newest wait is answered, the panel says the answer is saved, with no link; the chip and the Running now line stay needs-you", () => {
+  const SAVED = "Your answer is saved. The run goes on when whatever started it resumes it.";
+  // An ask answered three times, and a run that was never resumed: its Author stage still reads needs_you.
+  const view = changed("app-ask-answered", "stage:author", { state: "needs_you" });
+  assert.equal(view.waits.length, 0, "no wait is open");
+  const made = needs(view, NOW);
+  assert.equal(words(made), SAVED);
+  assert.deepEqual([links(made), one(made, "needs-head"), one(made, "needs-open"), one(made, "needs-empty-why")], [[], null, null, null]);
+  assert.ok(one(made, "needs-saved") !== null);
+  assert.ok(classed(strip(view), "is-needs").length > 0, "the chip stays needs-you");
+  assert.equal(runningNow(view.rows, NOW).state, "needs_you", "the Running now line stays needs-you");
+  // The newest wait of the stage decides: an older answered wait under an open one shows the open one.
+  const open = viewOf(rowsOf("app-ask-answered").map((row) => (row.key === "stage:author" ? { ...row, state: "needs_you" } : row.key === "wait:ask:ask-0001:3" ? { ...row, state: "open", served: true, address: "http://127.0.0.1:49301/" } : row)), "app-ask-answered");
+  assert.equal(words(one(needs(open, NOW), "needs-head")), "Needs you now");
+  // A stage that needs a person with no wait of its own, and an answered wait in a stage that is running, read as before.
+  for (const other of [changed("app-author-running", "stage:author", { state: "needs_you" }), viewOfRun("app-ask-answered")]) {
+    assert.equal(words(one(needs(other, NOW), "needs-empty-title")), "Nothing needs you right now.");
+  }
 });
 
 test("AC-CN1.39 (ADR 0032): the stage chip, the Running now line and the panel turn to the needs-you state together, for every golden file", () => {

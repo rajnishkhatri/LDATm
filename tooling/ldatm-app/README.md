@@ -313,7 +313,7 @@ Start it from the repository's root, over the subjects workspace:
 python3 -I -B tooling/ldatm-app/console/server.py --subjects-root ../LDATm-subjects --serve
 ```
 
-It prints the address it serves, `http://localhost:54714/` unless `--port` or `PORT` names another, and serves it to this Mac only. In Claude the preview `ldatm-console` starts the same command. `?run=<run-id>` opens a run; with none named, the page opens the run that has waited longest for a person, else the newest going, else the newest.
+It prints the address it serves, `http://localhost:54714/` unless `--port` or `PORT` names another, and serves it to this Mac only. In Claude the preview `ldatm-console` starts the same command. `?run=<run-id>` opens a run; with none named, the page opens the run whose wait opened most recently, else the newest going, else the newest.
 
 What it shows:
 

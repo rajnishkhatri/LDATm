@@ -20,6 +20,7 @@ import threading
 
 import limits
 import project
+import stage_state
 
 REQUEST = b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"
 SERVER_NAME = "WDA MJPEG Server"  # the `Server` header of the device driver's screen stream
@@ -35,6 +36,7 @@ NOT_THE_STREAM = "The program on the device's screen port is not the device's sc
 NO_ADAPTER = "The console has no live view for this kind of device yet."
 NOT_THIS_MAC = "The run's files don't put its device on this Mac, so the console doesn't look for its screen."
 NO_DEVICE = "The run's files don't name its device yet."
+NOT_RUNNING = "This run isn't running, so there is no live screen."  # DR-CN6, decided 2026-12-21 (CNR3)
 
 
 def none(reason: str) -> dict:
@@ -106,8 +108,17 @@ def stream_adapter(port: int, wait_s: float) -> dict:
 ADAPTERS = {"ios": stream_adapter}
 
 
+def running(facts: project.Facts) -> bool:
+    """DR-CN6: whether a run has no ending and a stage that is running or needs a person. Its files alone are read:
+    the retry page is not asked, so an intake that waits on it reads `running`, which counts the same."""
+    stages = stage_state.stages(facts, False)
+    return not project.ending_rows(facts, stages) and any(stage["state"] in ("running", "needs_you") for stage in stages)
+
+
 def on_this_mac(facts: project.Facts) -> str | None:
     """The reason a run gets no look at its device's screen from its files alone; None when an adapter may look."""
+    if not running(facts):
+        return NOT_RUNNING
     if not facts.intake:
         return NO_DEVICE
     if project.run_row(facts).get("platform") not in ADAPTERS:
