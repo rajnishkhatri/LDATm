@@ -4,8 +4,8 @@ title: 'Tasks: unit B — the stage runner, in six waves'
 description: >-
   TASKS-OK 2026-12-20. The owner accepted it as drafted; it was revised for
   the owner's answers E3, E7 and E10, and the owner confirmed the revisions
-  the same day. Waves 1 to 3 (SR10 to SR39) are done, 2026-12-20; waves 4
-  to 6 are not started. Two
+  the same day. Waves 1 to 4 (SR10 to SR49) are done, 2026-12-20; waves 5
+  and 6 are not started. Two
   tasks are dropped (the resolve stage, the helper's no-ask flag) and one is
   added (the plain loop with the shared engine suite). Atomic tasks for the plan ldatm-stage-runner, shaped
   for an unattended build: one wave per session, at most eight tasks a wave,
@@ -23,7 +23,7 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 **Status:** **TASKS-OK — 2026-12-20, by the owner.** Asked whether they accept the task list (item S3 of [the approval sheet](ldatm-stage-runner.approval-sheet.md)), the owner answered "Accept the tasks". Three other answers of the same sitting changed the list (E3, E7 and E10), so the revisions went back to the owner once. Asked "Do you confirm the stage runner's revisions and its seven new defaults?", the owner answered "Confirm all". From [the plan](ldatm-stage-runner.plan.md), PLAN-OK, and [the spec](../specs/ldatm-stage-runner.spec.md), SPEC-OK, both 2026-12-20 by the same two answers. The list is as it was when the owner confirmed it (commit `c6a25bf`). No task has been started: by the owner's answer X1 ("Yes, that order") the build comes after the build, review and fixes of track A, step 2. The sheet holds every answer in the owner's words and lists what the revisions changed.
 
-**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`) and wave 3 (`SR30` to `SR39`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20) and [wave 3](#wave-3-2026-12-20). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 4 to 6 are not started.
+**Build so far:** the status above is as it stood at the owner's confirmation. Since then wave 1 (`SR10` to `SR19`), wave 2 (`SR20` to `SR29`), wave 3 (`SR30` to `SR39`) and wave 4 (`SR40` to `SR49`) were built on 2026-12-20. Their records are at the end of this file: [wave 1](#wave-1-2026-12-20), [wave 2](#wave-2-2026-12-20), [wave 3](#wave-3-2026-12-20) and [wave 4](#wave-4-2026-12-20). One point of wave 4 is the owner's to confirm: [one row of the golden events file](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The build added a dated "Done" note to each finished row and those records. No task's own text was changed, and waves 5 and 6 are not started.
 
 **Task ids are stable.** A dropped task keeps its row and its id, with the reason. 46 tasks are live: the 47 of the first draft, less `SR32` and `SR33`, plus `SR37`.
 
@@ -129,14 +129,14 @@ tags: [sdd, plan, tasks, mobile-test-automation, ldatm, stage-runner, langgraph,
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| SR40 | `package.json` and the lock file to the accepted text; `RUNTIME_PACKAGES`; the list and count in `test/packages.test.ts` | G4, SR39 | S | AC-SR10.4 | Red first: FF-28.6 fails with the list at two. Then it passes at five; `npm ci --ignore-scripts` installs 22 more packages than before and no install script runs |
-| SR41 | `src/adapters/langgraph/tracing-off.ts`, imported first by the engine, and `test/runner-tracing.test.ts` | SR40 | P | AC-SR10.1, 10.2 | Red first: with `LANGSMITH_TRACING=true` the handler list has a tracer. Then it is empty, and a counted `fetch`, `http.request` and socket connect show 0 |
-| SR42 | `src/adapters/checkpoint-file/files.ts` | SR39 | P | AC-SR4.1, 4.2, 4.4, 4.5, 4.7 | Red first: a value with a `prose` key is written. Then it is refused; a cut file reads as absent; a temporary file left behind changes no read; `discard` leaves a sibling file alone |
-| SR43 | `src/adapters/langgraph/saver.ts`: `BaseCheckpointSaver` over `CheckpointFiles`, typed | SR40, SR42 | S | AC-SR4.6 | Red first: the typecheck fails on an empty class. Then `getTuple`, `list`, `put`, `putWrites` and `deleteThread` pass a put-then-get test and a pending-writes test |
-| SR44 | `graph.ts` and `engine.ts`: four stage nodes that ask the route first, the one wait node, edges that call the route, the step bound | SR43, SR37 | S | AC-SR3.3, 3.6, 7.8, 10.6, 12.2, 12.4 | Red first: the shared suite of `SR37` fails for an empty LangGraph engine. Then it passes every case the plain loop passes; no node has a retry policy (FF-31.9) |
-| SR45 | The resume: compare the waiting interrupt with the open pause, resume by id or discard | SR44 | S | AC-SR3.1, 4.3, 4.8 | Red first: a stale checkpoint resumes the wrong pause. Then it is discarded and the files route; a resume naming another pause ends `pause_mismatch` |
-| SR46 | The import rules in `test/import-rules.test.ts`, and `test/runner-checkpoint.test.ts` over a run with two pauses | SR45 | P | AC-SR10.3, 10.5, 4.6 | FF-31.1 and FF-31.4 pass; each fails on its made-up bad example |
-| SR49 | **Gate.** As `SR29`, plus the two `cas` checkers | All | S | | All green, counts recorded; the lock file's package count is stated |
+| SR40 | `package.json` and the lock file to the accepted text; `RUNTIME_PACKAGES`; the list and count in `test/packages.test.ts` | G4, SR39 | S | AC-SR10.4 | Red first: FF-28.6 fails with the list at two. Then it passes at five; `npm ci --ignore-scripts` installs 22 more packages than before and no install script runs **Done 2026-12-20:** red first, FF-28.6 failed with "expected 5, actual 2". `package.json` has D1's text; the lock file was made by the sheet's own command, `npm install --package-lock-only --ignore-scripts`, and went from 115 package entries to 136. The 21 new ones are the sheet's D2 list, name for name and version for version, all from the npm registry, none marked as having an install script. `npm ci --ignore-scripts` then added 129 packages where it added 108 before, and changed neither file. No install script ran. This row says 22 more; the sheet's D2 says 21 new entries, and 21 is what came ([choice 2](#choices-made-in-this-wave-3)) |
+| SR41 | `src/adapters/langgraph/tracing-off.ts`, imported first by the engine, and `test/runner-tracing.test.ts` | SR40 | P | AC-SR10.1, 10.2 | Red first: with `LANGSMITH_TRACING=true` the handler list has a tracer. Then it is empty, and a counted `fetch`, `http.request` and socket connect show 0 **Done 2026-12-20:** red first, with any one of the four variables `"true"` the handler list was `["langchain_tracer"]`, and with an empty switch module it stayed so. `tracing-off.ts` sets the four to `"false"` and imports nothing; it is the first import of `engine.ts`, `graph.ts` and `saver.ts`, and a source rule holds that. One test in `test/runner-tracing.test.ts`, its own process: the shell asks with all four, the engine is loaded, the list is empty, and a start and a resume through the engine count 0 for `fetch`, `http.request`, `https.request` and a socket's connect |
+| SR42 | `src/adapters/checkpoint-file/files.ts` | SR39 | P | AC-SR4.1, 4.2, 4.4, 4.5, 4.7 | Red first: a value with a `prose` key is written. Then it is refused; a cut file reads as absent; a temporary file left behind changes no read; `discard` leaves a sibling file alone **Done 2026-12-20:** red first, a store that wrote what it was handed kept a value with a `prose` channel, and all seven tests failed. `checkpointFiles({ runDir, runId })` checks a closed shape on every write and again on every read, where every text is an id. Seven tests in `test/runner-checkpoint-files.test.ts`: refused values with nothing written, another run's thread, the 16 KB bound, a failed rename that leaves no temporary file, damaged and temporary files read as absent, `discard` beside sibling files, and a checkpoint folder that is a link |
+| SR43 | `src/adapters/langgraph/saver.ts`: `BaseCheckpointSaver` over `CheckpointFiles`, typed | SR40, SR42 | S | AC-SR4.6 | Red first: the typecheck fails on an empty class. Then `getTuple`, `list`, `put`, `putWrites` and `deleteThread` pass a put-then-get test and a pending-writes test **Done 2026-12-20:** red first, the typecheck failed on the empty class: `TS2654`, missing `getTuple`, `list`, `put`, `putWrites`, `deleteThread`. `FileSaver` in `saver.ts` is typed against `BaseCheckpointSaver` of the installed 1.2.3 and keeps nothing in memory. Five tests in `test/runner-saver.test.ts`, each call held against the package's own `MemorySaver` as the reference: put-then-get, pending writes, `deleteThread` and another thread, refused values, damaged files. Three faults put in on purpose each failed a test |
+| SR44 | `graph.ts` and `engine.ts`: four stage nodes that ask the route first, the one wait node, edges that call the route, the step bound | SR43, SR37 | S | AC-SR3.3, 3.6, 7.8, 10.6, 12.2, 12.4 | Red first: the shared suite of `SR37` fails for an empty LangGraph engine. Then it passes every case the plain loop passes; no node has a retry policy (FF-31.9) **Done 2026-12-20:** red first, the suite gave 66 findings for an engine that ends every advance `done`. `langGraphEngine()` now passes every case the plain loop passes, six cases on both platforms, and `git diff` of the suite's file is empty. All seven points are met; none is parked. Six more tests in `test/runner-graph.test.ts`, over the real checkpoint files: no node has a retry policy and a graph with one is found (FF-31.9); a resume hands over `{ id }` and nothing else; the bound and the recursion backstop; a refused write; a throw; a done or blocked run touches no store. The step bound is the engine's own count, not LangGraph's recursion limit ([choice 14](#choices-made-in-this-wave-3)) |
+| SR45 | The resume: compare the waiting interrupt with the open pause, resume by id or discard | SR44 | S | AC-SR3.1, 4.3, 4.8 | Red first: a stale checkpoint resumes the wrong pause. Then it is discarded and the files route; a resume naming another pause ends `pause_mismatch` **Done 2026-12-20:** the comparison was written with `SR44`, so the red was seen by taking it out: an engine that trusts the checkpoint handed `ask-2` to the wait node that held `ask-1`, and ended `pause_mismatch` where the files should have routed. With the comparison, the stale checkpoint is thrown away and the files route, in both directions. A resume that names another pause than the wait node holds ends `refused` with `pause_mismatch`, runs no stage and leaves no checkpoint. Six tests in `test/runner-resume.test.ts`; the last runs the whole shared suite with the checkpoint folder deleted before every advance (AC-SR4.8). Seven faults put into the engine each failed a test |
+| SR46 | The import rules in `test/import-rules.test.ts`, and `test/runner-checkpoint.test.ts` over a run with two pauses | SR45 | P | AC-SR10.3, 10.5, 4.6 | FF-31.1 and FF-31.4 pass; each fails on its made-up bad example **Done 2026-12-20:** three rules added to `test/import-rules.test.ts`, each with made-up bad files: `@langchain/*` only under `src/adapters/langgraph/`; no adapter imported under `src/runner/` or `src/ports/`; the tracing switch first. No assertion that was there changed. `test/runner-checkpoint.test.ts`, three tests: the shared suite run over real checkpoint files in each run folder, every file left after every advance held to DR-SR5 by a checker written apart from the store's; that checker on 15 bad files; and `discard` beside look-alike files. FF-31.1's third part, the root's import inside its branch, is `SR54`'s |
+| SR49 | **Gate.** As `SR29`, plus the two `cas` checkers | All | S | | All green, counts recorded; the lock file's package count is stated **Done 2026-12-20:** all exit 0 with no key. 16 helpers; app tests 550 (518 and 32), 547 pass, 0 fail, 3 todo, at the wave's second commit; viewer 39; typecheck; both `cas` checkers over 150 files; skill sync; the docs lint. The lock file has 136 package entries, 115 before. Every empty diff of the hard limits holds. [The record](#wave-4-2026-12-20) |
 
 ## Wave 5 — the advance, the lock, the stop, the commands
 
@@ -590,3 +590,163 @@ Nothing. Two tests are `todo`, above.
 - **The stand-ins.** `standInHelpers(over)` in `test/support/stand-in-helpers.ts` gives `{ run, calls, names(), effects() }`. `effects()` lists the device effects, provisioning and the replay, which is what `SR56`'s counting stand-in and the chaos fixtures count. `approves(runDir, platform)` writes what a person's approval leaves. `serves`, `provisions`, `replays` and `builds` write what each helper command leaves.
 - **A stopped stage reports `run_stopped` already** when its helper was ended by the signal (choice 10). `SR52` adds the stop file, the signals and the end row's test.
 - **The eval version.** Sheet C1 and N7 put the owner's one cut "after wave 3". This wave changed no helper file. If the owner accepts the `claimed: done` change, the helpers' folder changes once more, and that is cheapest before the cut.
+
+---
+
+## Wave 4 (2026-12-20)
+
+Built in one unattended session on the branch `claude/track-b-wave4-15ed0f`, cut from wave 3's commit `c20de3b`, in two commits: the wave, and then [one row of a fixture by itself](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The owner was asked nothing. No model, simulator, emulator, Appium server or launcher was started and no key was read. The only network use was the npm registry: one `npm ci` before the first task, then the lock file's regeneration and one more `npm ci` in `SR40`. No test calls a network address: the one test about outbound calls replaces `fetch`, `http.request`, `https.request` and a socket's connect with counters that refuse. No LangGraph code was written from memory: each class, method and option was read in the installed packages first, and [the list is below](#the-langgraph-api-this-wave-relies-on).
+
+### The gate, before and after
+
+Each was run with no key and a fresh config folder.
+
+| Gate | Before, on `c20de3b` | After |
+|---|---|---|
+| `python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py` | PASS, 16 helpers | PASS, 16 helpers |
+| `npm --prefix tooling/ldatm-app test`, both key variables unset | 518 tests: 515 pass, 0 fail, 0 skipped, 3 todo | 550 tests: 547 pass, 0 fail, 0 skipped, 3 todo, at the wave's second commit. At its first, 546 pass and 1 fails: [FF-27.6, below](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages) |
+| `python3 -B tooling/ldatm-app/viewer/test_build_viewer.py` | 39 tests, OK | 39 tests, OK |
+| `python3 tooling/skill-sync/skill_sync.py check` | 12 families, 0 drifted, 0 shadow | 12 families, 0 drifted, 0 shadow |
+| `npm --prefix tooling/ldatm-app run typecheck` | Not run by this session; wave 3's gate has it at exit 0 | exit 0 |
+| `node .claude/skills/cas-build/scripts/cas_ap_check.mjs tooling/ldatm-app` | The same: 0 findings, 3 info, 138 files | 0 findings, the same 3 info, 0 stale rules, 150 files |
+| `node .claude/skills/cas-guard/scripts/cas_guard_check.mjs tooling/ldatm-app` | The same: 138 files, 0 errors | 150 files, 0 errors, 0 warnings |
+| `python3 .cursor/skills/okf-curator/scripts/okf_lint.py` | The same: 0 warnings, 0 failures | 2 bundles, 0 warnings, 0 failures |
+
+**The 32 new app tests:** 7 in `test/runner-checkpoint-files.test.ts`, 5 in `test/runner-saver.test.ts`, 1 in `test/runner-tracing.test.ts`, 6 in `test/runner-graph.test.ts`, 6 in `test/runner-resume.test.ts`, 3 in `test/runner-checkpoint.test.ts`, 1 more in `test/runner-engines.test.ts` and 3 more in `test/import-rules.test.ts`. The three `todo` tests are the same three as before, untouched.
+
+**What changed.** Seven files that existed: `package.json` (3 lines added), `package-lock.json` (280 added, none removed), `src/wire/limits.ts` (18 added, 2 removed: `RUNTIME_PACKAGES` and five constants of the checkpoint), `src/ports/checkpoint.ts` (38 added: three types), `test/packages.test.ts` (10 and 8, [choice 3](#choices-made-in-this-wave-3)), `test/runner-engines.test.ts` (5 added: the suite's call for the LangGraph engine) and `test/import-rules.test.ts` (106 added: three rules and their tests, nothing removed). An eighth, in a commit of its own: one row of `test/fixtures/events-golden.jsonl` ([below](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages)). New: `src/adapters/checkpoint-file/files.ts` (251 lines), `src/adapters/langgraph/tracing-off.ts` (13), `saver.ts` (168), `graph.ts` (84) and `engine.ts` (159); the six new test files above; `test/support/engine-world.ts`. And this file.
+
+**The empty diffs of the hard limits hold.** `git status` shows nothing for `test/support/engine-suite.ts`, `src/stages/`, `src/tools.ts`, `src/plan-schema.ts`, `prompts/`, `src/adapters/claude-sdk/`, `src/cli.ts`, `src/args.ts`, `src/runner/`, the whole helpers' folder, the viewer, `prototype/`, `.claude/`, both binding files, the CI workflow, the spec, the plan, the approval sheet or any ADR. No provider and no model is named in a file this wave wrote. Of the tests that existed, `test/packages.test.ts` changed as the limit allows, and the golden fixture changed by the driver's ruling; no other expected value of an existing test changed.
+
+### The packages (`SR40`)
+
+- **`package.json`** has the sheet's D1 text: `@langchain/core` 1.5.6, `@langchain/langgraph` 1.8.1 and `@langchain/langgraph-checkpoint` 1.2.3, each an exact version, between the two that were there. Nothing else in the file changed, and no script was added.
+- **The lock file** was made by the sheet's D2 command, `npm install --package-lock-only --ignore-scripts --no-audit --no-fund`. **115 package entries before, 136 after: 21 added, none removed, none changed.**
+- **The 21, checked against the sheet's D2 list and found the same, name for name and version for version:** `@cfworker/json-schema` 4.1.9, `@langchain/core` 1.5.6, `@langchain/langgraph` 1.8.1, `@langchain/langgraph-checkpoint` 1.2.3, `@langchain/langgraph-sdk` 1.18.3 with its own `eventemitter3` 5.0.4, `p-queue` 9.3.5 and `p-timeout` 7.0.2, `@langchain/protocol` 0.0.21, `@standard-schema/spec` 1.1.0, `@types/json-schema` 7.0.15, `base64-js` 1.5.1, `eventemitter3` 4.0.7, `is-network-error` 1.3.2, `js-tiktoken` 1.0.21, `langsmith` 0.16.1, `mustache` 4.2.0, `p-finally` 1.0.0, `p-queue` 6.6.2, `p-retry` 7.1.1 and `p-timeout` 3.2.0. All resolve from `registry.npmjs.org`, and all are MIT.
+- **No install script ran.** No entry of the lock file is marked `hasInstallScript`, before or after. None of the 21 declares `preinstall`, `install` or `postinstall`. `@cfworker/json-schema` declares a `prepare` script, which npm doesn't run for a package installed from the registry; and both installs were given `--ignore-scripts`.
+- **`npm ci --ignore-scripts`** added 129 packages where it added 108 before the change, and left `package.json` and the lock file byte for byte as they were.
+
+### For the owner to confirm: one row of the golden events file follows D1's packages
+
+**What happened.** With `package.json` at D1's text, one test that existed failed: `ADR 0027 FF-27.6` in `test/e2e-scripted.test.ts`, which holds a scripted run's rows against the hand-written `test/fixtures/events-golden.jsonl`. The run card's `packages` field is filled by `src/stages/drive.ts` (lines 842 to 844) from every entry of `package.json`'s `dependencies`. So the card of every run now lists five packages and Node, and the golden file's `run_card` row listed two and Node.
+
+**Why it was not simply changed.** The hard limit on existing tests names one place where an expected value may change, the list in `test/packages.test.ts`, and says "No other". The golden file is a second place where the app's package list is written down as an expected value, and neither the spec, the plan, the sheet nor this list's Stage-4 analyze names it. `drive.ts` may not change either. So the build stopped with everything else green and asked the session that drives the waves. The owner was not asked.
+
+**The driver's ruling, 2026-12-20:** change the one row, in a commit of its own, marked for the owner to confirm. Its reasons: with D1 accepted and `drive.ts` fixed, the row has one possible value, so this is a consequence of D1 and not a choice; and the test's own comment says the golden file is "updated on purpose" when rows change. It is still a change the accepted documents did not name, so the owner confirms or overturns it.
+
+**The change, whole.** In the `run_card` row, the first of the file's 18, `packages` gains `"@langchain/core":"1.5.6"`, `"@langchain/langgraph":"1.8.1"` and `"@langchain/langgraph-checkpoint":"1.2.3"`, between the two entries that were there, as `package.json` orders them. No other field, no other row, and `test/e2e-scripted.test.ts` has an empty diff. One line of the file differs.
+
+**How to undo it.** It is the wave's second commit and holds that one file. `git revert` of that commit puts the row back, and FF-27.6 then fails again until `package.json` or `drive.ts` changes.
+
+**What it says about the run card.** Every run's card now names the three LangGraph packages, whichever engine ran it and whichever command made it, the Author command included. That is what "every dependency of `package.json`" has meant since the card was built; the owner may want the card to say less, which would be a change to `drive.ts` and to ADR 0027's rule for the card.
+
+### The LangGraph API this wave relies on
+
+Versions as installed: `@langchain/langgraph` 1.8.1, `@langchain/langgraph-checkpoint` 1.2.3, `@langchain/core` 1.5.6. Paths are under `tooling/ldatm-app/node_modules/`.
+
+| What | Used in | Where it was read |
+|---|---|---|
+| `BaseCheckpointSaver`: the abstract `getTuple`, `list`, `put`, `putWrites`, `deleteThread`; `get` built on `getTuple` | `saver.ts` | `@langchain/langgraph-checkpoint/dist/base.d.ts` and `base.js` |
+| `Checkpoint`, `CheckpointMetadata`, `CheckpointTuple`, `CheckpointPendingWrite`, `PendingWrite`, `CheckpointListOptions` | `saver.ts` | The same package's `dist/base.d.ts` and `dist/types.d.ts` |
+| `WRITES_IDX_MAP`: the index below zero of a marked channel (`__error__`, `__interrupt__`, `__resume__`), which replaces what was kept under it | `saver.ts` | `dist/base.js`, and how `dist/memory.js` uses it in `putWrites` |
+| `copyCheckpoint`, `getCheckpointId`, `compareWritesSortKeys`, `writesSortKey`: the copy before a write, the id asked for, and the order of pending writes (path, task, index) | `saver.ts` | `dist/base.js`, `dist/memory.js` |
+| `MemorySaver`, as the reference each saver call is held against in the test | `test/runner-saver.test.ts` | `dist/memory.js` |
+| `StateGraph`, `addNode` (the chained form, which keeps the node names in the type), `addConditionalEdges(source, path, pathMap)`, `compile({ checkpointer })` | `graph.ts` | `@langchain/langgraph/dist/graph/state.d.ts`, `dist/graph/graph.d.ts` |
+| `Annotation.Root` and `Annotation<T>()`: a last-value channel for each of the four state fields | `graph.ts` | `dist/graph/annotation.d.ts` |
+| `interrupt(value)`: throws to pause on the first run of its node; on a resume returns what the `Command` carried | `graph.ts` | `dist/interrupt.d.ts`, and seen in the probe |
+| `START`, `END`, `Command({ resume })`, `isInterrupted(result)` | `graph.ts`, `engine.ts` | `dist/constants.d.ts` |
+| `invoke(input or Command, config)` with `configurable.thread_id`, `recursionLimit` and `durability: "sync"` (each checkpoint written before the next step) | `engine.ts` | `dist/pregel/index.d.ts`, `dist/pregel/types.d.ts` (`Durability`, line 20; the option, line 223), `dist/pregel/loop.js` |
+| `getState(config)`: `tasks[].interrupts[].value` is what the checkpoint waits on | `engine.ts` | `dist/pregel/types.d.ts` (`StateSnapshot`, `PregelTaskDescription`) |
+| `GraphRecursionError` | `engine.ts` | `dist/errors.d.ts` |
+| A node's `retryPolicy`, on the compiled graph's `nodes`, on `builder.nodes`, and `builder._nodeDefaults`; `setNodeDefaults` for the bad example | `test/runner-graph.test.ts` | `dist/graph/state.d.ts`, `dist/pregel/read.d.ts` |
+| The four tracing variables and `CallbackManager.configure()`, whose handler list has `langchain_tracer` when one of them is `"true"` | `tracing-off.ts`, `test/runner-tracing.test.ts` | `@langchain/core/dist/utils/callbacks.js`, `dist/callbacks/manager.js` |
+
+**Seen by running it, with a recording saver and no network (the probe stays in the scratch folder):**
+
+1. **What a start writes.** `getTuple({ thread_id })`; then `put` with a checkpoint `{ v: 4, id, ts, channel_values, channel_versions, versions_seen }` and metadata of exactly `{ source, step, parents: {} }`; then `putWrites(config with the checkpoint's id, [[channel, value], …], task id, task path)`, the path like `~__pregel_pull, intake`. `channel_values` held `__start__` (the input), `__pregel_tasks`, the four state channels, and `branch:to:<node>` with a node's name.
+2. **The interrupt** is the write `["__interrupt__", [{ id, value: <the pointer> }]]`. **A resume** is two writes: `["__resume__", { id }]` under the task id of all zeros with an empty path, and `["__resume__", [{ id }]]` under the wait node's task. So what a resume carries is on disk twice, which is why it carries an id only.
+3. **A node that throws** is written as `["__error__", { message, name }]`. The store refuses a message, so the engine lets nothing throw inside the graph (choice 15).
+4. **The recursion limit is not the step bound.** With a limit of 2, a run of exactly two stage nodes and then `END` threw `GraphRecursionError`; and the wait node uses a step of its own.
+5. **A refused resume poisons the checkpoint.** After a resume with the wrong id, that id stays in the checkpoint's pending writes, and a later resume with the right id is handed the wrong one again. So a mismatch ends with the checkpoint thrown away (choice 25).
+6. **No node has a retry policy unless one is given:** `nodes[name].retryPolicy`, `builder.nodes[name].retryPolicy` and the graph's own are undefined, and `builder._nodeDefaults` is empty.
+7. **Tracing.** With `LANGSMITH_TRACING=true` and no switch, the handler list was `["langchain_tracer"]` and two `fetch` attempts were counted and refused by the stub. With the four variables `"false"`, the list was empty and nothing was attempted. The variables are read when a run starts, not when the module loads.
+
+### Choices made in this wave
+
+**The packages (`SR40`)**
+
+1. **The lock file was regenerated, not edited,** by the sheet's own command, and then checked against the sheet's list.
+2. **21 new packages, where the task's row says 22.** The spec's install of §3.1 counted 22 with `zod`, which the app already had. The sheet's D2 says "21 new entries", and that is what the registry gave.
+3. **`test/packages.test.ts`: the one test's list is in more than one line.** The hard limit allows one assertion there to change, "the expected package list and its count". That test states the list four times: its count, the list with its versions (new, since D1 names versions), and three bad examples whose expected messages spell the list out. All of them were changed to the five, and the title names FF-31.10 beside FF-28.6. No other test in the file changed.
+
+**The checkpoint's files (`SR42`)**
+
+4. **The shape of a file is three types in the port,** `CheckpointFile`, `CheckpointWrite` and `CheckpointWritesFile` in `src/ports/checkpoint.ts`. The store and the saver are two adapters, and an adapter may not import another's folder (FF-28.3), so what they share lives where both may look.
+5. **Every text in a checkpoint is an id:** letters, digits, `.`, `_`, `:` and `-`, at most 200. That is how AC-SR4.6 is held without a list of forbidden things: a sentence, a screen, an answer or a path doesn't fit. Two texts have their own shape, the time `ts` and a task's path. **So a pause's id must be an id too.** A stage that reports a pause whose id has a space in it ends the advance `failed` with `runner_error`, and a test holds that.
+6. **A pending write's value is wider than DR-SR5's sentence** ("a pause pointer or `{ id }`"), because LangGraph also writes each state field by itself, a node's name, and the interrupt and the resume in their own wrappers (the list above, 1 and 2). The store allows a closed set of keys, `run_id`, `stage`, `segment`, `pause`, `kind`, `id` and `value`, each held to its own kind.
+7. **Five constants in `src/wire/limits.ts`:** `CHECKPOINT_FOLDER`, `CHECKPOINT_FILE_BYTES`, `CHECKPOINT_STATE_CHANNELS`, `CHECKPOINT_BOOKKEEPING_PREFIXES` and `RUN_ID_PATTERN`. DR-SR5's numbers, once.
+8. **A checkpoint folder that is a link is never used.** It is not written, read or emptied, so nothing outside the run folder can be reached through it.
+9. **`discard` removes the store's own files, its temporary files, and the folder when that leaves it empty.** A file of another name in the folder stays, and then the folder stays.
+10. **A file that fails the check reads as absent,** as a cut or a missing one does. The same check runs on a write and on a read.
+
+**The saver (`SR43`)**
+
+11. **No serializer.** The state is four pointer fields, so a file is plain JSON a person can read. A value is taken through JSON before the store sees it, so what is checked is what is written.
+12. **The newest checkpoint that can be read is the checkpoint.** One namespace, the root: the graph has no subgraph. `deleteThread` for another thread does nothing. A write the store refuses is thrown on, and the saver marks it (`refused`), which is how the engine tells a refusal from any other throw without importing the store's folder.
+13. **The reference is the package's own `MemorySaver`,** since the validation package is not installed (sheet P5). Each call is made on both and the answers compared.
+
+**The engine (`SR44`)**
+
+14. **The step bound is the engine's own count of stage runs,** as in the plain loop, and not LangGraph's recursion limit. The plan set the limit "to the same number"; run, that fails a two-stage run under a bound of two and counts the wait node (the list above, 4), which the suite's point 1 foresaw. The limit is set to twice the bound plus two, as the backstop for a route that names one stage to an edge and another to the node. That ends `failed` with `runner_error` too, with no stage run.
+15. **Nothing throws inside the graph.** A throw of a stage function or of the route is kept, the graph is walked to its end, and the throw leaves `advance` as the same object, as it leaves the plain loop. Otherwise LangGraph would write the error's message into the checkpoint.
+16. **The route is asked before the store is touched.** A run that is done or blocked ends there: nothing is written, and a checkpoint that is there is neither resumed nor thrown away. That is the suite's point 7 with the checkpoint in the run folder.
+17. **What the wait node hands out is the pause pointer of the spec's §2 table,** `{ run_id, stage, segment, pause: { kind, id } }`. The probe's lines in §3.4 had the kind and the id beside the stage.
+18. **`segment` counts the stage runs the checkpoint has seen,** over its resumes, and starts again at 1 after a checkpoint is thrown away. The plain loop counts within one advance. The suite takes either.
+19. **`durability: "sync"`,** so each checkpoint is on disk before the next step. The abort signal is not handed to LangGraph; each stage function gets the very signal object of the input.
+20. **A runner's error names the stage the advance was at:** the one the route last named, or the one that ran.
+21. **After a refused write or the recursion limit, the checkpoint is thrown away.** It may say less than the run folder, and the files route the next advance.
+22. **`langGraphEngine()` takes no argument.** The store comes with each advance, in `EngineInput.checkpoints`. The graph is built for each advance.
+23. **A checkpoint is never pruned.** It stays after a run ends, and grows by a few files with each resume that agrees. The largest file of the two-pause fixture run was under 2 KB.
+
+**The resume (`SR45`)**
+
+24. **The checkpoint and the files agree when exactly one interrupt waits and its run, stage and pause id are the open pause's.** The kind is not compared, as in the spec's §3.4: the routing function works the kind out, and a stage reports its own.
+25. **`pause_mismatch` is the wait node's finding.** The engine port carries no resume id: the engine resumes with the open pause's id, after the comparison. So the two can differ only when the checkpoint's state holds another pause than the one its interrupt names, which a test makes by changing a file. The advance then runs no stage, ends `refused`, and throws the checkpoint away (the list above, 5).
+26. **With no checkpoint file, the graph's state is not read** and nothing is thrown away: the graph starts.
+
+**The tests**
+
+27. **Tests import `@langchain/*` directly:** the reference saver, and the graphs made up as bad examples. AC-SR10.3 and its rule are about `src/`.
+28. **`test/support/engine-world.ts` is new:** a route and stages of a few lines each over the real checkpoint files in a temporary folder, for what the shared suite doesn't set up. The suite's file is unchanged.
+29. **The shared suite is also run over real checkpoint files,** by an engine under test that swaps the suite's store for `checkpointFiles(input.run)`: once as it is, with every file read after every advance, and once with the checkpoint folder deleted before every advance (AC-SR4.8).
+30. **A third source rule, beyond FF-31.1's two:** every file of the adapter that imports a LangChain module imports the tracing switch first, and the switch imports nothing. AC-SR10.2 by reading the source, so the order in which the adapter's files are loaded doesn't matter.
+31. **`SR45`'s red was seen by taking the comparison out,** since the engine was written with it. `SR46`'s rules were green when first run; each was shown its bad examples.
+
+### Parked
+
+Nothing. One point went to the driver and was ruled: [the golden file's row](#for-the-owner-to-confirm-one-row-of-the-golden-events-file-follows-d1s-packages). The three `todo` tests are as they were.
+
+### For the review session
+
+1. **The golden file's row,** above: the owner's to confirm. And the Stage-4 analyze missed that a second file holds the package list.
+2. **A pause's id must fit the id's shape** (choice 5). `glance` and `ask-1` do. An id the Author's loop makes up with any other character would end every advance of that run `runner_error` under the LangGraph engine, and not under the plain loop.
+3. **`runner_error` with no text.** A refused write and the recursion limit both end as the port's `failed` outcome, which has no place for a message (choices 14 and 21). What was refused is in the saver's `refused` mark and goes no further.
+4. **After an approval, the checkpoint is always thrown away.** The open pause of an intake closes when the approval is written, so the files show no pause and the comparison fails. Only a resume with nothing answered, and an answered ask of the Author stage, resume the graph. The stages called are the same either way (AC-SR4.8).
+5. **The kind is not compared** (choice 24).
+6. **The checkpoint is never pruned** (choice 23). The spec's §3.6 left pruning unshown.
+7. **A process that dies inside an advance** leaves a checkpoint that waits on nothing, which the next advance throws away. Tested for a checkpoint that ran to its end and for damaged files; a death at a named point is `SR60`'s.
+8. **Loading the engine changes the process's environment:** the four tracing variables become `"false"`, and a helper the runner starts afterwards inherits them.
+9. **The engine doesn't look at the abort signal,** as the plain loop doesn't. `SR52`.
+
+### What wave 5 must know
+
+- The worktree has `node_modules` from `npm ci --ignore-scripts`. It is not committed.
+- The counts to start from: 16 helpers, 550 app tests with 3 todo, 39 viewer tests, 150 files for both `cas` checkers, 136 package entries in the lock file.
+- **The engine.** `langGraphEngine()` in `src/adapters/langgraph/engine.ts` is the whole of `--engine langgraph`. Import it only inside the `langgraph` branch of `cli.ts`, with `await import(…)`, so that `--engine plain` loads no file of the folder (AC-SR12.7). FF-31.1's third part, the source rule for that, is still to be written, in `test/import-rules.test.ts` beside the two of this wave.
+- **The store.** `checkpointFiles({ runDir, runId })` in `src/adapters/checkpoint-file/files.ts` is what goes into `EngineInput.checkpoints`, for either engine; the plain loop ignores it. It refuses every write for a run id that doesn't match `RUN_ID_PATTERN`, so `advance.ts` should refuse such an id itself, as bad input, before a stage.
+- **The endings.** `refused` with `pause_mismatch` is new in this wave's engine. A throw of a stage or of the route leaves `advance` as a throw, with both engines. `failed` with `runner_error` and no checks is the bound, the recursion limit or a refused checkpoint write.
+- **`status` must not go through an engine.** An advance that finds its checkpoint stale throws it away, which is a write. The route and `openPause` say what `status` needs.
+- **The checkpoint folder is in the run folder,** a directory named `runner-checkpoint`. The routing function and the three stage functions ran with it there. Anything that lists a run folder and reads each name as a file has to skip it; the shared suite's own `listing()` does not, and is only called where no checkpoint is.
+- **A stop.** Neither engine looks at the signal; a stage that was stopped reports `run_stopped`, and the route then names the next stage. "No further stage runs" is `SR52`'s to add.
+- **`test/support/engine-world.ts`** gives a scripted run over real checkpoint files in a few lines: `new World(["author", "replay"])`, `world.asks`, `world.answer()`, `world.advance(engine)`.
+- **The two `todo` tests of DR-SR3 and the parked one of track A are as they were.** No message with accepted text for DR-SR3 came during this session, and no helper file or spec text was touched.

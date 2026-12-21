@@ -22,3 +22,41 @@ export interface CheckpointFiles {
   /** Removes this store's own files and no other. */
   discard(): void;
 }
+
+/**
+ * DR-SR5: what a `cp-<checkpoint id>.json` file holds. `channel_values` has the four state channels and the engine's
+ * own bookkeeping, whose names start with `__` or `branch:`. Every text in it is an id, a stage, a kind or a time.
+ */
+export interface CheckpointFile {
+  /** The run id (AC-SR4.7). */
+  thread: string;
+  /** The checkpoint this one follows. */
+  parent: string | null;
+  checkpoint: {
+    v: number;
+    id: string;
+    ts: string;
+    channel_values: Record<string, unknown>;
+    channel_versions: Record<string, number | string>;
+    versions_seen: Record<string, Record<string, number | string>>;
+  };
+  metadata: { source: string; step: number; parents: Record<string, string> };
+}
+
+/** One write an engine's task made after the checkpoint it belongs to, kept until the next checkpoint. */
+export interface CheckpointWrite {
+  task: string;
+  /** The engine's own path of the task, which orders the writes of one step. */
+  path: string;
+  idx: number;
+  channel: string;
+  /** A pointer field, a pause pointer, `{ id }`, or the engine's own mark. Never a text (AC-SR4.6). */
+  value: unknown;
+}
+
+/** DR-SR5: what a `w-<checkpoint id>.json` file holds. */
+export interface CheckpointWritesFile {
+  thread: string;
+  checkpoint_id: string;
+  writes: CheckpointWrite[];
+}

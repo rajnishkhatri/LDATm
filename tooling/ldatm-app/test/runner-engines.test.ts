@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { langGraphEngine } from "../src/adapters/langgraph/engine.js";
 import { plainLoop } from "../src/adapters/plain-loop/engine.js";
 import type { EngineEnding, EngineInput, StageEngine } from "../src/ports/engine.js";
 import type { RunnerStage } from "../src/ports/run-commands.js";
@@ -74,6 +75,10 @@ test("SR37 (AC-SR12.5): the shared engine suite fails for an engine that writes 
 test("SR37 (AC-SR3.3, AC-SR7.8, AC-SR12.2, AC-SR12.4, AC-SR12.5, FF-31.13): the plain loop passes every case of the shared engine suite", async () => {
   assert.deepEqual(ENGINE_CASES, ["a run with two pauses", "a failed intake", "a failed Author stage", "a blocked folder", "a bound of two steps", "a done stage named again"]);
   assert.deepEqual(await engineSuite({ make: () => plainLoop(), keepsCheckpoint: false }), []);
+});
+
+test("SR44 (AC-SR3.3, AC-SR7.8, AC-SR12.2, AC-SR12.4, FF-31.13): the LangGraph engine passes every case of the shared engine suite, as the plain loop does", async () => {
+  assert.deepEqual(await engineSuite({ make: () => langGraphEngine(), keepsCheckpoint: true }), []);
 });
 
 test("SR37 (AC-SR12.5, AC-SR7.8): the plain loop never touches the checkpoint store, and its step bound is the port's own number", async () => {

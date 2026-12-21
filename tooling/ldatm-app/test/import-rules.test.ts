@@ -530,3 +530,109 @@ test("ADR 0030 FF-30.7: the source files under src/adapters/lean/ hold no more t
   // A file outside the folder doesn't count.
   assert.deepEqual(leanSizeRule([...tree, { ...lines(room + 1), file: "adapters/scripted/made-up.ts" }], LEAN_ADAPTER_MAX_LINES), []);
 });
+
+// --- ADR 0031 (spec ldatm-stage-runner, §9; task SR46): the source-reading rules of the stage runner's engine. ---
+// FF-31.1 has a third part, the composition root importing the LangGraph adapter only inside its own branch. It is
+// checked where that branch is written (task SR54).
+
+const LANGGRAPH = "adapters/langgraph";
+const LANGCHAIN = "@langchain/";
+const TRACING_OFF = `${LANGGRAPH}/tracing-off.ts`;
+
+/** FF-31.1, first part (AC-SR10.3): a package whose name starts with `@langchain/` is imported only under `adapters/langgraph/`. */
+export function langchainRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  for (const source of files) {
+    if (under(source.file, LANGGRAPH)) continue;
+    for (const spec of source.imports) if (spec.startsWith(LANGCHAIN)) out.push(`${source.file} imports ${spec} outside src/${LANGGRAPH}/`);
+  }
+  return out;
+}
+
+/** FF-31.1, second part (AC-SR10.5): no file under `runner/` or `ports/` imports an adapter. */
+export function runnerPortsRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  for (const source of files) {
+    if (!under(source.file, "runner") && !under(source.file, "ports")) continue;
+    for (const spec of source.imports) {
+      const to = target(source.file, spec);
+      if (to !== null && under(to, "adapters")) out.push(`${source.file} imports the adapter ${spec}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * AC-SR10.2: the module that switches tracing off is imported before any LangChain module. A file of the adapter that
+ * imports one has the switch as its first import, so no order of loading the adapter's files gets past it; and the
+ * switch itself imports nothing.
+ */
+export function tracingFirstRule(files: readonly Source[]): string[] {
+  const out: string[] = [];
+  for (const source of files) {
+    if (!under(source.file, LANGGRAPH)) continue;
+    if (source.file === TRACING_OFF) {
+      if (source.imports.length > 0) out.push(`${source.file} imports ${source.imports[0]}: the switch imports nothing`);
+    } else if (source.imports.some((spec) => spec.startsWith(LANGCHAIN)) && (source.imports[0] === undefined || target(source.file, source.imports[0]) !== TRACING_OFF)) {
+      out.push(`${source.file} imports a LangChain module before the tracing switch`);
+    }
+  }
+  return out;
+}
+
+test("ADR 0031 FF-31.1 (AC-SR10.3): only files under src/adapters/langgraph/ import a package whose name starts with @langchain/", () => {
+  const tree = readTree();
+  const engine = tree.filter((item) => under(item.file, LANGGRAPH));
+  assert.deepEqual(engine.map((item) => item.file), ["adapters/langgraph/engine.ts", "adapters/langgraph/graph.ts", "adapters/langgraph/saver.ts", TRACING_OFF]);
+  assert.deepEqual([...new Set(engine.flatMap((item) => item.imports).filter((spec) => spec.startsWith(LANGCHAIN)))].sort(), ["@langchain/core/runnables", "@langchain/langgraph", "@langchain/langgraph-checkpoint"], "the folder does import them");
+  assert.deepEqual(langchainRule(tree), []);
+
+  // Bad examples: a made-up file outside the folder that imports one of the three, in each form the compiler sees.
+  for (const text of ['import { StateGraph } from "@langchain/langgraph";', 'import type { RunnableConfig } from "@langchain/core/runnables";', 'export * from "@langchain/langgraph-checkpoint";', 'const m = await import("@langchain/langgraph");', 'type T = import("@langchain/langgraph-checkpoint").Checkpoint;']) {
+    const spec = /"(@langchain\/[^"]+)"/.exec(text)?.[1];
+    assert.deepEqual(langchainRule([...tree, madeUp("runner/made-up.ts", text)]), [`runner/made-up.ts imports ${spec} outside src/adapters/langgraph/`], text);
+  }
+  // Every place outside the folder is held to it: the root, a port, a stage, and the other adapters, the plain loop
+  // and the checkpoint's files among them.
+  for (const file of ["cli.ts", "ports/made-up.ts", "stages/made-up.ts", "adapters/plain-loop/made-up.ts", "adapters/checkpoint-file/made-up.ts", "adapters/langgraph.ts"]) {
+    assert.deepEqual(langchainRule([madeUp(file, 'import { MemorySaver } from "@langchain/langgraph";')]), [`${file} imports @langchain/langgraph outside src/adapters/langgraph/`]);
+  }
+  // The same import inside the folder passes, and so does a package that only holds the word.
+  assert.deepEqual(langchainRule([madeUp("adapters/langgraph/made-up.ts", 'import { StateGraph } from "@langchain/langgraph";')]), []);
+  assert.deepEqual(langchainRule([madeUp("runner/made-up.ts", 'import { x } from "./langchain.js";\nimport { y } from "langchain-like";')]), []);
+});
+
+test("ADR 0031 FF-31.1 (AC-SR10.5): no file under src/runner/ or src/ports/ imports an adapter", () => {
+  const tree = readTree();
+  assert.ok(tree.filter((item) => under(item.file, "runner")).length >= 5 && tree.filter((item) => under(item.file, "ports")).length >= 5, "both folders were read");
+  assert.deepEqual(runnerPortsRule(tree), []);
+
+  // Bad examples: a made-up file of the runner that imports an engine or the events writer, in each form, and a port
+  // that imports the checkpoint's files.
+  for (const text of ['import { langGraphEngine } from "../adapters/langgraph/engine.js";', 'import type { FileSaver } from "../adapters/langgraph/saver.js";', 'const { plainLoop } = await import("../adapters/plain-loop/engine.js");', 'export { EventsWriter } from "../adapters/events-file/writer.js";']) {
+    const spec = /"(\.\.\/adapters\/[^"]+)"/.exec(text)?.[1];
+    assert.deepEqual(runnerPortsRule([...tree, madeUp("runner/made-up.ts", text)]), [`runner/made-up.ts imports the adapter ${spec}`], text);
+  }
+  assert.deepEqual(runnerPortsRule([madeUp("runner/stages/made-up.ts", 'import { checkpointFiles } from "../../adapters/checkpoint-file/files.js";')]), ["runner/stages/made-up.ts imports the adapter ../../adapters/checkpoint-file/files.js"]);
+  assert.deepEqual(runnerPortsRule([madeUp("ports/made-up.ts", 'import type { CheckpointRefused } from "../adapters/checkpoint-file/files.js";')]), ["ports/made-up.ts imports the adapter ../adapters/checkpoint-file/files.js"]);
+  // What passes: the ports, the neutral modules, the stages and its own folder. The root is the one file that
+  // imports an adapter, and this rule doesn't look at it.
+  assert.deepEqual(runnerPortsRule([madeUp("runner/made-up.ts", 'import type { StageEngine } from "../ports/engine.js";\nimport { REASONS } from "../wire/reasons.js";\nimport { checkContract } from "../stages/contract.js";\nimport { routing } from "./route.js";\nimport fs from "node:fs";')]), []);
+  assert.deepEqual(runnerPortsRule([madeUp("cli.ts", 'const { langGraphEngine } = await import("./adapters/langgraph/engine.js");')]), []);
+});
+
+test("ADR 0031 FF-31.7 (AC-SR10.2): every file of the LangGraph adapter that imports a LangChain module imports the tracing switch first, and the switch imports nothing", () => {
+  const tree = readTree();
+  assert.deepEqual(tracingFirstRule(tree), []);
+  assert.equal(tree.filter((item) => under(item.file, LANGGRAPH) && item.imports.some((spec) => spec.startsWith(LANGCHAIN))).length, 3, "three files of the folder import a LangChain module");
+
+  // Bad examples: the switch second, the switch missing, and a switch that loads a module of its own.
+  const second = 'import { StateGraph } from "@langchain/langgraph";\nimport "./tracing-off.js";\n';
+  assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", second)]), ["adapters/langgraph/made-up.ts imports a LangChain module before the tracing switch"]);
+  assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import fs from "node:fs";\nimport "./tracing-off.js";\nimport { StateGraph } from "@langchain/langgraph";\n')]), ["adapters/langgraph/made-up.ts imports a LangChain module before the tracing switch"]);
+  assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import type { Checkpoint } from "@langchain/langgraph-checkpoint";\n')]), ["adapters/langgraph/made-up.ts imports a LangChain module before the tracing switch"]);
+  assert.deepEqual(tracingFirstRule([madeUp(TRACING_OFF, 'import { isTracingEnabled } from "@langchain/core/utils/callbacks";\n')]), [`${TRACING_OFF} imports @langchain/core/utils/callbacks: the switch imports nothing`]);
+  // What passes: the switch first; and a file of the folder that imports no LangChain module needs no switch.
+  assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import "./tracing-off.js";\nimport { StateGraph } from "@langchain/langgraph";\n')]), []);
+  assert.deepEqual(tracingFirstRule([madeUp("adapters/langgraph/made-up.ts", 'import type { StageEngine } from "../../ports/engine.js";\n')]), []);
+});
