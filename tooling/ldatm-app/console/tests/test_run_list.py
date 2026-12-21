@@ -109,6 +109,20 @@ class Lines(Bench):
         for line in lines.values():
             self.assertEqual(sorted(line), sorted(run_list.BLANK))
 
+    def test_an_ended_runs_sentence(self) -> None:
+        """AC-CN5.9 (ADR 0032; CNR2): every ended fixture folder's line carries its ending's kind and sentence as the golden ending row gives them, unchanged; view-ending.test.mjs draws that line."""
+        ended = {}
+        for name in bench.FOLDERS:
+            ending = next((row for row in json.loads((bench.GOLDEN / f"{name}.json").read_text(encoding="utf-8")) if row.get("kind") == "ending"), None)
+            if ending is not None:
+                ended[name] = ending
+                bench.copy_of(name, self.runs)
+        self.assertEqual(sorted(ended), ["app-crashed", "app-failed-cap", "app-infra", "app-pass", "app-refused", "app-replay-failed", "runner-made"])
+        lines = {entry["run_id"]: entry for entry in self.list.listing()["runs"]}
+        for name, ending in ended.items():
+            line = lines[name]
+            self.assertEqual((line["group"], line["stage"], line["ending"], line["sentence"]), ("ended", ending["stage"], ending["ending"], ending["sentence"]), name)
+
     def test_the_order(self) -> None:
         """AC-CN1.45 (ADR 0032): runs that need a person are first, then runs that are going, then ended runs, the newest first inside each."""
         for n, name in enumerate(bench.FOLDERS):

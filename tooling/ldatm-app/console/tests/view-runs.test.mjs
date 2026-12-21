@@ -118,3 +118,16 @@ test("AC-CN5.16 (ADR 0032): no state of a run is shown by colour alone: each row
     assert.ok(has(node, "run-open") ? words(one(node, "run-state")) !== "" : words(node) !== "");
   }
 });
+
+test("AC-CN5.9 (ADR 0032; CNR2): an ended run's row shows its sentence unchanged, as the server's list gives it; a run going, waiting or unreadable shows none", () => {
+  const list = runs.runList(viewOf("wait-a"), LISTING, OPEN, NOW);
+  const row = (id) => classed(list, "run-open").find((node) => node.attrs["data-key"] === id);
+  assert.deepEqual(classed(list, "run-sentence").map(words), ["The run passed."]);
+  assert.equal(words(one(row("ended-d"), "run-sentence")), "The run passed.");
+  for (const id of ["wait-a", "wait-b", "going-c", "ended-e", "broken-f"]) assert.equal(one(row(id), "run-sentence"), null, id);
+  // The sentence is the line's own, word for word: markup stays text, and nothing is added or cut.
+  const odd = "Stopped in Author: <b>the device</b> stopped answering. Not the test's fault. Don't start more runs until it's fixed.";
+  const listing = { ...LISTING, runs: LISTING.runs.map((line) => (line.run_id === "ended-d" ? { ...line, state: "infra", ending: "infra", sentence: odd } : line)) };
+  const node = one(runs.runList(viewOf("wait-a"), listing, OPEN, NOW), "run-sentence");
+  assert.deepEqual([node.tag, node.children], ["span", [odd]]);
+});

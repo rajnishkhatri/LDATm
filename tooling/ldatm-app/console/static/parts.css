@@ -195,6 +195,12 @@
   font-weight: 600;
 }
 
+/* AC-CN5.9: an ended run's sentence, on a line of its own under the row's line. */
+.run-sentence {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .run-here {
   margin-left: auto;
   color: var(--sel);

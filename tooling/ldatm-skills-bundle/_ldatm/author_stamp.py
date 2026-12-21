@@ -1276,6 +1276,7 @@ def build_driver(intake):
     options.device_name = target.get("device_name")
     options.udid = target.get("udid")
     options.app = target["app_path"]
+    options.set_capability("appium:wdaBindingIP", "127.0.0.1")
     return webdriver.Remote(target["appium_url"], options=options)
 
 
@@ -3320,6 +3321,57 @@ def _selftest_write_claim() -> None:
         )
 
 
+def _selftest_build_driver() -> None:
+    """The stamped script's device session binds the driver's agent to 127.0.0.1 (owner's decision of 2026-12-21,
+    spec ldatm-console AC-CN0.15). Its build_driver runs against stand-ins and the capabilities it sends are read."""
+    import types
+
+    sent: dict = {}
+
+    class _Options:
+        def __init__(self) -> None:
+            object.__setattr__(self, "caps", {})
+
+        def __setattr__(self, name: str, value: object) -> None:
+            self.caps[name] = value
+
+        def set_capability(self, name: str, value: object) -> "_Options":
+            self.caps[name] = value
+            return self
+
+    def _remote(url: str, options: _Options) -> str:
+        sent.update(options.caps)
+        sent["appium_url"] = url
+        return "selftest-driver"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run = Path(tmp) / "build-driver"
+        _prepare(run, [_observe(), _act()], [_plan_step()])
+        code, out = _invoke(["stamp", "--run-dir", str(run)])
+        _expect(code == 0, f"build_driver fixture must stamp, code={code} out={out!r}")
+        import replay_runtime as real_runtime
+
+        namespace = _load_emitted(run / "flow.py", real_runtime)
+        namespace["XCUITestOptions"] = _Options
+        namespace["webdriver"] = types.SimpleNamespace(Remote=_remote)
+        target = {"device_name": "iPhone 16", "udid": "UDID-SELFTEST", "app_path": "/tmp/fixture-app.app", "appium_url": "http://127.0.0.1:4723"}
+        driver = namespace["build_driver"]({"target": target})
+        _expect(driver == "selftest-driver", f"build_driver must return the session webdriver.Remote opens, got {driver!r}")
+        _expect(
+            sent.get("appium:wdaBindingIP") == "127.0.0.1",
+            f"the stamped script must send appium:wdaBindingIP 127.0.0.1, got {sent!r}",
+        )
+        _expect(
+            sent.get("platform_name") == "iOS"
+            and sent.get("automation_name") == "XCUITest"
+            and sent.get("device_name") == "iPhone 16"
+            and sent.get("udid") == "UDID-SELFTEST"
+            and sent.get("app") == "/tmp/fixture-app.app"
+            and sent.get("appium_url") == "http://127.0.0.1:4723",
+            f"the stamped script must still send its other capabilities, got {sent!r}",
+        )
+
+
 def _selftest_collection() -> None:
     """A collection claim feeds outcome_of the image-cell count inside the block."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -4896,7 +4948,8 @@ _PLAIN_IR = (
     b'"gesture":"tap","match_count":1,"min_polls":2,"prose":"tap create","selector":{"kind":"id",'
     b'"node_id":"floatingCreateButton"},"step_index":1}]}\n'
 )
-_PLAIN_SCRIPT_SHA = "c082bea72cd509a1144bffff404aaca3ee7990d7b3aa279468d4bccc807828d6"
+# The plain script with the device session bound to 127.0.0.1 (owner's decision of 2026-12-21; was c082bea7…, the one line apart).
+_PLAIN_SCRIPT_SHA = "683088cba47a6598da5d5cd5773a8316456e5c7484c2e43c674e9aa9157b1f8c"
 
 
 def _selftest_locks() -> None:
@@ -5034,6 +5087,7 @@ def selftest() -> int:
     _selftest_query_guard()
     _selftest_write_claim()
     _selftest_collection()
+    _selftest_build_driver()
     _selftest_sticky_signal()
     _selftest_query_fields()
     _selftest_after_tap()

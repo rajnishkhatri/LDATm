@@ -65,7 +65,10 @@ function started(at) {
   return Number.isFinite(ms) ? `started ${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC` : null;
 }
 
-/** One run: a button that opens it, with its state's icon and words (AC-CN1.44). The open run is marked "Open now". */
+/**
+ * One run: a button that opens it, with its state's icon and words (AC-CN1.44). The open run is marked "Open now".
+ * An ended run's line carries its ending's sentence, shown unchanged under the line (AC-CN5.9).
+ */
 function runRow(line, openId, nowMs) {
   const here = line.run_id === openId;
   const drawn = line.unreadable === true ? UNREADABLE : STATES[line.state] ?? STATES.waiting;
@@ -76,6 +79,7 @@ function runRow(line, openId, nowMs) {
     [line.platform, line.device, line.version].some(said) ? h("span", { key: "device", class: "run-device" }, [line.platform, line.device, line.version].filter(said).join(" · ")) : null,
   ];
   const when = line.unreadable === true ? null : started(line.started_at);
+  const sentence = line.unreadable === true || line.group !== "ended" ? null : said(line.sentence);
   return h(
     "li",
     { key: line.run_id, class: `run-row is-${drawn.tone}` },
@@ -89,6 +93,7 @@ function runRow(line, openId, nowMs) {
       when === null ? null : h("span", { key: "started", class: "run-started" }, when),
       line.needs_you === true && Number.isFinite(since) ? h("span", { key: "waiting", class: "run-waiting" }, `waiting ${span(Math.max(0, nowMs - since))}`) : null,
       here ? h("span", { key: "here", class: "run-here" }, "Open now") : null,
+      sentence === null ? null : h("span", { key: "sentence", class: "run-sentence" }, sentence),
     ),
   );
 }

@@ -635,6 +635,43 @@ test("AC-CN1.43 (ADR 0032): the run list opens from the run's name, its box filt
   assert.ok(w.asked.every((request) => (request.options?.method ?? "GET") === "GET"), "AC-CN1.41: the page sends no command");
 });
 
+test("AC-CN1.43, AC-CN1.11, AC-CN0.8 (ADR 0032; CNR1): a run opened from the list closes the stream of the run open before, and that stream's events change nothing", async () => {
+  const w = served({ open: "app-ask-open", runs: ["app-ask-open", "app-pass"] });
+  listed(w, [["app-ask-open", "needs_you"], ["app-pass", "ended"]]);
+  await w.boot();
+  await settle();
+  const [first] = w.streams;
+  first.opens();
+  assert.equal(first.url, `/api/runs/app-ask-open/stream?after=${START}.10`);
+  tagged(w.at("run"), "button")[0].send("click");
+  elements(w.at("runList")).find((node) => node.getAttribute("data-do") === "open" && node.getAttribute("data-key") === "app-pass").send("click");
+  await settle();
+  const passed = ["1IntakeDoneapproved by a person", "2ResolveSkippedno walkthrough was asked for", "3AuthorDone6 model turns, 2 device steps, 0 questions", "4ReplayDone6 of 6 steps passed", "5ReportDonePASS"];
+  // The first run's stream is closed, so its place on the server is given back; the one open stream is the new run's.
+  assert.equal(first.closed, true, "the stream of the run open before is closed");
+  assert.deepEqual(w.open().map((stream) => stream.url.split("?")[0]), ["/api/runs/app-pass/stream"]);
+  w.streams.at(-1).opens();
+  const before = chipWords(w);
+  assert.deepEqual(before, passed);
+  // What the first stream still says reaches nothing: no reset, no row, no drop.
+  first.sends("reset", {});
+  first.sends("row", { ...rowsOf("app-ask-open").find((row) => row.key === "stage:replay"), state: "running", at: "2026-12-20T09:03:00Z" }, `${START}.11`);
+  first.drops();
+  await w.pass(NO_SIGNAL_AFTER_S * SECOND);
+  assert.deepEqual(chipWords(w), before);
+  assert.ok(w.at("now").textContent.startsWith("FINISHEDRun finished: PASS."));
+  assert.equal(w.at("connection").textContent, "Live");
+  assert.equal(w.open().length, 1, "one stream is open");
+  // Switching back and forth keeps one stream open, however many times (the server's eight places, AC-CN0.8).
+  for (const run of ["app-ask-open", "app-pass", "app-ask-open", "app-pass", "app-ask-open", "app-pass", "app-ask-open", "app-pass"]) {
+    tagged(w.at("run"), "button")[0].send("click");
+    elements(w.at("runList")).find((node) => node.getAttribute("data-do") === "open" && node.getAttribute("data-key") === run).send("click");
+    await settle();
+  }
+  assert.equal(w.streams.length, 10);
+  assert.deepEqual(w.open().map((stream) => stream.url.split("?")[0]), ["/api/runs/app-pass/stream"]);
+});
+
 /** The run list's foot: the two attention switches, found by their intent. The list is opened first if it is closed. */
 function switchOf(w, does) {
   if (w.at("runList").getAttribute("hidden") !== null) tagged(w.at("run"), "button")[0].send("click");

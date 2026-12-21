@@ -9,6 +9,7 @@ import * as pick from "../static/pick.mjs";
 import * as state from "../static/state.mjs";
 import { final, KINDS } from "../static/view-ending.mjs";
 import { now } from "../static/view-now.mjs";
+import { runList } from "../static/view-runs.mjs";
 import { strip } from "../static/view-strip.mjs";
 import { timeline } from "../static/view-timeline.mjs";
 
@@ -20,24 +21,31 @@ const NOW = Date.parse("2026-12-20T10:00:00Z");
 const ENDED = FOLDERS.filter((name) => rowsOf(name).some((row) => row.kind === "ending"));
 const blockOf = (view) => timeline(view, pick.start(), NOW).find((tree) => tree.key === "ending");
 const withEnding = (name, fields) => viewOf(rowsOf(name).map((row) => (row.kind === "ending" ? { ...row, ...fields } : row)));
+// A folder's line in the run list, as `run_list.entry` makes it from the same rows: the ending row's kind, stage and
+// sentence, unchanged (test_run_list.py's test_an_ended_runs_sentence reads the same folders through the server's list).
+const listLineOf = (name) => {
+  const ending = rowsOf(name).find((row) => row.kind === "ending");
+  return { run_id: name, stage: ending.stage, state: ending.ending, group: "ended", needs_you: false, waits: [], waiting_since: null, ending: ending.ending, sentence: ending.sentence, unreadable: false };
+};
+const listedSentence = (name, view) => words(one(runList(view, { open: null, total: 1, runs: [listLineOf(name)] }, { open: true, filter: "", show: "all" }, NOW), "run-sentence"));
 
-test("AC-CN5.9 (ADR 0032): the chip, the Running now line and the final block show the same sentence, for every folder whose stage holds its ending", () => {
+test("AC-CN5.9 (ADR 0032): the Running now line, the final block and the run list show the same sentence in every ended folder; the chip too, where its stage didn't finish", () => {
   assert.deepEqual(ENDED, ["app-crashed", "app-failed-cap", "app-infra", "app-pass", "app-refused", "app-replay-failed", "runner-made"]);
-  const three = (view) => {
+  const four = (name, view) => {
     const chip = strip(view).find((tree) => tree.key === `stage:${view.ending.stage}`);
-    return [words(one(chip, "chip-fact")), words(one(now(view, NOW), "now-sentence")), words(one(blockOf(view), "final-sentence"))];
+    return [words(one(chip, "chip-fact")), words(one(now(view, NOW), "now-sentence")), words(one(blockOf(view), "final-sentence")), listedSentence(name, view)];
   };
   const equal = [];
   for (const name of ENDED) {
     const view = viewOf(rowsOf(name));
-    const [chip, line, block] = three(view);
-    // The line and the block say the ending's sentence in every folder.
-    assert.deepEqual([line, block], [view.ending.sentence, view.ending.sentence], name);
+    const [chip, line, block, list] = four(name, view);
+    // The line, the block and the run list say the ending's sentence in every folder (CNR2: the run list).
+    assert.deepEqual([line, block, list], [view.ending.sentence, view.ending.sentence, view.ending.sentence], name);
     const stage = view.rows.find((row) => row.key === `stage:${view.ending.stage}`);
     if (stage.state === "done") {
       // A stage that finished and holds the run's ending: Report of a passed run, Replay of a run whose replay failed.
-      // Its chip is a finished stage's chip, and DR-CN3 gives it one fact (AC-CN1.20, asserted in view-strip.test.mjs).
-      // DR-CN5 asks for the sentence there too; which of the two the chip shows is parked in wave 5's record.
+      // Its chip is a finished stage's chip and gives its one fact, as AC-CN1.20 says (asserted in view-strip.test.mjs).
+      // Settled by the owner's decision of 2026-12-21, AC-CN5.9's new text (wave 5's parked part of CN56).
       assert.equal(chip, stage.fact, name);
       continue;
     }
@@ -47,7 +55,7 @@ test("AC-CN5.9 (ADR 0032): the chip, the Running now line and the final block sh
   assert.deepEqual(equal, ["app-crashed", "app-failed-cap", "app-infra", "app-refused"]);
   // The folder of the task's first check: an infrastructure stop, whose sentence has three parts.
   const sentence = "Stopped in Author: the device stopped answering. Not the test's fault. Don't start more runs until it's fixed.";
-  assert.deepEqual(three(viewOf(rowsOf("app-infra"))), [sentence, sentence, sentence]);
+  assert.deepEqual(four("app-infra", viewOf(rowsOf("app-infra"))), [sentence, sentence, sentence, sentence]);
 });
 
 test("AC-CN5.9 (ADR 0032): the final block is the timeline's last row, keyed by the ending, with the icon and the word of its kind", () => {

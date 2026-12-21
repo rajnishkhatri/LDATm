@@ -89,6 +89,9 @@ export async function boot({ document, location, fetch, EventSource, setTimeout,
   let going = false;
   let endSaid = false;
   let noSignal = false;
+  // The open run's watcher. Opening another run stops it first, so its stream closes, its place on the server is
+  // given back, and what it still says reaches nothing (AC-CN1.11, AC-CN0.8).
+  let watching = null;
 
   function draw() {
     const seen = view(state);
@@ -400,8 +403,9 @@ export async function boot({ document, location, fetch, EventSource, setTimeout,
     state = initial(run);
     ui = picks.start();
     following = follows.start();
+    watching?.stop();
     draw();
-    watch(run, {
+    watching = watch(run, {
       EventSource, fetch, setTimeout, clearTimeout, now: clock,
       onEvents(events) {
         state = fold(state, events);
