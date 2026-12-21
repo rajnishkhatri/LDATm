@@ -1,0 +1,141 @@
+/* The console's design tokens (spec ldatm-console, DR-CN9; ADR 0032).
+   Every colour, size, radius and time of the page is a custom property of this file, and no other stylesheet
+   holds a value of its own (AC-CN5.13). Light first; the dark set follows the system's setting (AC-CN5.14). */
+
+:root {
+  /* DR-CN9's roles, light. */
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --sunken: #eef0f3;
+  --ink: #16181d;
+  --muted: #5a606b;
+  --line: #dde1e7;
+  --control: #7d8592;
+  --primary: #16181d;
+  --primary-ink: #ffffff;
+  --run: #1d5bd6;
+  --run-bg: #e9f0fe;
+  --run-ink: #1747a6;
+  --ask: #f5b400;
+  --ask-ink: #2b1d00;
+  --ask-bg: #fff5d6;
+  --ask-text: #7a4e00;
+  --ask-line: #a87500;
+  --ok: #14773f;
+  --ok-bg: #e4f4ea;
+  --err: #c1272d;
+  --err-bg: #fdeded;
+  --infra: #334155;
+  --infra-bg: #e7ecf3;
+  --sel: #5a43d6;
+  --sel-bg: #f0edfe;
+  --marker: #d6007d;
+  --marker-ink: #ffffff;
+  --person: #23262d;
+  --person-ink: #ffffff;
+  --focus: #16181d;
+
+  /* DR-CN9's further values, light. */
+  --run-ring: rgba(29,91,214,.45);
+  --scrim: rgba(17,19,23,.42);
+  --bezel: #1d2027;
+  --primary-hover: #2e323b;
+  --primary-press: #000000;
+  --shadow-1: 0 1px 2px rgba(16,20,28,.06);
+  --shadow-2: 0 10px 30px rgba(16,20,28,.18), 0 2px 6px rgba(16,20,28,.08);
+
+  /* The scales: type, space, radius, time. No font file: the system's own stacks. */
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 32px;
+  --lh: 1.45;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 320ms;
+  --ease: cubic-bezier(.2,0,0,1);
+
+  /* Sizes the criteria name outside DR-CN9: the columns (AC-CN5.4), a control's least height in a narrow
+     window (AC-CN5.6), a border's line and the heavier line of a focus ring and a marker (DR-CN11). */
+  --col-device-min: 260px;
+  --col-device-max: 320px;
+  --col-needs-min: 320px;
+  --col-needs-max: 400px;
+  --touch: 44px;
+  --line-w: 1px;
+  --ring-w: 2px;
+
+  /* Made of the scales above, so they hold no value of their own. */
+  --control-h: calc(var(--sp-8) + var(--sp-2));
+  --icon: var(--sp-4);
+  --icon-lg: var(--sp-5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111317;
+    --panel: #1a1d23;
+    --sunken: #242830;
+    --ink: #eceef2;
+    --muted: #a3a9b4;
+    --line: #2f343d;
+    --control: #7c8492;
+    --primary: #eceef2;
+    --primary-ink: #111317;
+    --run: #8fb3ff;
+    --run-bg: #162442;
+    --run-ink: #bcd0ff;
+    --ask: #f5b400;
+    --ask-ink: #241800;
+    --ask-bg: #2d2408;
+    --ask-text: #ffd060;
+    --ask-line: #8a6a12;
+    --ok: #6fd49b;
+    --ok-bg: #11301f;
+    --err: #ff8f8a;
+    --err-bg: #3a1718;
+    --infra: #c3cfdf;
+    --infra-bg: #232c3a;
+    --sel: #b6a8ff;
+    --sel-bg: #252049;
+    --marker: #ff3fa9;
+    --marker-ink: #1a0010;
+    --person: #dfe3ea;
+    --person-ink: #15171b;
+    --focus: #ffffff;
+
+    --run-ring: rgba(143,179,255,.45);
+    --scrim: rgba(0,0,0,.6);
+    --bezel: #000000;
+    --primary-hover: #ffffff;
+    --primary-press: #c9ced6;
+    --shadow-1: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-2: 0 10px 30px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4);
+  }
+}
+
+/* AC-CN5.17: where the system asks for reduced motion, every time is zero. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+}

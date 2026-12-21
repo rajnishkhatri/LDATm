@@ -143,14 +143,14 @@ The gates are numbered `OG1` to `OG14`, so they aren't read as the brainstorm's 
 
 | Id | Task / file-level touchpoint | Depends | Lane | EARS | Pass/fail |
 |---|---|---|---|---|---|
-| CN40 | `static/index.html`: the skip link, the landmarks, the three regions in source order, the two live regions. `tests/test_page_structure.py` | CN39, OG5 | S | AC-CN5.3, 5.7, 5.21 | Red first: the structure test fails on an empty page. Then FF-32.13 passes |
-| CN41 | `static/tokens.css`: DR-CN9 in both themes, the scales, the motion query. `tests/test_tokens.py` | CN40 | P | AC-CN5.13 to 5.15, 5.17, 5.18 | Red first: one pair set to 4.4 to 1 fails. Then FF-32.11 passes for every pair in both themes |
-| CN42 | `static/layout.css` and `parts.css`: the grid areas, the two width rules, the column widths, the 44 px rule, the fixed footer | CN41 | S | AC-CN5.4 to 5.6, 5.8 | FF-32.12: no literal colour, size or time; both width rules are present with the spec's numbers |
-| CN43 | `static/state.mjs`: `reduce`, by key and by order. `tests/state.test.mjs` | CN39 | P | AC-CN1.11, 1.12, 1.25 | Red first: a row folded twice shows twice. Then FF-32.10 passes over every golden file, shuffled |
-| CN44 | `static/client.mjs`: the stream client, the fallback, the connection's three states, with handed-in timers and a stand-in `EventSource` | CN43 | P | AC-CN1.9, 1.15 | Red first: a dropped stream stays "live". Then "reconnecting" at 2 s, "none" at 15 s, requests every 2 s, and "live" again |
-| CN45 | `static/dom.mjs`, `view-strip.mjs`, `view-now.mjs`, and `main.mjs` wiring them | CN43 | S | AC-CN1.19 to 1.21, AC-CN5.1, 5.16 | Red first: a fixture's text with a script tag comes out as an element. Then as text (FF-32.7); each stage's chip has an icon and a word |
-| CN46 | `tests/test_static_rules.py`: no outside address, no inline script or style, no password box, no platform word, no engine word, no provider or model name | CN45 | P | AC-CN5.2, 5.26, 5.27 | FF-32.6 and FF-32.8 each fail on a committed bad example and pass on the files |
-| CN49 | **Gate.** As `CN19` | All | S | | All green, counts recorded |
+| CN40 | `static/index.html`: the skip link, the landmarks, the three regions in source order, the two live regions. `tests/test_page_structure.py` | CN39, OG5 | S | AC-CN5.3, 5.7, 5.21 | Red first: the structure test fails on an empty page. Then FF-32.13 passes **Done 2026-12-21:** red first: on wave 1's page the structure test listed nine problems, the first "no skip link". Then FF-32.13 passes, and so do its two bad examples |
+| CN41 | `static/tokens.css`: DR-CN9 in both themes, the scales, the motion query. `tests/test_tokens.py` | CN40 | P | AC-CN5.13 to 5.15, 5.17, 5.18 | Red first: one pair set to 4.4 to 1 fails. Then FF-32.11 passes for every pair in both themes **Done 2026-12-21:** red first: with `--muted` at `#6a707b` the test said "light: muted on sunken is 4.36 to 1, under 4.5 to 1"; the committed bad example holds the pair at 4.40 to 1. Then all 31 pairs pass in both themes |
+| CN42 | `static/layout.css` and `parts.css`: the grid areas, the two width rules, the column widths, the 44 px rule, the fixed footer | CN41 | S | AC-CN5.4 to 5.6, 5.8 | FF-32.12: no literal colour, size or time; both width rules are present with the spec's numbers **Done 2026-12-21:** FF-32.12 passes: no literal colour, size or time in either file, and the two width rules are there with the spec's numbers, taken from the limits. Each of its three bad examples fails |
+| CN43 | `static/state.mjs`: `reduce`, by key and by order. `tests/state.test.mjs` | CN39 | P | AC-CN1.11, 1.12, 1.25 | Red first: a row folded twice shows twice. Then FF-32.10 passes over every golden file, shuffled **Done 2026-12-21:** red first: on a reducer that appends, every golden file's view had twice its rows. Then FF-32.10 passes over all eighteen golden files, shuffled and folded twice |
+| CN44 | `static/client.mjs`: the stream client, the fallback, the connection's three states, with handed-in timers and a stand-in `EventSource` | CN43 | P | AC-CN1.9, 1.15 | Red first: a dropped stream stays "live". Then "reconnecting" at 2 s, "none" at 15 s, requests every 2 s, and "live" again **Done 2026-12-21:** red first: on a client that never notices a drop, eight of nine tests failed, the first because the state stayed "live". Then "reconnecting" at 2 s, "none" at 15 s, a request every 2 s, and "live" again |
+| CN45 | `static/dom.mjs`, `view-strip.mjs`, `view-now.mjs`, and `main.mjs` wiring them | CN43 | S | AC-CN1.19 to 1.21, AC-CN5.1, 5.16 | Red first: a fixture's text with a script tag comes out as an element. Then as text (FF-32.7); each stage's chip has an icon and a word **Done 2026-12-21:** red first: page code that sets HTML made a `script` element from a fixture's text (the bad example `sets_html.mjs`). Then the text comes out as text (FF-32.7), each chip has an icon and a word, and the page shows the ports line. `tree.mjs` was added: see choice 9 of [wave 4's record](#wave-4s-record-2026-12-21) |
+| CN46 | `tests/test_static_rules.py`: no outside address, no inline script or style, no password box, no platform word, no engine word, no provider or model name | CN45 | P | AC-CN5.2, 5.26, 5.27 | FF-32.6 and FF-32.8 each fail on a committed bad example and pass on the files **Done 2026-12-21:** red first: with empty rules the five bad-example tests failed. Then FF-32.6, FF-32.7's source half and FF-32.8 pass on the files and fail on seven committed bad examples |
+| CN49 | **Gate.** As `CN19` | All | S | | All green, counts recorded **Done 2026-12-21:** all green with no key; the counts are in [wave 4's record](#wave-4s-record-2026-12-21) |
 
 ### Wave 5 — the timeline and the device panel
 
@@ -870,3 +870,178 @@ No live run. `package.json` and the lock file: empty diff. `src/`, `test/`, `pro
 9. **A page module must keep to the literal rule:** `static/now.mjs` writes 1000 and 60 because neither is one of the limits' numbers, and takes 120 from `limits.mjs`.
 10. **A new module of the server must keep to the write rule** (choice 18): no `write` call but on the connection and the log's line. From C2 the rule needs an entry for the helpers' accept functions.
 11. **The run list keeps one line for each run in memory,** and the publisher keeps the rows of each run that was asked about in the last five minutes. Nothing else is kept.
+
+
+## Wave 4's record (2026-12-21)
+
+Written by the build session of wave 4. Tasks `CN40` to `CN46` and the gate `CN49` are done, and nothing new is parked. Before them, wave 3's four routes were switched on in the served table, by the driver's ruling. This wave builds the page's shell: the page, its tokens and layout, the reducer, the stream client, the file that draws, and the first two views. The page now opens a run, draws its stage strip and its "Running now" line, and follows the run. The three regions are there and are empty. No live run was made, no package was added, and no question was put to the owner.
+
+### Where the work is
+
+- **Branch:** `claude/track-c-wave4-6aa756`, cut from wave 3's commit `b0ef706`.
+- **Two commits.** `13e7795` switches the routes on and stands alone with the suite green. One more commit holds the wave. Nothing is pushed.
+
+### The driver's ruling on wave 3's routes
+
+Wave 3 parked its four routes outside the served table, because two of wave 1's tests forbade them and it could not change those tests. The driver ruled that they go in, and that the two tests follow what is built. Commit `13e7795` makes the four changes wave 3 listed, with one difference in the third:
+
+1. `server.py`: `ROUTES` is `C0_ROUTES + C1_ROUTES`.
+2. `test_the_route_table_is_c0s`: its expected list grew by the four rows.
+3. `test_a_path_outside_the_table_is_not_found`: it still asks nine paths. The three that are now rows were replaced, so the test did not shrink: `/api/runs/run-a/form` (a row a later step builds), `/api/runs/` (a slash too many) and `/api/runs/run-a/ROWS` (another case).
+4. `with_stand_ins()`: the stand-ins come before the real routes, so a stand-in answers for a path a real route has too.
+
+After the four changes the console's suite passed as it was: 182 Python tests and 12 page tests. No other test needed a change. A test or a preview no longer has to hand in the table.
+
+### The gates
+
+All were run with no key, on this Mac. "Before" is `b0ef706`, before any change. "After" is the wave's commit.
+
+| Check | Before, at `b0ef706` | After |
+|---|---|---|
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 2 todo | The same: 743, 741 pass, 0 fail, 2 todo |
+| The viewer's tests | 41, `OK` | 41, `OK` |
+| The console's tests, `run_tests.py` | PASS: 182 Python tests and 12 page tests in two files | PASS: 210 Python tests and 67 page tests in eight files |
+| `check_gate` | Exit 0: 12 families, 0 drifted | The same |
+| `npm run typecheck` | Exit 0 | Exit 0 |
+| The docs lint | 2 bundles, 0 warnings, 0 failures | The same |
+
+`npm ci --ignore-scripts` left `package.json` and the lock file unchanged. The 28 new Python tests: 4 for the page's structure, 12 for the tokens and the stylesheets, and 12 for the static rules. The 55 new page tests: 12 for the reducer, 9 for the client, 9 for the file that draws, 8 for the strip, 8 for the "Running now" line, and 9 for the wiring. No page test waits on a real clock, opens a socket or starts a browser.
+
+### What was built
+
+| File | What it is | What it exports |
+|---|---|---|
+| `static/index.html` | The page: the skip link, the top bar, the strip, the "Running now" line, the three regions in source order (Needs you, Device, Run timeline), the two live regions, and the icons as `<symbol>`s | |
+| `static/tokens.css` | DR-CN9's roles in both themes, the scales, the layout's sizes, and the reduced-motion rule | |
+| `static/layout.css` | The grid areas, the two width rules, the 44 px rule, the focus ring, the fixed footer | |
+| `static/parts.css` | The look of each part: the chips, the line, the pills, the band, the panels | |
+| `static/state.mjs` | The reducer | `STAGES`, `initial(id)`, `reduce(state, event)`, `fold(state, events)`, `view(state)` |
+| `static/client.mjs` | The stream client and its fallback | `CONNECTION`, `watch(run, parts)` giving `{connection(), stop()}` |
+| `static/tree.mjs` | What a view returns | `h(tag, attrs, ...children)`, `icon(name)` |
+| `static/dom.mjs` | The only file that touches the page | `patch(doc, host, trees)`, `shown(host, on)`, `dropped()` |
+| `static/view-strip.mjs` | The five chips | `STATES`, `strip(view)` |
+| `static/view-now.mjs` | The "Running now" line, the connection, the run's name | `now(view, nowMs)`, `pill(connection)`, `band(connection)`, `runName(view)` |
+| `static/main.mjs` | The wiring | `PLACES`, `runIn(search)`, `boot(env)` |
+
+Wave 3's `static/now.mjs` and `static/limits.mjs` are used as they were, but for the nine new limits of choice 1.
+
+**`view(state)`** gives `{id, run, stages, waits, ending, rows}`: the run's row or null, the five stage rows in order with null where there is none yet, the waits that are open, the ending's row or null, and every row in the order it is shown. Every view takes this one shape.
+
+**A tree** is `{tag, attrs, children, key}`. A child is a tree or a string, and a string is always drawn as text. `attrs.key` names a node among its siblings; `patch` keeps the element of a key it has seen, so a row that is drawn again is the same element, with its focus and its scroll position.
+
+**`patch` takes tags and attributes from fixed lists.** The tags are the 33 in `dom.mjs`'s `TAGS`. The attributes are `class`, `role`, `type`, `value`, `tabindex`, `hidden`, `disabled`, any `aria-*`, and three that are checked: `href` (a name inside the page, or this Mac's own address with a port and one slash, on an `a`), `src` (on an `img`, one of the console's own screen or live paths), and `style` (an object of `left`, `top`, `width` and `height` as numbers from 0 to 100, set as percentages). Anything else is dropped and counted in `dropped()`. A test that draws a fixture asserts the count is zero.
+
+**The tests' stand-ins** are hand-written and are not page code: `tests/stand_in_page.mjs` (a document: `page(ids)`, `elements(node)`, `written(node)`) and `tests/stand_in_world.mjs` (a clock with its timers, `EventSource` and `fetch`: `world()`, `settle()`). `tests/css.py` reads a stylesheet into rules for the Python tests.
+
+### Which test covers each fitness function
+
+All seven are in `BUILT`.
+
+| Id | Its test | Its bad example |
+|---|---|---|
+| FF-32.6 | `test_no_outside_address` and `test_nothing_inline` in `tests/test_static_rules.py` | `page_outside.html`, `outside.css`, `outside_call.mjs` |
+| FF-32.7 | The first two tests of `tests/dom.test.mjs` (every golden file, with markup put into every text) and `test_no_page_code_sets_html` | `sets_html.mjs`, `draws_itself.mjs` |
+| FF-32.8 | `test_no_platform_or_engine_word` and `test_no_provider_or_model_name` | `names_platform.mjs`, `names_provider.py` |
+| FF-32.10 | `tests/state.test.mjs` | `fold_appends.mjs` |
+| FF-32.11 | `test_the_contrast_of_every_pair` in `tests/test_tokens.py` | `tokens_low_contrast.css` |
+| FF-32.12 | `test_no_literal_value` and `test_the_layout` in `tests/test_tokens.py` | `literal_values.css`, `layout_one_rule.css`, `moves.css` |
+| FF-32.13 | `test_the_served_pages_structure` in `tests/test_page_structure.py` | `page_empty.html`, `page_wrong_order.html` |
+
+### On-purpose breaks
+
+Each was made by hand, seen to fail a test, and put back. Fourteen breaks, fourteen caught.
+
+| The break | The test that failed |
+|---|---|
+| `dom.mjs` takes any path after the loopback port | `dom.test.mjs` |
+| `dom.mjs` takes any address that starts with `http` | `dom.test.mjs` |
+| `dom.mjs` gains a function that sets `innerHTML` | `test_static_rules.py` |
+| `state.mjs` no longer keeps the count of the newest event | `state.test.mjs` |
+| `client.mjs` never shows "none" | `client.test.mjs`, `main.test.mjs` |
+| `view-strip.mjs` draws no icon | `view-strip.test.mjs` |
+| `view-now.mjs` drops the word "waiting" | `view-now.test.mjs`, `main.test.mjs` |
+| `main.mjs` has no one-second timer | `main.test.mjs` |
+| `main.mjs` holds a platform word in a comment | `test_static_rules.py` |
+| `layout.css` puts Needs you first at the wide width | `test_tokens.py` |
+| `parts.css` holds a literal colour | `test_tokens.py` |
+| `tokens.css` has a lighter `--muted` | `test_tokens.py` |
+| `index.html` has no skip link | `test_page_structure.py` |
+| `index.html` has a `style` attribute | `test_static_rules.py` |
+
+A fifteenth change passed every test and was no break: a third prefix, `http`, in `dom.mjs`'s list of this Mac's own addresses. The port check that follows still refused every outside address.
+
+**A look at the real page.** The tests start no browser. Once, by hand, the server was run on a free port of `127.0.0.1` over copies of the fixture folders, with the tests' own stand-in for the ports reading, and the page was opened in the desktop app's browser pane. It loaded with no console error. At 1440 px the columns were Device 320 px, Run timeline, Needs you 400 px. At about 1200 px Device was on the left with Needs you above Run timeline. At 375 px the regions were stacked with Needs you first, both links were 44 px high, and nothing scrolled sideways. With the server stopped the page read "Reconnecting" and then "No signal" with its band. This look is no gate and is not `CN66`'s self-check.
+
+### Each difference between a board and the spec
+
+The design record is not in this branch. It was read, and not changed or copied, from the branch `docs-console-design`. Where a board and the spec differ, the spec was built.
+
+1. **An ended run's line.** The boards label it by its kind: FAILED, STOPPED, CRASHED, NOT STARTED. DR-CN11 gives one label, "FINISHED". Built: "FINISHED", with the kind's icon and colour.
+2. **A running chip's second line.** The board shows "turn 2 · 5 device steps". DR-CN3 gives a fact only to a finished stage. Built: a running chip has no second line.
+3. **The idle label.** DR-CN11 names four labels and none for a page with no run. Built: the board's "NOTHING RUNNING".
+4. **"Reconnecting".** The board's pill ends in an ellipsis. The spec's word has none. Built: the spec's word.
+5. **The empty state's sentence.** The board reads "No run is open. Pick one from the run menu, or press Start." Wave 3's `runningNow` gives "No run is open." Built: wave 3's, since there is no run menu and no Start yet. Waves 6 and 12 may want the longer one.
+6. **A platform switch.** The Device panel's board has a switch between the two platforms. The spec makes it a label (`CQ-CN6`). Nothing is built yet; wave 5 builds the label.
+
+### Choices made in this wave
+
+1. **Nine new limits,** in both limits files, so FF-32.17 holds them to one place: `WIDE_MIN_PX` 1280, `MEDIUM_MIN_PX` 760, `DEVICE_COLUMN_MIN_PX` 260, `DEVICE_COLUMN_MAX_PX` 320, `NEEDS_COLUMN_MIN_PX` 320, `NEEDS_COLUMN_MAX_PX` 400, `CONTROL_MIN_PX` 44, `CONTRAST_TEXT` 4.5, `CONTRAST_PART` 3. The token test checks the stylesheet's numbers against them. Because 400 became a limit, `guard.py` now writes its "bad request" status by name, `http.HTTPStatus.BAD_REQUEST`. The number it sends is the same.
+2. **Tokens beyond DR-CN9** are only the layout's sizes, two line widths, and sizes worked out from other tokens with `calc`. The test lists each one; a custom property outside the lists fails.
+3. **The stylesheet starts narrow** and has exactly two width rules, at 760 and 1280 px. `layout.css` holds the layout and `parts.css` the look. A third width rule fails the test.
+4. **The 44 px rule is one custom property,** `--control-min`. Every link, button and form control takes it as its least height. It is 44 px on a narrow window and the design's 40 px from 760 px.
+5. **Motion is opt-in.** Every animation and transition is inside `prefers-reduced-motion: no-preference`, and the three durations are zero under `reduce`. The test checks both.
+6. **The icons are `<symbol>`s in the page,** drawn by hand from the design's paths, and used by reference. The brand mark is this wave's own. No icon file, font or library is loaded.
+7. **The reducer keeps, for each key, the count of the newest event it took,** and keeps it after a `gone`. So any order, and any event twice, gives the same view for `gone` events too, not only for `row` events as wave 3's note expected.
+8. **The client reads "Live" until it sees a drop.** A browser's `EventSource` doesn't show the server's comment lines, so the page can't count silence on a stream that is still open; it counts from the stream's error. An answered plain request counts as hearing the server: with the fallback working the page reads "Reconnecting" and not "No signal". The stream is tried again in each two-second round.
+9. **`static/tree.mjs` is a file the plan didn't list.** It holds `h` and `icon`, about twenty lines. Views import it and not `dom.mjs`, so a view can't reach the page.
+10. **`dom.mjs` names no namespace.** A static file may name no address with a scheme, and the drawing namespace is written as one. The file reads it from the page's own icon element.
+11. **A marker's box is the only style.** The reply's policy blocks a `style` attribute, so `patch` sets the four sides through the element's style object, and takes only numbers from 0 to 100.
+12. **"Go to the form" is a link to the Needs you heading,** as the skip link is. It sends nothing.
+13. **The run's name in the top bar is drawn by `view-now.mjs`** until the run list's view is built (`CN63`). It is the run's id, app, device and system, joined as the run's own files name them. The platform word on the page comes from the row.
+14. **A page with no run asks `GET /api/runs` every five seconds** (`RUN_LIST_POLL_S`) until the server names one. A page whose address has `?run=` opens that run and doesn't ask.
+15. **The page redraws once a second,** so the time running moves and a run turns quiet with no new row. Each redraw is a `patch`, which changes only what differs.
+16. **A chip's fact and a narrow window's run name wrap.** Neither is cut with an ellipsis, so no text from a run is hidden. The top bar's run name is cut at 760 px and wider, where the bar is one line.
+17. **A state the page doesn't know** is shown as the row wrote it, as text, with a warning icon. A stage that ended with no ending row yet shows `reason code <code>` (AC-CN1.18).
+18. **The engine word rule bans the word "engine" itself** in the page's code, with the runner's package name. One of the runner's two engine names is an everyday English word; without the word "engine" beside it, it can name nothing.
+19. **The provider and model rule holds its names as digests.** The test file may name no provider and no model, so it keeps the first sixteen hex digits of each name's SHA-256, and hashes each word of each console file. Its bad example holds a stand-in name. The list has 23 names; a name outside it passes.
+20. **The password rule is a word rule for modules:** no page module may hold the word, so no view can ask `patch` for such a box.
+
+### Tests of earlier waves that changed
+
+1. **`tests/test_server.py`,** wave 1's: the three changes of [the driver's ruling](#the-drivers-ruling-on-wave-3s-routes).
+2. **`BUILT` in `tests/test_source_rules.py`** grew by seven ids, as every wave owes.
+3. **`test_no_write_call`,** wave 3's, held the count of the server's modules against `len(BUILT)`: ten modules, seven ids. With fourteen ids the line failed with `10 not greater than 14`, though no module had changed. The line now holds the count against wave 3's ten modules by name, and asserts each is still read. This is the same kind of change wave 2 made to `test_titles_bad_example`.
+
+No other assertion of an earlier wave changed.
+
+### Parked
+
+Nothing new. Wave 2's two parked items stand as they were: DR-CN3's `needs_you` wording, and a failed replay step's words and screen. The golden rows have an empty diff.
+
+### The hard limits at this commit
+
+No live run: no model, simulator, emulator, Appium server or launcher was started, and no address was called but `127.0.0.1`, apart from `npm ci`. `package.json` and the lock file: empty diff. `src/`, `test/`, `prompts/`, `viewer/` and the helpers' folder: empty diff. `.sdd/binding.toml`, the CI workflow, `.claude/launch.json`, the access rule, the spec, the plan and every ADR: empty diff. `prototype/`, the design folder, the screens folder and the design hand-off: not touched, and no file was copied out of the prototype. The golden rows and the fixture folders: empty diff. Nothing was fetched or vendored: no font, icon set, stylesheet or script. The page names no outside address, has no inline script or style, and sends nothing but `GET` requests to its own server. No provider and no model is named in any file of this wave. Nothing from a run folder or the subjects workspace is in the repository, and no test reads either.
+
+### For the owner
+
+1. **The page can be looked at now,** with `server.py --serve --subjects-root <the subjects workspace>`. It shows the top bar, the strip and the "Running now" line of the run the server picks, and three empty panels. The launch entry is `CN69`'s.
+2. **Six places where a board and the spec differ** are listed above. Each was built to the spec. The first two change what a person sees most: an ended run reads "FINISHED" and not its kind, and a running chip has no "turn 2 · 5 device steps".
+3. **"No signal" is rare while the server is up** (choice 8). It shows when the server doesn't answer at all for 15 seconds.
+
+### What wave 5 must know
+
+1. **A view is a pure function from `view(state)` to trees.** Import `h` and `icon` from `tree.mjs`, never `dom.mjs`. Give every row its row key as `attrs.key`: that is what keeps a row's element, its focus and the scroll position when a row lands (AC-CN1.25).
+2. **Wire a new view in `main.mjs`:** add its place to `PLACES` and one `patch` call to `draw`. `test_the_page_names_its_own_files_only` and `main.test.mjs` check each place is an id of the page. The places waiting are `#needs-body`, `#needs-foot`, `#device-body` and `#timeline-rows`.
+3. **A tag or an attribute outside `dom.mjs`'s lists is dropped,** and `dropped()` then fails the tests that draw fixtures. A view that needs a new one (`alt` on a picture, `open` on a folded row, `for` on a label, `title`) adds it to the list with a test of what it may hold. `alt` is not in the list yet and `CN53` needs it.
+4. **`draw` runs once a second and on every event.** Keep a view cheap, and keep what a person set (a picked step, an open fold, the scroll position) in a state object beside the reducer's, not in the page. `patch` removes only the attributes it set itself, so an attribute the browser sets on a kept element stays.
+5. **Text from a run is always a string child or an attribute of the lists.** FF-32.7's first two tests draw every golden file with markup in every text; add each new view to the `drawn` function of `tests/dom.test.mjs` so it is under that test.
+6. **No number of the limits in a page module,** and none of two digits or more that the limits hold: 44, 48, 100, 120, 260, 320, 400, 760, 1280 and the rest. Use the name from `limits.mjs` (`PERCENT` for 100). 1000 and 60 are free.
+7. **No platform word, no "engine", no "password" in a page file,** in code or in a comment. A test's file may hold them.
+8. **A stylesheet holds no literal colour, size or time.** A new size is a token in `tokens.css` and a line in the test's lists; sizes worked out with `calc` from tokens need no line. A new part goes in `parts.css`. Animations go inside the `no-preference` block.
+9. **The icons there are:** `mark`, `check`, `check-circle`, `x-circle`, `person`, `dots-circle`, `spin`, `skip`, `square`, `bolt`, `ban`, `plug-off`, `alert`, `clock`, `hand`, `refresh`, `signal-off`, `arrow-down`, `dot`. A new one is a `<symbol id="i-…">` in `index.html`.
+10. **The stand-in document is small.** It has what `dom.mjs` uses today. A view's test needs only trees; a test of `follow.mjs` or `keys.mjs` will need scroll sizes, focus and key events added to `tests/stand_in_page.mjs`.
+11. **`CN55` owes the chips their labels.** A chip today reads as its number, name, state word and fact in a row; DR-CN12's `aria-label` is not set.
+12. **`CN56`'s three equal sentences:** the chip and the "Running now" line already show the ending row's `sentence` unchanged. The final block must take the same field.
+13. **The live regions `#say-polite` and `#say-now` are in the page and nothing writes to them** until `CN65`.
+14. **A bad example made for a page test** is named in `RUN_BY_PAGE_TESTS` in `tests/test_static_rules.py`, because wave 1's check that every bad example is used reads only the Python tests.

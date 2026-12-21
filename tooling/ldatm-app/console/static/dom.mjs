@@ -1,0 +1,153 @@
+// A view's tree, made into the page's elements (spec ldatm-console, AC-CN5.1; FF-32.7 of ADR 0032; the plan's §3).
+// This is the only file that touches the page. It has no way to set HTML: a string of a tree is a text node, a tag
+// and an attribute are taken only from the fixed lists below, and an address only when it is one the page may show.
+// What is outside the lists is dropped and counted, and a test fails on a count above zero.
+//
+// The document is handed in, so a test hands in a stand-in.
+import { PERCENT } from "./limits.mjs";
+
+const TAGS = new Set([
+  "div", "span", "p", "ol", "ul", "li", "a", "button", "h2", "h3", "strong", "em", "small", "time", "details", "summary", "img", "figure", "figcaption",
+  "dl", "dt", "dd", "pre", "code", "label", "input", "textarea", "select", "option", "fieldset", "legend", "svg", "use",
+]);
+// Drawn in the namespace of the page's own icons, read from the page: this file names no namespace.
+const DRAWN = new Set(["svg", "use"]);
+const ICONS = "icons";
+const PLAIN = new Set(["class", "role", "type", "value", "tabindex"]);
+const FLAGS = new Set(["hidden", "disabled"]);
+const ARIA = /^aria-[a-z]+$/;
+// AC-CN1.37: a link to a form is this Mac's own address with a port and one slash. A link inside the page is a name.
+const LOOPBACK = ["http://127.0.0.1:", "http://localhost:"];
+const PORT_AND_SLASH = /^[0-9]{1,5}\/$/;
+const IN_PAGE = /^#[A-Za-z][A-Za-z0-9_-]*$/;
+// A picture is one of the console's own: a run's saved screen, or its live view.
+const OWN_PICTURE = /^\/api\/runs\/([^/?#]+)\/(?:screen\/([^/?#]+)|live)$/;
+const DOTS = new Set([".", ".."]);
+// AC-CN1.30: a style is a marker's box, four percentages.
+const BOX = ["left", "top", "width", "height"];
+
+const DROPPED = [];
+// What this file made, by element: the node's key, and the attributes and styles it set.
+const MADE = new WeakMap();
+
+/** What was dropped since the page loaded: "tag", "tag attribute" or "tag style name", one for each. */
+export const dropped = () => [...DROPPED];
+
+function loopback(value) {
+  return LOOPBACK.some((origin) => value.startsWith(origin) && PORT_AND_SLASH.test(value.slice(origin.length)));
+}
+
+function ownPicture(value) {
+  const found = OWN_PICTURE.exec(value);
+  return found !== null && !DOTS.has(found[1]) && !DOTS.has(found[2]);
+}
+
+/** The attributes of a node that the page may set, as text; and its box, if it has one. */
+function allowed(tree) {
+  const attributes = new Map();
+  const box = new Map();
+  for (const [name, value] of Object.entries(tree.attrs ?? {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === "style" && typeof value === "object") {
+      for (const [side, amount] of Object.entries(value)) {
+        if (BOX.includes(side) && typeof amount === "number" && amount >= 0 && amount <= PERCENT) box.set(side, `${amount}%`);
+        else DROPPED.push(`${tree.tag} style ${side}`);
+      }
+    } else if (FLAGS.has(name) && value === true) attributes.set(name, "");
+    else if (PLAIN.has(name) || ARIA.test(name)) attributes.set(name, String(value));
+    else if (name === "href" && typeof value === "string" && (IN_PAGE.test(value) || (tree.tag === "a" && loopback(value)))) attributes.set(name, value);
+    else if (name === "src" && tree.tag === "img" && typeof value === "string" && ownPicture(value)) attributes.set(name, value);
+    else DROPPED.push(`${tree.tag} ${name}`);
+  }
+  return { attributes, box };
+}
+
+const isText = (tree) => typeof tree === "string";
+const keyOf = (tree, at) => (isText(tree) || tree.key === null || tree.key === undefined ? `#${at}` : `=${tree.key}`);
+
+/** Whether an element this file made can be changed into this tree where it stands. */
+function fits(node, tree) {
+  const made = MADE.get(node);
+  if (made === undefined) return false;
+  return isText(tree) ? made.tag === null : made.tag === tree.tag;
+}
+
+function make(doc, tree, key) {
+  if (isText(tree)) {
+    const node = doc.createTextNode(tree);
+    MADE.set(node, { key, tag: null, attributes: new Set(), box: new Set() });
+    return node;
+  }
+  const node = DRAWN.has(tree.tag) ? doc.createElementNS(doc.getElementById(ICONS).namespaceURI, tree.tag) : doc.createElement(tree.tag);
+  MADE.set(node, { key, tag: tree.tag, attributes: new Set(), box: new Set() });
+  change(doc, node, tree);
+  return node;
+}
+
+/** Make an element this file made say what the tree says: its attributes, its box, then its children. */
+function change(doc, node, tree) {
+  if (isText(tree)) {
+    if (node.data !== tree) node.data = tree;
+    return;
+  }
+  const made = MADE.get(node);
+  const { attributes, box } = allowed(tree);
+  for (const name of made.attributes) {
+    if (!attributes.has(name)) node.removeAttribute(name);
+  }
+  for (const [name, value] of attributes) {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+  for (const side of made.box) {
+    if (!box.has(side)) node.style.removeProperty(side);
+  }
+  for (const [side, amount] of box) node.style.setProperty(side, amount);
+  made.attributes = new Set(attributes.keys());
+  made.box = new Set(box.keys());
+  children(doc, node, tree.children ?? []);
+}
+
+function children(doc, host, trees) {
+  const wanted = trees.filter((tree) => {
+    if (isText(tree) || TAGS.has(tree.tag)) return true;
+    DROPPED.push(String(tree.tag));
+    return false;
+  });
+  const held = new Map();
+  for (const node of host.childNodes) {
+    const made = MADE.get(node);
+    if (made !== undefined && !held.has(made.key)) held.set(made.key, node);
+  }
+  const next = wanted.map((tree, at) => {
+    const key = keyOf(tree, at);
+    const node = held.get(key);
+    if (node !== undefined && fits(node, tree)) {
+      held.delete(key);
+      change(doc, node, tree);
+      return node;
+    }
+    return make(doc, tree, key);
+  });
+  const keep = new Set(next);
+  for (const node of [...host.childNodes]) {
+    if (!keep.has(node)) host.removeChild(node);
+  }
+  next.forEach((node, at) => {
+    if (host.childNodes[at] !== node) host.insertBefore(node, host.childNodes[at] ?? null);
+  });
+}
+
+/**
+ * Draw these trees as the children of one place of the page, and nothing else there. An element that is still
+ * wanted, by its key, is kept and changed where it stands, so the focus, a fold a person opened and the place a
+ * person scrolled to are not lost (AC-CN1.25). `trees` is one tree, a list of them, or nothing.
+ */
+export function patch(doc, host, trees) {
+  children(doc, host, [trees].flat(Infinity).filter((tree) => tree !== null && tree !== undefined && tree !== false));
+}
+
+/** Show or hide a place of the page. */
+export function shown(host, on) {
+  if (on) host.removeAttribute("hidden");
+  else host.setAttribute("hidden", "");
+}

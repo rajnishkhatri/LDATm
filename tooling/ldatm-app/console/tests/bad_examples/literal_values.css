@@ -1,0 +1,27 @@
+/* A bad example for FF-32.12 and AC-CN5.18 (ADR 0032): values written out where a custom property belongs,
+   a third width rule, a property nothing sets, and the marker colour on a chip. */
+.chip {
+  margin: 0.5rem;
+  border-radius: 6px;
+  border-color: var(--marker);
+  color: #333;
+  outline-color: red;
+  padding: var(--no-such-token);
+  flex: 1 1 0;
+  font-weight: 600;
+}
+
+.now {
+  background: rgba(0, 0, 0, 0.5);
+  transition-duration: 150ms;
+}
+
+@media (min-width: 1024px) {
+  .chip {
+    padding: var(--sp-2);
+  }
+}
+
+.marker-box {
+  border-color: var(--marker);
+}

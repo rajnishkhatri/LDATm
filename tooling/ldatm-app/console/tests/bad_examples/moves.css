@@ -1,0 +1,20 @@
+/* A bad example for AC-CN5.17 (ADR 0032): a pulse and a fade that run for everyone, whatever the system asks. */
+@keyframes pulse {
+  50% {
+    opacity: 0;
+  }
+}
+
+.pulse {
+  animation: pulse var(--dur-slow) var(--ease) infinite;
+}
+
+.arrive {
+  transition: opacity var(--dur) var(--ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fine {
+    transition: opacity var(--dur) var(--ease);
+  }
+}

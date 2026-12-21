@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import hmac
+import http
 import json
 import os
 import pathlib
@@ -53,7 +54,7 @@ RUN_UNKNOWN = Refusal(404, "run_unknown")
 CONTENT_TYPE = Refusal(415, "content_type")
 TOO_LARGE = Refusal(413, "too_large")
 TOKEN_REFUSED = Refusal(403, "token_refused")
-INVALID_JSON = Refusal(400, "invalid_json")
+INVALID_JSON = Refusal(int(http.HTTPStatus.BAD_REQUEST), "invalid_json")  # by name: the number is also one of the layout's limits
 TOO_MANY_STREAMS = Refusal(429, "too_many_streams")
 
 

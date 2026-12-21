@@ -1,0 +1,499 @@
+/* The page's components (spec ldatm-console, DR-CN11; ADR 0032).
+   No value here is written out: each is a custom property of tokens.css (AC-CN5.13). A state is never shown by its
+   colour alone: the page gives each an icon and a word (AC-CN5.16). Every text and its ground is a pair DR-CN9
+   lists (AC-CN5.15). Nothing moves outside the motion query at the end (AC-CN5.17). */
+
+.icon {
+  display: block;
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The top bar. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 700;
+}
+
+.brand-mark {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.run-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.connection {
+  margin-left: auto;
+}
+
+/* DR-CN11: the connection as a dot and "Live", a dashed pill "Reconnecting", or an error pill "No signal". */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border: var(--line-w) solid transparent;
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.pill.is-live .icon {
+  color: var(--ok);
+  fill: currentColor;
+}
+
+.pill.is-reconnecting {
+  border-style: dashed;
+  border-color: var(--control);
+  color: var(--ink);
+}
+
+.pill.is-none {
+  border-color: var(--err);
+  background: var(--err-bg);
+  color: var(--err);
+  font-weight: 600;
+}
+
+/* DR-CN11: a stage chip. In a narrow window it keeps the icon and the name; its number, its state's word and its
+   fact stay for a screen reader. */
+.chip {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-1);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.chip-state {
+  display: inline-flex;
+  grid-row: 1;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip-name {
+  grid-row: 2;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-n,
+.chip-word,
+.chip-fact {
+  position: absolute;
+  width: var(--line-w);
+  height: var(--line-w);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.chip-n {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.chip-fact {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.chip.is-running {
+  border-color: var(--run);
+  background: var(--run-bg);
+}
+
+.chip.is-needs {
+  border-color: var(--ask-line);
+  background: var(--ask);
+}
+
+.chip.is-skipped,
+.chip.is-not-reached {
+  border-style: dashed;
+  border-color: var(--control);
+}
+
+.chip.is-not-reached {
+  background: transparent;
+}
+
+.chip.is-pass {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.chip.is-failed,
+.chip.is-crashed {
+  border-color: var(--err);
+  background: var(--err-bg);
+}
+
+.chip.is-crashed {
+  border-style: dashed;
+}
+
+.chip.is-infra {
+  border-color: var(--infra);
+  background: var(--infra-bg);
+}
+
+.chip.is-refused {
+  border-color: var(--control);
+  background: var(--sunken);
+}
+
+.chip.is-stopped {
+  border-color: var(--ink);
+}
+
+/* On a filled chip every text takes the fill's own text colour, so each is a pair DR-CN9 lists. */
+.chip.is-running,
+.chip.is-running .chip-n,
+.chip.is-running .chip-state,
+.chip.is-running .chip-fact {
+  color: var(--run-ink);
+}
+
+.chip.is-needs,
+.chip.is-needs .chip-n,
+.chip.is-needs .chip-state,
+.chip.is-needs .chip-fact {
+  color: var(--ask-ink);
+}
+
+.chip.is-done .chip-state,
+.chip.is-pass,
+.chip.is-pass .chip-n,
+.chip.is-pass .chip-state,
+.chip.is-pass .chip-fact {
+  color: var(--ok);
+}
+
+.chip.is-failed,
+.chip.is-failed .chip-n,
+.chip.is-failed .chip-state,
+.chip.is-failed .chip-fact,
+.chip.is-crashed,
+.chip.is-crashed .chip-n,
+.chip.is-crashed .chip-state,
+.chip.is-crashed .chip-fact {
+  color: var(--err);
+}
+
+.chip.is-infra,
+.chip.is-infra .chip-n,
+.chip.is-infra .chip-state,
+.chip.is-infra .chip-fact {
+  color: var(--infra);
+}
+
+.chip.is-stopped .chip-state {
+  color: var(--ink);
+}
+
+/* DR-CN11: the "Running now" line: a label, an icon, the sentence, and the time on the right. */
+.now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.now-icon {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--r-pill);
+}
+
+.now-label {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.now-sentence {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.now-time {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.now.is-running {
+  border-color: var(--run);
+  background: var(--run-bg);
+}
+
+.now.is-running .now-icon .icon {
+  fill: currentColor;
+}
+
+.now.is-needs {
+  border-color: var(--ask-line);
+  background: var(--ask);
+}
+
+.now.is-quiet,
+.now.is-refused {
+  border-color: var(--control);
+  background: var(--sunken);
+}
+
+.now.is-quiet {
+  border-style: dashed;
+}
+
+.now.is-pass {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.now.is-failed,
+.now.is-crashed {
+  border-color: var(--err);
+  background: var(--err-bg);
+}
+
+.now.is-crashed {
+  border-style: dashed;
+}
+
+.now.is-infra {
+  border-color: var(--infra);
+  background: var(--infra-bg);
+}
+
+.now.is-stopped {
+  border-color: var(--ink);
+}
+
+.now.is-running,
+.now.is-running .now-label {
+  color: var(--run-ink);
+}
+
+.now.is-needs,
+.now.is-needs .now-label {
+  color: var(--ask-ink);
+}
+
+.now.is-pass,
+.now.is-pass .now-label {
+  color: var(--ok);
+}
+
+.now.is-failed,
+.now.is-failed .now-label,
+.now.is-crashed,
+.now.is-crashed .now-label {
+  color: var(--err);
+}
+
+.now.is-infra,
+.now.is-infra .now-label {
+  color: var(--infra);
+}
+
+/* The dark button on the needs-you fill. Full width in a narrow window. */
+.now-go {
+  justify-content: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--ask-ink);
+  color: var(--ask);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* DR-CN11: the "No signal" band, under "Running now", with a dashed error border. */
+.band {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) dashed var(--err);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--err);
+}
+
+.band .icon {
+  margin-top: var(--sp-1);
+}
+
+/* AC-CN0.14: the one line about the device's ports. */
+.notice {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--line-w) solid var(--ask-line);
+  border-radius: var(--r-lg);
+  background: var(--ask-bg);
+  color: var(--ask-text);
+}
+
+/* The three regions' shells. */
+.panel {
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.panel-title {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: var(--line-w) solid var(--line);
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+
+.panel-body {
+  padding: var(--sp-4);
+}
+
+.needs-foot {
+  padding: var(--sp-3) var(--sp-4);
+  border-top: var(--line-w) solid var(--line);
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+  background: var(--panel);
+}
+
+/* From 760 px a chip shows all it has: its number, its name, its state's word, and its fact on a second line. */
+@media (min-width: 760px) {
+  /* The top bar is one line here, so a long name is cut. On a narrow window it wraps and is shown whole. */
+  .run-name {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chip {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: baseline;
+    justify-items: start;
+    gap: var(--sp-1) var(--sp-2);
+    padding: var(--sp-3);
+  }
+
+  .chip-n,
+  .chip-word,
+  .chip-fact {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .chip-n {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .chip-name {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: var(--fs-md);
+  }
+
+  .chip-state {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  /* The one fact is shown whole: it wraps, and no part of it is cut off. */
+  .chip-fact {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .now-go {
+    width: auto;
+  }
+}
+
+/* AC-CN5.17: what moves, and only for a person who has not asked for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes pulse {
+    0% {
+      box-shadow: 0 0 0 0 var(--run-ring);
+    }
+
+    70% {
+      box-shadow: 0 0 0 var(--sp-2) transparent;
+    }
+
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+    }
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .now.is-running .now-icon {
+    animation: pulse calc(var(--dur-slow) * 5) var(--ease) infinite;
+  }
+
+  .chip.is-running .chip-state .icon {
+    animation: turn calc(var(--dur-slow) * 4) linear infinite;
+  }
+
+  .skip {
+    transition: transform var(--dur-fast) var(--ease);
+  }
+}

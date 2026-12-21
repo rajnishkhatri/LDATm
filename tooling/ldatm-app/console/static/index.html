@@ -3,9 +3,71 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="ldatm-console-token" content="">
 <title>LDATm console</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/layout.css">
+<link rel="stylesheet" href="/static/parts.css">
+<script type="module" src="/static/main.mjs"></script>
 </head>
 <body>
+<a class="skip" href="#needs-title">Skip to Needs you</a>
+<header id="top" class="top">
+<div class="brand">
+<svg class="icon brand-mark" aria-hidden="true" focusable="false"><use href="#i-mark"></use></svg>
+<span class="brand-name">LDATm console</span>
+</div>
+<div id="run-name" class="run-name"></div>
+<div id="connection" class="connection"></div>
+</header>
+<main id="main" class="main">
+<section id="strip" class="strip" aria-label="Stages">
+<ol id="stages" class="chips"></ol>
+</section>
+<section id="now" class="now-holder" aria-label="Running now">
+<div id="now-line"></div>
+</section>
+<div id="signal"></div>
+<p id="ports" class="notice" hidden></p>
+<div id="regions" class="regions">
+<section id="needs" class="panel region-needs" aria-labelledby="needs-title">
+<h2 id="needs-title" class="panel-title" tabindex="-1">Needs you</h2>
+<div id="needs-body" class="panel-body needs-body"></div>
+<div id="needs-foot" class="needs-foot" hidden></div>
+</section>
+<section id="device" class="panel region-device" aria-labelledby="device-title">
+<h2 id="device-title" class="panel-title">Device</h2>
+<div id="device-body" class="panel-body"></div>
+</section>
+<section id="timeline" class="panel region-timeline" aria-labelledby="timeline-title">
+<h2 id="timeline-title" class="panel-title">Run timeline</h2>
+<div id="timeline-rows" class="panel-body timeline-rows" role="log" aria-live="off" aria-labelledby="timeline-title" tabindex="0"></div>
+</section>
+</div>
+</main>
+<div id="say-polite" class="sr-only" role="status" aria-live="polite"></div>
+<div id="say-now" class="sr-only" role="alert" aria-live="assertive"></div>
+<svg id="icons" class="sprite" aria-hidden="true" focusable="false">
+<symbol id="i-mark" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M7.5 9h9M7.5 12.5h9M7.5 16h5"></path></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"></path></symbol>
+<symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M8 12.5l2.8 2.8L16.2 9.6"></path></symbol>
+<symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></symbol>
+<symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.5 20.5c.6-4 3.6-6.2 7.5-6.2s6.9 2.2 7.5 6.2"></path></symbol>
+<symbol id="i-dots-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="2.2 3.2"></circle></symbol>
+<symbol id="i-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" opacity=".25"></circle><path d="M12 3a9 9 0 0 1 9 9"></path></symbol>
+<symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 6.5l5.5 5.5L5 17.5M12.5 6.5L18 12l-5.5 5.5"></path></symbol>
+<symbol id="i-square" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"></rect></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5L4.8 13.4h6.7L10.6 21.5l8.6-11.3h-6.8z"></path></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M5.7 5.7l12.6 12.6"></path></symbol>
+<symbol id="i-plug-off" viewBox="0 0 24 24"><path d="M9 2.5v4.5M15 2.5v4.5M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0zM12 16v5.5M3 3l18 18"></path></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5.5M12 16.4h.01"></path></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5V12l3 2"></path></symbol>
+<symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 11.5V5.8a1.5 1.5 0 0 1 3 0v5M11 10V4.3a1.5 1.5 0 0 1 3 0V10M14 10V5.6a1.5 1.5 0 0 1 3 0v7.2c0 4.3-2.6 7.7-6.6 7.7-2.6 0-4.2-1.3-5.5-3.5L3.6 13a1.5 1.5 0 0 1 2.5-1.6L8 14"></path></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.6h-4.6"></path></symbol>
+<symbol id="i-signal-off" viewBox="0 0 24 24"><path d="M3 3l18 18M8.6 16a4.8 4.8 0 0 1 6.8 0M5.3 12.6a9.4 9.4 0 0 1 4.3-2.3M18.7 12.6a9.3 9.3 0 0 0-1.8-1.3M12 19.6h.01"></path></symbol>
+<symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"></path></symbol>
+<symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"></circle></symbol>
+</svg>
 </body>
 </html>

@@ -16,8 +16,11 @@ import unittest
 import bench
 
 # The fitness functions of ADR 0032 that the waves built so far owe a test. A later wave adds its own.
-BUILT = ("FF-32.1", "FF-32.2", "FF-32.3", "FF-32.4", "FF-32.5", "FF-32.9", "FF-32.17")
+BUILT = (
+    "FF-32.1", "FF-32.2", "FF-32.3", "FF-32.4", "FF-32.5", "FF-32.6", "FF-32.7", "FF-32.8", "FF-32.9", "FF-32.10", "FF-32.11", "FF-32.12", "FF-32.13", "FF-32.17",
+)
 LOOPBACK = "127.0.0.1"
+WAVE_3_MODULES = {"guard.py", "limits.py", "ports_notice.py", "project.py", "publish.py", "run_list.py", "screens.py", "server.py", "stage_state.py", "words.py"}
 LISTEN_CALLS = {"bind", "listen", "create_server", "start_server", "start_unix_server"}
 OUT_CALLS = {"create_connection", "HTTPConnection", "connect", "connect_ex"}
 BANNED_CALLS = {"HTTPSConnection", "urlopen", "urlretrieve", "open_connection"}
@@ -335,7 +338,9 @@ class SourceRules(unittest.TestCase):
 
     def test_no_write_call(self) -> None:
         """FF-32.5 (ADR 0032): the server's modules hold no call that opens a file for writing, and none that makes, moves, changes or deletes one (AC-CN1.4, AC-CN5.29)."""
-        self.assertGreater(len(bench.server_code()), len(BUILT))
+        # The modules read are the server's ten of wave 3, or more. The count was held against BUILT's length, which wave 4's seven ids outgrew.
+        self.assertGreaterEqual(len(bench.server_code()), len(WAVE_3_MODULES))
+        self.assertLessEqual(WAVE_3_MODULES, {path.name for path in bench.server_code()})
         self.assertEqual(write_problems(bench.server_code()), [])
 
     def test_no_write_call_bad_example(self) -> None:

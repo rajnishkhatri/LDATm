@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="ldatm-console-token" content="">
+<title>A bad example for FF-32.13 (ADR 0032): the page in the order a wide window shows it</title>
+</head>
+<body>
+<header id="top"><button id="stop" type="button"><svg aria-hidden="true"></svg></button></header>
+<a href="#needs-title">Skip to Needs you</a>
+<main>
+<section id="strip" aria-label="Stages"></section>
+<section id="now" aria-label="Running now"></section>
+<div>
+<section id="device" aria-labelledby="device-title"><h2 id="device-title">Device</h2></section>
+<section id="timeline" aria-labelledby="timeline-title"><h2 id="timeline-title">Run timeline</h2><div role="log"></div></section>
+<section id="needs" aria-labelledby="needs-title"><h2 id="needs-title">Needs you</h2></section>
+<section id="cost"><h2>Cost</h2></section>
+</div>
+</main>
+<div aria-live="polite"></div>
+<div aria-live="polite"></div>
+</body>
+</html>
