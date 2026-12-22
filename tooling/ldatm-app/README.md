@@ -212,6 +212,8 @@ Each command prints one JSON line on standard output. The Author flags are `--lo
 
 A run pauses twice when all goes well: at the intake's form, where a person approves, and wherever the Author stage asks. A paused command ends; it holds no lock and no device session of its own. After the person has answered in the intake's form or an ask's form, `run resume` goes on. A resume while the pause is still open ends `paused` again and runs nothing that touches a device.
 
+**A replay log cut short.** A replay that was stopped, passed its cap or was killed leaves fewer rows in `replay-log.jsonl` than the run profile names (1 for `single`, 20 for `rehearsal`). The next `run resume` routes it to the report, whose entry check refuses it: the run ends `failed` at the report with `entry_check_failed`, naming `report.entry.replay_ended`, and no verdict is written. Delete `replay-log.jsonl` from the run folder, and the next `run resume` replays again.
+
 Two pauses the runner does not close by itself:
 
 - **The Author's end review** (`kind: review`). The runner applies no review decision. After the person has decided in the review form, `run status` says `answered: true`, and every `run resume` still ends `paused`, until the helper's `review-status` command is run by hand, as the `ldatm-author` skill runs it (`review-status --run-dir <run folder> --ledger <subjects-root>/ledger/authored.jsonl`). When that command has sealed the run, so that `author-meta.json` says `authored`, `run resume` goes on to replay. Writing `authored` into the file by hand does not do it: replay's entry check asks for the seal.
@@ -234,6 +236,7 @@ Where each of these is held by a test (all in `test/`, all with no key):
 | The four commands, their arguments and their one JSON line; `bad_input`, with `--fixture-source` and a `--test` that names no file refused before the lock; the exit codes | `runner-cli.test.ts`, `runner-commands.test.ts` |
 | A whole run over separate processes, two pauses, for each engine; the rows against `fixtures/runner-golden.jsonl` | `runner-e2e.test.ts` |
 | The route by the files; `blocked` and its reasons; the walkthrough | `runner-route.test.ts`, `runner-adopted.test.ts` |
+| A replay log cut short refused at the report's entry, and a whole one taken | `runner-short-log.test.ts` |
 | `--engine`: the default, `plain`, an unknown name; the same rows from both; no LangGraph package loaded for `plain` | `runner-cli.test.ts`, `runner-engines.test.ts`, `runner-e2e.test.ts`, `runner-tracing.test.ts` |
 | A run resumed under the other engine at a pause | `runner-engine-change.test.ts` |
 | `--wait` | `runner-wait.test.ts` |
