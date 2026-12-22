@@ -12,7 +12,7 @@ import { advance, refused } from "./advance.js";
 import { liveLock, type HelperMarks, type LockRecord, type RunnerProcess } from "./lock.js";
 import { objectIn } from "./route.js";
 import { faultOutcome } from "./stages/outcome.js";
-import { readStop, requestStop, type StopWatch } from "./stop.js";
+import { readStop, requestStop, STOP_SIGNALS, type SignalName, type StopWatch } from "./stop.js";
 
 /**
  * ADR 0031, rule 10; spec ldatm-stage-runner, AC-SR8, AC-SR12.1, AC-SR12.3 and DR-SR8 (task SR53). The command seam
@@ -244,6 +244,10 @@ export function runCommands(parts: RunnerParts): RunCommands {
    * pause, over every pause the run comes to. A pause is closed when the files no longer show it, or show its answer.
    * A pause the one resume finds open again is the caller's: resuming it again would start the stage once more for
    * nothing, and for the Author stage that is a segment that spends.
+   *
+   * Task SR74 (AC-SR8.4): between two advances the wait listens for the three signals itself, and one of them ends the
+   * wait with the `paused` result it holds, which the command prints and exits 5 on. No lock is held then, and nothing
+   * is written. While an advance runs, its own stop watch has the signals (AC-SR7.5).
    */
   const waited = async (first: RunResult, options: RunOptions): Promise<RunResult> => {
     const seconds = options.waitSeconds ?? 0;
@@ -255,12 +259,33 @@ export function runCommands(parts: RunnerParts): RunCommands {
       const watched = result.pause;
       const same = (pause: { stage: RunnerStage; kind: PauseKind; id: string } | null): boolean => pause !== null && pause.stage === watched.stage && pause.kind === watched.kind && pause.id === watched.id;
       let closed = false;
-      for (;;) {
-        const now = await status(run);
-        closed = !same(now.pause) || now.pause?.answered === true;
-        const left = until - parts.process.now();
-        if (closed || left <= 0) break;
-        await parts.sleep(Math.min(WAIT_POLL_MS, left));
+      let heard: SignalName | null = null;
+      let wake: (() => void) | null = null;
+      const off = STOP_SIGNALS.map((name) =>
+        parts.stopWatch.signals.on(name, () => {
+          heard ??= name;
+          wake?.();
+        }),
+      );
+      try {
+        for (;;) {
+          const now = await status(run);
+          if (heard !== null) break;
+          closed = !same(now.pause) || now.pause?.answered === true;
+          const left = until - parts.process.now();
+          if (closed || left <= 0) break;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            void parts.sleep(Math.min(WAIT_POLL_MS, left)).then(resolve);
+          });
+          wake = null;
+        }
+      } finally {
+        for (const one of off) one();
+      }
+      if (heard !== null) {
+        parts.process.say(`ldatm-app: ${heard} ended the wait; the run is still paused`);
+        return result;
       }
       if (!closed) return result;
       const next = await advanceOnce(run, options);

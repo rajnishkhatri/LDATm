@@ -27,6 +27,8 @@ import { copyFixture } from "./support/run-fixtures.js";
 // helper is a stand-in that ends only when the stage's signal is aborted. No process is started or signalled.
 
 const ROOT = "/subjects";
+/** A form a fixture serves is taken as live (task SR73). */
+const FORM_LIVE = (): boolean => true;
 
 /** A stand-in helper that never ends by itself: it ends when the stage's signal is aborted, as the real runner's does. */
 function slowHelper(): { run: HelperRunner; started: Promise<void>; calls: string[] } {
@@ -47,7 +49,7 @@ function slowHelper(): { run: HelperRunner; started: Promise<void>; calls: strin
 /** The bench with a slow intake: the route names the Author stage once intake has been called. */
 function slowIntake(bench: Bench): ReturnType<typeof slowHelper> {
   const slow = slowHelper();
-  const intake = intakeStage({ helpers: slow.run, subjectsRoot: ROOT });
+  const intake = intakeStage({ helpers: slow.run, subjectsRoot: ROOT, alive: FORM_LIVE });
   bench.bodies.intake = async (run, signal) => {
     bench.todo.shift();
     return intake(run, signal);
@@ -285,7 +287,7 @@ async function stoppedAdvance(bench: Bench, run: { runId: string; runDir: string
   const never: StageFn = async () => {
     throw new Error("a stage that should not run");
   };
-  const real = { intake: intakeStage, replay: replayStage, report: reportStage }[stage]({ helpers: slow.run, subjectsRoot: ROOT });
+  const real = { intake: intakeStage, replay: replayStage, report: reportStage }[stage]({ helpers: slow.run, subjectsRoot: ROOT, alive: FORM_LIVE });
   const stages = { intake: withContract("intake", never), author: withContract("author", never), replay: withContract("replay", never), report: withContract("report", never), [stage]: withContract(stage, real) };
   const running = bench.advance({ run, stages, route: ROUTING.routeOf, openPause });
   await slow.started;

@@ -132,7 +132,7 @@ export class CommandsBench {
             throw new Error("the Author stage was not expected to run");
           });
         return {
-          intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot })),
+          intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot, alive: (pid) => this.alive.has(pid) })),
           author: selfContracted(author),
           replay: withContract("replay", replayStage({ helpers, subjectsRoot: options.subjectsRoot })),
           report: withContract("report", reportStage({ helpers, subjectsRoot: options.subjectsRoot })),
@@ -168,6 +168,11 @@ export class CommandsBench {
 
   commands(over: Partial<RunnerParts> = {}): RunCommands {
     return runCommands(this.parts(over));
+  }
+
+  /** How many handlers are on for a signal now. */
+  listening(name: SignalName): number {
+    return this.handlers.get(name)?.size ?? 0;
   }
 
   send(name: SignalName): void {

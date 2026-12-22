@@ -183,7 +183,7 @@ const parts: RunnerParts = {
     });
     const wrapped = (stage: Exclude<RunnerStage, "author">, fn: StageFn): StageFn => ending(stage, withContract(stage, returning(stage, fn)));
     return {
-      intake: wrapped("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot })),
+      intake: wrapped("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot, alive: thisProcess().alive })),
       author: ending("author", author),
       replay: wrapped("replay", replayStage({ helpers, subjectsRoot: options.subjectsRoot })),
       report: wrapped("report", reportStage({ helpers, subjectsRoot: options.subjectsRoot })),

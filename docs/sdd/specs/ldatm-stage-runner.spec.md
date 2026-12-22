@@ -339,7 +339,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 
 ### AC-SR9 The rows the runner adds
 
-- **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that is written.
+- **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that the same advance writes. Rows dropped by an advance that writes no row after them are not counted.
 - **AC-SR9.2** The runner shall add no row type and no field. It writes `stage_started`, `stage_ended`, `paused` and `resumed` for intake, replay and report.
 - **AC-SR9.3** A `stage_ended` row of a stage with no model shall carry usage of zero turns, zero dollars and zero tool calls.
 - **AC-SR9.4** A `resumed` row of a stage with no model shall carry agent `ldatm-app/runner`, loop `none` and model `none`.
@@ -359,7 +359,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 
 - **AC-SR11.1** No file this unit adds shall name a provider or a model.
 - **AC-SR11.2** The Author stage the runner calls shall be the one the composition root builds from the command's flags, whichever loop they name.
-- **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's entry check shall block as it does today, and the runner shall end `failed` with `entry_check_failed`.
+- **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's gate shall refuse it as it does today, and the runner shall end `failed` with `gate_refused`.
 
 ### AC-SR12 The two engines
 

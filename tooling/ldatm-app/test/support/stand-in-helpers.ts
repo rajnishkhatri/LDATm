@@ -80,9 +80,13 @@ function writeJson(file: string, value: unknown): void {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** `start`, as the helper leaves it: a form's server on record, and the token the approval is bound to. */
-export function serves(runDir: string): void {
-  writeJson(path.join(runDir, "server-state.json"), { url: "http://127.0.0.1:49200/", port: 49200, pid: 4242, run_dir: runDir });
+/**
+ * `start`, as the helper leaves it: a form's server on record, and the token the approval is bound to. `pid` is the
+ * form's process: made up by default, where the test hands the intake stage whether it is alive (task SR73); a stand-in
+ * in a process of its own names a process that stays up for the test, as the form's server would.
+ */
+export function serves(runDir: string, pid = 4242): void {
+  writeJson(path.join(runDir, "server-state.json"), { url: "http://127.0.0.1:49200/", port: 49200, pid, run_dir: runDir });
   fs.copyFileSync(path.join(fixtureDir("ios-02-form-served"), "glance-csrf.token"), path.join(runDir, "glance-csrf.token"));
 }
 

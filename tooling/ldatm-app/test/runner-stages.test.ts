@@ -30,6 +30,8 @@ import { builds, endAll, gone, PROCESS_TEST_MS, provisions, replays, standInHelp
 
 const ROOT = "/subjects";
 const SIGNAL = new AbortController().signal;
+/** Every form a fixture serves is taken as live here, as before task SR73; the tests of SR73 say which one is gone. */
+const FORM_LIVE = (): boolean => true;
 const PLATFORMS = ["ios", "android"] as const;
 
 function inTemp<T>(use: (dir: string) => Promise<T>): Promise<T> {
@@ -60,7 +62,7 @@ test("SR31 (AC-SR5.5, AC-SR3.2): with no intake.json and no form served, the int
   await inTemp(async (dir) => {
     for (const platform of PLATFORMS) {
       const helpers = standInHelpers();
-      const stage = intakeStage({ helpers: helpers.run, subjectsRoot: ROOT });
+      const stage = intakeStage({ helpers: helpers.run, subjectsRoot: ROOT, alive: FORM_LIVE });
       const run = runOf(`${platform}-01-fresh`, dir);
       assert.deepEqual(await stage(run, SIGNAL), PAUSED, platform);
       assert.deepEqual(helpers.calls.map(line), [`intake_form.py start --run-dir ${run.runDir} --subjects-root ${ROOT} [10000]`], platform);
@@ -69,7 +71,7 @@ test("SR31 (AC-SR5.5, AC-SR3.2): with no intake.json and no form served, the int
       assert.equal(helpers.calls.length, 1, "no second start");
       // A folder another process served the form in.
       const served = standInHelpers();
-      assert.deepEqual(await intakeStage({ helpers: served.run, subjectsRoot: ROOT })(runOf(`${platform}-02-form-served`, dir), SIGNAL), PAUSED, platform);
+      assert.deepEqual(await intakeStage({ helpers: served.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf(`${platform}-02-form-served`, dir), SIGNAL), PAUSED, platform);
       assert.deepEqual(served.calls, []);
     }
   });
@@ -82,13 +84,13 @@ test("SR31 (AC-SR5.6, AC-SR3.8): an approved intake with no ready provision runs
       for (const state of ["03a-provision-pending", "03a-provision-failed"]) {
         const helpers = standInHelpers();
         const run = runOf(`${platform}-${state}`, dir);
-        assert.deepEqual(await intakeStage({ helpers: helpers.run, subjectsRoot: ROOT })(run, SIGNAL), { stage: "intake", outcome: "done" }, `${platform} ${state}`);
+        assert.deepEqual(await intakeStage({ helpers: helpers.run, subjectsRoot: ROOT, alive: FORM_LIVE })(run, SIGNAL), { stage: "intake", outcome: "done" }, `${platform} ${state}`);
         // The whole argument list: the command, the run folder, the subjects root, and nothing about asking.
         assert.deepEqual(helpers.calls.map(line), [`intake_form.py provision --run-dir ${run.runDir} --subjects-root ${ROOT} [600000]`], `${platform} ${state}`);
         assert.deepEqual(helpers.effects(), ["provision"]);
       }
       const ready = standInHelpers();
-      assert.deepEqual(await intakeStage({ helpers: ready.run, subjectsRoot: ROOT })(runOf(`${platform}-05-intake-ready`, dir), SIGNAL), { stage: "intake", outcome: "done" }, platform);
+      assert.deepEqual(await intakeStage({ helpers: ready.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf(`${platform}-05-intake-ready`, dir), SIGNAL), { stage: "intake", outcome: "done" }, platform);
       assert.deepEqual(ready.calls, [], `${platform}: a provisioned intake is not provisioned again`);
     }
   });
@@ -104,7 +106,7 @@ test("SR31 (AC-SR5.2, AC-SR5.3): provisioning that leaves the status failed ends
           return { exit: fails ? 2 : 0 };
         },
       });
-      const stage = intakeStage({ helpers: helpers.run, subjectsRoot: ROOT });
+      const stage = intakeStage({ helpers: helpers.run, subjectsRoot: ROOT, alive: FORM_LIVE });
       const run = runOf(`${platform}-03a-provision-pending`, dir);
       assert.deepEqual(await stage(run, SIGNAL), failed("intake", "provision_failed"), platform);
       fails = false;
@@ -113,10 +115,34 @@ test("SR31 (AC-SR5.2, AC-SR5.3): provisioning that leaves the status failed ends
     }
     // Exit 0 and the status left as it was: not provisioned, whatever the helper's exit said.
     const idle = standInHelpers({ provision: () => ({ exit: 0 }) });
-    assert.deepEqual(await intakeStage({ helpers: idle.run, subjectsRoot: ROOT })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "a-"))), SIGNAL), failed("intake", "provision_failed"));
+    assert.deepEqual(await intakeStage({ helpers: idle.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "a-"))), SIGNAL), failed("intake", "provision_failed"));
     // A non-zero exit and a ready status: the files show a provisioned intake, and the exit check decides the rest.
     const loud = standInHelpers({ provision: (call) => { provisions(call.runDir); return { exit: 2 }; } });
-    assert.deepEqual(await intakeStage({ helpers: loud.run, subjectsRoot: ROOT })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "b-"))), SIGNAL), { stage: "intake", outcome: "done" });
+    assert.deepEqual(await intakeStage({ helpers: loud.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "b-"))), SIGNAL), { stage: "intake", outcome: "done" });
+  });
+});
+
+test("SR73 (AC-SR5.5; review finding SRR7): a form whose process is gone is served again by start; a live one, or a state file that names no process, is left alone", async () => {
+  await inTemp(async (dir) => {
+    for (const platform of PLATFORMS) {
+      const asked: number[] = [];
+      const gone = standInHelpers();
+      const run = runOf(`${platform}-02-form-served`, fs.mkdtempSync(path.join(dir, "g-")));
+      const stage = intakeStage({ helpers: gone.run, subjectsRoot: ROOT, alive: (pid) => (asked.push(pid), false) });
+      assert.deepEqual(await stage(run, SIGNAL), PAUSED, platform);
+      assert.deepEqual(gone.calls.map(line), [`intake_form.py start --run-dir ${run.runDir} --subjects-root ${ROOT} [10000]`], platform);
+      assert.deepEqual(asked, [4242], "the state file's own process id is asked about, once");
+      // No process id on record: the stage can't say the form is gone, and leaves it alone.
+      const bare = runOf(`${platform}-02-form-served`, fs.mkdtempSync(path.join(dir, "b-")));
+      fs.writeFileSync(path.join(bare.runDir, "server-state.json"), JSON.stringify({ url: "http://127.0.0.1:49200/", port: 49200 }));
+      const none = standInHelpers();
+      assert.deepEqual(await intakeStage({ helpers: none.run, subjectsRoot: ROOT, alive: () => false })(bare, SIGNAL), PAUSED, platform);
+      assert.deepEqual(none.calls, [], platform);
+      // An approved intake is not served again, whatever its form's process is.
+      const approved = standInHelpers();
+      await intakeStage({ helpers: approved.run, subjectsRoot: ROOT, alive: () => false })(runOf(`${platform}-05-intake-ready`, fs.mkdtempSync(path.join(dir, "a-"))), SIGNAL);
+      assert.deepEqual(approved.names(), [], platform);
+    }
   });
 });
 
@@ -124,16 +150,16 @@ test("SR31 (AC-SR5.1): an intake helper that can't be started or passes its cap 
   await inTemp(async (dir) => {
     for (const fault of ["spawn", "timeout"] as const) {
       const noStart = standInHelpers({ start: () => ({ fault }) });
-      assert.deepEqual(await intakeStage({ helpers: noStart.run, subjectsRoot: ROOT })(runOf("ios-01-fresh", fs.mkdtempSync(path.join(dir, "s-"))), SIGNAL), failed("intake", "helper_unavailable"), `start ${fault}`);
+      assert.deepEqual(await intakeStage({ helpers: noStart.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("ios-01-fresh", fs.mkdtempSync(path.join(dir, "s-"))), SIGNAL), failed("intake", "helper_unavailable"), `start ${fault}`);
       const noProvision = standInHelpers({ provision: () => ({ fault }) });
-      assert.deepEqual(await intakeStage({ helpers: noProvision.run, subjectsRoot: ROOT })(runOf("android-03a-provision-pending", fs.mkdtempSync(path.join(dir, "p-"))), SIGNAL), failed("intake", "helper_unavailable"), `provision ${fault}`);
+      assert.deepEqual(await intakeStage({ helpers: noProvision.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("android-03a-provision-pending", fs.mkdtempSync(path.join(dir, "p-"))), SIGNAL), failed("intake", "helper_unavailable"), `provision ${fault}`);
     }
     // The start command ended by itself and no form is on record: there is no pause to report.
     const silent = standInHelpers({ start: () => ({ exit: 1, stderr: "timed out starting the form's server" }) });
-    assert.deepEqual(await intakeStage({ helpers: silent.run, subjectsRoot: ROOT })(runOf("ios-01-fresh", fs.mkdtempSync(path.join(dir, "n-"))), SIGNAL), failed("intake", "helper_unavailable"));
+    assert.deepEqual(await intakeStage({ helpers: silent.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("ios-01-fresh", fs.mkdtempSync(path.join(dir, "n-"))), SIGNAL), failed("intake", "helper_unavailable"));
     // A helper ended because the stage's signal was aborted is a stopped run (DR-SR4), not a helper that is missing.
     const stopped = standInHelpers({ provision: () => ({ fault: "aborted" }) });
-    assert.deepEqual(await intakeStage({ helpers: stopped.run, subjectsRoot: ROOT })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "x-"))), SIGNAL), { stage: "intake", outcome: "failed", reason: "run_stopped", class: "person", checks: [] });
+    assert.deepEqual(await intakeStage({ helpers: stopped.run, subjectsRoot: ROOT, alive: FORM_LIVE })(runOf("ios-03a-provision-pending", fs.mkdtempSync(path.join(dir, "x-"))), SIGNAL), { stage: "intake", outcome: "failed", reason: "run_stopped", class: "person", checks: [] });
   });
 });
 
@@ -165,7 +191,7 @@ test("SR31 (AC-SR3.8): a provisioning that waits as the retry page does is ended
     standInProcess(helpersDir, "intake_form.py", RETRY_PAGE_WAITS);
     const helpers = helperExec({ python: [process.execPath], scriptPython: [process.execPath], helpersDir });
     // The cap is a value the test sets: the same code path as the 600 seconds, in a third of a second.
-    const stage = intakeStage({ helpers, subjectsRoot: ROOT, caps: { provisionMs: 350 } });
+    const stage = intakeStage({ helpers, subjectsRoot: ROOT, alive: FORM_LIVE, caps: { provisionMs: 350 } });
     const run = runOf("ios-03a-provision-pending", dir);
     const pids: number[] = [];
     for (const call of [1, 2]) {
@@ -353,7 +379,7 @@ test("SR36 (AC-SR5.4, FF-31.2, AC-SR5.11): each of the three stage functions, wr
   await inTemp(async (dir) => {
     for (const platform of PLATFORMS) {
       const helpers = standInHelpers();
-      const intake = wrapped("intake", intakeStage({ helpers: helpers.run, subjectsRoot: ROOT }));
+      const intake = wrapped("intake", intakeStage({ helpers: helpers.run, subjectsRoot: ROOT, alive: FORM_LIVE }));
       const replay = wrapped("replay", replayStage({ helpers: helpers.run, subjectsRoot: ROOT }));
       const report = wrapped("report", reportStage({ helpers: helpers.run, subjectsRoot: ROOT }));
       for (const fn of [intake, replay, report]) assert.equal(isContracted(fn), true);
@@ -412,7 +438,7 @@ test("SR36 (AC-SR5.1, AC-SR5.2): wrapped, an intake helper that can't be started
   await inTemp(async (dir) => {
     for (const platform of PLATFORMS) {
       const down = standInHelpers({ provision: () => ({ fault: "timeout" }), start: () => ({ fault: "spawn" }) });
-      const intake = wrapped("intake", intakeStage({ helpers: down.run, subjectsRoot: ROOT }));
+      const intake = wrapped("intake", intakeStage({ helpers: down.run, subjectsRoot: ROOT, alive: FORM_LIVE }));
       const fresh = runOf(`${platform}-01-fresh`, fs.mkdtempSync(path.join(dir, "f-")));
       assert.deepEqual(await intake(fresh, SIGNAL), failed("intake", "helper_unavailable"), platform);
       assert.deepEqual(rowsOf(fresh.runDir), ["intake stage_started start", "intake stage_ended failed helper_unavailable infra"], platform);
@@ -424,7 +450,7 @@ test("SR36 (AC-SR5.1, AC-SR5.2): wrapped, an intake helper that can't be started
 
       const failing = standInHelpers({ provision: (call) => { provisions(call.runDir, "failed"); return { exit: 2 }; } });
       const again = runOf(`${platform}-03a-provision-pending`, fs.mkdtempSync(path.join(dir, "p-")));
-      assert.deepEqual(await wrapped("intake", intakeStage({ helpers: failing.run, subjectsRoot: ROOT }))(again, SIGNAL), failed("intake", "provision_failed"), platform);
+      assert.deepEqual(await wrapped("intake", intakeStage({ helpers: failing.run, subjectsRoot: ROOT, alive: FORM_LIVE }))(again, SIGNAL), failed("intake", "provision_failed"), platform);
       assert.deepEqual(rowsOf(again.runDir).at(-1), "intake stage_ended failed provision_failed infra", platform);
     }
   });

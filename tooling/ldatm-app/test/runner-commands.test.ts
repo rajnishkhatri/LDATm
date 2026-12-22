@@ -340,7 +340,7 @@ test("SR53 (AC-SR3.2): a resume with the form unanswered runs no helper and ends
     assert.equal(result.ending === "paused" && result.pause.url, JSON.parse(fs.readFileSync(path.join(runDir, "server-state.json"), "utf8")).url);
     assert.deepEqual(bench.calls, []);
     // An address that is not a form's on this machine is not shown.
-    fs.writeFileSync(path.join(runDir, "server-state.json"), JSON.stringify({ url: "https://example.invalid/steal", port: 1, pid: 1 }));
+    fs.writeFileSync(path.join(runDir, "server-state.json"), JSON.stringify({ url: "https://example.invalid/steal", port: 1, pid: 4242 }));
     const other = await bench.commands().resume({ runDir }, OPTIONS(bench.subjects, { engine: "plain" }));
     assert.equal(other.ending === "paused" && other.pause.url, null);
   });

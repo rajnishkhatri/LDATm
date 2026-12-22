@@ -592,7 +592,7 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
       return (await built(one, signal)).outcome;
     });
     return {
-      intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot })),
+      intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot, alive: runnerProcess.alive })),
       author,
       replay: withContract("replay", replayStage({ helpers, subjectsRoot: options.subjectsRoot })),
       report: withContract("report", reportStage({ helpers, subjectsRoot: options.subjectsRoot })),

@@ -83,6 +83,7 @@ export function contracting(input: ContractInput): { withContract: (stage: Stage
   const ledger = input.ledger !== undefined ? { ledger: input.ledger } : {};
   // AC-SR9.1: rows this advance's writers dropped that no end row has counted yet. A writer is opened for each
   // segment, so a segment whose every row was dropped would take its count with it; the next end row written holds it.
+  // The count lives as long as this advance's stages: rows dropped after its last written row are not counted.
   let uncounted = 0;
 
   const withContract = (stage: StageName, fn: StageFn): StageFn => {
