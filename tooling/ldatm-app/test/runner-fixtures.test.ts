@@ -51,7 +51,7 @@ test("SR14 (AC-SR1.4, AC-SR1.9, AC-SR6.2): a folder for each row of DR-SR1 for i
   assert.deepEqual(missingFolders(RUN_FIXTURES.filter((item) => item.name !== "ios-04-walkthrough-done" && item.name !== "skill-ios-authored")), ["ios has no 04-walkthrough-done", "2 skill-path folders, not 3"]);
 });
 
-test("SR14 (AC-SR11.3; ADR 0029): the real checker finds each fixture's intake valid, its approval hash right wherever a person approved it, and the Android target without a device adapter", async () => {
+test("SR14 (ADR 0029): the real checker finds each fixture's intake valid, its approval hash right wherever a person approved it, and the Android target without a device adapter", async () => {
   const check = realCheck();
   const withIntake = RUN_FIXTURES.filter((item) => fs.existsSync(path.join(fixtureDir(item.name), "intake.json")));
   assert.equal(withIntake.length, 31);
@@ -63,7 +63,8 @@ test("SR14 (AC-SR11.3; ADR 0029): the real checker finds each fixture's intake v
     assert.equal(got.answer.blocked.includes("author.entry.intake_valid"), false, `${item.name}: the intake's schema`);
     // The hash beside an approved intake is the helper's own; only row 3's folder has none.
     assert.equal(got.answer.warned.includes("author.entry.intake_approved"), item.row === "3", `${item.name}: the approval hash`);
-    // The table's device_adapters lacks Android today, so the Author's entry blocks it, as AC-SR11.3 expects.
+    // The table's device_adapters lacks Android today, so the Author's entry rule still blocks it.
+    // AC-SR11.3 now names the gate's refusal (gate_refused): see "SR63 (AC-SR11.3)" in runner-adopted.test.ts.
     assert.equal(got.answer.blocked.includes("author.entry.platform_supported"), item.platform === "android", `${item.name}: the platform`);
   }
 });
