@@ -146,7 +146,7 @@ function readContract(contractPath: string | undefined): Contract | { error: str
  * AC-AA11.4: a fixture run can't end authored and leaves no author-session.json only in a new folder, so a
  * folder that already holds Author output, or any script, is refused. Returns the refusal, or null.
  */
-function staleRunFolder(runReal: string, authorFiles: ReadonlySet<string>): string | null {
+export function staleRunFolder(runReal: string, authorFiles: ReadonlySet<string>): string | null {
   let names: string[];
   try {
     names = fs.readdirSync(runReal).sort();

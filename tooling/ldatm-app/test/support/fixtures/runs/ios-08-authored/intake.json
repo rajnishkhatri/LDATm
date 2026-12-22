@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "run_id": "ios-08-authored",
+  "started_at": "2026-12-20T09:00:00Z",
+  "finished_at": "2026-12-20T09:00:20Z",
+  "duration_s": 20.0,
+  "test_source": {
+    "kind": "prose",
+    "path": "/subjects/tests/sample-flow.md",
+    "title": "Sample flow"
+  },
+  "target": {
+    "platform": "ios",
+    "app_path": "/subjects/apps/Sample.app",
+    "device_name": "iPhone 16",
+    "udid": "00000000-0000-0000-0000-000000000001",
+    "platform_version": "18.0",
+    "appium_url": "http://127.0.0.1:4723",
+    "reset_script": null
+  },
+  "credentials": {
+    "env_path": "/subjects/sample.env",
+    "keys_present": [
+      "SAMPLE_USER",
+      "SAMPLE_PASS"
+    ]
+  },
+  "run_profile": "single",
+  "want_resolve_walkthrough": false,
+  "policies": {
+    "on_subject_unreachable": "stop",
+    "on_unlocated_step": "resolve_studio",
+    "on_weaker_rung": "amber_continue",
+    "stop_loss_minutes": 60,
+    "stop_loss_usd": 25
+  },
+  "approval": {
+    "approved_by": "hitl",
+    "approved_at": "2026-12-20T09:00:05Z",
+    "channel": "http_post",
+    "gate_token_sha256": "637ca1b12cc990faee9b4d0dc8d12c90d43f13ce468e7de406b2a99398d1a7ff"
+  },
+  "provision": {
+    "status": "ready",
+    "pins_verified": true,
+    "pin_deviations": [],
+    "session_boot_s": 6.8,
+    "session_id": "sess-1",
+    "notes": "",
+    "skill_tree": {
+      "head": "abc1234",
+      "dirty": false
+    }
+  }
+}

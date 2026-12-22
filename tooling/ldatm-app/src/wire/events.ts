@@ -16,6 +16,14 @@ export const COMMON_FIELDS = ["schema", "run_id", "seq", "at", "type", "stage", 
 export const STAGE_NAMES = ["intake", "resolve", "author", "replay", "report"] as const;
 export type StageName = (typeof STAGE_NAMES)[number];
 
+/**
+ * The pause kinds, a closed list (spec ldatm-stage-runner, DR-SR2 and AC-SR3.7). `ask`, `review` and `unavailable` are
+ * the Author stage's. `approval` is the intake's Glance form, added for the stage runner by the owner's answer A4 of
+ * 2026-12-20. No row type and no field came with it, so the schema number stays 1.
+ */
+export const PAUSE_KINDS = ["approval", "ask", "review", "unavailable"] as const;
+export type PauseKind = (typeof PAUSE_KINDS)[number];
+
 /** Which loop a model row came from inside a segment (spec §2). */
 export type Part = "author" | "read" | "intake_agent";
 
@@ -79,14 +87,14 @@ export interface StageEnded {
 
 export interface PausedRow {
   type: "paused";
-  kind: "ask" | "review" | "unavailable";
+  kind: PauseKind;
   open_id: string;
   step_index?: number;
 }
 
 export interface ResumedRow {
   type: "resumed";
-  kind: "ask" | "review" | "unavailable";
+  kind: PauseKind;
   open_id: string;
   agent: string;
   loop: string;

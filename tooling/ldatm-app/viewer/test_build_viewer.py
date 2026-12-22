@@ -592,5 +592,103 @@ class EventsFile(unittest.TestCase):
         self.assertEqual(outside(pathlib.Path(bv.__file__).read_text(encoding="utf-8")), [])
 
 
+import importlib.util  # noqa: E402
+
+APP_DIR = pathlib.Path(__file__).resolve().parent.parent
+RUN_MAKER = APP_DIR / "dist" / "test" / "support" / "runner-made-run.js"
+STAGE_TALLY = APP_DIR.parent / "ldatm-skills-bundle" / "_ldatm" / "stage_tally.py"
+
+
+class RunnerMadeRun(unittest.TestCase):
+    """A run folder the stage runner made, read by the two readers with no change to either (spec ldatm-stage-runner,
+    AC-SR9.6; task SR64). The folder is made once, at test time, in a temporary folder, by the app's own `run` command
+    over stand-in helpers and the scripted Author: `test/support/runner-made-run.ts` says what runs. It needs the app
+    built first, as the test gate builds it. No device, no model and no network address."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = pathlib.Path(tmp.name).resolve()
+        if not RUN_MAKER.is_file():
+            raise AssertionError(f"{RUN_MAKER} is not there: build the app first, with `npm --prefix tooling/ldatm-app run build`")
+        # What the maker's own processes inherit: enough to find node and python3, and no key.
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL")}
+        made = subprocess.run(["node", str(RUN_MAKER), str(cls.root)], capture_output=True, text=True, timeout=120, env=env)
+        if made.returncode != 0:
+            raise AssertionError(f"the run maker ended {made.returncode}: {made.stderr}")
+        cls.made = json.loads(made.stdout)
+        cls.run_dir = cls.root / "runs" / cls.made["run_id"]
+        cls.config = cls.root / "config"
+        (cls.config / "projects").mkdir(parents=True)
+
+    def folder_hash(self) -> str:
+        files = sorted(p for p in self.run_dir.rglob("*") if p.is_file())
+        return hashlib.sha256(b"".join(str(p.relative_to(self.run_dir)).encode() + b"\0" + p.read_bytes() for p in files)).hexdigest()
+
+    def test_sr64_the_viewer_lists_a_runner_made_run_and_shows_every_row_of_its_events_file(self) -> None:
+        # What the runner left: its rows and the default engine's checkpoint folder, beside the stages' own files.
+        self.assertTrue((self.run_dir / "run-events.jsonl").is_file())
+        self.assertTrue((self.run_dir / "runner-checkpoint").is_dir())
+        self.assertEqual(self.made["by_type"], {"run_card": 1, "stage_started": 6, "stage_ended": 6, "paused": 2, "resumed": 2,
+                                                "model_turn": 2, "thinking": 1, "tool_call": 4, "tool_result": 4})
+        before = self.folder_hash()
+        self.assertEqual(bv.find_runs(self.root, [self.config]), [self.run_dir])
+        # Every row is one the viewer knows: none is skipped for its type, its schema, or a line it can't parse.
+        rows, skipped = bv.read_events(self.run_dir / "run-events.jsonl")
+        self.assertEqual(skipped, {"type": 0, "schema": 0, "parse": 0})
+        self.assertEqual(len(rows), self.made["rows"])
+        self.assertEqual([r["seq"] for r in rows], list(range(1, len(rows) + 1)))
+
+        run = bv.build_run(self.run_dir, [self.config], bv.Images(False), {})
+        said = [e["text"] for e in run["events"] if e["kind"] in ("stage", "pause", "resume")]
+        self.assertEqual(said, [
+            "The intake stage starts", "Paused for a person: approval glance", "The intake stage ends: paused, awaiting_approval",
+            "The intake stage resumes", "Resumed approval glance with ldatm-app/runner, none loop, none asked for", "The intake stage ends: done, stage_done",
+            "The author stage starts", "Paused for a person: ask ask-0001, step 1", "The author stage ends: paused, ask_open",
+            "The author stage resumes", "Resumed ask ask-0001 with ldatm-app/scripted, scripted loop, scripted asked for", "The author stage ends: done, authored",
+            "The replay stage starts", "The replay stage ends: done, stage_done",
+            "The report stage starts", "The report stage ends: done, stage_done",
+        ])
+        # A page segment for each stage segment of the runner's six, the Author's turns and calls among them.
+        self.assertEqual(len(run["segments"]), 6)
+        self.assertEqual([(e["name"], e["status"]) for e in run["events"] if e["kind"] == "tool"], [("observe", "ok"), ("ask", "refused"), ("stamp", "ok"), ("finalize", "ok")])
+        self.assertEqual((run["id"], run["turns"], run["usd"], run["live"]), (self.made["run_id"], 3, 0.0, None))
+        self.assertIn("Read from run-events.jsonl alone.", run["note"])
+        self.assertNotIn("skipped", run["note"])
+        # The whole page builds, and the build writes nothing into the run folder, the checkpoint folder included.
+        out = self.root / "out" / "page.html"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bv.main(["--subjects-root", str(self.root), "--config-dir", str(self.config), "--out", str(out), "--no-images"]), 0)
+        self.assertIn(self.made["run_id"], out.read_text(encoding="utf-8"))
+        self.assertEqual(self.folder_hash(), before)
+
+    def test_sr64_the_stage_tally_counts_a_runner_made_run_and_finds_nothing_wrong_in_its_rows(self) -> None:
+        # The tally's own test is the selftest inside `stage_tally.py`, which this unit doesn't change, so its case on
+        # a runner-made run is here, beside the viewer's, on the same folder. The module is loaded from its file and
+        # only reads files.
+        # It imports its neighbour `stage_contract`, so its folder is on the path while it loads.
+        sys.path.insert(0, str(STAGE_TALLY.parent))
+        self.addCleanup(sys.path.remove, str(STAGE_TALLY.parent))
+        spec = importlib.util.spec_from_file_location("stage_tally", STAGE_TALLY)
+        tally = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tally)
+        before = self.folder_hash()
+        self.assertEqual(tally.furthest_stage(self.run_dir), "report")
+        result = tally.tally(self.root / "runs")
+        self.assertEqual((result["run_count"], result["not_runs"], result["unreadable_runs"]), (1, [], 0))
+        run = result["runs"][0]
+        self.assertEqual((run["name"], run["stage"], run["finished"], run["failed"], run["unreadable"]), (self.made["run_id"], "report", True, False, []))
+        self.assertEqual((run["path"], run["agent"], run["author"], run["replay"]), ("app", "ldatm-app", "authored", "PASS"))
+        # The runner's rows, as the tally reads them: the card is found, every start row has its end row, and no row
+        # is of a type the tally doesn't know, is torn, or was dropped.
+        self.assertEqual(run["events"], {"with_card": 1, "start_without_end": 0, "dropped_rows": 0, "torn_lines": 0, "unknown_types": 0})
+        # The command itself, as a person runs it.
+        done = subprocess.run([sys.executable, "-B", str(STAGE_TALLY), "--runs-root", str(self.root / "runs"), "--json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["runs"][0]["events"], run["events"])
+        self.assertEqual(self.folder_hash(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

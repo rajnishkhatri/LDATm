@@ -17,7 +17,7 @@ export const passAll: ContractCheck = async (request) => ({
 });
 
 /** The checker's own good example of a state, laid down in an empty folder (plan §3.2, `example`). */
-export function example(state: "fresh" | "authored" | "paused" | "failed", runDir: string, ledger?: string): void {
+export function example(state: "fresh" | "authored" | "paused" | "failed" | "replayed" | "reported", runDir: string, ledger?: string): void {
   const args = ["-B", path.join(HELPERS_DIR, "stage_contract.py"), "example", state, "--run-dir", runDir];
   if (ledger !== undefined) args.push("--ledger", ledger);
   execFileSync("python3", args, { stdio: ["ignore", "ignore", "pipe"] });
