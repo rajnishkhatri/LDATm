@@ -1381,3 +1381,133 @@ Five more breaks were run against the first lock design before it was dropped.
 8. **New here.** Should a command that waits under `--wait` print a result line when a signal ends it between two advances?
 
 The review's advice stands: `SRR3`, `SRR4` and `SRR5` are worth deciding before a first live run more than before a pull request.
+
+## Phase 10 — The owner's sitting on the open review items (2026-12-21)
+
+**Source:** one sitting with the owner on 2026-12-21, held by a session on its own branch `claude/track-b-sitting-f560e4`, cut from `cdd7af2` ([Phase 9](#phase-9--review-fixes-2026-12-20)'s commit). The session built nothing: it changed no code, test, fixture, spec, ADR, permission policy or other owner's file, made no live run, and started no model, simulator, emulator, Appium server or launcher. Before the sitting it reread Phase 8, Phase 9, the fix session's hand-over, the spec's lines and the code each item names. Each question went to the owner on screen in two calls of four, the three items the review named for before a first live run (`SRR3`, `SRR4`, `SRR5`) first, with the recommended answer first and a trade-off (benefit, cost, verdict) for each choice. Where a choice changes signed text, the question's preview showed the old and the new text word for word. The owner answered all eight; none is open.
+
+**The accepted text is not applied here.** It is recorded below, word for word as the owner accepted it, for the fix session to apply to the letter. No other sentence of the spec or the permission policy changes.
+
+### The eight answers
+
+| Item | The question as put | The owner's answer, word for word | What follows |
+|---|---|---|---|
+| SRR3 | When the runner is killed outright (SIGKILL, an out-of-memory kill, Force Quit) while a helper runs, the helper keeps running in its own process group, and the next `run resume` takes the stale lock and starts the same helper again beside it. Should a resume refuse to go on while a helper started by a dead runner is still running? | "Refuse while it runs (Recommended)" | Fix task `SR72`, with the accepted text for DR-SR6, AC-SR7.2 and a new AC-SR7.10 |
+| SRR4 | A rehearsal whose replay was stopped, capped or killed after 3 of 20 runs still gets a verdict that does not say 17 are missing. Should the report refuse a replay log with fewer runs than the run profile asks for? | "Refuse at report entry (Recommended)" | Fix task `SR70`, with the accepted text for DR-SR3 |
+| SRR5 | After a person answers the Author's end review, the runner can't go on: only the Author helper's `review-status` applies the decision, and the runner may not run it. Who should apply the decision? | "The runner runs review-status (Recommended)" | Fix task `SR71`, with the accepted text for the permission policy and a new AC-SR5.13. `drive.ts` is not touched |
+| SRR15 | A stopped or capped helper is killed at once (SIGKILL to its group). The replay script has no SIGTERM handler and never quits its session, so a grace period alone would close nothing today; Appium ends an idle session after its new-command timeout. Should a helper get a few seconds to end by itself before it is killed? | "Keep; revisit after live run (Recommended)" | **Kept as built.** To be looked at again after the first live run, if a session left open there blocks the next replay. No task now |
+| SRR7 | A form whose process is gone is never served again: `server-state.json` outlives it, and every resume ends paused with the dead address. AC-SR5.5 already says the form is served when there is no `intake.json`. Should a resume serve the form again when its process is gone? | "Serve it again (Recommended)" | Fix task `SR73`. Code only: no spec text changes |
+| SRR8 | AC-SR11.3 says an Android run ends `entry_check_failed`; the code ends it `gate_refused`, because the Author's gate refuses first, and the criterion's test is a `todo` with no body. Should AC-SR11.3 name `gate_refused`? | "Name gate_refused (Recommended)" | Fix task `SR75`, with the accepted text for AC-SR11.3 |
+| SRR9 | The dropped-rows count is kept in memory for one advance only, so an advance in a new process writes `dropped_rows: 0` after a whole advance dropped its rows. Should AC-SR9.1 say "within one advance"? | "Say 'within one advance' (Recommended)" | Fix task `SR76`, with the accepted text for AC-SR9.1. No code changes |
+| New, from Phase 9 | A command waiting under `--wait` that a signal ends between two advances prints no result line, where AC-SR8.4 says each command prints one. Should the waiting command print a result line when a signal ends it? | "Print a paused line (Recommended)" | Fix task `SR74`. Code only: no spec text changes |
+
+Seven fix tasks, one item kept as built, none open, none a unit of its own.
+
+### The accepted text
+
+**For `SR70` (SRR4): the spec, under "DR-SR3 The three stages' rules, as applied".**
+
+The first sentence. Old:
+
+> The table's rules for intake, replay and report become `applied: true`, with these six changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
+
+New:
+
+> The table's rules for intake, replay and report become `applied: true`, with these seven changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
+
+A new last row of the table:
+
+```
+| `report.entry.replay_ended` | Its check is `replay_complete`: every row has a result, and the log holds as many rows as the run profile names | A replay that was stopped, passed its cap or was killed leaves a short log, and a verdict over it would not say that runs are missing |
+```
+
+The sentence under the table. Old:
+
+> The ten checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the eleventh, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`.
+
+New:
+
+> The eleven checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the twelfth, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`, `replay_complete`.
+
+**For `SR71` (SRR5): the permission policy and the spec.**
+
+The permission policy, the summary paragraph under its heading. Old:
+
+> It runs five helper commands and no other.
+
+New:
+
+> It runs six helper commands and no other.
+
+The permission policy, row 6. Old:
+
+```
+| 6 | Running helper commands | allow, five commands | A closed list in code: `preflight`, `start` and `provision` of the intake helper, the replay script, the report builder with its schema check. Argument lists, never a shell (AC-SR5.10). `provision` is given no flag about asking; the resolve helper is not on the list | No other program is started by the runner's own code | The helpers inherit the runner's environment, as they inherit the Author command's today |
+```
+
+New:
+
+```
+| 6 | Running helper commands | allow, six commands | A closed list in code: `preflight`, `start` and `provision` of the intake helper, `review-status` of the Author's helper, the replay script, the report builder with its schema check. Argument lists, never a shell (AC-SR5.10). `provision` is given no flag about asking; the resolve helper is not on the list | No other program is started by the runner's own code | The helpers inherit the runner's environment, as they inherit the Author command's today |
+```
+
+The spec, a new criterion after AC-SR5.12:
+
+> - **AC-SR5.13** WHEN the route names the Author stage in mode `resume` and the Author's status is `awaiting_review`, the runner shall run the Author helper's `review-status` command with the ledger the binding names, and route the folder again by what it left, before it calls the Author stage.
+
+**For `SR72` (SRR3): the spec.**
+
+DR-SR6, the second bullet. Old:
+
+> - Stale when no process has that pid. A stale lock is replaced, whole.
+
+New, two bullets in its place:
+
+> - Stale when no process has that pid and no process is left in the helper's group that `runner-helper.json` names for the same lock id. A stale lock is replaced, whole.
+> - `runner-helper.json`, beside the lock: `{ "schema": 1, "lock_id": "<the lock's>", "pgid": <n>, "since": "<time>" }`. Written whole when a helper is started, removed when it has ended.
+
+AC-SR7.2. Old:
+
+> - **AC-SR7.2** IF the runner lock names a process that is no longer there, THEN the runner shall take the lock over and say so on its error stream.
+
+New:
+
+> - **AC-SR7.2** IF the runner lock names a process that is no longer there and no helper it started is still running, THEN the runner shall take the lock over and say so on its error stream.
+
+A new criterion after AC-SR7.9:
+
+> - **AC-SR7.10** IF the runner lock names a process that is no longer there and a helper it started is still running, THEN `start` and `resume` shall end `refused` with `lock_held`, before any check or stage, and name the helper's process group on the error stream.
+
+**For `SR75` (SRR8): the spec, AC-SR11.3.** Old:
+
+> - **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's entry check shall block as it does today, and the runner shall end `failed` with `entry_check_failed`.
+
+New:
+
+> - **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's gate shall refuse it as it does today, and the runner shall end `failed` with `gate_refused`.
+
+**For `SR76` (SRR9): the spec, AC-SR9.1.** Old:
+
+> - **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that is written.
+
+New:
+
+> - **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that the same advance writes. Rows dropped by an advance that writes no row after them are not counted.
+
+### The fix tasks, in the order to do them
+
+The first three are the ones to do before the owner's first live run through the runner. Each task applies its accepted text first, as its own step, and writes a test for the finding's own inputs that is seen to fail on the code as Phase 9 left it before the fix. Paths are under `tooling/ldatm-app/` unless they start with `tooling/` or `docs/`. Sizes are this session's estimate from reading, not a measure.
+
+| Id | Task | Depends | Size | Criteria | Pass when |
+|---|---|---|---|---|---|
+| SR70 | SRR4. Apply the accepted DR-SR3 text. In `tooling/ldatm-skills-bundle/_ldatm/schemas/stage-contract.json`, `report.entry.replay_ended` asks the new check `replay_complete` in place of `rows_have_outcome`; the rule keeps its `any_of` group. `stage_contract.py` gains the check (every row has a result, and as many rows as `PROFILE_RUNS` names for the intake's `run_profile`) and a selftest case. The README's `run` section says that a short replay log ends the run `entry_check_failed` at the report, and that deleting `replay-log.jsonl` lets the next `run resume` replay again | — | S | DR-SR3, DR-SR1's note on a log cut short | Phase 8's scratch run 3 as a test: a rehearsal log of 3 whole rows of 20, through the route and the real checker, ends `failed`, stage `report`, `entry_check_failed`, naming `report.entry.replay_ended`, and no verdict is written. A whole log of 20 and a `single` log of 1 still pass the report's entry, and a failed Author stage with no log still does (the `any_of` group). The helpers' selftests pass |
+| SR71 | SRR5. Apply the accepted permission-policy and AC-SR5.13 text. Before the Author stage is called on a route of row 6 whose Author status is `awaiting_review`, the runner runs `author_observe_act.py review-status --run-dir <dir> --ledger <the binding's>` through its helper runner, as an argument list, and routes again. `src/stages/drive.ts` and the Author's own policy keep an empty diff. The policy probe's closed list gains the one command. The README's sentence that a review pause is closed by running `review-status` by hand is replaced | — | M | AC-SR5.13, policy row 6, AC-SR5.10 | Phase 8's scratch run 4 as a test, for each engine: `ios-06-review-open` with an approving `review-decision.json` and a stand-in `review-status` that seals the folder goes on to replay in one `run resume`; a rejecting one goes on to the report; with no decision the resume ends `paused`, kind `review`, and `review-status` was asked once. No other program is started (the policy probe) |
+| SR72 | SRR3. Apply the accepted DR-SR6, AC-SR7.2 and AC-SR7.10 text. The helper runner writes `runner-helper.json` beside the lock, whole, when it starts a helper, naming the group (the helper's pid, which leads its group), and removes it when the helper has ended. Taking a lock reads a stale lock as held while that file names the same lock id and a process is left in the group (`kill(-pgid, 0)`), and the refusal names the group. The README's lock paragraph says so | — | M | DR-SR6, AC-SR7.2, AC-SR7.10, AC-SR7.6 | Phase 8's scratch run 1 with `SIGKILL` as a process test in `test/runner-hangup.test.ts`: the second `run resume` ends `refused`, `lock_held`, names the group, and starts no second helper; once the helper has ended, the next resume takes the lock over and runs it once. No `runner-helper.json` is left when an advance ends done, paused, failed or throws. The SRR2 lock tests still pass |
+| SR73 | SRR7. In `src/runner/stages/intake.ts`, a `server-state.json` whose `pid` names no live process (signal 0 only) is taken as no form served, and the helper's `start` is run again; a live form is left alone, as wave 3's choice 11 says. The README's sentence on deleting `server-state.json` by hand goes | — | S | AC-SR5.5 | Phase 8's scratch run 6 as a test, on `ios-02-form-served`: with a state file naming a dead process, `run resume` runs `intake_form.py start` once and ends `paused` with the new address; with one naming a live process, it runs nothing, as before |
+| SR74 | The new item. In `src/runner/commands.ts`, a command waiting under `--wait` listens for `SIGINT`, `SIGTERM` and `SIGHUP` between two advances and, when one comes, prints the `paused` result it holds and exits 5, holding no lock. The README's `--wait` paragraph says so in place of "prints no result" | — | S | AC-SR8.4, AC-SR7.9 | A process test: `run resume --wait 30` on a folder paused at the form, then each of the three signals: one JSON line, ending `paused`, exit 5, no lock, the run still paused |
+| SR75 | SRR8. Apply the accepted AC-SR11.3 text. The `todo` test `SR63 (AC-SR11.3)` in `test/runner-adopted.test.ts` gets a body, and its title and the comment above it name `gate_refused` | — | XS | AC-SR11.3 | The test asserts exit 2, `failed`, stage `author`, reason `gate_refused`, and no helper run, on the Android fixture folder. `npm test` shows one `todo` (`LL34 AC-LL7.4`), not two |
+| SR76 | SRR9. Apply the accepted AC-SR9.1 text. The comment at `src/runner/with-contract.ts` that cites AC-SR9.1 is checked against the new words; no code changes | — | XS | AC-SR9.1 | The spec reads as accepted; the test that holds the count within one advance still passes |
+
+**Kept as built:** `SRR15`. The owner chose to look at it again after the first live run. What was found while preparing the question, for that later look: the replay script installs no `SIGTERM` handler and calls no `quit()` on its session (no helper under `tooling/ldatm-skills-bundle/` but `intake_form.py` does), so a grace period in `src/exec.ts` alone would close no session; a stop that closes the session needs the replay runtime to change too, which is the helpers' file and not this unit's.
+
+**Not changed by this sitting:** `SRR16` to `SRR19` stay as Phase 9 left them. The rest of the spec, ADR 0031 and the permission policy are as they were. Nothing is pushed.
