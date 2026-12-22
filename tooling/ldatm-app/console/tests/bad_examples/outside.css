@@ -1,0 +1,6 @@
+/* A stylesheet that loads from outside the console's server. */
+@import "https://fonts.example.com/inter.css";
+@import url(//cdn.example.com/reset.css);
+.a { background: url(https://example.com/a.png); }
+.b { background: url("/static/own.png"); }
+.c { background: url( '//cdn.example.com/b.png' ); }

@@ -1892,6 +1892,7 @@ def author_boot_script(caps: dict) -> str:
         f"opts.use_prebuilt_wda = {caps['use_prebuilt_wda']!r}\n"
         f"opts.use_new_wda = {caps['use_new_wda']!r}\n"
         f"opts.no_reset = {caps['no_reset']!r}\n"
+        f"opts.set_capability('appium:wdaBindingIP', {caps['wda_binding_ip']!r})\n"
         f"drv = webdriver.Remote({caps['appium_url']!r}, options=opts)\n"
         "sid = drv.session_id\n"
         "print(json.dumps({\"session_id\": sid}))\n"
@@ -5968,6 +5969,30 @@ def _write_intake(run_dir: Path, *, platform: str = "ios", status: str = "ready"
         body["credentials"] = {"env_path": env_path}
     (run_dir / "intake.json").write_text(json.dumps(body), encoding="utf-8")
     return body
+
+
+def _selftest_wda_binding() -> None:
+    """AC-CN0.15 (spec ldatm-console, task CN17): the authoring boot sends the control port's address as this Mac's own."""
+    import intake_form
+
+    target = {
+        "platform": "ios",
+        "device_name": "iPhone 16",
+        "platform_version": "18.0",
+        "udid": "SIM-UDID-1",
+        "app_path": "/tmp/fixture/WordPress.app",
+        "appium_url": "http://127.0.0.1:4723",
+    }
+    caps = intake_form.xcuitest_session_capabilities(target, "/tmp/fixture/wda-derived")
+    sent = intake_form._selftest_sent_capabilities(author_boot_script(caps))
+    _expect(
+        sent.get("appium:wdaBindingIP") == "127.0.0.1",
+        f"the authoring boot must send appium:wdaBindingIP 127.0.0.1, got {sent!r}",
+    )
+    _expect(
+        sent.get("no_reset") is True and sent.get("appium_url") == target["appium_url"],
+        f"the authoring boot must still send its other capabilities, got {sent!r}",
+    )
 
 
 def _selftest_session() -> None:
@@ -14029,6 +14054,7 @@ def selftest() -> int:
     _selftest_scroll()
     _selftest_check_absent()
     _selftest_session()
+    _selftest_wda_binding()
     _selftest_breaker()
     _selftest_finalize()
     _selftest_finalize_reasons()

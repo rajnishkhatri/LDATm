@@ -1,0 +1,64 @@
+{
+  "run_id": "app-review-open",
+  "items": [
+    {
+      "id": "R1-1",
+      "trigger": "R1",
+      "step_index": 1,
+      "summary": "the New note button was picked among two",
+      "helper": false
+    },
+    {
+      "id": "R2-1",
+      "trigger": "R2",
+      "step_index": 2,
+      "summary": "a tip was closed before the tap",
+      "helper": true
+    },
+    {
+      "id": "R5-1",
+      "trigger": "R5",
+      "step_index": null,
+      "summary": "the intake was edited after approval"
+    }
+  ],
+  "steps": [
+    {
+      "step_index": 1,
+      "taken_back": false,
+      "prose": [
+        {
+          "ref": "1",
+          "text": "Tap New note."
+        }
+      ],
+      "authored": {
+        "gesture": "tap"
+      },
+      "arrival_query": null,
+      "rows_before": [],
+      "rows_after": [],
+      "asks": []
+    },
+    {
+      "step_index": 2,
+      "taken_back": false,
+      "prose": [],
+      "authored": {
+        "gesture": "tap",
+        "helper_kind": "dismiss"
+      },
+      "arrival_query": null,
+      "rows_before": [],
+      "rows_after": [],
+      "asks": []
+    }
+  ],
+  "prose_unnamed": [],
+  "word_table": [],
+  "locks": [],
+  "open_words": [],
+  "taken_back": [],
+  "screens": {},
+  "kept_words": []
+}

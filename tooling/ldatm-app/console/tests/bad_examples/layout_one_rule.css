@@ -1,0 +1,29 @@
+/* A bad example for FF-32.12 (ADR 0032): a layout with the wide rule removed, the Run timeline above Needs you
+   at the middle width, no least height for a control, and a footer that scrolls away. */
+.regions {
+  display: grid;
+  grid-template-areas: "needs" "device" "timeline";
+}
+
+.region-needs {
+  grid-area: needs;
+}
+
+.region-device {
+  grid-area: device;
+}
+
+.region-timeline {
+  grid-area: timeline;
+}
+
+.needs-foot {
+  position: static;
+}
+
+@media (min-width: 760px) {
+  .regions {
+    grid-template-columns: minmax(var(--col-device-min), var(--col-device-max)) minmax(0, 1fr);
+    grid-template-areas: "device timeline" "device needs";
+  }
+}

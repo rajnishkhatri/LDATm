@@ -1,0 +1,10 @@
+[
+{"key": "run", "order": [0.0, 10, 0], "kind": "run", "at": null, "stage": null, "src": "files", "run_id": "intake-waiting", "app": null, "platform": null, "device": null, "version": null, "agent": null, "loop": null, "model": null, "fixture": null, "started_at": null},
+{"key": "note:no_events", "order": [0.0, 18, 0], "kind": "note", "at": null, "stage": null, "src": "files", "what": "no_events", "counts": {}, "text": "This run's agent wrote no model rows, so its model turns can't be shown."},
+{"key": "stage:intake", "order": [0.0, 21, 1], "kind": "stage", "at": null, "stage": "intake", "src": "files", "state": "needs_you", "fact": null, "reason": null, "class": null, "rules": [], "ms": null, "ended_at": null},
+{"key": "wait:approval:glance:1", "order": [0.0, 24, 1], "kind": "wait", "at": null, "stage": "intake", "src": "files", "wait": "approval", "id": "glance", "turn": 1, "form": null, "opened_at": null, "asked": "The intake is ready to check and approve.", "address": "http://127.0.0.1:49200/", "served": true, "state": "open", "answered_at": null},
+{"key": "stage:resolve", "order": [0.0, 31, 2], "kind": "stage", "at": null, "stage": "resolve", "src": "files", "state": "waiting", "fact": null, "reason": null, "class": null, "rules": [], "ms": null, "ended_at": null},
+{"key": "stage:author", "order": [0.0, 41, 3], "kind": "stage", "at": null, "stage": "author", "src": "files", "state": "waiting", "fact": null, "reason": null, "class": null, "rules": [], "ms": null, "ended_at": null},
+{"key": "stage:replay", "order": [0.0, 51, 4], "kind": "stage", "at": null, "stage": "replay", "src": "files", "state": "waiting", "fact": null, "reason": null, "class": null, "rules": [], "ms": null, "ended_at": null},
+{"key": "stage:report", "order": [0.0, 61, 5], "kind": "stage", "at": null, "stage": "report", "src": "files", "state": "waiting", "fact": null, "reason": null, "class": null, "rules": [], "ms": null, "ended_at": null}
+]

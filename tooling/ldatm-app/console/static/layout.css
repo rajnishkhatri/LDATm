@@ -1,0 +1,301 @@
+/* The page's layout (spec ldatm-console, AC-CN5.3 to 5.8; ADR 0032).
+   The source order is Needs you, Device, Run timeline at every width; the grid's areas place them. Two width rules,
+   and no other: one column under 760 px, two from 760 px, three from 1280 px. No value here is written out: each
+   is a custom property of tokens.css (AC-CN5.13). */
+
+:root {
+  color-scheme: light dark;
+  /* AC-CN5.6: a control's least height. The touch size in a narrow window; raised only by the first width rule. */
+  --control-min: var(--touch);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  line-height: var(--lh);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a, button, input, select, textarea, summary {
+  min-height: var(--control-min);
+}
+
+a {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+}
+
+/* AC-CN5.20: the focus ring, on everything that takes the focus. No rule takes it away. */
+:focus-visible,
+.panel-title:focus,
+.timeline-rows:focus {
+  outline: var(--ring-w) solid var(--focus);
+  outline-offset: var(--ring-w);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Kept for a screen reader, and not drawn. */
+.sr-only {
+  position: absolute;
+  width: var(--line-w);
+  height: var(--line-w);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The icons' drawings, which each icon on the page refers to. */
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* AC-CN5.21: the first thing in the page. It is off the page's top until it has the focus. */
+.skip {
+  position: absolute;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  z-index: 3;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 600;
+  transform: translateY(-300%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+/* AC-CN5.3, top to bottom: the top bar, the stage strip, the "Running now" line, the regions. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--panel);
+  border-bottom: var(--line-w) solid var(--line);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* AC-CN5.6: one column, Needs you first. */
+.regions {
+  display: grid;
+  gap: var(--sp-3);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "needs" "device" "timeline";
+}
+
+.region-needs {
+  grid-area: needs;
+}
+
+.region-device {
+  grid-area: device;
+}
+
+.region-timeline {
+  grid-area: timeline;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* A panel's title, with what the panel says of itself beside it. */
+.panel-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  /* As high as a control and its padding, so the head doesn't grow when a button comes into it. */
+  min-height: calc(var(--control-min) + var(--sp-4));
+}
+
+.panel-head .panel-title {
+  flex: 1 1 auto;
+}
+
+.panel-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+/* The device panel's parts, one under the other. */
+.device-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* AC-CN1.32: the frame has no shape of its own. The picture keeps its own shape: it is never wider than its box
+   and never higher than half the window, and its width and height follow from those two. The box wraps the
+   picture, so a marker's percentages are the picture's. A phone's picture and a tablet's each keep theirs. */
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.shot {
+  position: relative;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.shot-picture {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 50dvh;
+}
+
+/* AC-CN1.30: a marker's box is four percentages of the picture, set by the page on the element. */
+.marker {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* The timeline scrolls by itself at every width (AC-CN1.24). "Jump to latest" floats over its end. */
+.timeline-hold {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.timeline-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 70dvh;
+}
+
+.timeline-rows > * {
+  flex: none;
+}
+
+.timeline-jump {
+  position: absolute;
+  right: var(--sp-4);
+  bottom: var(--sp-3);
+}
+
+/* AC-CN5.8: what a form puts here stays in view however long the form is. */
+.needs-foot {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+}
+
+/* AC-CN5.5: from 760 px the Device region is on the left; on the right, Needs you is above the Run timeline.
+   The page fills the window, and each region scrolls by itself. */
+@media (min-width: 760px) {
+  :root {
+    --control-min: var(--control-h);
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .regions {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-columns: minmax(var(--col-device-min), var(--col-device-max)) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "device needs" "device timeline";
+  }
+
+  .region-needs {
+    max-height: 50dvh;
+  }
+
+  /* The page fills the window here, so the timeline takes what its region has. */
+  .timeline-rows {
+    max-height: none;
+  }
+}
+
+/* AC-CN5.4: from 1280 px three columns: Device, Run timeline, Needs you. */
+@media (min-width: 1280px) {
+  .regions {
+    grid-template-columns: minmax(var(--col-device-min), var(--col-device-max)) minmax(0, 1fr) minmax(var(--col-needs-min), var(--col-needs-max));
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "device timeline needs";
+  }
+
+  .region-needs {
+    max-height: none;
+  }
+}

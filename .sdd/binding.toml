@@ -6,7 +6,7 @@
 [binding]
 constitution       = ".cursor/rules/architecture-principles.mdc"
 check_gate         = "python3 tooling/skill-sync/skill_sync.py check"
-test_gate          = "python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py && env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR=\"$(mktemp -d)\" npm --prefix tooling/ldatm-app test && python3 -B tooling/ldatm-app/viewer/test_build_viewer.py"
+test_gate          = "python3 -B tooling/ldatm-skills-bundle/_ldatm/run_selftests.py && env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR=\"$(mktemp -d)\" npm --prefix tooling/ldatm-app test && python3 -B tooling/ldatm-app/viewer/test_build_viewer.py && python3 -B tooling/ldatm-app/console/run_tests.py"
 spec_home          = "docs/sdd/specs/"
 plan_home          = "docs/sdd/plans/"
 adr_home           = "docs/architecture/adrs/application/mobile-test-automation/"

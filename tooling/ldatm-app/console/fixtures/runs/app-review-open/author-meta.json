@@ -1,0 +1,24 @@
+{
+  "status": "awaiting_review",
+  "agent": "ldatm-app/example",
+  "model": "model-x",
+  "script_path": "add_note.py",
+  "run_id": "app-review-open",
+  "steps_authored": 2,
+  "started_at": "2026-12-20T09:01:00Z",
+  "finished_at": "2026-12-20T09:01:19Z",
+  "duration_s": 19.0,
+  "stamped_by": "author_observe_act",
+  "review_items": [
+    {
+      "id": "R1-1"
+    },
+    {
+      "id": "R2-1"
+    },
+    {
+      "id": "R5-1"
+    }
+  ],
+  "review_url": "http://127.0.0.1:49310/"
+}
