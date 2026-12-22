@@ -38,6 +38,14 @@
       "port": 54712,
       "autoPort": true,
       "autoVerify": false
+    },
+    {
+      "name": "ldatm-console",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-I", "-B", "tooling/ldatm-app/console/server.py", "--subjects-root", "../LDATm-subjects", "--serve"],
+      "port": 54714,
+      "autoPort": true,
+      "autoVerify": false
     }
   ]
 }

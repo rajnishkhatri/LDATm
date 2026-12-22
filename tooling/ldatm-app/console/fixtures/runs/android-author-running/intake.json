@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "run_id": "android-author-running",
+  "started_at": "2026-12-20T09:00:00Z",
+  "finished_at": "2026-12-20T09:00:20Z",
+  "duration_s": 20.0,
+  "test_source": {
+    "kind": "prose",
+    "path": "/subjects/tests/add-note.md",
+    "title": "Add a note"
+  },
+  "target": {
+    "platform": "android",
+    "app_path": "/subjects/apps/notes.apk",
+    "device_name": "Pixel Tablet",
+    "udid": "emulator-5554",
+    "platform_version": "15",
+    "appium_url": "http://127.0.0.1:4723",
+    "reset_script": null
+  },
+  "credentials": {
+    "env_path": "/subjects/notes.env",
+    "keys_present": [
+      "NOTES_USER",
+      "NOTES_PASS"
+    ]
+  },
+  "run_profile": "single",
+  "want_resolve_walkthrough": false,
+  "policies": {
+    "on_subject_unreachable": "stop",
+    "on_unlocated_step": "resolve_studio",
+    "on_weaker_rung": "amber_continue",
+    "stop_loss_minutes": 60,
+    "stop_loss_usd": 25
+  },
+  "approval": {
+    "approved_by": "hitl",
+    "approved_at": "2026-12-20T09:00:05Z",
+    "channel": "http_post"
+  },
+  "provision": {
+    "status": "deferred_android",
+    "pins_verified": true,
+    "pin_deviations": [],
+    "session_boot_s": 0.0,
+    "session_id": null,
+    "notes": "Android provisioning is deferred.",
+    "skill_tree": {
+      "head": "abc1234",
+      "dirty": false
+    }
+  }
+}

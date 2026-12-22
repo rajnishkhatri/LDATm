@@ -1,0 +1,8 @@
+{
+  "status": "attempted_and_failed",
+  "agent": "ldatm-app/example",
+  "model": "model-x",
+  "script_path": "add_note.py",
+  "failure_reason": "no_progress: device_lost",
+  "failure_code": "device_lost"
+}

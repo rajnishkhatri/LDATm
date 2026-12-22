@@ -303,6 +303,38 @@ Thinking text is the model's own summary. The app asks for it since 2026-12-14 (
 
 The app writes one line to `helper-calls.jsonl` in the run folder for each Python helper it starts once the gate has passed (`src/helper-trace.ts`): the command and its flags, start time, duration, exit code, and the error type or argparse's message when it failed. Typed text, stdin, stdout and stderr are not copied. Runs made before this file existed show only the helpers that left a tool result or a line in `author-steps.jsonl`.
 
+## The console
+
+The console is a local page that shows a run as it goes: its five stages, what runs now, the timeline of the model's turns and the device's steps, the device's screen, and every wait for a person. It is read-only today (part C1 of unit C): it shows a wait and a link to that wait's own form, and sends nothing. Its code is in `console/`: plain Python on the standard library, and page modules with no build step. ADR 0032 and `docs/sdd/specs/ldatm-console.spec.md` are its rules.
+
+Start it from the repository's root, over the subjects workspace:
+
+```bash
+python3 -I -B tooling/ldatm-app/console/server.py --subjects-root ../LDATm-subjects --serve
+```
+
+It prints the address it serves, `http://localhost:54714/` unless `--port` or `PORT` names another, and serves it to this Mac only. In Claude the preview `ldatm-console` starts the same command. `?run=<run-id>` opens a run; with none named, the page opens the run whose wait opened most recently, else the newest going, else the newest.
+
+What it shows:
+
+- **The stage strip and "Running now":** each stage's state in words and an icon, and one sentence for the run, with the time.
+- **The run timeline:** each row of the run as it lands, following the newest unless a person scrolls up or picks a step.
+- **The device panel:** what the agent saw at each step, Before and After for an act, and Live, the device's own screen, when the run's device is on this Mac and its screen stream answers. Live is view only. At most two pages watch it at once, and the console closes its connection to the device when the last one leaves or its tab is hidden. When there is no live screen the panel says why.
+- **Needs you:** each open wait, newest first: the stage, the kind of wait, what is asked, how long it has waited, and "Open the form", a link to the form another program serves. With no form served at a loopback address there is no link, and the panel says so.
+- **The run list,** from the run's name in the top bar: every run, those that need a person first, with a filter box and a count of the other runs that need a person. Its foot holds two switches: a tone, and a system notification, when a run needs a person. Each wait is signalled once, not again on a reload or in a second tab. The notification names the run and the kind of wait only. The browser's permission is asked only when the switch is clicked.
+
+What it never does: it calls no model and starts no device, simulator or run; it writes nothing into a run folder and nothing to disk from the live stream; it answers only `GET` and only on `127.0.0.1`; it names no outside address and loads nothing from one; and the page sends no command.
+
+**The self-check.** A person runs it; it is no test and no gate:
+
+```bash
+python3 -B tooling/ldatm-app/console/selfcheck.py
+```
+
+It finds an installed Chrome and runs it headless, with a temporary profile it removes afterwards, against the console served on a free port of `127.0.0.1` over copies of the fixture folders. It checks the layout at 1440, 1024 and 375 px against AC-CN5.4 to AC-CN5.6, then checks itself: the page with the stylesheet's wide rule taken out must fail. It prints one JSON line per check and exits 0 when all pass. With no Chrome it prints "no Chrome found" and exits 0. Chrome looks up no name but `127.0.0.1`.
+
+Tests, with no key, no device and no browser: `python3 -B tooling/ldatm-app/console/run_tests.py`.
+
 ## API key
 
 The key comes from the process environment. This package does not read it from a file, from argv, or from the run folder, and it does not print it. The no-key tests do not need a key.

@@ -1430,6 +1430,7 @@ def xcuitest_session_capabilities(target: dict, wda_derived) -> dict:
         "use_prebuilt_wda": True,
         "use_new_wda": False,
         "no_reset": True,
+        "wda_binding_ip": "127.0.0.1",
     }
 
 
@@ -1456,6 +1457,7 @@ opts.derived_data_path = {caps["derived_data_path"]!r}
 opts.use_prebuilt_wda = {caps["use_prebuilt_wda"]!r}
 opts.use_new_wda = {caps["use_new_wda"]!r}
 opts.no_reset = {caps["no_reset"]!r}
+opts.set_capability("appium:wdaBindingIP", {caps["wda_binding_ip"]!r})
 t0 = time.perf_counter()
 drv = webdriver.Remote({caps["appium_url"]!r}, options=opts)
 dt = round(time.perf_counter() - t0, 3)
@@ -1607,6 +1609,58 @@ def cmd_provision(args: argparse.Namespace) -> int:
     return mark_ready(boot_info)
 
 
+def _selftest_sent_capabilities(script: str) -> dict:
+    """Run a boot script against stand-ins for the Appium client and return the capabilities it sends.
+
+    Selftest support, with no device and no Appium (spec ldatm-console, AC-CN0.15). The stand-in keeps an option set
+    as an attribute under the attribute's name, and one set by `set_capability` under the name it was given.
+    """
+    import contextlib
+    import io
+    import types
+
+    sent: dict = {}
+
+    class _Options:
+        def __init__(self) -> None:
+            object.__setattr__(self, "caps", {})
+
+        def __setattr__(self, name: str, value: object) -> None:
+            self.caps[name] = value
+
+        def set_capability(self, name: str, value: object) -> "_Options":
+            self.caps[name] = value
+            return self
+
+    class _Driver:
+        session_id = "selftest-session"
+
+        def quit(self) -> None:
+            pass
+
+    def _remote(url: str, options: _Options) -> _Driver:
+        sent.update(options.caps)
+        sent["appium_url"] = url
+        return _Driver()
+
+    stand_ins = {name: types.ModuleType(name) for name in ("appium", "appium.webdriver", "appium.options", "appium.options.ios")}
+    stand_ins["appium.webdriver"].Remote = _remote
+    stand_ins["appium"].webdriver = stand_ins["appium.webdriver"]
+    stand_ins["appium.options.ios"].XCUITestOptions = _Options
+    saved = {name: sys.modules.get(name) for name in stand_ins}
+    sys.modules.update(stand_ins)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            exec(script, {"__name__": "boot_script_selftest"})
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+    return sent
+
+
 def run_selftest() -> int:
     failures: list[str] = []
 
@@ -1634,6 +1688,36 @@ def run_selftest() -> int:
         "xcuitest_session_capabilities" in inspect.getsource(_boot_ios_session),
         "probe must be built from xcuitest_session_capabilities",
     )
+
+    # AC-CN0.15 (spec ldatm-console, task CN17): the control port's address is this Mac's own, in the set and as sent.
+    expect(caps.get("wda_binding_ip") == "127.0.0.1", f"wda_binding_ip must be 127.0.0.1, got {caps!r}")
+    with tempfile.TemporaryDirectory() as td:
+        probe_root = Path(td)
+        stand_in_python = probe_root / "toolchains" / "appium-venv" / "bin" / "python"
+        stand_in_python.parent.mkdir(parents=True)
+        stand_in_python.write_text("", encoding="utf-8")
+        probe_scripts: list[str] = []
+
+        def capture_probe(argv, **_kwargs):
+            probe_scripts.append(argv[-1])
+            return subprocess.CompletedProcess(argv, 0, stdout='{"session_boot_s": 0.1, "session_id": "selftest-session"}\n', stderr="")
+
+        saved_run = subprocess.run
+        subprocess.run = capture_probe
+        try:
+            probe_info, probe_note = _boot_ios_session(probe_root, {"target": fixture_target})
+        finally:
+            subprocess.run = saved_run
+        expect(probe_info is not None and len(probe_scripts) == 1, f"the provision probe must start one script, got {probe_note!r}")
+        probe_sent = _selftest_sent_capabilities(probe_scripts[0]) if probe_scripts else {}
+        expect(
+            probe_sent.get("appium:wdaBindingIP") == "127.0.0.1",
+            f"the provision probe must send appium:wdaBindingIP 127.0.0.1, got {probe_sent!r}",
+        )
+        expect(
+            probe_sent.get("no_reset") is True and probe_sent.get("appium_url") == fixture_target["appium_url"],
+            f"the provision probe must still send its other capabilities, got {probe_sent!r}",
+        )
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

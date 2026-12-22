@@ -1,0 +1,11 @@
+{
+  "what": "A bad example for AC-CN5.34 (ADR 0032): test titles that don't name what they hold.",
+  "titles": [
+    "FF-32.1: every route answers 403 to a foreign Host name",
+    "FF-32.1 (ADR 0032): the every-route check fails on its bad example",
+    "FF-32.2 (ADR 0032): row 1 of DR-CN2 refuses with host_refused",
+    "the headers are on every reply",
+    "FF-32.17 (ADR 0032): the two limits files are equal",
+    "FF-32.17 (ADR 0032): the parity check fails on its bad example"
+  ]
+}

@@ -1,0 +1,14 @@
+/* A bad example for AC-CN1.32: a frame with a shape of its own, and a picture stretched to fill it. */
+.frame {
+  min-height: 60dvh;
+}
+
+.shot {
+  aspect-ratio: 9 / 19.5;
+}
+
+.shot-picture {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

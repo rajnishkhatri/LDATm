@@ -1,0 +1,142 @@
+{
+  "form": "decision",
+  "ask_id": "ask-0001",
+  "step_index": 1,
+  "observe_path": "sources/observe-0001.xml",
+  "late": false,
+  "moved_on": false,
+  "test_file": "add-note.md",
+  "steps_total": 2,
+  "word_table": [],
+  "reproduce": [],
+  "rebuild_can_run": false,
+  "screens": {
+    "sources/observe-0001.xml": {
+      "screenshot": "sources/observe-0001.png",
+      "screenshot_reason": null
+    }
+  },
+  "decisions": [
+    {
+      "phrase": "New note",
+      "prose_ref": 1,
+      "step_index": 1,
+      "prose_text": "Tap New note.",
+      "role": "own",
+      "cause": "agent_choice",
+      "trigger": "T4",
+      "cited_observe_path": "sources/observe-0001.xml",
+      "reasoning": "Two buttons are near the words New note.",
+      "pick": "c2",
+      "confidence": 0.6,
+      "device": false,
+      "candidates": [
+        {
+          "candidate_id": "c2",
+          "tappable": true,
+          "result": "untried"
+        },
+        {
+          "candidate_id": "c3",
+          "tappable": true,
+          "result": "untried"
+        }
+      ],
+      "probed": [],
+      "avoided": [],
+      "offered": [
+        [
+          "pick",
+          "c2"
+        ],
+        [
+          "pick",
+          "c3"
+        ],
+        [
+          "typed",
+          null
+        ],
+        [
+          "note",
+          null
+        ],
+        [
+          "stop",
+          null
+        ]
+      ],
+      "row_flags": {
+        "c2": {
+          "avoided": false,
+          "tappable": true,
+          "failed": false
+        },
+        "c3": {
+          "avoided": false,
+          "tappable": true,
+          "failed": false
+        }
+      },
+      "direct": [
+        [
+          "pick",
+          "c2",
+          "Accept the agent's pick"
+        ],
+        [
+          "stop",
+          null,
+          "Stop the run"
+        ]
+      ]
+    }
+  ],
+  "items": {
+    "sources/observe-0001.xml": [
+      {
+        "number": 1,
+        "candidate_id": "c2",
+        "text": "New note",
+        "kind": "button",
+        "position_hint": "bottom right",
+        "is_candidate": true,
+        "parts": [],
+        "also": []
+      },
+      {
+        "number": 2,
+        "candidate_id": "c3",
+        "text": "New",
+        "kind": "button",
+        "position_hint": "top right",
+        "is_candidate": true,
+        "parts": [],
+        "also": []
+      }
+    ]
+  },
+  "turn": 2,
+  "kind": "ask_back",
+  "exchange": [
+    {
+      "turn": 1,
+      "text": "the plus button at the bottom",
+      "by": "agent",
+      "asked": true,
+      "line": "Do you mean the round button in the bottom corner?"
+    }
+  ],
+  "question": "Do you mean the round button in the bottom corner?",
+  "asked_by": "agent",
+  "code_reason": null,
+  "proposals": [
+    {
+      "decision": 0,
+      "row": "c2",
+      "confidence": 0.7,
+      "reason": "It is the only round button."
+    }
+  ],
+  "summary": ""
+}

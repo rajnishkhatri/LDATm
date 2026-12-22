@@ -1,0 +1,19 @@
+{
+  "status": "authored",
+  "agent": "ldatm-app/example",
+  "model": "model-x",
+  "script_path": "add_note.py",
+  "run_id": "runner-made",
+  "steps_authored": 2,
+  "started_at": "2026-12-20T09:01:00Z",
+  "finished_at": "2026-12-20T09:01:19Z",
+  "duration_s": 19.0,
+  "rung_counts": {
+    "id": 2
+  },
+  "stamped_by": "author_observe_act",
+  "seal": {
+    "manifest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "sealed_at": "2026-12-20T09:01:19Z"
+  }
+}
