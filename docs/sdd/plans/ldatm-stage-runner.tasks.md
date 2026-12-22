@@ -1511,3 +1511,84 @@ The first three are the ones to do before the owner's first live run through the
 **Kept as built:** `SRR15`. The owner chose to look at it again after the first live run. What was found while preparing the question, for that later look: the replay script installs no `SIGTERM` handler and calls no `quit()` on its session (no helper under `tooling/ldatm-skills-bundle/` but `intake_form.py` does), so a grace period in `src/exec.ts` alone would close no session; a stop that closes the session needs the replay runtime to change too, which is the helpers' file and not this unit's.
 
 **Not changed by this sitting:** `SRR16` to `SRR19` stay as Phase 9 left them. The rest of the spec, ADR 0031 and the permission policy are as they were. Nothing is pushed.
+
+## Phase 11 — The first three fix tasks of the sitting: SR70, SR71, SR72 (2026-12-21)
+
+**Source:** one fix session on its own branch `claude/track-b-sr70-72-f2b40b`, cut from `2fbb663` ([Phase 10](#phase-10--the-owners-sitting-on-the-open-review-items-2026-12-21)'s commit). It built the three tasks Phase 10 names for before the owner's first live run through the runner, in Phase 10's order, and touched none of `SR73` to `SR76`. No live run was made: no model, simulator, emulator, Appium server or launcher was started, and no test or script read the subjects workspace or a real run folder. Every helper a test started was a stand-in, apart from `stage_contract.py`, which reads files only. Nothing is pushed.
+
+**How each task was done:** its accepted text first, to the letter, as its own step. Then a test for the finding's own inputs, run and seen to fail on the code as it stood. Then the fix, and the test passing. Then each fix broken on purpose, one change at a time, and a test seen to fail.
+
+**Commits:** `9fb4645` (SR70), `1a6516f` (one test of an earlier wave that SR70 changed, [below](#sr70-a-chaos-red-case-now-ends-at-the-report)), `6f0982a` (SR71), `ecd6d33` (SR72), and this section's.
+
+### The gate, before and after
+
+Run with `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` unset and `CLAUDE_CONFIG_DIR` a fresh temporary folder, the commands of Phase 9.
+
+| Check | Before, at `2fbb663` | After, at `ecd6d33` |
+|---|---|---|
+| `npm ci --ignore-scripts` in `tooling/ldatm-app/` | `package.json` and the lock file unchanged | Neither file is in the diff |
+| The helpers' selftests | PASS, 16 helpers | PASS, 16 helpers |
+| `npm test` | 743 tests: 741 pass, 0 fail, 0 skipped, 0 cancelled, 2 todo | 759 tests: 757 pass, 0 fail, 0 skipped, 0 cancelled, 2 todo |
+| `viewer/test_build_viewer.py` | 41 tests, `OK` | 41 tests, `OK` |
+| `npm run typecheck` | exit 0 | exit 0 |
+| `skill_sync.py check` | 12 families, 0 drifted, 0 shadow | The same |
+| `cas_ap_check.mjs` | 0 findings, 3 info, 0 stale rules, 186 files | 0 findings, the same 3 info, 0 stale rules, 188 files (the two new test files) |
+| `cas_guard_check.mjs` | 0 errors, 0 warnings, 186 files | 0 errors, 0 warnings, 188 files |
+| `okf_lint.py` | 2 bundles, 0 warnings, 0 failures | The same |
+
+The sixteen new tests: three in the new `runner-short-log.test.ts`, six in the new `runner-review.test.ts`, one in `runner-policy-probe.test.ts`, one in `runner-hangup.test.ts` and five in `runner-lock.test.ts`. The two `todo` tests are Phase 8's two: `LL34 AC-LL7.4`, and `SR63 (AC-SR11.3)`, which is `SR75`'s.
+
+### The three tasks
+
+| Task | Outcome | What changed | The tests that hold it (file, then title) |
+|---|---|---|---|
+| SR70 (SRR4) | **Done.** Meets its pass criterion | The spec's DR-SR3: the seventh change, its new table row, and "eleven checks". `report.entry.replay_ended` in `stage-contract.json` asks `replay_complete`, in its `any_of` group. `stage_contract.py` gains `_replay_complete` (every row has a result, and the row count is `PROFILE_RUNS[run_profile]`), its check case, and a seventh selftest block. The README: a paragraph on a replay log cut short, and a row of the table of tests | `runner-short-log.test.ts`: "SR70 (DR-SR3; review finding SRR4): a rehearsal log of 3 whole rows of 20 ends failed at the report's entry with entry_check_failed, naming report.entry.replay_ended, and no verdict is written"; "SR70 (DR-SR3): a whole rehearsal log of 20 and a single log of 1 still pass the report's entry, and the report is built"; "SR70 (DR-SR3, the any_of group): a run whose Author stage failed, with no replay log, still passes the report's entry". `stage_contract.py selftest`: `replay_complete`'s check case, and logs of 3, 19, 20 and 21 rows of a rehearsal and a single row with no result at the report's entry |
+| SR71 (SRR5) | **Done.** Meets its pass criterion | The permission policy's summary sentence and row 6, and the spec's AC-SR5.13, as accepted. `src/runner/commands.ts`: under the lock and before the engine, when the route names the Author stage in mode `resume` and `author-meta.json` says `awaiting_review`, the runner runs `author_observe_act.py review-status --run-dir <dir> --ledger <subjects-root>/ledger/authored.jsonl` through its own helper runner as an argument list; the engine then routes the folder by what the helper left. `HELPER_CAPS_MS.reviewStatus` is 120 seconds. One comment of `src/cli.ts` says six commands. `src/stages/drive.ts` and the Author's own policy have an empty diff. The README's run-it-by-hand sentence is replaced | `runner-review.test.ts`, for each engine: "SR71 (AC-SR5.13; review finding SRR5): with no decision a resume asks review-status once and ends paused at the review; once the person approves, one resume applies it and goes on to replay and report"; "SR71 (AC-SR5.13): a rejecting decision is applied by one resume, which goes on to the report". Once: "SR71 (AC-SR5.13): review-status is asked only for a run awaiting review …" and "SR71 (AC-SR5.13, AC-SR5.1): a review-status that can't be started or passes its cap ends the run failed at the Author stage with helper_unavailable …". `runner-policy-probe.test.ts`: "SR71 (policy row 6, AC-SR5.13): every helper call a run makes is one of the six commands of the closed list, review-status among them, for both engines; and the runner's own code names no other helper" |
+| SR72 (SRR3) | **Done.** Meets its pass criterion | The spec's DR-SR6 (the second bullet becomes two), AC-SR7.2 and the new AC-SR7.10, as accepted. `src/runner/lock.ts`: `runner-helper.json` (`RUNNER_HELPER_FILE`), `readHelper`, `helperMarks`, `groupAlive` on the runner's process (`kill(-pgid, 0)`), and `takeLock` reading a stale lock as held while that file names its lock id and the group has a process; a takeover removes the dead runner's helper file. `src/runner/advance.ts` tells the marks which lock it holds and lets go in its `finally`, and names the group in the refusal and on the error stream. `src/exec.ts` says the spawned helper's id (`onSpawn`); `src/adapters/helper-exec/runner.ts` marks it (`onGroup`) and unmarks it once the helper has ended; `src/cli.ts` wires the two. The README's lock and stop paragraphs | `runner-hangup.test.ts`: "SR72 (DR-SR6, AC-SR7.10; review finding SRR3): a runner killed outright while a helper runs leaves the helper running; the next resume ends refused with lock_held, names the helper's group and starts no second helper; once the helper has ended, the next resume takes the lock over and runs it once", and the three `SRR1` signal tests now also assert no helper file is left. `runner-lock.test.ts`, five tests whose titles start "SR72": the file while a helper runs and its removal; no file left when an advance ends done, paused or failed, or throws; the refusal while the group runs, then the takeover once it has ended; a file that names another lock id, can't be read or names a group with no process does not hold the lock; a live runner's lock is refused as before. The SRR2 lock tests pass unchanged |
+
+### Red first
+
+| Task | The test, on the code as it stood | What it showed |
+|---|---|---|
+| SR70 | The short-log test | `run resume` on a rehearsal log of 3 rows of 20 ended `done`, exit 0, with a verdict: Phase 8's scratch run 3. The whole-log and the failed-Author tests passed before and after, as the criterion asks. The selftest's seventh block, added before the check: 4 failures (19 and 21 rows taken, and the rule naming no `replay_complete`; 3 rows was the fourth) |
+| SR71 | The review tests | Both engines: the resume with no decision never asked `review-status`, and the rejected review ended `paused`, kind `review`, exit 5, as in Phase 8's scratch run 4 |
+| SR72 | The SIGKILL process test | It failed first at the helper file, which was not there. A scratch copy of the compiled test without the helper-file lines then showed the finding itself: the second resume took the stale lock over and went on (`failed`, not `refused`), as in Phase 8's scratch run 1 with `SIGKILL` |
+
+### On-purpose breaks
+
+Eighteen, each one change, built, run against the task's tests, and put back. Seventeen failed at least one test; the eighteenth was caught once a test was added for it.
+
+| Task | The break | What failed |
+|---|---|---|
+| SR70 | The table's rule back to `rows_have_outcome` | The short-log test; the selftest stops with an error (no rule names `replay_complete`) |
+| SR70 | `replay_complete` without the row count | The short-log test; 5 selftest failures |
+| SR70 | `replay_complete` without the results | 2 selftest failures (the app tests' rows all have results) |
+| SR70 | The rule out of its `any_of` group | The whole-log and the failed-Author tests; 5 selftest failures |
+| SR71 | The review never closed | Both engines' review tests, the fault test, the policy probe's closed list (`review-status` never seen) |
+| SR71 | No `--ledger` handed on | Both engines' first review test, the policy probe |
+| SR71 | The Author's status not asked | The test that an ask and a fresh Author stage are not asked |
+| SR71 | A helper fault taken as a pending review | The fault test |
+| SR71 | The review closed for `start` only, not for `resume` or `--wait` | Both engines' review tests, the fault test, the policy probe |
+| SR71 | Another subcommand (`review-open`) | Both engines' review tests, the fault test, the policy probe |
+| SR72 | A dead runner's lock taken over whatever its helper | The SIGKILL process test; the lock test of the refusal |
+| SR72 | The group's leader asked, not the group (`kill(pgid, 0)`) | The SIGKILL process test, at its step where the leader is gone and its child is left in the group |
+| SR72 | The helper file never removed | The three `SRR1` signal tests, the SIGKILL test, two lock tests |
+| SR72 | A takeover leaves the dead runner's helper file | The lock test of the refusal and the takeover |
+| SR72 | The advance never says which lock it holds | The SIGKILL test; the lock test of the file while a helper runs |
+| SR72 | The refusal not said on the error stream | The SIGKILL test; the lock test of the refusal |
+| SR72 | Any helper file holds the lock, whatever lock id it names | The lock test of the files that do not hold it |
+| SR72 | The file written in place, not to a temporary file renamed over it | Nothing at first. The lock test of the file while a helper runs now watches the renames, and fails on it |
+
+### What was found that the task list did not say
+
+1. **SR70 changed the ending of a chaos red case.** "SR61 red (AC-SR7.7, spec §3.3 S4)" in `test/runner-chaos.test.ts` drives a test double that trusts its checkpoint, and so replays twice. Its two rows in a `single` run's log are now refused at the report's entry, so the run ends `failed` at the report with `entry_check_failed`, exit 2, and builds no verdict, where the test asserted `done` and exit 0 ("a fault a person would not see"). Its subject, the device driven twice, is asserted as before. The assertion was changed, in its own commit (`1a6516f`), and the comment says why. A doubled replay is now seen at the report; it is still not prevented.
+2. **The policy probe had no closed list of helper commands.** `SR71`'s criterion says the probe's list "gains" `review-status`; `runner-policy-probe.test.ts` had three cases and none of them listed row 6's commands. So the list was written here, with six commands (the report builder and its schema check as one, as row 6 counts them). It is checked two ways: every runner call of a whole run and of an approved review, under both engines, is on the list and every command of the list is seen; and the `.py` names in the runner's own source are exactly the list's helpers. The accepted text is unchanged.
+3. **What `review-status` does when it can't help.** AC-SR5.13 says nothing of a fault. Built: a helper that can't be started or passes its cap ends the run `failed` at the Author stage with `helper_unavailable` (exit 4), and one the stop ends is `run_stopped`, as `preflight` under `start` ends today. A helper that refuses (a non-zero exit, such as `ledger_missing`) leaves the review open: its words go to the error stream, cut short, and the Author stage is called as before and ends at the review.
+4. **The runner writes no row for `review-status`.** The run's rows show the Author stage's pause, then the replay's or the report's segment. The helper's own call record (`helper-calls.jsonl`) is the helper's business; the stand-in writes none.
+5. **Where the helper file is not written.** A helper started with no lock held, which only a test does, is not marked. A helper file that can't be written is said on the error stream and the helper runs unmarked: the mark guards a resume after a crash, and a stage is not failed for it.
+6. **The runner never signals the group.** AC-SR7.10's refusal names it; a person ends it. Permission policy row 13 stands: signal 0 only, to the group as to a process.
+7. **Two stand-in processes of an earlier session were left on this machine,** `node -e setInterval(…)` children with no parent, started on 2026-12-20, before this session. They were taken for this session's and ended with `kill -9` before their start time was read. They were idle stand-ins of a test, not a device, a server or a person's program. This session's own tests left none: after each run of the process tests, none was there.
+
+### What stays
+
+`SR73` to `SR76` are as Phase 10 left them, for a later session. `SRR15` is kept as built, to be looked at after the first live run. Nothing is pushed, no pull request is open, and nothing is merged.
