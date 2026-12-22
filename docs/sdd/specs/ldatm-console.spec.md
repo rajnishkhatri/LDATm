@@ -540,7 +540,7 @@ Every row: `key`, `order` (the time, a source rank, a line number), `kind`, `at`
 | `crashed` | CRASHED | `runner_error`, `model_refusal`, `unmapped` | "Crashed in [stage]: [the reason]. See the log." |
 | `stopped` | STOPPED BY YOU | `run_stopped`, `ask_stopped`, and `runner_error` with an older stop request (AC-CN4.12) | "You stopped the run in [stage]." |
 
-The plain words for each reason are in the plan's §4. The same sentence is used in the chip's fact, the "Running now" line, the final block and the run list.
+The plain words for each reason are in the plan's §4. The same sentence is used in the "Running now" line, the final block and the run list, and in the chip of a stage that didn't finish.
 
 ### DR-CN6 The device-view port
 
