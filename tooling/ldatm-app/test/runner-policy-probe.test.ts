@@ -314,3 +314,85 @@ test("SR65 (policy row 3): the runner's own code holds no SDK option, no tool li
   assert.deepEqual(sdkOptionFindings([madeUp("runner/advance.ts", "// The runner has no permissionMode and no allowedTools of its own.\nexport const one = 1;")], options, []), []);
   assert.deepEqual(sdkOptionFindings([madeUp("ports/run-commands.ts", "export interface AuthorFlags { model: string }")], options, [{ word: "model", files: ["ports/run-commands.ts"], what: "the flag" }]), []);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// 4. The runner's six helper commands (policy row 6; AC-SR5.10, AC-SR5.13; task SR71)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The closed list of policy row 6: the six commands the runner's own code may start, each a helper of the helpers'
+ * folder by its base name with its subcommand, or the authored script. The report builder and its schema check are
+ * one command of the policy's, run as two calls.
+ */
+const HELPER_COMMANDS: ReadonlyArray<{ command: string; helper: string; first: string }> = [
+  { command: "preflight", helper: "intake_form.py", first: "preflight" },
+  { command: "start", helper: "intake_form.py", first: "start" },
+  { command: "provision", helper: "intake_form.py", first: "provision" },
+  { command: "review-status", helper: "author_observe_act.py", first: "review-status" },
+  // The authored script is handed by its absolute path inside the run folder (AC-SR5.12), with the run count first.
+  { command: "the replay script", helper: "<a script of the run folder>", first: "--runs" },
+  { command: "the report builder", helper: "report_build.py", first: "build" },
+  { command: "the report builder", helper: "schema_check.py", first: "check" },
+];
+
+/** Which command of the closed list a call is, or null for a call that is on no row of it. */
+export function commandOf(call: { helper?: string; args?: readonly string[] }): string | null {
+  const helper = call.helper ?? "";
+  const first = call.args?.[0];
+  if (path.isAbsolute(helper)) return first === "--runs" && helper.endsWith(".py") ? "the replay script" : null;
+  return HELPER_COMMANDS.find((row) => row.helper === helper && row.first === first)?.command ?? null;
+}
+
+test("SR71 (policy row 6, AC-SR5.13): every helper call a run makes is one of the six commands of the closed list, review-status among them, for both engines; and the runner's own code names no other helper", () => {
+  assert.equal(new Set(HELPER_COMMANDS.map((row) => row.command)).size, 6, "six commands");
+  for (const engine of ENGINE_NAMES) {
+    const seen = new Set<string>();
+    const offList: string[] = [];
+    const tally = (calls: ReadonlyArray<{ side: string; helper?: string; args?: string[] }>): void => {
+      for (const call of calls.filter((one) => one.side === "runner")) {
+        const command = commandOf(call);
+        if (command === null) offList.push(`${String(call.helper)} ${JSON.stringify(call.args)}`);
+        else seen.add(command);
+      }
+    };
+    // A whole run from the start: the form, the approval, the Author's ask, its answer, the replay and the report.
+    const whole = new AdoptedRuns(engine);
+    try {
+      const started = whole.startUnder(engine);
+      assert.equal(started.code, 5, `${engine}: the start ends at the form: ${started.stderr}`);
+      // The run's id is the one the whole-run clock names, so the person approves as the whole-run test's person does.
+      const runDir = whole.runDir;
+      assert.equal(started.result?.run_dir, runDir);
+      whole.personApproves();
+      assert.equal(whole.resumeAt(runDir).code, 5, `${engine}: the resume ends at the ask`);
+      whole.answersAt(runDir);
+      assert.equal(whole.resumeAt(runDir).code, 0, `${engine}: the run is done`);
+      // A run awaiting the Author's end review, approved.
+      const review = whole.adopt("ios-06-review-open");
+      fs.writeFileSync(path.join(review, "review-decision.json"), `${JSON.stringify({ decision: "approve" })}\n`);
+      assert.equal(whole.resumeAt(review).code, 0, `${engine}: the reviewed run is done`);
+      tally(whole.calls());
+    } finally {
+      whole.dispose();
+    }
+    assert.deepEqual(offList, [], `${engine}: calls on no row of the closed list`);
+    assert.deepEqual([...seen].sort(), [...new Set(HELPER_COMMANDS.map((row) => row.command))].sort(), `${engine}: every command of the list was run, so the list is the one in use`);
+  }
+
+  // The runner's own code names these helpers and no other: every `.py` name in a string of its files.
+  const named = new Set<string>();
+  for (const source of runnerSources()) for (const match of source.text.matchAll(/"([A-Za-z0-9_]+\.py)"/g)) named.add(match[1] ?? "");
+  assert.deepEqual([...named].sort(), [...new Set(HELPER_COMMANDS.map((row) => row.helper).filter((helper) => helper.endsWith(".py")))].sort());
+
+  // The bad examples: a call on no row of the list is found.
+  assert.equal(commandOf({ helper: "author_observe_act.py", args: ["review-status", "--run-dir", "/r"] }), "review-status");
+  assert.equal(commandOf({ helper: "/runs/r/flow.py", args: ["--runs", "1", "--replay"] }), "the replay script");
+  for (const bad of [
+    { helper: "resolve_studio.py", args: ["serve"] },
+    { helper: "author_observe_act.py", args: ["finalize", "--run-dir", "/r"] },
+    { helper: "author_observe_act.py", args: ["ask-status", "--run-dir", "/r"] },
+    { helper: "intake_form.py", args: ["apply-json"] },
+    { helper: "flow.py", args: ["--runs", "1"] },
+    { helper: "/bin/sh", args: ["-c", "review-status"] },
+  ]) assert.equal(commandOf(bad), null, JSON.stringify(bad));
+});

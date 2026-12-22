@@ -23,11 +23,13 @@ import { readStop, requestStop, type StopWatch } from "./stop.js";
  *   does, takes the lock, makes the folder by the helper's `preflight`, and advances. It never runs `preflight` on a folder that is already there: `preflight`
  *   deletes an intake and its form's token, so on a folder a person approved it would delete the approval.
  * - `resume` advances a folder, whoever made it. It never runs `preflight`.
+ * - Both, under the lock and before the engine: when the route names the Author stage in mode `resume` and the
+ *   Author's status is `awaiting_review`, the Author helper's `review-status` applies the person's review decision,
+ *   and the engine then routes the folder by what it left (AC-SR5.13; permission policy, row 6).
  * - `stop` writes the stop request for the live runner of the run, and signals nothing.
  * - `status` reads files only: the route, the open pause, the lock and the stop request. It goes through no engine,
- *   builds no stage and runs no helper. The intake helper has no status command, and the Author's is not one of the
- *   five commands the runner may run (permission policy, row 6), so whether a pause was answered is read from the
- *   files the forms leave: an answer file beside the form's request.
+ *   builds no stage and runs no helper, `review-status` included: whether a pause was answered is read from the
+ *   files the forms leave, an answer file beside the form's request.
  */
 
 export interface RunnerParts {
@@ -81,6 +83,9 @@ export function exitCodeOf(result: RunResult): number {
 }
 
 const HELPER = "intake_form.py";
+/** The Author's helper, of which the runner runs `review-status` only (permission policy, row 6). */
+const AUTHOR_HELPER = "author_observe_act.py";
+const AUTHOR_META = "author-meta.json";
 const RUNS_FOLDER = "runs";
 /** The intake form's state file, and the Author review's two (the helpers' own names). */
 const FORM_STATE = "server-state.json";
@@ -171,7 +176,26 @@ export function runCommands(parts: RunnerParts): RunCommands {
     return null;
   };
 
-  /** One advance of a run. `before` runs under the lock, ahead of the engine. */
+  /**
+   * AC-SR5.13: the Author's end review, closed by the Author helper's own `review-status` before the Author stage is
+   * called. Under the lock, ahead of the engine, which then routes the folder by what the helper left: an approval it
+   * sealed goes on to replay, a rejection to the report, and a review with no decision yet to the Author stage, which
+   * ends at the review as before. A helper that could not be run, or passed its cap, ends the run `failed` at the
+   * Author stage; a refusal by the helper is said on the error stream, and the review stays open.
+   */
+  const closeReview = async (run: { runId: string; runDir: string }, options: RunOptions, engine: EngineName, signal: AbortSignal): Promise<RunResult | null> => {
+    const route = parts.route(run.runDir);
+    if (route.next !== "author" || route.mode !== "resume" || objectIn(run.runDir, AUTHOR_META)?.status !== "awaiting_review") return null;
+    const args = ["review-status", "--run-dir", run.runDir, "--ledger", path.join(path.resolve(options.subjectsRoot), "ledger", "authored.jsonl")];
+    const ran = await parts.helpers({ helper: AUTHOR_HELPER, args, capMs: HELPER_CAPS_MS.reviewStatus }, signal);
+    const fault = faultOutcome("author", ran);
+    if (fault !== null) return { ending: "failed", run_id: run.runId, run_dir: run.runDir, engine, stage: "author", reason: fault.reason, class: fault.class, checks: [], stopped: ran.fault === "aborted" };
+    // The helper's own words go to the error stream, cut short, and never into the result (AC-SR8.6).
+    if (ran.exit !== 0) parts.process.say(`ldatm-app: the Author helper's review-status ended ${String(ran.exit)}, and the review stays open: ${`${ran.stdout} ${ran.stderr}`.trim().slice(0, 500)}`);
+    return null;
+  };
+
+  /** One advance of a run. `before` runs under the lock, ahead of the engine, and then the review is closed if it can be. */
   const advanceOnce = async (run: { runId: string; runDir: string }, options: RunOptions, before?: (signal: AbortSignal) => Promise<RunResult | null>): Promise<RunResult> => {
     const name = engineNamed(options.engine);
     if (name === null) return refused("bad_input", `--engine must be one of: ${ENGINE_NAMES.join(", ")}`);
@@ -186,7 +210,7 @@ export function runCommands(parts: RunnerParts): RunCommands {
       checkpoints: parts.checkpoints(run),
       process: parts.process,
       stopWatch: parts.stopWatch,
-      ...(before !== undefined ? { before } : {}),
+      before: async (signal) => (await before?.(signal)) ?? (await closeReview(run, options, name, signal)),
     });
     // The form's address is read from the helper's own state file, and is in the result only.
     return result.ending === "paused" ? { ...result, pause: { ...result.pause, url: formUrl(run.runDir, result.pause) } } : result;

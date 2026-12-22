@@ -301,6 +301,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 - **AC-SR5.7** *Dropped on 2026-12-20 by the owner's answer E3.* It asked for a resolve stage function. AC-SR1.9 says what the runner does instead.
 - **AC-SR5.8** WHEN the replay stage runs, it shall run the authored script once, with the run count the intake's `run_profile` names and the ledger the binding names.
 - **AC-SR5.12** The replay stage shall run only a file inside the run folder. It takes `script_path` from the Author's meta and uses its base name. The entry rule `replay.entry.sealed` is what says the file is the one the Author stage sealed.
+- **AC-SR5.13** WHEN the route names the Author stage in mode `resume` and the Author's status is `awaiting_review`, the runner shall run the Author helper's `review-status` command with the ledger the binding names, and route the folder again by what it left, before it calls the Author stage.
 - **AC-SR5.9** WHEN the report stage runs, it shall run the report builder and then the verdict's schema check.
 - **AC-SR5.10** A helper shall be run with an argument list, never through a shell, and its environment shall be the runner's own with no value added from a file.
 - **AC-SR5.11** No stage function shall name iOS, Android, a simulator or an emulator. What differs by platform stays in the helpers and in the table's `device_adapters`.

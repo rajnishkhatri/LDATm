@@ -522,7 +522,7 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
       throw new BadInput(`the stage contract table: ${err instanceof Error ? err.message : "unreadable"}`);
     }
   };
-  // The runner's five helper commands start as processes of the binding's two interpreters (permission policy, row 6).
+  // The runner's six helper commands start as processes of the binding's two interpreters (permission policy, row 6).
   let started: HelperRunner | undefined;
   const helpers: HelperRunner = (call, signal) => {
     if (stagePorts.helpers !== undefined) return stagePorts.helpers(call, signal);

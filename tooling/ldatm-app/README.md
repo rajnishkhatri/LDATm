@@ -214,9 +214,10 @@ A run pauses twice when all goes well: at the intake's form, where a person appr
 
 **A replay log cut short.** A replay that was stopped, passed its cap or was killed leaves fewer rows in `replay-log.jsonl` than the run profile names (1 for `single`, 20 for `rehearsal`). The next `run resume` routes it to the report, whose entry check refuses it: the run ends `failed` at the report with `entry_check_failed`, naming `report.entry.replay_ended`, and no verdict is written. Delete `replay-log.jsonl` from the run folder, and the next `run resume` replays again.
 
-Two pauses the runner does not close by itself:
+**The Author's end review** (`kind: review`). After the person has decided in the review form, `run status` says `answered: true`, and the next `run resume` applies the decision before it calls the Author stage: it runs the Author helper's `review-status --run-dir <run folder> --ledger <subjects-root>/ledger/authored.jsonl`, as the `ldatm-author` skill does, and routes the folder again by what the helper left. A run the helper sealed on an approval goes on to replay, and a rejected one to the report. With no decision yet the resume ends `paused` at the review again. A refusal by the helper is said on the error stream and leaves the review open; a helper that can't be started or passes its cap ends the run `failed` at the Author stage. Writing `authored` into `author-meta.json` by hand does not close a review: replay's entry check asks for the seal.
 
-- **The Author's end review** (`kind: review`). The runner applies no review decision. After the person has decided in the review form, `run status` says `answered: true`, and every `run resume` still ends `paused`, until the helper's `review-status` command is run by hand, as the `ldatm-author` skill runs it (`review-status --run-dir <run folder> --ledger <subjects-root>/ledger/authored.jsonl`). When that command has sealed the run, so that `author-meta.json` says `authored`, `run resume` goes on to replay. Writing `authored` into the file by hand does not do it: replay's entry check asks for the seal.
+One pause the runner does not close by itself:
+
 - **An intake form whose server is gone**, after a restart of the machine or a killed process. `server-state.json` is still in the run folder, so every `run resume` ends `paused` with the old address and serves nothing. Delete `server-state.json` from the run folder, and the next `run resume` serves the form again.
 
 **`--engine`** picks what orders the stages: `langgraph`, the default, or `plain`. Both read the same route and write the same rows; `langgraph` also keeps a checkpoint in `runner-checkpoint/` in the run folder. The checkpoint is never the record: when it is missing, damaged or says something other than the files do, it is thrown away and the files decide. A run may be resumed under the other engine at any pause. Another name is refused with `bad_input` before any stage. With `--engine plain` the LangGraph packages are not loaded.
@@ -245,7 +246,8 @@ Where each of these is held by a test (all in `test/`, all with no key):
 | A runner killed at each of five points, then resumed: each device effect once | `runner-chaos.test.ts`, `runner-chaos-ended.test.ts`, `runner-chaos-writes.test.ts` |
 | The checkpoint missing, damaged or stale; an events file that can't be written | `runner-chaos-checkpoint.test.ts`, `runner-chaos-checkpoint-ask.test.ts`, `runner-resume.test.ts` |
 | A run folder the runner did not start; what the runner adds to a run folder | `runner-adopted.test.ts` |
-| No tool list, no SDK option and no Author start without the approval file | `runner-policy-probe.test.ts` |
+| No tool list, no SDK option, no Author start without the approval file, and no helper command off the closed list of six | `runner-policy-probe.test.ts` |
+| A review decision applied by `review-status` before the Author stage, for an approval, a rejection and none yet | `runner-review.test.ts` |
 
 Not yet run: a live run. Every test above uses stand-in helpers and the scripted loop, so the runner has never driven a simulator, an emulator or a model. One ending differs today from what the spec says: an Android run that reaches the Author stage ends with `gate_refused` where the spec says `entry_check_failed` (`AC-SR11.3`).
 

@@ -104,11 +104,12 @@ export function runnerHelpers(note: Note): HelperRunner {
     if (call.args[0] === "preflight") {
       const root = flag(call.args, "--subjects-root") ?? "";
       preflights(path.join(root, "runs", flag(call.args, "--run-id") ?? "run-unnamed"));
-      note("calls.jsonl", { pid: process.pid, side: "runner", name: "preflight" });
+      note("calls.jsonl", { pid: process.pid, side: "runner", name: "preflight", helper: call.helper, args: [...call.args] });
       return { exit: 0, stdout: "", stderr: "" };
     }
     const ran = await standIns.run(call, signal);
-    note("calls.jsonl", { pid: process.pid, side: "runner", name: standIns.calls.at(-1)?.name ?? "" });
+    const made = standIns.calls.at(-1);
+    note("calls.jsonl", { pid: process.pid, side: "runner", name: made?.name ?? "", helper: made?.helper ?? "", args: made?.args ?? [] });
     return ran;
   };
 }
