@@ -41,11 +41,15 @@ test("SR61 red (AC-SR7.7, spec §3.3 S4): an engine that trusts its checkpoint, 
   const run = killedAfterTheReplay();
   const resumed = run.child("resume", { engine: "trusting" });
   assert.equal(resumed.signal, null, resumed.stderr);
-  // The fault a person would not see: the run ends done, with exit 0.
-  assert.equal(resumed.code, 0, resumed.stderr);
+  // Until task SR70 this was a fault a person would not see: the run ended done, with exit 0. Since SR70 the report's
+  // entry rule asks `replay_complete`, so the log of two rows a `single` run left is refused there: the run ends
+  // failed at the report and no verdict is built. The device was driven twice all the same.
+  assert.equal(resumed.code, 2, resumed.stderr);
+  const result = JSON.parse(resumed.stdout) as Record<string, unknown>;
+  assert.deepEqual({ ending: result.ending, stage: result.stage, reason: result.reason }, { ending: "failed", stage: "report", reason: "entry_check_failed" });
   // The device effect, counted over both processes: twice.
   assert.deepEqual(run.effects(), { provision: 1, replay: 2 });
-  assert.deepEqual(run.names("runner"), ["preflight", "start", "provision", "replay", "replay", "build", "schema_check"]);
+  assert.deepEqual(run.names("runner"), ["preflight", "start", "provision", "replay", "replay"]);
   // The rows show a second replay segment, started after the first had ended done. What the second run left in the
   // run folder is for the contract checker to judge, and is not this test's subject: the device was driven twice.
   const replays = run.rows().filter((row) => row.stage === "replay");
