@@ -52,6 +52,8 @@ export class Bench {
   route: ((runDir: string) => Route) | null = null;
   /** The process ids that are alive. This process's own made-up id is one of them. */
   alive = new Set<number>([4242]);
+  /** The process groups that still have a process: a helper a dead runner started (AC-SR7.10). */
+  groups = new Set<number>();
   clock = Date.parse("2026-12-20T10:00:00Z");
   /** The stop poll's waiting ticks. */
   private ticks: Array<() => void> = [];
@@ -103,6 +105,7 @@ export class Bench {
     return {
       pid,
       alive: (other) => this.alive.has(other),
+      groupAlive: (pgid) => this.groups.has(pgid),
       now: () => this.clock,
       newId: () => `lock-${pid}-${(this.ids += 1)}`,
       say: (line) => this.said.push(line),

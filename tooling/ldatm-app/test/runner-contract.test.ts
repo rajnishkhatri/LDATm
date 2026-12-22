@@ -45,7 +45,7 @@ test("SR22 (AC-SR2.2, AC-SR2.9): an answer about another stage is not the checke
   assert.equal(got.kind, "unavailable");
 });
 
-// Task SR21 (spec ldatm-stage-runner, DR-SR3; AC-SR2.1, AC-SR2.3, AC-SR11.3): the rules of intake, replay and report,
+// Task SR21 (spec ldatm-stage-runner, DR-SR3; AC-SR2.1, AC-SR2.3): the rules of intake, replay and report,
 // applied, over the hand-written folders. Each state of a folder names the checks its row of the routing table would
 // meet, and the rule ids each must block. The checker is the real one, and it reads only.
 
@@ -140,11 +140,12 @@ test("SR21 (DR-SR3; AC-SR2.1, AC-SR2.3): every fixture folder gets the answer it
   }
 });
 
-test("SR21 (DR-SR3, AC-SR11.3): the Author's own entry is as before on every folder, apart from the fresh-folder rule, which no longer counts the runner's rows", async () => {
+test("SR21 (DR-SR3): the Author's own entry is as before on every folder, apart from the fresh-folder rule, which no longer counts the runner's rows", async () => {
   const check = realCheck();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sr-contract-"));
   try {
-    // AC-SR11.3: the table's device_adapters lacks Android, so the Author's entry blocks an Android intake as it did.
+    // The table's device_adapters lacks Android, so the Author's entry rule still blocks an Android intake.
+    // AC-SR11.3 now names the gate's refusal (gate_refused): see "SR63 (AC-SR11.3)" in runner-adopted.test.ts.
     for (const platform of ["ios", "android"] as const) {
       const got = await check({ stage: "author", side: "entry", runDir: fixtureDir(`${platform}-05-intake-ready`), mode: "start" });
       assert.deepEqual(got.kind === "answer" && got.answer.blocked, platform === "android" ? ["author.entry.platform_supported"] : [], platform);

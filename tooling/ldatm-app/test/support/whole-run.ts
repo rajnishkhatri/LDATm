@@ -48,6 +48,9 @@ export interface CountedCall {
   pid: number;
   side: "runner" | "author";
   name: string;
+  /** A runner's call only: the helper as the call named it, and its whole argument list. */
+  helper?: string;
+  args?: string[];
 }
 
 /**

@@ -40,10 +40,11 @@ HERE = Path(__file__).resolve().parent
 SIDES = ("entry", "exit")
 CLAIMS = {"done": "authored", "paused": "paused", "failed": "failed"}
 EXIT_OK, EXIT_BLOCKED, EXIT_USAGE = 0, 2, 3
-# Spec ldatm-stage-runner, DR-SR3: the ten checks the rules of intake, replay and report name. Resolve's one check is
-# not written: the runner doesn't run resolve (the owner's answer E3), and its rules stay `applied: false`.
+# Spec ldatm-stage-runner, DR-SR3: the eleven checks the rules of intake, replay and report name. Resolve's one check
+# is not written: the runner doesn't run resolve (the owner's answer E3), and its rules stay `applied: false`.
 RUNNER_CHECKS = ("file_absent", "file_present", "approved_by_person", "provision_ready", "author_state_is_authored",
-                 "author_state_is_failed", "rows_for_profile", "rows_have_outcome", "failures_have_cause", "log_unchanged")
+                 "author_state_is_failed", "rows_for_profile", "rows_have_outcome", "failures_have_cause", "log_unchanged",
+                 "replay_complete")
 UNWRITTEN_CHECKS = ("run_id_is_intakes",)
 
 
@@ -219,7 +220,7 @@ def _reason_mapped(ctx: Context, rule: dict) -> bool | None:
 
 
 # --------------------------------------------------------------------------- #
-# The ten rule functions of intake, replay and report (spec ldatm-stage-runner, DR-SR3; task SR20).
+# The eleven rule functions of intake, replay and report (spec ldatm-stage-runner, DR-SR3; tasks SR20 and SR70).
 # --------------------------------------------------------------------------- #
 RESULTS = ("pass", "pass_with_deviation", "amber", "fail")
 # How many replay rows a run profile leaves: `single` is one clean run, `rehearsal` is twenty (ldatm-replay).
@@ -294,6 +295,13 @@ def _rows_have_outcome(ctx: Context, rule: dict) -> bool | None:
     return rows is not None and len(rows) > 0 and all(row.get("result") in RESULTS for row in rows)
 
 
+def _replay_complete(ctx: Context, rule: dict) -> bool | None:
+    """The replay ended whole (DR-SR3's seventh change, task SR70): every row has a result, and the log holds as many
+    rows as the intake's run profile names. A replay that was stopped, passed its cap or was killed leaves a short log,
+    and a verdict over it would not say that runs are missing."""
+    return _rows_have_outcome(ctx, rule) is True and _rows_for_profile(ctx, rule) is True
+
+
 def _failures_have_cause(ctx: Context, rule: dict) -> bool | None:
     """Every failed row names one of the seven causes. The authored script writes it as `cause` and the replay
     skill's record names it `cause_class`, so either key counts."""
@@ -340,6 +348,7 @@ CHECKS = {
     "rows_have_outcome": _rows_have_outcome,
     "failures_have_cause": _failures_have_cause,
     "log_unchanged": _log_unchanged,
+    "replay_complete": _replay_complete,
 }
 
 
@@ -647,7 +656,7 @@ EXAMPLES.update({
 })
 
 
-# Task SR20: the ten checks the rules of intake, replay and report name (spec ldatm-stage-runner, DR-SR3). For each, a
+# Tasks SR20 and SR70: the eleven checks the rules of intake, replay and report name (spec ldatm-stage-runner, DR-SR3). For each, a
 # good case and a bad case: (example state, edit or None). The check is called as a rule function, with the first
 # rule of the table that names it.
 CHECK_CASES = {
@@ -662,6 +671,7 @@ CHECK_CASES = {
     "failures_have_cause": (("replayed", lambda run: _edit_log(run, [_row(result="fail", cause="app")])),
                             ("replayed", lambda run: _edit_log(run, [_row(result="fail")]))),
     "log_unchanged": (("reported", None), ("reported", lambda run: _edit_log(run, [_row(), _row(run=2)]))),
+    "replay_complete": (("replayed", None), ("replayed", lambda run: _edit_intake(run, lambda i: i.update(run_profile="rehearsal")))),
 }
 
 
@@ -768,10 +778,10 @@ def selftest() -> int:
                        f"ADR 0029 FF-29.1: {rule_id}'s {label} example {'was refused' if caught else 'passed'}: {answer}")
 
         # Spec ldatm-stage-runner DR-SR3, task SR20: every check a rule names is written, apart from resolve's one, and
-        # each of the ten new checks passes its good folder and fails its bad one, called as a rule function.
+        # each of the eleven new checks passes its good folder and fails its bad one, called as a rule function.
         expect(missing_checks(table) == list(UNWRITTEN_CHECKS),
                f"DR-SR3: rules name checks this file lacks: {missing_checks(table)}")
-        expect(sorted(CHECK_CASES) == sorted(RUNNER_CHECKS), f"DR-SR3: the ten checks and their cases differ: {sorted(CHECK_CASES)}")
+        expect(sorted(CHECK_CASES) == sorted(RUNNER_CHECKS), f"DR-SR3: the eleven checks and their cases differ: {sorted(CHECK_CASES)}")
         for name, (good, bad) in CHECK_CASES.items():
             for label, (state, edit) in (("good", good), ("bad", bad)):
                 run, ledger = lay(state, edit)
@@ -808,6 +818,20 @@ def selftest() -> int:
             run, ledger = lay(state, None)
             answer = check(table, "report", "entry", run)
             expect(answer is not None and answer["blocked"] == blocked, f"DR-SR3 (any_of): a report entry on the {state} example gave {answer}")
+        # 7. The seventh change (review finding SRR4, accepted 2026-12-21): a replay log cut short is refused at the
+        # report's entry. A rehearsal log of 3 whole rows of 20 is refused, naming the group; a whole one of 20 is taken.
+        rehearsal = lambda rows: _then(lambda r: _edit_intake(r, lambda i: i.update(run_profile="rehearsal")),
+                                       lambda r: _edit_log(r, [_row(run=at + 1) for at in range(rows)]))
+        for rows, blocked in ((3, both), (19, both), (20, []), (21, both)):
+            run, ledger = lay("replayed", rehearsal(rows))
+            answer = check(table, "report", "entry", run)
+            expect(answer is not None and answer["blocked"] == blocked, f"DR-SR3 (replay_complete): a report entry on a rehearsal log of {rows} rows gave {answer}")
+        run, ledger = lay("replayed", lambda r: _edit_log(r, [_row(result=_DROP)]))
+        answer = check(table, "report", "entry", run)
+        expect(answer is not None and answer["blocked"] == both, f"DR-SR3 (replay_complete): a single log whose one row has no result gave {answer}")
+        expect(any(rule["id"] == "report.entry.replay_ended" and rule["check"] == "replay_complete" and rule.get("any_of") == "replay_ended_or_author_failed"
+                   for rule in table["stages"]["report"]["entry"]),
+               "DR-SR3 (replay_complete): report.entry.replay_ended does not ask replay_complete in its any_of group")
         # 5. The fresh-folder check: the events file and helper-calls.jsonl are not Author output; any other file of the list is.
         run, ledger = lay("fresh", lambda r: [(r / name).write_text("{}\n") for name in ("run-events.jsonl", "helper-calls.jsonl")] and None)
         answer = check(table, "author", "entry", run, mode="start")

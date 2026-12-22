@@ -78,6 +78,27 @@ test("SR55 (AC-SR7.9): a pause that does not close ends paused when the cap pass
   });
 });
 
+test("SR74 (AC-SR8.4): a signal between two status reads ends the wait at once with the paused result it holds: no further sleep, no advance, no lock, and the wait listens no more", async () => {
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    await withCommands(async (bench) => {
+      const runDir = bench.copy("ios-02-form-served");
+      bench.onSleep = () => {
+        if (bench.slept.length === 2) bench.send(name);
+      };
+      const result = await bench.commands().resume({ runDir }, OPTIONS(bench.subjects, { engine: "plain", waitSeconds: 30 }));
+      assert.deepEqual(result, { ending: "paused", run_id: "ios-02-form-served", run_dir: runDir, engine: "plain", pause: { stage: "intake", kind: "approval", id: "glance", url: "http://127.0.0.1:49200/" } }, name);
+      assert.equal(exitCodeOf(result), 5);
+      assert.deepEqual(bench.slept, [1000, 1000], `${name}: no status read after the signal`);
+      assert.equal(bench.engines.length, 1, "no second advance");
+      assert.equal(fs.existsSync(bench.lockFile), false);
+      assert.ok(bench.said.some((line) => line.includes(`${name} ended the wait`)), name);
+      // The wait took its handlers away: none of the three is listened for once the command has its result.
+      assert.deepEqual(["SIGINT", "SIGTERM", "SIGHUP"].map((one) => bench.listening(one as typeof name)), [0, 0, 0], name);
+      assert.deepEqual(stageRows(runDir), ["intake stage_started resume", "intake paused approval", "intake stage_ended paused awaiting_approval"]);
+    });
+  }
+});
+
 test("SR55 (AC-SR7.9): the cap is the whole wait: a cap that is no whole number of seconds ends on it, and the wait goes on to the next pause of the run inside the same cap", async () => {
   await withCommands(async (bench) => {
     const short = bench.copy("ios-02-form-served");

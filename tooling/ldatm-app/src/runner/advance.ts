@@ -6,7 +6,7 @@ import type { EngineName, PauseKind, RunnerStage, RunResult } from "../ports/run
 import type { StageFn, StageOutcome } from "../ports/stage.js";
 import { ENGINE_MAX_STEPS, RUN_ID_PATTERN } from "../wire/limits.js";
 import { REASONS } from "../wire/reasons.js";
-import { takeLock, type RunnerProcess } from "./lock.js";
+import { takeLock, type HelperMarks, type RunnerProcess } from "./lock.js";
 import { watchStop, type SignalName, type StopWatch } from "./stop.js";
 import { observed } from "./with-contract.js";
 
@@ -19,7 +19,9 @@ import { observed } from "./with-contract.js";
  * In order:
  * 1. A run id the checkpoint's rule does not allow ends `refused` with `bad_input`. Nothing is written.
  * 2. A stage function that did not come through `withContract` is the composition root's mistake: a throw (AC-SR2.8).
- * 3. The lock. A live runner in the same runs folder ends `refused` with `lock_held`, before any check or stage.
+ * 3. The lock. A live runner in the same runs folder ends `refused` with `lock_held`, before any check or stage, and
+ *    so does a dead runner's lock while a helper it started still runs, whose group is named (AC-SR7.10). While the
+ *    lock is held, the helper runner marks each helper it starts beside the lock.
  * 4. `before`, when the caller has one: the `start` command makes the run folder here, under the lock.
  * 5. The stop watch starts: the run's own stop request, once a second, and the three signals.
  * 6. The engine advances. Its ending becomes the result, which names the engine that ran.
@@ -48,6 +50,8 @@ export interface AdvanceInput {
   before?: (signal: AbortSignal) => Promise<RunResult | null>;
   /** Absent: `ENGINE_MAX_STEPS` (AC-SR7.8). */
   maxSteps?: number;
+  /** The marks of the helpers started under the lock (DR-SR6): told which lock is held, and when it is let go. */
+  helperMarks?: HelperMarks;
 }
 
 const STAGES: readonly RunnerStage[] = ["intake", "author", "replay", "report"];
@@ -83,10 +87,17 @@ export async function advance(input: AdvanceInput): Promise<RunResult> {
   })();
   if ("refusal" in lock) return lock.refusal;
   if (!lock.taken) {
+    if (lock.helper !== undefined && lock.holder !== null) {
+      // AC-SR7.10: the lock's runner is gone and a helper it started still runs. The group is named, never signalled.
+      const why = `process ${lock.holder.pid}, which held the lock for run ${lock.holder.run_id}, is no longer there, and the helper it started still runs in process group ${lock.helper.pgid} since ${lock.helper.since}`;
+      say(`ldatm-app: the runner lock is held: ${why}`);
+      return refused("lock_held", `a helper of a runner that is gone still runs in this runs folder: ${why}`);
+    }
     // AC-SR7.1: before any check or stage.
     const by = lock.holder === null ? "another runner took it at the same moment" : `process ${lock.holder.pid} holds it for run ${lock.holder.run_id} since ${lock.holder.since}`;
     return refused("lock_held", `a runner is live in this runs folder: ${by}`);
   }
+  input.helperMarks?.hold({ runDir: run.runDir, lockId: lock.lock.lock_id });
 
   const stop = new AbortController();
   let stoppedBy: "request" | SignalName | undefined;
@@ -154,6 +165,7 @@ export async function advance(input: AdvanceInput): Promise<RunResult> {
     }
   } finally {
     endWatch();
+    input.helperMarks?.hold(null);
     // AC-SR7.6: released however the advance ends.
     lock.release();
   }

@@ -28,7 +28,7 @@ import type { AdmittedRun, StageFn, StageOutcome } from "./ports/stage.js";
 import { systemPrompt } from "./prompts.js";
 import { refused } from "./runner/advance.js";
 import { BadInput, engineNamed, exitCodeOf, runCommands, type RunnerParts } from "./runner/commands.js";
-import { thisProcess, type RunnerProcess } from "./runner/lock.js";
+import { helperMarks, thisProcess, type RunnerProcess } from "./runner/lock.js";
 import { authorFilesOf, openPause, routing, type Routing } from "./runner/route.js";
 import { intakeStage } from "./runner/stages/intake.js";
 import { replayStage } from "./runner/stages/replay.js";
@@ -522,13 +522,16 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
       throw new BadInput(`the stage contract table: ${err instanceof Error ? err.message : "unreadable"}`);
     }
   };
-  // The runner's five helper commands start as processes of the binding's two interpreters (permission policy, row 6).
+  // The process, and the marks of the helpers it starts under its lock (DR-SR6, AC-SR7.10).
+  const runnerProcess: RunnerProcess = stagePorts.process ?? { ...thisProcess(), say: log };
+  const marks = helperMarks(runnerProcess);
+  // The runner's six helper commands start as processes of the binding's two interpreters (permission policy, row 6).
   let started: HelperRunner | undefined;
   const helpers: HelperRunner = (call, signal) => {
     if (stagePorts.helpers !== undefined) return stagePorts.helpers(call, signal);
     if (started === undefined) {
       const bound = binding();
-      started = helperExec({ python: argvPrefix(bound.python_cmd), scriptPython: argvPrefix(bound.appium_python), helpersDir: bound.helpers_dir });
+      started = helperExec({ python: argvPrefix(bound.python_cmd), scriptPython: argvPrefix(bound.appium_python), helpersDir: bound.helpers_dir, onGroup: marks.started });
     }
     return started(call, signal);
   };
@@ -589,7 +592,7 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
       return (await built(one, signal)).outcome;
     });
     return {
-      intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot })),
+      intake: withContract("intake", intakeStage({ helpers, subjectsRoot: options.subjectsRoot, alive: runnerProcess.alive })),
       author,
       replay: withContract("replay", replayStage({ helpers, subjectsRoot: options.subjectsRoot })),
       report: withContract("report", reportStage({ helpers, subjectsRoot: options.subjectsRoot })),
@@ -603,7 +606,8 @@ function runnerParts(ports: RunPorts, stagePorts: StagePorts, log: (line: string
     stages,
     checkpoints: (run) => checkpointFiles(run),
     helpers,
-    process: stagePorts.process ?? { ...thisProcess(), say: log },
+    helperMarks: marks,
+    process: runnerProcess,
     stopWatch: stagePorts.stopWatch ?? thisStopWatch(),
     sleep: stagePorts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   };

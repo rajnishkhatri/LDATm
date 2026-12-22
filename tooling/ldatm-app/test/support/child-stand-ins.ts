@@ -8,7 +8,7 @@ import type { ContractCheck } from "../../src/stages/contract.js";
 import { realCheck } from "./contract.js";
 import { askOpens, flag, type FakeCall, type FakeReply } from "./fake-helpers.js";
 import { fixtureScript, ledgerOf, scriptedSegment, storyHelpers } from "./scripted-run.js";
-import { standInHelpers } from "./stand-in-helpers.js";
+import { serves, standInHelpers } from "./stand-in-helpers.js";
 import type { World } from "./world.js";
 
 /**
@@ -99,16 +99,19 @@ export function preflights(runDir: string): void {
 
 /** The runner's helper commands, as stand-ins that start no process, each call counted. */
 export function runnerHelpers(note: Note): HelperRunner {
-  const standIns = standInHelpers();
+  // The form's server stays up after `start` ends (AC-SR5.5): its process here is the test's own, which started this
+  // one and outlives it, so a later command in another process finds the form live by signal 0 (task SR73).
+  const standIns = standInHelpers({ start: (call) => serves(call.runDir, process.ppid) });
   return async (call, signal) => {
     if (call.args[0] === "preflight") {
       const root = flag(call.args, "--subjects-root") ?? "";
       preflights(path.join(root, "runs", flag(call.args, "--run-id") ?? "run-unnamed"));
-      note("calls.jsonl", { pid: process.pid, side: "runner", name: "preflight" });
+      note("calls.jsonl", { pid: process.pid, side: "runner", name: "preflight", helper: call.helper, args: [...call.args] });
       return { exit: 0, stdout: "", stderr: "" };
     }
     const ran = await standIns.run(call, signal);
-    note("calls.jsonl", { pid: process.pid, side: "runner", name: standIns.calls.at(-1)?.name ?? "" });
+    const made = standIns.calls.at(-1);
+    note("calls.jsonl", { pid: process.pid, side: "runner", name: made?.name ?? "", helper: made?.helper ?? "", args: made?.args ?? [] });
     return ran;
   };
 }

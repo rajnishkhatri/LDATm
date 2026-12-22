@@ -9,10 +9,10 @@ import type { StageFn } from "../ports/stage.js";
 import { ENGINE_NAMES, HELPER_CAPS_MS, WAIT_POLL_MS } from "../wire/limits.js";
 import { exitCodeFor } from "../wire/reasons.js";
 import { advance, refused } from "./advance.js";
-import { liveLock, type LockRecord, type RunnerProcess } from "./lock.js";
+import { liveLock, type HelperMarks, type LockRecord, type RunnerProcess } from "./lock.js";
 import { objectIn } from "./route.js";
 import { faultOutcome } from "./stages/outcome.js";
-import { readStop, requestStop, type StopWatch } from "./stop.js";
+import { readStop, requestStop, STOP_SIGNALS, type SignalName, type StopWatch } from "./stop.js";
 
 /**
  * ADR 0031, rule 10; spec ldatm-stage-runner, AC-SR8, AC-SR12.1, AC-SR12.3 and DR-SR8 (task SR53). The command seam
@@ -23,11 +23,13 @@ import { readStop, requestStop, type StopWatch } from "./stop.js";
  *   does, takes the lock, makes the folder by the helper's `preflight`, and advances. It never runs `preflight` on a folder that is already there: `preflight`
  *   deletes an intake and its form's token, so on a folder a person approved it would delete the approval.
  * - `resume` advances a folder, whoever made it. It never runs `preflight`.
+ * - Both, under the lock and before the engine: when the route names the Author stage in mode `resume` and the
+ *   Author's status is `awaiting_review`, the Author helper's `review-status` applies the person's review decision,
+ *   and the engine then routes the folder by what it left (AC-SR5.13; permission policy, row 6).
  * - `stop` writes the stop request for the live runner of the run, and signals nothing.
  * - `status` reads files only: the route, the open pause, the lock and the stop request. It goes through no engine,
- *   builds no stage and runs no helper. The intake helper has no status command, and the Author's is not one of the
- *   five commands the runner may run (permission policy, row 6), so whether a pause was answered is read from the
- *   files the forms leave: an answer file beside the form's request.
+ *   builds no stage and runs no helper, `review-status` included: whether a pause was answered is read from the
+ *   files the forms leave, an answer file beside the form's request.
  */
 
 export interface RunnerParts {
@@ -38,8 +40,10 @@ export interface RunnerParts {
   /** The four stage functions of one advance, each wrapped, with the Author stage built from the flags (AC-SR11.2); or why the flags are refused. It starts nothing and writes nothing. */
   stages: (run: { runId: string; runDir: string }, options: RunOptions) => Record<RunnerStage, StageFn> | { refused: string };
   checkpoints: (run: { runId: string; runDir: string }) => CheckpointFiles;
-  /** Runs the intake helper's `preflight` for `start`. */
+  /** Runs the intake helper's `preflight` for `start`, and `review-status`. */
   helpers: HelperRunner;
+  /** The marks of the helpers the helper runner starts, told which lock each advance holds (DR-SR6). Absent: none. */
+  helperMarks?: HelperMarks;
   process: RunnerProcess;
   stopWatch: StopWatch;
   /** Waits between two status reads of `--wait`. */
@@ -81,6 +85,9 @@ export function exitCodeOf(result: RunResult): number {
 }
 
 const HELPER = "intake_form.py";
+/** The Author's helper, of which the runner runs `review-status` only (permission policy, row 6). */
+const AUTHOR_HELPER = "author_observe_act.py";
+const AUTHOR_META = "author-meta.json";
 const RUNS_FOLDER = "runs";
 /** The intake form's state file, and the Author review's two (the helpers' own names). */
 const FORM_STATE = "server-state.json";
@@ -171,7 +178,26 @@ export function runCommands(parts: RunnerParts): RunCommands {
     return null;
   };
 
-  /** One advance of a run. `before` runs under the lock, ahead of the engine. */
+  /**
+   * AC-SR5.13: the Author's end review, closed by the Author helper's own `review-status` before the Author stage is
+   * called. Under the lock, ahead of the engine, which then routes the folder by what the helper left: an approval it
+   * sealed goes on to replay, a rejection to the report, and a review with no decision yet to the Author stage, which
+   * ends at the review as before. A helper that could not be run, or passed its cap, ends the run `failed` at the
+   * Author stage; a refusal by the helper is said on the error stream, and the review stays open.
+   */
+  const closeReview = async (run: { runId: string; runDir: string }, options: RunOptions, engine: EngineName, signal: AbortSignal): Promise<RunResult | null> => {
+    const route = parts.route(run.runDir);
+    if (route.next !== "author" || route.mode !== "resume" || objectIn(run.runDir, AUTHOR_META)?.status !== "awaiting_review") return null;
+    const args = ["review-status", "--run-dir", run.runDir, "--ledger", path.join(path.resolve(options.subjectsRoot), "ledger", "authored.jsonl")];
+    const ran = await parts.helpers({ helper: AUTHOR_HELPER, args, capMs: HELPER_CAPS_MS.reviewStatus }, signal);
+    const fault = faultOutcome("author", ran);
+    if (fault !== null) return { ending: "failed", run_id: run.runId, run_dir: run.runDir, engine, stage: "author", reason: fault.reason, class: fault.class, checks: [], stopped: ran.fault === "aborted" };
+    // The helper's own words go to the error stream, cut short, and never into the result (AC-SR8.6).
+    if (ran.exit !== 0) parts.process.say(`ldatm-app: the Author helper's review-status ended ${String(ran.exit)}, and the review stays open: ${`${ran.stdout} ${ran.stderr}`.trim().slice(0, 500)}`);
+    return null;
+  };
+
+  /** One advance of a run. `before` runs under the lock, ahead of the engine, and then the review is closed if it can be. */
   const advanceOnce = async (run: { runId: string; runDir: string }, options: RunOptions, before?: (signal: AbortSignal) => Promise<RunResult | null>): Promise<RunResult> => {
     const name = engineNamed(options.engine);
     if (name === null) return refused("bad_input", `--engine must be one of: ${ENGINE_NAMES.join(", ")}`);
@@ -186,7 +212,8 @@ export function runCommands(parts: RunnerParts): RunCommands {
       checkpoints: parts.checkpoints(run),
       process: parts.process,
       stopWatch: parts.stopWatch,
-      ...(before !== undefined ? { before } : {}),
+      ...(parts.helperMarks !== undefined ? { helperMarks: parts.helperMarks } : {}),
+      before: async (signal) => (await before?.(signal)) ?? (await closeReview(run, options, name, signal)),
     });
     // The form's address is read from the helper's own state file, and is in the result only.
     return result.ending === "paused" ? { ...result, pause: { ...result.pause, url: formUrl(run.runDir, result.pause) } } : result;
@@ -217,6 +244,10 @@ export function runCommands(parts: RunnerParts): RunCommands {
    * pause, over every pause the run comes to. A pause is closed when the files no longer show it, or show its answer.
    * A pause the one resume finds open again is the caller's: resuming it again would start the stage once more for
    * nothing, and for the Author stage that is a segment that spends.
+   *
+   * Task SR74 (AC-SR8.4): between two advances the wait listens for the three signals itself, and one of them ends the
+   * wait with the `paused` result it holds, which the command prints and exits 5 on. No lock is held then, and nothing
+   * is written. While an advance runs, its own stop watch has the signals (AC-SR7.5).
    */
   const waited = async (first: RunResult, options: RunOptions): Promise<RunResult> => {
     const seconds = options.waitSeconds ?? 0;
@@ -228,12 +259,33 @@ export function runCommands(parts: RunnerParts): RunCommands {
       const watched = result.pause;
       const same = (pause: { stage: RunnerStage; kind: PauseKind; id: string } | null): boolean => pause !== null && pause.stage === watched.stage && pause.kind === watched.kind && pause.id === watched.id;
       let closed = false;
-      for (;;) {
-        const now = await status(run);
-        closed = !same(now.pause) || now.pause?.answered === true;
-        const left = until - parts.process.now();
-        if (closed || left <= 0) break;
-        await parts.sleep(Math.min(WAIT_POLL_MS, left));
+      let heard: SignalName | null = null;
+      let wake: (() => void) | null = null;
+      const off = STOP_SIGNALS.map((name) =>
+        parts.stopWatch.signals.on(name, () => {
+          heard ??= name;
+          wake?.();
+        }),
+      );
+      try {
+        for (;;) {
+          const now = await status(run);
+          if (heard !== null) break;
+          closed = !same(now.pause) || now.pause?.answered === true;
+          const left = until - parts.process.now();
+          if (closed || left <= 0) break;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            void parts.sleep(Math.min(WAIT_POLL_MS, left)).then(resolve);
+          });
+          wake = null;
+        }
+      } finally {
+        for (const one of off) one();
+      }
+      if (heard !== null) {
+        parts.process.say(`ldatm-app: ${heard} ended the wait; the run is still paused`);
+        return result;
       }
       if (!closed) return result;
       const next = await advanceOnce(run, options);

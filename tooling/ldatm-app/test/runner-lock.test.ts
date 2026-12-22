@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { lockFileOf, liveLock, readLock, takeLock, type LockTaken } from "../src/runner/lock.js";
-import { RUNNER_LOCK_FILE } from "../src/wire/limits.js";
-import { withBench } from "./support/advance-bench.js";
+import { helperExec } from "../src/adapters/helper-exec/runner.js";
+import type { GroupExecFn } from "../src/exec.js";
+import { helperMarks, lockFileOf, liveLock, readHelper, readLock, takeLock, type LockTaken } from "../src/runner/lock.js";
+import { RUNNER_HELPER_FILE, RUNNER_LOCK_FILE } from "../src/wire/limits.js";
+import { withBench, type Bench } from "./support/advance-bench.js";
 
 // Spec ldatm-stage-runner, AC-SR7.1, AC-SR7.2 and AC-SR7.6, DR-SR6 and FF-31.8 (task SR51): the runner lock. One file
 // in the folder that holds the run folders names the one runner that is live. Every test works in a temporary folder
@@ -429,5 +431,155 @@ test("SR51: a runs folder that is not there holds no lock and gives none: nothin
     assert.equal(readLock(nowhere.runDir), null);
     assert.throws(() => takeLock(nowhere, bench.process()), /ENOENT/);
     assert.equal(fs.existsSync(path.join(bench.root, "no-such-runs")), false);
+  });
+});
+
+// Task SR72 (spec ldatm-stage-runner, DR-SR6, AC-SR7.2 and AC-SR7.10; review finding SRR3): `runner-helper.json`
+// beside the lock while a helper runs, and a stale lock read as held while the helper group that file names for the
+// same lock id still has a process. The helper runner here is the real one over a made-up way of starting a process:
+// it says a made-up process id was started, and starts nothing. The made-up groups that still have a process are the
+// bench's own list. The process test with a real helper and SIGKILL is in `runner-hangup.test.ts`.
+
+const DEAD_LOCK = { schema: 1, lock_id: "dead-runner", pid: 999, run_id: "run-0", since: "2026-12-19T08:00:00.000Z" };
+
+/** A helper runner whose helper is "started" as process `pgid`; `during` runs while it is said to run. */
+function fakeHelpers(pgid: number, marks: ReturnType<typeof helperMarks>, during: () => void = () => undefined): ReturnType<typeof helperExec> {
+  const exec: GroupExecFn = async (_file, _args, options) => {
+    options.onSpawn?.(pgid);
+    during();
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  return helperExec({ python: ["python3"], scriptPython: ["python3"], helpersDir: "/helpers", exec, onGroup: marks.started });
+}
+
+function marksOf(bench: Bench): ReturnType<typeof helperMarks> {
+  return helperMarks(bench.process());
+}
+
+function helperFile(bench: Bench): string {
+  return path.join(bench.runsDir, RUNNER_HELPER_FILE);
+}
+
+test("SR72 (DR-SR6): while a helper the runner started runs, runner-helper.json beside the lock names the lock id, the helper's process group and the time, written whole; it is removed when the helper has ended", async () => {
+  await withBench(["intake"], async (bench) => {
+    const marks = marksOf(bench);
+    let seen: Record<string, unknown> | null = null;
+    let names: string[] = [];
+    bench.bodies.intake = async (_run, signal) => {
+      await fakeHelpers(5150, marks, () => {
+        seen = JSON.parse(fs.readFileSync(helperFile(bench), "utf8")) as Record<string, unknown>;
+        names = fs.readdirSync(bench.runsDir).sort();
+      })({ helper: "intake_form.py", args: ["provision"], capMs: 10_000 }, signal);
+      assert.equal(fs.existsSync(helperFile(bench)), false, "removed as soon as the helper has ended");
+      bench.todo.shift();
+      return { stage: "intake", outcome: "done" };
+    };
+    // Written whole: the text goes to a temporary file beside it, which is renamed over it. The renames are watched.
+    const renames: Array<[string, string]> = [];
+    const rename = fs.renameSync;
+    fs.renameSync = (from: fs.PathLike, to: fs.PathLike): void => {
+      renames.push([path.basename(String(from)), path.basename(String(to))]);
+      rename(from, to);
+    };
+    try {
+      assert.equal((await bench.advance({ helperMarks: marks })).ending, "done");
+    } finally {
+      fs.renameSync = rename;
+    }
+    assert.deepEqual(renames.filter(([, to]) => to === RUNNER_HELPER_FILE), [[`${RUNNER_HELPER_FILE}.4242.tmp`, RUNNER_HELPER_FILE]]);
+    assert.deepEqual(seen, { schema: 1, lock_id: "lock-4242-1", pgid: 5150, since: "2026-12-20T10:00:00.000Z" });
+    assert.deepEqual(names, ["run-1", RUNNER_HELPER_FILE, RUNNER_LOCK_FILE].sort(), "no temporary file is left beside it");
+    assert.deepEqual(fs.readdirSync(bench.runsDir), ["run-1"]);
+  });
+});
+
+test("SR72 (DR-SR6, AC-SR7.6): no runner-helper.json is left when an advance ends done, paused or failed, or throws, and none is written for a helper started with no lock held", async () => {
+  await withBench(["intake"], async (bench) => {
+    const marks = marksOf(bench);
+    const helps = fakeHelpers(5150, marks);
+    const endings: Array<[string, () => Promise<import("../src/ports/stage.js").StageOutcome>]> = [
+      ["done", async () => (bench.todo.shift(), { stage: "intake", outcome: "done" })],
+      ["paused", async () => ({ stage: "intake", outcome: "paused", pause: { kind: "approval", id: "glance" } })],
+      ["failed", async () => ({ stage: "intake", outcome: "failed", reason: "provision_failed", class: "infra", checks: [] })],
+      ["failed", async () => {
+        throw new Error("the stage broke after its helper");
+      }],
+    ];
+    for (const [ending, after] of endings) {
+      bench.todo = ["intake"];
+      bench.bodies.intake = async (_run, signal) => {
+        await helps({ helper: "intake_form.py", args: ["provision"], capMs: 10_000 }, signal);
+        return after();
+      };
+      assert.equal((await bench.advance({ helperMarks: marks })).ending, ending);
+      assert.equal(fs.existsSync(helperFile(bench)), false, ending);
+      assert.equal(bench.lock(), null, ending);
+    }
+    // After the advance has let its lock go, a helper is marked under no lock.
+    await helps({ helper: "intake_form.py", args: ["start"], capMs: 10_000 }, new AbortController().signal);
+    assert.deepEqual(fs.readdirSync(bench.runsDir), ["run-1"]);
+  });
+});
+
+test("SR72 (AC-SR7.10; review finding SRR3): a lock whose process is gone, while the helper group runner-helper.json names for its lock id still has a process, is held: refused with lock_held before any stage, the group named on the error stream and in the detail, and nothing written", async () => {
+  await withBench(["intake"], async (bench) => {
+    fs.writeFileSync(bench.lockFile, `${JSON.stringify(DEAD_LOCK)}\n`);
+    fs.writeFileSync(helperFile(bench), `${JSON.stringify({ schema: 1, lock_id: "dead-runner", pgid: 5150, since: "2026-12-19T08:00:01.000Z" })}\n`);
+    bench.groups.add(5150);
+    const before = new Map(fs.readdirSync(bench.runsDir).map((name) => [name, fs.statSync(path.join(bench.runsDir, name)).isFile() ? fs.readFileSync(path.join(bench.runsDir, name), "utf8") : "folder"]));
+    const result = await bench.advance({ helperMarks: marksOf(bench) });
+    assert.equal(result.ending, "refused");
+    assert.equal(result.ending === "refused" && result.why, "lock_held");
+    assert.match(result.ending === "refused" ? result.detail : "", /process group 5150/);
+    assert.deepEqual(bench.calls, [], "no check or stage");
+    assert.equal(bench.said.length, 1);
+    assert.match(bench.said[0] ?? "", /process group 5150/);
+    assert.doesNotMatch(bench.said[0] ?? "", /took over/);
+    const after = new Map(fs.readdirSync(bench.runsDir).map((name) => [name, fs.statSync(path.join(bench.runsDir, name)).isFile() ? fs.readFileSync(path.join(bench.runsDir, name), "utf8") : "folder"]));
+    assert.deepEqual(after, before, "the lock, the helper file and the folder are as they were");
+
+    // The group ends: the lock is stale now, and is taken over; the dead runner's helper file goes with it.
+    bench.groups.delete(5150);
+    bench.said = [];
+    assert.equal((await bench.advance({ helperMarks: marksOf(bench) })).ending, "done");
+    assert.match(bench.said[0] ?? "", /took over a stale runner lock/);
+    assert.deepEqual(fs.readdirSync(bench.runsDir), ["run-1"]);
+  });
+});
+
+test("SR72 (AC-SR7.2): a helper file that names another lock id, can't be read, or names a group with no process does not hold a dead runner's lock", async () => {
+  for (const [label, text, live] of [
+    ["another lock id", JSON.stringify({ schema: 1, lock_id: "someone-else", pgid: 5150, since: "t" }), true],
+    ["a group with no process", JSON.stringify({ schema: 1, lock_id: "dead-runner", pgid: 5150, since: "t" }), false],
+    ["text cut short", '{"schema": 1, "lock_id": "dead-run', true],
+    ["a group id that names every process", JSON.stringify({ schema: 1, lock_id: "dead-runner", pgid: 1, since: "t" }), true],
+  ] as const) {
+    await withBench(["intake"], async (bench) => {
+      fs.writeFileSync(bench.lockFile, `${JSON.stringify(DEAD_LOCK)}\n`);
+      fs.writeFileSync(helperFile(bench), text);
+      if (live) bench.groups.add(5150).add(1);
+      assert.equal((await bench.advance({ helperMarks: marksOf(bench) })).ending, "done", label);
+      assert.match(bench.said[0] ?? "", /took over a stale runner lock/, label);
+    });
+  }
+  // The file is read as a helper only when it is whole.
+  await withBench(["intake"], async (bench) => {
+    fs.writeFileSync(helperFile(bench), JSON.stringify({ schema: 1, lock_id: "x", pgid: 1, since: "t" }));
+    assert.equal(readHelper(bench.run.runDir), null);
+    fs.writeFileSync(helperFile(bench), JSON.stringify({ schema: 1, lock_id: "x", pgid: 77, since: "t" }));
+    assert.deepEqual(readHelper(bench.run.runDir), { schema: 1, lock_id: "x", pgid: 77, since: "t" });
+  });
+});
+
+test("SR72 (AC-SR7.1): a live runner's lock is refused as before, with no group named, whatever the helper file says", async () => {
+  await withBench(["intake"], async (bench) => {
+    bench.alive.add(777);
+    fs.writeFileSync(bench.lockFile, `${JSON.stringify({ ...DEAD_LOCK, pid: 777 })}\n`);
+    fs.writeFileSync(helperFile(bench), JSON.stringify({ schema: 1, lock_id: "dead-runner", pgid: 5150, since: "t" }));
+    bench.groups.add(5150);
+    const result = await bench.advance({ helperMarks: marksOf(bench) });
+    assert.equal(result.ending === "refused" && result.why, "lock_held");
+    assert.match(result.ending === "refused" ? result.detail : "", /process 777 holds it/);
+    assert.deepEqual(bench.said, []);
   });
 });

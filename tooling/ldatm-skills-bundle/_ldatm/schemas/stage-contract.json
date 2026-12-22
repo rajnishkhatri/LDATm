@@ -560,7 +560,7 @@
           "level": "block",
           "file": "replay-log.jsonl",
           "kind": null,
-          "check": "rows_have_outcome",
+          "check": "replay_complete",
           "applied": true,
           "from": "replay",
           "any_of": "replay_ended_or_author_failed"

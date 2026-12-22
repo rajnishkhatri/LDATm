@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { RUNNER_LOCK_FILE } from "../wire/limits.js";
+import { RUNNER_HELPER_FILE, RUNNER_LOCK_FILE } from "../wire/limits.js";
 
 /**
  * ADR 0031; spec ldatm-stage-runner, AC-SR7.1, AC-SR7.2, AC-SR7.6 and DR-SR6 (task SR51). The runner lock: one file
@@ -20,6 +20,12 @@ import { RUNNER_LOCK_FILE } from "../wire/limits.js";
  * Whether a process is there is asked with signal 0, which checks that the process id exists and sends nothing
  * (permission policy, row 13: the runner never signals a process by an id read from a file). A gap, stated: a process
  * id the system has given to another program makes a dead runner's lock read as held until that program ends.
+ *
+ * A runner killed outright while a helper runs leaves the helper running, since a helper leads a process group of its
+ * own (review finding SRR3). So while a helper runs, `runner-helper.json` beside the lock names its group under the
+ * runner's lock id (DR-SR6), written whole when the helper is started and removed when it has ended. A lock whose
+ * process is gone is stale only when no process is left in the group that file names for the same lock id: signal 0
+ * to the group (AC-SR7.2, AC-SR7.10). A taker that replaces a stale lock removes that lock's helper file with it.
  */
 
 /** What of the process the lock needs. Handed in, so a test names a made-up process id and says which ids are alive. */
@@ -27,6 +33,8 @@ export interface RunnerProcess {
   pid: number;
   /** Whether a process has this id. */
   alive(pid: number): boolean;
+  /** Whether any process is left in the process group of this id: signal 0 to the group. */
+  groupAlive(pgid: number): boolean;
   now(): number;
   /** A new random lock id. */
   newId(): string;
@@ -42,22 +50,36 @@ export interface LockRecord {
   since: string;
 }
 
-/** `holder` is the live runner's lock when one was read, or null when the lock changed hands as it was read. */
-export type LockTaken = { taken: true; lock: LockRecord; release: () => void } | { taken: false; holder: LockRecord | null };
+/** The helper a runner started and that has not ended, as `runner-helper.json` names it (DR-SR6). */
+export interface HelperRecord {
+  schema: 1;
+  lock_id: string;
+  pgid: number;
+  since: string;
+}
+
+/**
+ * `holder` is the live runner's lock when one was read, or null when the lock changed hands as it was read. `helper`
+ * is there when the holder's process is gone and a helper it started still runs (AC-SR7.10).
+ */
+export type LockTaken = { taken: true; lock: LockRecord; release: () => void } | { taken: false; holder: LockRecord | null; helper?: HelperRecord };
 
 /** This process, as the runner's own: its id, signal 0 for another's, the clock, and the error stream. */
 export function thisProcess(): RunnerProcess {
+  const there = (target: number): boolean => {
+    try {
+      process.kill(target, 0);
+      return true;
+    } catch (error) {
+      // `EPERM`: the process is there and is another user's. Anything else: no process has the id.
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  };
   return {
     pid: process.pid,
-    alive(pid) {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        // `EPERM`: the process is there and is another user's. Anything else: no process has the id.
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
+    alive: (pid) => there(pid),
+    // A negative id names a process group (POSIX). A group id below 2 is never a helper's, and -1 would name every process.
+    groupAlive: (pgid) => Number.isInteger(pgid) && pgid > 1 && there(-pgid),
     now: Date.now,
     newId: randomUUID,
     say: (line) => void process.stderr.write(`${line}\n`),
@@ -67,6 +89,11 @@ export function thisProcess(): RunnerProcess {
 /** The lock's place for a run folder: beside it, in the folder that holds the run folders (DR-SR6). */
 export function lockFileOf(runDir: string): string {
   return path.join(path.dirname(path.resolve(runDir)), RUNNER_LOCK_FILE);
+}
+
+/** The helper file's place for a run folder: beside the lock (DR-SR6). */
+export function helperFileOf(runDir: string): string {
+  return path.join(path.dirname(path.resolve(runDir)), RUNNER_HELPER_FILE);
 }
 
 function isRecord(value: unknown): value is LockRecord {
@@ -94,6 +121,74 @@ function lockIn(text: string | null): LockRecord | null {
     return null;
   }
   return isRecord(value) ? value : null;
+}
+
+/** The helper file as it is, or null when there is none or its text is not one: it then names no group. */
+export function readHelper(runDir: string): HelperRecord | null {
+  const text = textOf(helperFileOf(runDir));
+  if (text === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { schema, lock_id, pgid, since } = value as Record<string, unknown>;
+  const whole = schema === 1 && typeof lock_id === "string" && lock_id !== "" && typeof pgid === "number" && Number.isInteger(pgid) && pgid > 1 && typeof since === "string";
+  return whole ? { schema: 1, lock_id, pgid, since } : null;
+}
+
+/** The helper a dead runner's lock still has running: the helper file names the lock's id and its group has a process. */
+function helperStillRunning(runDir: string, lock: LockRecord, groupAlive: (pgid: number) => boolean): HelperRecord | null {
+  const helper = readHelper(runDir);
+  return helper !== null && helper.lock_id === lock.lock_id && groupAlive(helper.pgid) ? helper : null;
+}
+
+/**
+ * The marks of the helpers a runner starts while it holds its lock (DR-SR6, AC-SR7.10). The advance says which lock it
+ * holds, and the helper runner says when it has started a helper and when that helper has ended. Only a helper started
+ * under a held lock is marked.
+ */
+export interface HelperMarks {
+  /** The lock the runner holds now, or null once it is to be released. */
+  hold(lock: { runDir: string; lockId: string } | null): void;
+  /** A helper was started as the leader of its own process group. Returns what to call once it has ended. */
+  started(pgid: number): () => void;
+}
+
+/**
+ * The marks as files: `runner-helper.json` beside the lock, written whole (a temporary file renamed over it) when a
+ * helper is started, and removed when it has ended if it still names that helper. A file that can't be written is
+ * said on the error stream and the helper runs on: the mark guards a resume after a crash, and a stage is not failed
+ * for it.
+ */
+export function helperMarks(by: Pick<RunnerProcess, "pid" | "now" | "say">): HelperMarks {
+  let held: { runDir: string; lockId: string } | null = null;
+  return {
+    hold(lock) {
+      held = lock;
+    },
+    started(pgid) {
+      const lock = held;
+      if (lock === null) return () => undefined;
+      const file = helperFileOf(lock.runDir);
+      const mark: HelperRecord = { schema: 1, lock_id: lock.lockId, pgid, since: new Date(by.now()).toISOString() };
+      const temporary = `${file}.${by.pid}.tmp`;
+      try {
+        fs.writeFileSync(temporary, `${JSON.stringify(mark)}\n`);
+        fs.renameSync(temporary, file);
+      } catch (error) {
+        fs.rmSync(temporary, { force: true });
+        by.say(`ldatm-app: the helper file ${RUNNER_HELPER_FILE} could not be written (${(error as NodeJS.ErrnoException).code ?? "error"}); the helper in process group ${pgid} runs unmarked`);
+        return () => undefined;
+      }
+      return () => {
+        const now = readHelper(lock.runDir);
+        if (now !== null && now.lock_id === mark.lock_id && now.pgid === mark.pgid) fs.rmSync(file, { force: true });
+      };
+    },
+  };
 }
 
 /** The lock as its file holds it. Null when there is no file, or its text is not a lock: it then names no process. */
@@ -170,8 +265,13 @@ export function takeLock(run: { runId: string; runDir: string }, by: RunnerProce
     if (stale === null) return linked(temporary, file) ? { taken: true, lock, release } : lost();
     const held = lockIn(stale);
     if (held !== null && by.alive(held.pid)) return { taken: false, holder: held };
+    // AC-SR7.10: the dead runner's helper still runs, so the lock is held, and nothing is written.
+    const helper = held === null ? null : helperStillRunning(run.runDir, held, by.groupAlive);
+    if (held !== null && helper !== null) return { taken: false, holder: held, helper };
     // AC-SR7.2: stale. It is replaced whole, by one taker, and the runner that has the lock says so.
     if (!replaceStale(file, stale, temporary, by.alive)) return lost();
+    // The dead runner's helper file names a group that has ended: it goes with the lock it was written under.
+    if (held !== null && readHelper(run.runDir)?.lock_id === held.lock_id) fs.rmSync(helperFileOf(run.runDir), { force: true });
     by.say(`ldatm-app: took over a stale runner lock in ${path.dirname(file)}: ${held === null ? "it could not be read" : `process ${held.pid} of run ${held.run_id}, since ${held.since}, is no longer there`}`);
     return { taken: true, lock, release };
   } finally {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { HelperRunner } from "../../src/ports/helper-runner.js";
+import { example } from "./contract.js";
 import { fixtureDir } from "./run-fixtures.js";
 
 /**
@@ -18,7 +19,7 @@ import { fixtureDir } from "./run-fixtures.js";
  */
 
 /** The name a call is recorded under: the helper's subcommand, `schema_check`, or `replay` for the authored script. */
-export type StandInName = "start" | "provision" | "replay" | "build" | "schema_check";
+export type StandInName = "start" | "provision" | "review-status" | "replay" | "build" | "schema_check";
 
 export interface HelperCall {
   name: string;
@@ -79,9 +80,13 @@ function writeJson(file: string, value: unknown): void {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** `start`, as the helper leaves it: a form's server on record, and the token the approval is bound to. */
-export function serves(runDir: string): void {
-  writeJson(path.join(runDir, "server-state.json"), { url: "http://127.0.0.1:49200/", port: 49200, pid: 4242, run_dir: runDir });
+/**
+ * `start`, as the helper leaves it: a form's server on record, and the token the approval is bound to. `pid` is the
+ * form's process: made up by default, where the test hands the intake stage whether it is alive (task SR73); a stand-in
+ * in a process of its own names a process that stays up for the test, as the form's server would.
+ */
+export function serves(runDir: string, pid = 4242): void {
+  writeJson(path.join(runDir, "server-state.json"), { url: "http://127.0.0.1:49200/", port: 49200, pid, run_dir: runDir });
   fs.copyFileSync(path.join(fixtureDir("ios-02-form-served"), "glance-csrf.token"), path.join(runDir, "glance-csrf.token"));
 }
 
@@ -142,10 +147,42 @@ export function builds(runDir: string): void {
   fs.writeFileSync(path.join(runDir, "verdict.html"), "<!doctype html><title>Verdict</title>\n");
 }
 
+/** The person's decision in the Author's review form, as the form leaves it (the helpers' own name). */
+export const REVIEW_DECISION_FILE = "review-decision.json";
+
+/**
+ * `review-status` of the Author's helper, as it leaves the folder (`author_observe_act.py`, `review_status`; task SR71).
+ * A folder that is not awaiting review is refused, exit 2. With no decision it says `pending`, exit 0, and changes
+ * nothing. An approval with no ledger is refused and changes nothing. An approval seals the run onto the ledger the
+ * call names: the checker's own `authored` example is laid down beside the subjects' ledger folder and copied in, as
+ * the scripted story's `finalize` does. A rejection ends the Author's state `attempted_and_failed`.
+ */
+export function reviewStatus(call: HelperCall): HelperReply {
+  const metaFile = path.join(call.runDir, "author-meta.json");
+  const meta = fs.existsSync(metaFile) ? readJson(metaFile) : {};
+  if (meta.status !== "awaiting_review") return { exit: 2, stdout: JSON.stringify({ result: "refused", reason: "not_awaiting_review" }) };
+  const decisionFile = path.join(call.runDir, REVIEW_DECISION_FILE);
+  if (!fs.existsSync(decisionFile)) return { stdout: JSON.stringify({ status: "pending", url: null }) };
+  const decision = readJson(decisionFile).decision;
+  if (decision === "approve") {
+    const ledger = flagOf(call.args, "--ledger");
+    if (ledger === undefined || ledger === "") return { exit: 2, stdout: JSON.stringify({ result: "refused", reason: "ledger_missing", status: "awaiting_review" }) };
+    const made = path.join(path.dirname(path.dirname(ledger)), "reviewed", path.basename(call.runDir));
+    fs.mkdirSync(path.dirname(ledger), { recursive: true });
+    example("authored", made, ledger);
+    for (const name of fs.readdirSync(made)) if (name !== "test.md") fs.copyFileSync(path.join(made, name), path.join(call.runDir, name));
+    return { stdout: JSON.stringify({ status: "authored", review: "approved" }) };
+  }
+  const reason = `review_rejected: ${String(readJson(decisionFile).reason ?? "made-up")}`;
+  writeJson(metaFile, { ...meta, status: "attempted_and_failed", failure_reason: reason });
+  return { stdout: JSON.stringify({ status: "attempted_and_failed", failure_reason: reason }) };
+}
+
 /** What each helper command leaves when it works. */
 const WORKS: Record<StandInName, StandIn> = {
   start: (call) => serves(call.runDir),
   provision: (call) => provisions(call.runDir),
+  "review-status": reviewStatus,
   replay: (call) => replays(call.runDir, Number(flagOf(call.args, "--runs") ?? "1")),
   build: (call) => builds(call.runDir),
   schema_check: () => ({ exit: 0, stdout: "OK verdict\n" }),

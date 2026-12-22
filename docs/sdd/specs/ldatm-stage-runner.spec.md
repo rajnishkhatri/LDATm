@@ -301,6 +301,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 - **AC-SR5.7** *Dropped on 2026-12-20 by the owner's answer E3.* It asked for a resolve stage function. AC-SR1.9 says what the runner does instead.
 - **AC-SR5.8** WHEN the replay stage runs, it shall run the authored script once, with the run count the intake's `run_profile` names and the ledger the binding names.
 - **AC-SR5.12** The replay stage shall run only a file inside the run folder. It takes `script_path` from the Author's meta and uses its base name. The entry rule `replay.entry.sealed` is what says the file is the one the Author stage sealed.
+- **AC-SR5.13** WHEN the route names the Author stage in mode `resume` and the Author's status is `awaiting_review`, the runner shall run the Author helper's `review-status` command with the ledger the binding names, and route the folder again by what it left, before it calls the Author stage.
 - **AC-SR5.9** WHEN the report stage runs, it shall run the report builder and then the verdict's schema check.
 - **AC-SR5.10** A helper shall be run with an argument list, never through a shell, and its environment shall be the runner's own with no value added from a file.
 - **AC-SR5.11** No stage function shall name iOS, Android, a simulator or an emulator. What differs by platform stays in the helpers and in the table's `device_adapters`.
@@ -316,7 +317,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 ### AC-SR7 Stop, resume and the lock
 
 - **AC-SR7.1** IF the runner lock names a live process, THEN `start` and `resume` shall end `refused` with `lock_held`, before any check or stage.
-- **AC-SR7.2** IF the runner lock names a process that is no longer there, THEN the runner shall take the lock over and say so on its error stream.
+- **AC-SR7.2** IF the runner lock names a process that is no longer there and no helper it started is still running, THEN the runner shall take the lock over and say so on its error stream.
 - **AC-SR7.3** IF a stop request names the lock id of the running runner, THEN the runner shall abort the signal of the stage that is running, wait for its end row, run no further stage, and end `failed` with `run_stopped` for a stage its own wrapper records.
 - **AC-SR7.4** IF a stop request names another lock id, THEN the runner shall ignore it.
 - **AC-SR7.5** WHEN the process gets `SIGINT` or `SIGTERM`, the runner shall do what AC-SR7.3 says.
@@ -324,6 +325,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 - **AC-SR7.7** WHEN the process is ended at any point of DR-SR7's list and a new process resumes, no stand-in helper marked as a device effect shall have run twice.
 - **AC-SR7.8** One advance shall take at most 12 engine steps. IF it would take more, THEN it shall end `failed` with `runner_error`.
 - **AC-SR7.9** WHERE `--wait` is given, the command shall watch the open pause by the status read, resume when the pause closes, and end `paused` when the cap passes.
+- **AC-SR7.10** IF the runner lock names a process that is no longer there and a helper it started is still running, THEN `start` and `resume` shall end `refused` with `lock_held`, before any check or stage, and name the helper's process group on the error stream.
 
 ### AC-SR8 The command seam
 
@@ -337,7 +339,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 
 ### AC-SR9 The rows the runner adds
 
-- **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that is written.
+- **AC-SR9.1** IF the events file can't be written, THEN the run shall end the same way, and the dropped rows shall be counted in the next row that the same advance writes. Rows dropped by an advance that writes no row after them are not counted.
 - **AC-SR9.2** The runner shall add no row type and no field. It writes `stage_started`, `stage_ended`, `paused` and `resumed` for intake, replay and report.
 - **AC-SR9.3** A `stage_ended` row of a stage with no model shall carry usage of zero turns, zero dollars and zero tool calls.
 - **AC-SR9.4** A `resumed` row of a stage with no model shall carry agent `ldatm-app/runner`, loop `none` and model `none`.
@@ -357,7 +359,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 
 - **AC-SR11.1** No file this unit adds shall name a provider or a model.
 - **AC-SR11.2** The Author stage the runner calls shall be the one the composition root builds from the command's flags, whichever loop they name.
-- **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's entry check shall block as it does today, and the runner shall end `failed` with `entry_check_failed`.
+- **AC-SR11.3** WHEN the intake names a platform the table's `device_adapters` lacks, the Author stage's gate shall refuse it as it does today, and the runner shall end `failed` with `gate_refused`.
 
 ### AC-SR12 The two engines
 
@@ -409,7 +411,7 @@ The first draft had a fifth kind, `walkthrough`, for resolve. It went with the r
 
 ### DR-SR3 The three stages' rules, as applied
 
-The table's rules for intake, replay and report become `applied: true`, with these six changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
+The table's rules for intake, replay and report become `applied: true`, with these seven changes to the first cut. Resolve's three rules stay `applied: false`, as they are today.
 
 | Rule | Change | Why |
 |---|---|---|
@@ -419,8 +421,9 @@ The table's rules for intake, replay and report become `applied: true`, with the
 | `report.entry.replay_ended` and `report.entry.or_author_failed` | One passing is enough: a rule group, `any_of` | The first cut wrote two blocking rules for an either-or |
 | `author.entry.fresh` and its check `no_author_output` | The events file and `helper-calls.jsonl` are not Author output | The runner writes intake rows before the Author stage starts |
 | `replay.exit.*` and `report.exit.*` | Checked for a claimed `done` only | A replay or report that failed on a helper fault, or was stopped, has no full log or verdict, and its own reason must stand |
+| `report.entry.replay_ended` | Its check is `replay_complete`: every row has a result, and the log holds as many rows as the run profile names | A replay that was stopped, passed its cap or was killed leaves a short log, and a verdict over it would not say that runs are missing |
 
-The ten checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the eleventh, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`.
+The eleven checks these rules name and the checker doesn't have yet (resolve's `run_id_is_intakes` is the twelfth, and is not written): `file_absent`, `file_present`, `approved_by_person`, `provision_ready`, `author_state_is_authored`, `author_state_is_failed`, `rows_for_profile`, `rows_have_outcome`, `failures_have_cause`, `log_unchanged`, `replay_complete`.
 
 ### DR-SR4 New reason codes
 
@@ -449,7 +452,8 @@ Both lists get them: `src/wire/reasons.ts` and the contract table, which FF-29.5
 ### DR-SR6 The lock and the stop request
 
 - `runner.lock`, in the folder that holds the run folders: `{ "schema": 1, "lock_id": "<random>", "pid": <n>, "run_id": "<id>", "since": "<time>" }`. Made with exclusive create. Removed when the runner ends.
-- Stale when no process has that pid. A stale lock is replaced, whole.
+- Stale when no process has that pid and no process is left in the helper's group that `runner-helper.json` names for the same lock id. A stale lock is replaced, whole.
+- `runner-helper.json`, beside the lock: `{ "schema": 1, "lock_id": "<the lock's>", "pgid": <n>, "since": "<time>" }`. Written whole when a helper is started, removed when it has ended.
 - `runner-stop.json`, in the run folder: `{ "schema": 1, "lock_id": "<the live runner's>", "requested_at": "<time>" }`. Written whole. The runner reads it once a second while a stage runs. It is never deleted: a later stop overwrites it, and a later runner has another lock id.
 
 ### DR-SR7 Where a chaos fixture ends the process

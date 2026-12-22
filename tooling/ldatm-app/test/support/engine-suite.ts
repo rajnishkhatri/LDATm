@@ -67,6 +67,8 @@ const PLATFORMS = ["ios", "android"] as const;
 type Platform = (typeof PLATFORMS)[number];
 
 const ROOT = "/subjects";
+/** A form a fixture serves is taken as live (task SR73). */
+const FORM_LIVE = (): boolean => true;
 /** The routing function over the contract table's own list of the Author's files, as the composition root builds it. */
 const ROUTING = routing(authorFilesOf(path.join(HELPERS_DIR, "schemas", "stage-contract.json")));
 
@@ -156,7 +158,7 @@ class Bench {
     this.run = { runId: name, runDir: copyFixture(name, dir) };
     this.helpers = standInHelpers(options.helpers);
     const own: Record<RunnerStage, StageFn> = {
-      intake: intakeStage({ helpers: this.helpers.run, subjectsRoot: ROOT }),
+      intake: intakeStage({ helpers: this.helpers.run, subjectsRoot: ROOT, alive: FORM_LIVE }),
       author: authorStandIn(options.platform, options.author ?? "authors", this.person),
       replay: replayStage({ helpers: this.helpers.run, subjectsRoot: ROOT }),
       report: reportStage({ helpers: this.helpers.run, subjectsRoot: ROOT }),

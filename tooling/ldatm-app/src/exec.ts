@@ -37,7 +37,7 @@ export const defaultExecFile: ExecFileFn = (file, args, options) =>
 export type GroupExecFn = (
   file: string,
   args: readonly string[],
-  options: { shell: false; signal: AbortSignal },
+  options: { shell: false; signal: AbortSignal; onSpawn?: (pid: number) => void },
 ) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
 /** What is kept of each output stream: its last part, so a helper that prints for hours can't fill memory. */
@@ -57,6 +57,8 @@ export const execInGroup: GroupExecFn = (file, args, options) =>
       return;
     }
     const child = spawn(file, [...args], { shell: false, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // The helper leads its group, so its process id is the group's (DR-SR6): said as soon as there is one.
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");

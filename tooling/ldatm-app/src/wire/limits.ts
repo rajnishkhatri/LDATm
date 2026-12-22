@@ -83,8 +83,10 @@ export const DEVICE_WORDS: readonly string[] = ["ios", "android", "iphone", "ipa
  * past its cap is ended with its process group and the stage ends `helper_unavailable` (AC-SR5.1). The numbers are the
  * plan's proposals, checked against the helpers' own waits by task SR10. `provision` is AC-SR3.8's 600 seconds, which
  * the wait of the helper's own retry page counts against. `replayRun` is for each run of the authored script.
+ * `reviewStatus` is the Author helper's `review-status` (AC-SR5.13), which may stamp, seal and write the views; it is
+ * given the report's cap, since it does as much work on files and touches no device.
  */
-export const HELPER_CAPS_MS = { preflight: 60_000, start: 10_000, provision: 600_000, replayRun: 900_000, report: 120_000 } as const;
+export const HELPER_CAPS_MS = { preflight: 60_000, start: 10_000, provision: 600_000, reviewStatus: 120_000, replayRun: 900_000, report: 120_000 } as const;
 
 /** AC-SR7.8: the most engine steps one advance may take. A step is one stage run. */
 export const ENGINE_MAX_STEPS = 12;
@@ -113,6 +115,8 @@ export const ENGINE_NAMES = ["langgraph", "plain"] as const;
  */
 export const RUNNER_LOCK_FILE = "runner.lock";
 export const RUNNER_STOP_FILE = "runner-stop.json";
+/** DR-SR6, AC-SR7.10: beside the lock while a helper the runner started runs, naming the helper's process group. */
+export const RUNNER_HELPER_FILE = "runner-helper.json";
 export const STOP_POLL_MS = 1_000;
 
 /** AC-SR7.9: how often `--wait` reads the status of an open pause. */

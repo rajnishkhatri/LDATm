@@ -276,10 +276,23 @@ for (const engine of ENGINE_NAMES) {
   });
 }
 
-// AC-SR11.3 says how that run ends: "the Author stage's entry check shall block as it does today, and the runner
-// shall end `failed` with `entry_check_failed`". It ends `failed` with the reason `gate_refused` and no row: the
-// Author's gate (`src/gate.ts`, called from `src/stages/drive.ts` before the stage's entry check) refuses an Android
-// intake first, for `provision.status is not ready` and for a platform the table's `device_adapters` lacks. Both
-// files are the Author stage's, and `drive.ts` keeps an empty diff in this unit, so the case is left for the review
-// and fix sessions: either the gate lets the entry check answer first, or AC-SR11.3 names the gate's refusal.
-test.todo("SR63 (AC-SR11.3): an Android run whose next stage is the Author ends failed with entry_check_failed and the check author.entry.platform_supported: today the Author's gate refuses first, and the run ends with the gate's reason");
+// AC-SR11.3 (task SR75, review finding SRR8): an Android run whose next stage is the Author ends `failed` at the
+// Author stage with the reason `gate_refused`. The Author's gate (`src/gate.ts`, called from `src/stages/drive.ts`
+// before the stage's entry check) refuses an intake whose platform the table's `device_adapters` lacks, so the entry
+// check is never asked and no row is written. Nothing is done to a device, and no helper is run.
+test("SR63 (AC-SR11.3): an Android run whose next stage is the Author ends failed at the Author stage with gate_refused, and no helper runs", { timeout: PROCESS_TEST_MS }, async () => {
+  for (const engine of ENGINE_NAMES) {
+    await withRuns(engine, (runs) => {
+      const fixture = runFixture("android-05-intake-ready");
+      assert.equal(fixture.route.next, "author");
+      const dir = runs.adopt(fixture.name);
+      const before = tree(dir);
+      assert.deepEqual(ended(runs.resumeAt(dir)), { code: 2, ending: "failed", stage: "author", reason: "gate_refused", checks: [] }, engine);
+      assert.deepEqual(runs.since(0, "runner"), [], `${engine}: no helper of the runner's`);
+      assert.deepEqual(runs.since(0, "author"), [], `${engine}: no helper of the Author's`);
+      assert.deepEqual(keptAll(before, tree(dir)), [], `${engine}: no file the folder had is changed`);
+      // No row is written; the default engine's checkpoint folder is the only name added.
+      assert.deepEqual(newTopNames(before, tree(dir)), runnerOwn(engine).filter((name) => name !== EVENTS_FILE), `${engine}: no row, and nothing else added`);
+    });
+  }
+});

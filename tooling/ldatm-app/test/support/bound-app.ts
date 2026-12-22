@@ -11,7 +11,8 @@ import { copyFixture } from "./run-fixtures.js";
  * `<app folder>/../../.ldatm/binding.toml`, so this folder has one, and its two interpreter commands are stand-ins:
  * the same small script under two labels, run by this process's own interpreter. The script writes down which label
  * it was started under, the file it was handed and the arguments, and ends; with `waits()` it never ends by itself,
- * as a helper stuck on a device does. The helpers' folder holds a copy of the contract table and nothing else: no
+ * as a helper stuck on a device does. With `waits(true, { child: true })` it also starts a child in its own process
+ * group that never ends by itself either, as a helper's driver process does, and writes that child's id down. The helpers' folder holds a copy of the contract table and nothing else: no
  * Python helper is there to be run. No device, no model and no real helper is started.
  */
 
@@ -22,6 +23,8 @@ export interface InterpreterCall {
   file: string;
   args: string[];
   pid: number;
+  /** The child it started in its group, when it was asked to start one. */
+  child?: number;
 }
 
 const STAND_IN = `
@@ -29,7 +32,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const [label, file, ...args] = process.argv.slice(2);
 const notes = path.join(__dirname, "notes");
-fs.appendFileSync(path.join(notes, "calls.jsonl"), JSON.stringify({ label, file, args, pid: process.pid }) + "\\n");
+let child;
+if (fs.existsSync(path.join(notes, "child"))) child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }).pid;
+fs.appendFileSync(path.join(notes, "calls.jsonl"), JSON.stringify({ label, file, args, pid: process.pid, child }) + "\\n");
 if (fs.existsSync(path.join(notes, "wait"))) setInterval(() => {}, 1000);
 `;
 
@@ -63,10 +68,12 @@ export class BoundApp {
   }
 
   /** From now on a stand-in that is started never ends by itself; `false` takes that back. */
-  waits(on = true): void {
-    const marker = path.join(this.notes, "wait");
-    if (on) fs.writeFileSync(marker, "");
-    else fs.rmSync(marker, { force: true });
+  waits(on = true, more: { child?: boolean } = {}): void {
+    for (const [name, wanted] of [["wait", on], ["child", on && more.child === true]] as const) {
+      const marker = path.join(this.notes, name);
+      if (wanted) fs.writeFileSync(marker, "");
+      else fs.rmSync(marker, { force: true });
+    }
   }
 
   /** What the stand-in interpreters were started with, in order. */
