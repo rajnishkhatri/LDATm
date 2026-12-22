@@ -21,6 +21,11 @@ export interface HelperExecInput {
   helpersDir: string;
   /** How a process is started. Absent: `execInGroup`. */
   exec?: GroupExecFn;
+  /**
+   * Told the process group of each helper once it is started; what it returns is called once the helper has ended
+   * (DR-SR6: the runner's `runner-helper.json`). Absent: nothing is told.
+   */
+  onGroup?: (pgid: number) => () => void;
 }
 
 type Fault = "spawn" | "timeout" | "aborted";
@@ -53,14 +58,19 @@ export function helperExec(input: HelperExecInput): HelperRunner {
     const timer = setTimeout(() => end("timeout"), call.capMs);
     const onStop = (): void => end("aborted");
     signal.addEventListener("abort", onStop, { once: true });
+    let unmark: (() => void) | undefined;
+    const onSpawn = input.onGroup === undefined ? undefined : (pgid: number): void => {
+      unmark = input.onGroup?.(pgid);
+    };
     try {
-      const ran = await start(file, [...rest, ...call.args], { shell: false, signal: ended.signal });
+      const ran = await start(file, [...rest, ...call.args], { shell: false, signal: ended.signal, ...(onSpawn !== undefined ? { onSpawn } : {}) });
       // Ended by this runner: whatever code the process left is not the helper's own ending.
       if (why !== undefined) return { exit: null, stdout: ran.stdout, stderr: ran.stderr, fault: why };
       return { exit: ran.code, stdout: ran.stdout, stderr: ran.stderr };
     } catch (err) {
       return noRun(why ?? "spawn", err instanceof Error ? err.message : String(err));
     } finally {
+      unmark?.();
       clearTimeout(timer);
       signal.removeEventListener("abort", onStop);
     }

@@ -317,7 +317,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 ### AC-SR7 Stop, resume and the lock
 
 - **AC-SR7.1** IF the runner lock names a live process, THEN `start` and `resume` shall end `refused` with `lock_held`, before any check or stage.
-- **AC-SR7.2** IF the runner lock names a process that is no longer there, THEN the runner shall take the lock over and say so on its error stream.
+- **AC-SR7.2** IF the runner lock names a process that is no longer there and no helper it started is still running, THEN the runner shall take the lock over and say so on its error stream.
 - **AC-SR7.3** IF a stop request names the lock id of the running runner, THEN the runner shall abort the signal of the stage that is running, wait for its end row, run no further stage, and end `failed` with `run_stopped` for a stage its own wrapper records.
 - **AC-SR7.4** IF a stop request names another lock id, THEN the runner shall ignore it.
 - **AC-SR7.5** WHEN the process gets `SIGINT` or `SIGTERM`, the runner shall do what AC-SR7.3 says.
@@ -325,6 +325,7 @@ These hold for an engine that keeps a checkpoint: the LangGraph engine. The plai
 - **AC-SR7.7** WHEN the process is ended at any point of DR-SR7's list and a new process resumes, no stand-in helper marked as a device effect shall have run twice.
 - **AC-SR7.8** One advance shall take at most 12 engine steps. IF it would take more, THEN it shall end `failed` with `runner_error`.
 - **AC-SR7.9** WHERE `--wait` is given, the command shall watch the open pause by the status read, resume when the pause closes, and end `paused` when the cap passes.
+- **AC-SR7.10** IF the runner lock names a process that is no longer there and a helper it started is still running, THEN `start` and `resume` shall end `refused` with `lock_held`, before any check or stage, and name the helper's process group on the error stream.
 
 ### AC-SR8 The command seam
 
@@ -451,7 +452,8 @@ Both lists get them: `src/wire/reasons.ts` and the contract table, which FF-29.5
 ### DR-SR6 The lock and the stop request
 
 - `runner.lock`, in the folder that holds the run folders: `{ "schema": 1, "lock_id": "<random>", "pid": <n>, "run_id": "<id>", "since": "<time>" }`. Made with exclusive create. Removed when the runner ends.
-- Stale when no process has that pid. A stale lock is replaced, whole.
+- Stale when no process has that pid and no process is left in the helper's group that `runner-helper.json` names for the same lock id. A stale lock is replaced, whole.
+- `runner-helper.json`, beside the lock: `{ "schema": 1, "lock_id": "<the lock's>", "pgid": <n>, "since": "<time>" }`. Written whole when a helper is started, removed when it has ended.
 - `runner-stop.json`, in the run folder: `{ "schema": 1, "lock_id": "<the live runner's>", "requested_at": "<time>" }`. Written whole. The runner reads it once a second while a stage runs. It is never deleted: a later stop overwrites it, and a later runner has another lock id.
 
 ### DR-SR7 Where a chaos fixture ends the process

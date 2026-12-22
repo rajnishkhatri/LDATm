@@ -9,7 +9,7 @@ import type { StageFn } from "../ports/stage.js";
 import { ENGINE_NAMES, HELPER_CAPS_MS, WAIT_POLL_MS } from "../wire/limits.js";
 import { exitCodeFor } from "../wire/reasons.js";
 import { advance, refused } from "./advance.js";
-import { liveLock, type LockRecord, type RunnerProcess } from "./lock.js";
+import { liveLock, type HelperMarks, type LockRecord, type RunnerProcess } from "./lock.js";
 import { objectIn } from "./route.js";
 import { faultOutcome } from "./stages/outcome.js";
 import { readStop, requestStop, type StopWatch } from "./stop.js";
@@ -40,8 +40,10 @@ export interface RunnerParts {
   /** The four stage functions of one advance, each wrapped, with the Author stage built from the flags (AC-SR11.2); or why the flags are refused. It starts nothing and writes nothing. */
   stages: (run: { runId: string; runDir: string }, options: RunOptions) => Record<RunnerStage, StageFn> | { refused: string };
   checkpoints: (run: { runId: string; runDir: string }) => CheckpointFiles;
-  /** Runs the intake helper's `preflight` for `start`. */
+  /** Runs the intake helper's `preflight` for `start`, and `review-status`. */
   helpers: HelperRunner;
+  /** The marks of the helpers the helper runner starts, told which lock each advance holds (DR-SR6). Absent: none. */
+  helperMarks?: HelperMarks;
   process: RunnerProcess;
   stopWatch: StopWatch;
   /** Waits between two status reads of `--wait`. */
@@ -210,6 +212,7 @@ export function runCommands(parts: RunnerParts): RunCommands {
       checkpoints: parts.checkpoints(run),
       process: parts.process,
       stopWatch: parts.stopWatch,
+      ...(parts.helperMarks !== undefined ? { helperMarks: parts.helperMarks } : {}),
       before: async (signal) => (await before?.(signal)) ?? (await closeReview(run, options, name, signal)),
     });
     // The form's address is read from the helper's own state file, and is in the result only.

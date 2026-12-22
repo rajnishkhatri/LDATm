@@ -115,6 +115,8 @@ export const ENGINE_NAMES = ["langgraph", "plain"] as const;
  */
 export const RUNNER_LOCK_FILE = "runner.lock";
 export const RUNNER_STOP_FILE = "runner-stop.json";
+/** DR-SR6, AC-SR7.10: beside the lock while a helper the runner started runs, naming the helper's process group. */
+export const RUNNER_HELPER_FILE = "runner-helper.json";
 export const STOP_POLL_MS = 1_000;
 
 /** AC-SR7.9: how often `--wait` reads the status of an open pause. */
